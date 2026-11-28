@@ -75,6 +75,16 @@ python3 -m mhs market show julabo
 python3 -m mhs serve labs/tiagocoutinho__julabo --port 7400   # fake backend, no instrument
 ```
 
+A package that carries `sim.lock.json` can be run on the real upstream named in that record, inside a container. `plan` prints the container arguments, `build` installs the pinned commit and runs the gate, and `serve` is the endpoint. Nothing listens on a port:
+
+```bash
+python3 -m mhs sim plan robots/huggingface__gym-pusht
+python3 -m mhs sim build robots/huggingface__gym-pusht
+python3 -m mhs devices -e "stdio:python3 -m mhs sim serve robots/huggingface__gym-pusht --stdio"
+```
+
+`build` needs the upstream clone (`python3 tools/fetch_clone.py <driver dir>` fetches one repository) and a container runtime. The guide is [`MHS/sdk/docs/sim-environments.md`](MHS/sdk/docs/sim-environments.md).
+
 With [OpenAI4S](https://github.com/PKU-YuanGroup/OpenAI4S), which ships OpenMHS as a submodule, one command installs a
 device into its Lab and the agent can use it: `openai4s lab add labs/tiagocoutinho__julabo`.
 

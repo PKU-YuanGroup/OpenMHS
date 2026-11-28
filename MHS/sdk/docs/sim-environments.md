@@ -1,0 +1,134 @@
+# Simulator environments (`mhs sim`)
+
+A simulator package may carry `sim.lock.json`. That file records a gate run with `--backend sim`: the package's real upstream, at the pinned commit, installed in a container. CI does not repeat the run and does not trust the file. `mhs sim` rebuilds the recorded environment and serves the package in it, so a user of OpenMHS, of OpenAI4S's Lab or of the Playground can reach the same simulator the record names.
+
+The market shows a `sim` field only while the record is fresh: `RESULT.json` still says pass, its `gate.digest` is the record's `fake_gate_digest`, and `upstream.commit` is still the card's pin. `mhs sim serve` refuses a stale record and prints the reason.
+
+## Commands
+
+From a checkout:
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=MHS/sdk/src
+python3 -m mhs sim plan  robots/huggingface__gym-pusht          # what build and serve would run
+python3 -m mhs sim build robots/huggingface__gym-pusht          # build the environment and run the gate
+python3 -m mhs sim serve robots/huggingface__gym-pusht --stdio  # the endpoint, on the real simulator
+python3 -m mhs sim serve robots/huggingface__gym-pusht --mcp    # the same endpoint as an MCP server
+python3 -m mhs sim list                                         # built environments
+python3 -m mhs sim rm    robots/huggingface__gym-pusht          # drop src, env and the build record
+```
+
+The package is what `mhs serve` accepts for a market package: an id such as `robots/huggingface__gym-pusht`, a unique name, or a driver directory.
+
+`plan` prints the image, the install script and the container arguments of install, the gate and `serve`. `--json` prints that plan as one JSON document. `plan` starts no process and writes nothing, and it does not need a container runtime or the upstream clone.
+
+`build` exports the pinned commit, installs it, and runs the gate. `serve` replaces this process with the serve container, so stdin, stdout and signals pass straight through. `--stdio` is the default. `--mcp` serves the MCP projection. Choose one.
+
+Exit codes are the CLI table. 2 is usage: a bad flag, an unknown package, or a record that does not validate. 1 is a command that ran and failed: the runtime is missing, the clone is missing, the install or the gate fails, the record is stale, or `serve` has no successful build for this record's digest.
+
+## What runs with a network
+
+| Step | Network | Command |
+|---|---|---|
+| install | the container's default network | `uv venv --python <minor> /env`, then each command of `environment.install`, then `uv pip freeze` |
+| gate | `--network none`, read-only | `/env/bin/python -m mhs.driver check <package> --root <tree> --backend sim --json --no-report` |
+| serve | `--network none`, read-only, and `-i` | `/env/bin/python -m mhs serve <package> --backend sim --stdio --state-dir /state` |
+
+`serve --mcp` passes `--mcp` in place of `--stdio`. Nothing listens on a network port. The serve command never includes `--allow-hardware`, `--arm`, `-p` or `--publish`.
+
+A record command `pip install ARGS` runs as `uv pip install --python /env/bin/python -c /constraints.txt ARGS`. Nothing else is run: a command that is not `pip install`, a pip option outside a short list (`-r`, `-e`, `-c`, `--no-build-isolation`, `--no-deps`, `--pre`, `--no-binary`, `--only-binary`), a URL and an absolute path are refused, so a record cannot point the installer at another index or outside the source tree. Each command's status is checked on its own; a failure fails the build. The install container also sets `UV_INDEX_STRATEGY=unsafe-best-match`.
+
+After the install, `uv pip freeze` is compared with `environment.resolved`. A difference is printed as a warning and does not fail the build. The build is good only when the gate exits 0 and its report says passed. The report's stable digest (`mhs.driver.check.stable_digest`) is compared with `gate.digest`. A different digest is reported as `passed, digest differs` and the build still counts as built.
+
+The gate and `serve` containers are `--read-only`, with `HOME=/tmp` and a 2 GiB tmpfs on `/tmp`. A container command has no timeout.
+
+## What is mounted
+
+Install mounts the exported source read-write at `/src`, an empty directory read-write at `/env`, the constraints file read-only at `/constraints.txt`, and the uv cache read-write at `/root/.cache/uv`. Its working directory is `/src`. `environment.build_env`, when the record has it, is passed into this container only.
+
+The gate and `serve` mount the OpenMHS tree read-only at its own absolute path, so `PYTHONPATH` is `<tree>/MHS/sdk/src` and the package directory keeps its real path. They mount the upstream clone read-only at the absolute path the gate reads, which is `<root>/<local_path>` with a symlink resolved. When that path is a symlink to somewhere outside the tree, the resolved directory is mounted at the resolved path, so the link works inside the container. `/env` is mounted read-only.
+
+`serve` also mounts the state directory read-write at `/state`. `--state-dir DIR` overrides the default. `--site-limits FILE` is mounted read-only at that file's own path and passed to the endpoint. `--cpus` defaults to 2 and `--memory` to `2500m`.
+
+## The image
+
+The image is `python:<minor>-slim-bookworm`. `<minor>` comes from `environment.python`; a patch version such as `3.10.12` uses `3.10`. `environment.system_packages` are installed with `apt-get install -y --no-install-recommends`, and the image then runs `pip install uv`. The image environment is `PYTHONDONTWRITEBYTECODE=1`, `PIP_DISABLE_PIP_VERSION_CHECK=1`, `UV_LINK_MODE=copy`, `MUJOCO_GL=osmesa`, `PYOPENGL_PLATFORM=osmesa`, `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`.
+
+The tag is `openmhs-sim:py<minor>`, then `-amd64` for a `linux/amd64` record, then `-x11` when the run needs a display, then 12 hex digits of the Dockerfile text. A changed package list is a different tag, and `build` builds the image when the tag is missing: `docker build` reads the Dockerfile on stdin and uses no build context. `--platform` on build and run is the record's `environment.platform`.
+
+The runtime is `docker`, or `--runtime NAME`, or `$MHS_SIM_RUNTIME` (for example `podman`). `build` and `serve` look it up with `PATH`. A missing runtime is an error that names `--runtime podman` and `MHS_SIM_RUNTIME`.
+
+## How a run was started
+
+`environment` may record four facts about the original run. A record that omits them stays valid.
+
+| Field | Effect |
+|---|---|
+| `display` | `"xvfb"` only. The gate and the endpoint run under `xvfb-run -a -s "-screen 0 1280x1024x24"`, and `PYOPENGL_PLATFORM` is unset so the virtual display's GL is used. The container gets `--init` and a 16 MiB tmpfs on `/var/lib/xkb`. The image adds `xvfb`, `xauth`, `libgl1-mesa-dri`, `libglu1-mesa`, `libxrandr2`, `libxinerama1`, `libxcursor1`, `libxi6`, `libglut3.12` and `libtk8.6`. |
+| `writable_env` | `/env` is read-write during the gate and while serving, because the upstream writes into its own installed package. |
+| `source_on_path` | The exported source is mounted read-only at `/src` and `/src` is appended to `PYTHONPATH`, for an upstream that is not an installable package. |
+| `build_env` | Variables of the install, for a tree versioned by setuptools-scm, hatch-vcs or pbr. A key is `SETUPTOOLS_SCM_PRETEND_VERSION`, `SETUPTOOLS_SCM_PRETEND_VERSION_FOR_<DISTRIBUTION>` or `PBR_VERSION`. A value is a version string with no whitespace, at most 64 characters. `mhs sim` passes the field through and does not run `git describe` to invent one. |
+
+Records written before the fields existed keep the same facts in `notes`. Notes that contain `Xvfb` select a display. Notes that start with `the installed environment was writable during the gate` select a writable environment. Notes that contain `the source tree of the pinned commit is on PYTHONPATH` put the source on `PYTHONPATH`. When a field is present, including a false boolean, it wins.
+
+## Files on disk
+
+The home directory is `$MHS_SIM_HOME`, or `~/.mhs/sim`. `--home` overrides it.
+
+| Path | What it holds |
+|---|---|
+| `src/<slug>/` | `git archive` of `upstream.commit`, plus every git submodule the clone has checked out at its gitlink, two levels deep |
+| `env/<slug>/` | the virtual environment the install created |
+| `state/<slug>/` | the default state directory of `serve`: the e-stop latch and the evidence chain |
+| `cache/uv/` | the uv download cache, shared by every package |
+| `build/<slug>.json` | the build record: record digest, image tag, upstream commit, gate result and time |
+
+`<slug>` is the package id with `/` replaced by `__`. A failed step leaves `build/<slug>.json` with `ok: false` and the path of the log. `build` reuses an environment only when that file says ok for the current record digest, the current image and the current commit, and `env/<slug>/bin/python` is present. `--rebuild` discards `src` and `env` and starts again. A build for a different record digest, image or commit does the same. The state directory is left in place.
+
+The gate reads the clone at `<root>/<local_path>`. `build` needs that clone to be a directory, at the pinned commit, with no modified tracked files (the gate refuses a dirty clone). When the directory is missing, `build` stops and prints:
+
+```text
+python3 tools/fetch_clone.py <package dir>
+```
+
+`mhs sim` never clones a repository. `tools/fetch_clone.py` does not reset a clone that already exists at another commit; the message says so. `--source DIR` names a different clone that holds the commit. The export is taken from there. The gate still reads the checkout's own clone.
+
+`list` prints each built environment, its record digest, and whether that digest is still the package's record. `--json` prints `{"environments": [...]}`. A row also carries the staleness reasons when the package is still on disk.
+
+`rm <package>` removes that package's `src`, `env` and build record (the JSON file, the log and the constraints file). It does not remove the state directory. The command says so: that directory holds the e-stop latch and the evidence chain, and removing it is a separate decision. If the package directory is already gone, `rm` still removes an environment whose slug is that package id.
+
+## Using the endpoint
+
+The CLI launches the endpoint for one command. The state directory keeps the e-stop latch across commands:
+
+```bash
+python3 -m mhs devices -e "stdio:python3 -m mhs sim serve robots/huggingface__gym-pusht --stdio"
+python3 -m mhs describe -e "stdio:python3 -m mhs sim serve robots/huggingface__gym-pusht --stdio"
+```
+
+An MCP host uses `serve --mcp` as the server command. The host process needs the SDK on `PYTHONPATH`; the simulator itself runs inside the container.
+
+```json
+{
+  "mcpServers": {
+    "gym-pusht": {
+      "command": "python3",
+      "args": ["-m", "mhs", "sim", "serve", "robots/huggingface__gym-pusht", "--mcp"],
+      "env": {
+        "PYTHONPATH": "/path/to/OpenMHS/MHS/sdk/src",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    }
+  }
+}
+```
+
+OpenAI4S's Lab will take the same package with `openai4s lab add robots/huggingface__gym-pusht --backend sim`. That flag is added by a separate change; until it lands, the stdio command above is the endpoint OpenAI4S would launch.
+
+## Limits
+
+`gate.evidence_state` in the record is `contract_checked`. That is evidence that the contract was checked against the simulator. It is not a hardware qualification, not an `MHS-Device` conformance level, and not a statement that a person reviewed the package.
+
+The upstream is third-party code. It runs only inside the container. The install container is the one step with a network, so it can fetch the pinned dependencies. The gate and the endpoint have none.
+
+`environment.platform` is passed through as `--platform`. A `linux/arm64` record on a host of another architecture runs when the runtime can emulate that platform, and it does not run when the runtime cannot. `mhs sim` does not rewrite the platform and does not hide an emulator failure.

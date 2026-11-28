@@ -6,6 +6,8 @@ hardware emergency stop.
 
 ## Unreleased
 
+- **`mhs sim`** (`mhs/simenv.py`): `plan`, `build`, `serve`, `list` and `rm` run a simulator package on the real upstream recorded in `sim.lock.json`. `build` installs inside a container that has a network and runs the gate in one that has none; `serve` is that container on stdio or as an MCP server and publishes no port. Optional `environment` fields `display`, `writable_env`, `source_on_path` and `build_env` record how the run was started. A record that only wrote those facts in `notes` still works. See `MHS/sdk/docs/sim-environments.md`.
+
 ### Safety and security
 
 - **A noisy backend can no longer corrupt the stdio or MCP channel.** `mhs serve --stdio`, `mhs serve --mcp`, `python3 -m mhs.mcp` and a reference endpoint's `--stdio` duplicate file descriptor 1 for protocol frames and point file descriptor 1 at stderr before a driver is imported. `print` and a native `write(1)` from the backend reach stderr. A line from a child endpoint that is not a JSON object is kept on the client diagnostic (`stderr_tail`) and is not treated as a frame; the following line is still read. A frame glued onto that noise is not recovered.

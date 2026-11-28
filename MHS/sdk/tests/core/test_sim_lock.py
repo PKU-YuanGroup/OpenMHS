@@ -15,7 +15,7 @@ from pathlib import Path
 from mhs import market
 from mhs.driver.check import run_check
 from mhs.schema import default_store
-from mhs.sim_lock import SIM_LOCK_FILE, market_sim, staleness
+from mhs.sim_lock import SIM_LOCK_FILE, market_sim, run_settings, staleness
 
 REPO = Path(__file__).resolve().parents[4]
 EXAMPLE = REPO / "MHS" / "sdk" / "examples" / "thermostat"
@@ -52,6 +52,27 @@ class SchemaTests(unittest.TestCase):
             record = {k: v for k, v in copy.deepcopy(RECORD).items() if k not in change or change[k] is not None}
             record.update({k: v for k, v in change.items() if v is not None})
             self.assertNotEqual(default_store().validate(record, "sim-lock.schema.json"), [], change)
+
+    def test_run_settings_are_optional_and_build_env_keys_are_closed(self) -> None:
+        store = default_store()
+        record = copy.deepcopy(RECORD)
+        record["environment"].update({
+            "display": "xvfb", "writable_env": True, "source_on_path": False,
+            "build_env": {"SETUPTOOLS_SCM_PRETEND_VERSION": "1.2.3",
+                          "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_GYM": "1.2.3", "PBR_VERSION": "4.0"},
+        })
+        self.assertEqual(store.validate(record, "sim-lock.schema.json"), [])
+        for build_env in ({"PATH": "1"}, {"setuptools_scm_pretend_version": "1"},
+                          {"SETUPTOOLS_SCM_PRETEND_VERSION_FOR_gym": "1"},
+                          {"SETUPTOOLS_SCM_PRETEND_VERSION": "1 2"},
+                          {"PBR_VERSION": ""}, {"PBR_VERSION": "1" * 65}):
+            bad = copy.deepcopy(RECORD)
+            bad["environment"]["build_env"] = build_env
+            self.assertNotEqual(store.validate(bad, "sim-lock.schema.json"), [], build_env)
+        for change in ({"display": "screen"}, {"writable_env": "yes"}, {"source_on_path": "yes"}):
+            bad = copy.deepcopy(RECORD)
+            bad["environment"].update(change)
+            self.assertNotEqual(store.validate(bad, "sim-lock.schema.json"), [], change)
 
 
 class FreshnessTests(unittest.TestCase):
@@ -115,6 +136,16 @@ class GateAndMarketTests(unittest.TestCase):
         (self.pkg / SIM_LOCK_FILE).write_text(json.dumps(RECORD))
         self.assertNotIn("G1.INVALID_FILE", self._g1_codes())
 
+    def test_g1_accepts_run_settings_and_rejects_a_build_env_key(self) -> None:
+        record = copy.deepcopy(RECORD)
+        record["environment"].update({"display": "xvfb", "writable_env": True, "source_on_path": True,
+                                      "build_env": {"PBR_VERSION": "1.2.3"}})
+        (self.pkg / SIM_LOCK_FILE).write_text(json.dumps(record))
+        self.assertNotIn("G1.INVALID_FILE", self._g1_codes())
+        record["environment"]["build_env"] = {"LD_PRELOAD": "1"}
+        (self.pkg / SIM_LOCK_FILE).write_text(json.dumps(record))
+        self.assertIn("G1.INVALID_FILE", self._g1_codes())
+
     def test_the_market_entry_carries_sim_only_when_fresh(self) -> None:
         root = Path(self.tmp.name)
         # The tutorial is synthetic (upstream null); give this copy's card a pin so a record can match it.
@@ -132,6 +163,54 @@ class GateAndMarketTests(unittest.TestCase):
         record["fake_gate_digest"] = DIGEST   # the driver changed after the run
         (self.pkg / SIM_LOCK_FILE).write_text(json.dumps(record))
         self.assertNotIn("sim", market.build_entry(self.pkg, root))
+
+
+class RunSettingsTests(unittest.TestCase):
+    """Fields win when they are present. Older records keep the same facts in ``notes``."""
+
+    def test_notes_phrases_supply_the_three_settings(self) -> None:
+        lock = copy.deepcopy(RECORD)
+        lock["notes"] = ("the installed environment was writable during the gate: the upstream writes into its "
+                         "package. The gate ran under Xvfb. the source tree of the pinned commit is on PYTHONPATH")
+        self.assertEqual(run_settings(lock), {"display": "xvfb", "writable_env": True, "source_on_path": True,
+                                               "build_env": {}})
+        lock["notes"] = "see the installed environment was writable during the gate"
+        self.assertFalse(run_settings(lock)["writable_env"])
+
+    def test_a_present_field_wins_over_the_notes_phrase(self) -> None:
+        lock = copy.deepcopy(RECORD)
+        lock["notes"] = ("the installed environment was writable during the gate. "
+                         "the source tree of the pinned commit is on PYTHONPATH. Xvfb was used.")
+        lock["environment"]["writable_env"] = False
+        lock["environment"]["source_on_path"] = False
+        lock["environment"]["build_env"] = {"SETUPTOOLS_SCM_PRETEND_VERSION": "0.4"}
+        settings = run_settings(lock)
+        self.assertEqual(settings["display"], "xvfb")
+        self.assertFalse(settings["writable_env"])
+        self.assertFalse(settings["source_on_path"])
+        self.assertEqual(settings["build_env"], {"SETUPTOOLS_SCM_PRETEND_VERSION": "0.4"})
+
+    def test_every_shipped_record_still_validates_and_its_notes_still_parse(self) -> None:
+        # G1's check of this file is the schema validation (driver.check, G1.INVALID_FILE).
+        store = default_store()
+        locks = sorted((REPO / "MHS" / "drivers").rglob("sim.lock.json"))
+        self.assertGreaterEqual(len(locks), 136)
+        for path in locks:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(store.validate(document, "sim-lock.schema.json"), [], str(path))
+        drivers = REPO / "MHS" / "drivers"
+
+        def load(relative: str) -> dict:
+            return json.loads((drivers / relative / "sim.lock.json").read_text(encoding="utf-8"))
+
+        display = run_settings(load("robots/fmdazhar__mujoco_sim"))
+        self.assertEqual(display["display"], "xvfb")
+        self.assertFalse(display["writable_env"])
+        self.assertFalse(display["source_on_path"])
+        self.assertTrue(run_settings(load("robots/iit-dlslab__gym-quadruped"))["writable_env"])
+        self.assertTrue(run_settings(load("labs/cooper-group-uol-robotics__panda_chemistry_gym"))["source_on_path"])
+        plain = run_settings(load("robots/huggingface__gym-pusht"))
+        self.assertEqual(plain, {"display": None, "writable_env": False, "source_on_path": False, "build_env": {}})
 
 
 if __name__ == "__main__":
