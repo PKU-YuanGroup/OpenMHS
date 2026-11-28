@@ -4,6 +4,12 @@ All notable changes to OpenMHS are recorded here. OpenMHS 0.9 is a first public 
 wire revision 1. Nothing here is a safety certification; OpenMHS is a supervisory software contract and never replaces a
 hardware emergency stop.
 
+## Unreleased
+
+### Safety and security
+
+- **A noisy backend can no longer corrupt the stdio or MCP channel.** `mhs serve --stdio`, `mhs serve --mcp`, `python3 -m mhs.mcp` and a reference endpoint's `--stdio` duplicate file descriptor 1 for protocol frames and point file descriptor 1 at stderr before a driver is imported. `print` and a native `write(1)` from the backend reach stderr. A line from a child endpoint that is not a JSON object is kept on the client diagnostic (`stderr_tail`) and is not treated as a frame; the following line is still read. A frame glued onto that noise is not recovered.
+
 ## Unreleased: the device market (2026-11-08)
 
 - **`mhs market`** (`mhs/market.py`): every driver package whose gate passed (746) is listed in
