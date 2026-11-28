@@ -50,6 +50,8 @@ from .protocol import Method
 DEFAULT_TIMEOUT_S = 60.0
 #: Hard bound on one framed JSON message read from an endpoint (bytes).
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+#: Stderr lines, and stdout lines that are not frames, kept for ``stderr_tail``.
+_DIAGNOSTIC_LINES = 500
 #: Client identity sent in ``mhs.hello`` and ``mhs.session.open``.
 CLIENT_INFO = {"name": "mhs-python", "version": _ids.SDK_VERSION}
 #: Receipt statuses that end a command (``unknown`` is not final: a later
@@ -290,37 +292,56 @@ class StdioTransport:
             try:
                 message = json.loads(text.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
+                # Not a frame. Remember it and keep reading: the next line may
+                # be the response. Do not scan this line for an embedded
+                # object. A suffix that parsed would accept a forged frame
+                # written out of native noise (``prefix{"id":1,...}``).
+                self._note_non_frame(line)
                 continue
-            self._dispatch(message)
+            if not self._dispatch(message):
+                self._note_non_frame(line)
         with self._condition:
             self._failure = self._failure or "endpoint closed the stdio channel"
             self._condition.notify_all()
 
-    def _dispatch(self, message: Any) -> None:
+    def _dispatch(self, message: Any) -> bool:
+        """Deliver one decoded JSON value. Return whether it was a frame.
+
+        A JSON array is one batch (each element is delivered). A JSON value
+        that is not an object and not an array is not a frame. An object is
+        a frame even when it is neither a response nor a notification.
+        """
         if isinstance(message, list):
             for item in message:
                 self._dispatch(item)
-            return
+            return True
         if not isinstance(message, Mapping):
-            return
+            return False
         if "id" in message and ("result" in message or "error" in message):
             with self._condition:
                 self._responses[message.get("id")] = dict(message)
                 self._condition.notify_all()
-            return
+            return True
         if message.get("method"):
             with self._condition:
                 self._notifications.append(dict(message))
                 self._condition.notify_all()
+        return True
+
+    def _note_non_frame(self, raw: bytes) -> None:
+        self._remember_diagnostic(raw.decode("utf-8", "replace"))
+
+    def _remember_diagnostic(self, text: str) -> None:
+        line = text.rstrip()
+        with self._condition:
+            if len(self._stderr) >= _DIAGNOSTIC_LINES:
+                self._stderr.pop(0)
+            self._stderr.append(line)
 
     def _drain_stderr(self) -> None:
         assert self._process is not None and self._process.stderr is not None
         for line in self._process.stderr:
-            if len(self._stderr) < 500:
-                self._stderr.append(line.decode("utf-8", "replace").rstrip())
-            else:
-                self._stderr.pop(0)
-                self._stderr.append(line.decode("utf-8", "replace").rstrip())
+            self._remember_diagnostic(line.decode("utf-8", "replace"))
 
     # -- sending -----------------------------------------------------
     def _write(self, payload: bytes) -> None:
@@ -394,7 +415,8 @@ class StdioTransport:
         return pending
 
     def stderr_tail(self, limit: int = 20) -> list[str]:
-        return list(self._stderr[-limit:])
+        with self._condition:
+            return list(self._stderr[-limit:])
 
     # -- lifecycle ---------------------------------------------------
     def close(self) -> None:

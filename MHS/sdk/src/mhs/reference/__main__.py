@@ -67,24 +67,37 @@ def main(argv: list[str] | None = None) -> int:
         endpoint_id = f"mhs://localhost/{args.endpoint}"
     else:
         endpoint_id = f"mhs://localhost:{port}"
-    spec = build_endpoint(
-        args.endpoint,
-        endpoint_id=endpoint_id,
-        test_profile=args.test_profile,
-        bundle=args.bundle,
-        noise=args.noise,
-        seed=args.seed,
-    )
-    if not args.quiet:
-        sys.stderr.write(
-            f"[mhs.reference] {args.endpoint}: {len(spec.devices)} device(s), "
-            f"profile={spec.profile}, transport={'stdio' if stdio else 'http'}\n"
-        )
-        sys.stderr.flush()
+    # Claim before the endpoint is built: constructing a fixture can import
+    # code that writes to descriptor 1. HTTP keeps the process stdout.
+    channel = None
+    if stdio:
+        from mhs._server.stdio_channel import claim_stdio_protocol
+
+        channel = claim_stdio_protocol()
     try:
-        serve(spec, host=host, port=None if stdio else port, stdio=stdio)
-    except KeyboardInterrupt:  # pragma: no cover - interactive path
-        pass
+        spec = build_endpoint(
+            args.endpoint,
+            endpoint_id=endpoint_id,
+            test_profile=args.test_profile,
+            bundle=args.bundle,
+            noise=args.noise,
+            seed=args.seed,
+        )
+        if not args.quiet:
+            sys.stderr.write(
+                f"[mhs.reference] {args.endpoint}: {len(spec.devices)} device(s), "
+                f"profile={spec.profile}, transport={'stdio' if stdio else 'http'}\n"
+            )
+            sys.stderr.flush()
+        try:
+            serve(spec, host=host, port=None if stdio else port, stdio=stdio, stdout=channel)
+        except KeyboardInterrupt:  # pragma: no cover - interactive path
+            pass
+    finally:
+        if channel is not None:
+            from mhs._server.stdio_channel import release_stdio_protocol
+
+            release_stdio_protocol()
     return 0
 
 
