@@ -42,7 +42,8 @@
    "pybullet==3.2.7",
    "scipy==1.15.3",
    "typing-extensions==4.16.0"
-  ]
+  ],
+  "source_on_path": true
  },
  "upstream": {
   "commit": "5d93e0419193bfed8a7cefc7bbe9b045a650f049"

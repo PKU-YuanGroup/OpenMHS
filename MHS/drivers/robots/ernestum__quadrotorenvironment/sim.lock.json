@@ -55,7 +55,10 @@
    "six==1.17.0",
    "sortedcontainers==2.4.0",
    "tzdata==2026.6"
-  ]
+  ],
+  "build_env": {
+   "SETUPTOOLS_SCM_PRETEND_VERSION": "0.0.0+g597f8e329"
+  }
  },
  "upstream": {
   "commit": "597f8e3294c6a5d3ffc6907749f94a97dee700f3"

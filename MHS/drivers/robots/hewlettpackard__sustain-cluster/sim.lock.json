@@ -117,7 +117,8 @@
    "tzdata==2026.6",
    "urllib3==2.8.0",
    "werkzeug==3.1.9"
-  ]
+  ],
+  "source_on_path": true
  },
  "upstream": {
   "commit": "3f6ea95cb835b89ba50b0ef76d66d14b8037643e"

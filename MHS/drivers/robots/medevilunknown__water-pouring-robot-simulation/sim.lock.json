@@ -46,7 +46,8 @@
    "pyopengl==3.1.10",
    "typing-extensions==4.16.0",
    "zipp==4.1.2"
-  ]
+  ],
+  "source_on_path": true
  },
  "upstream": {
   "commit": "ff33ae12ae58ef9569ff40d75c88635a14c61d27"

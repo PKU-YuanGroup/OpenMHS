@@ -46,7 +46,8 @@
    "numpy==2.2.6",
    "pyglet==1.5.31",
    "typing-extensions==4.16.0"
-  ]
+  ],
+  "display": "xvfb"
  },
  "upstream": {
   "commit": "c660156dd73994e55ad81a4e2925582399446aba"

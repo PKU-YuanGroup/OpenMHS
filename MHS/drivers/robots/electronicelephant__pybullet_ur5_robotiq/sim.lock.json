@@ -58,7 +58,8 @@
    "torch==2.3.1",
    "tqdm==4.67.1",
    "typing-extensions==4.16.0"
-  ]
+  ],
+  "source_on_path": true
  },
  "upstream": {
   "commit": "37f7d66d3196490618bf89ffe2b49dcb7e07aec3"

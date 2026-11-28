@@ -78,7 +78,8 @@
    "typing-extensions==4.16.0",
    "tzdata==2026.6",
    "zipp==4.1.2"
-  ]
+  ],
+  "display": "xvfb"
  },
  "upstream": {
   "commit": "9c204da4f307c7a711ca4e5cddb1d46a86cab0b1"

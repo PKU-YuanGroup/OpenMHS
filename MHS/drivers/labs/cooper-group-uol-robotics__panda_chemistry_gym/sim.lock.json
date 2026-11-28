@@ -39,7 +39,8 @@
    "gym-robotics==0.1.0",
    "numpy==1.26.4",
    "pybullet==3.2.7"
-  ]
+  ],
+  "source_on_path": true
  },
  "upstream": {
   "commit": "10e82317010f662f5f8f0602e068447d170d9bb0"

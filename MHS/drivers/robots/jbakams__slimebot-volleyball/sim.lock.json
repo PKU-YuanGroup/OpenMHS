@@ -39,7 +39,8 @@
    "gym-notices==0.1.0",
    "numpy==1.26.4",
    "opencv-python-headless==4.11.0.86"
-  ]
+  ],
+  "source_on_path": true
  },
  "upstream": {
   "commit": "0733b0ad1f9d1f62ba8b5717f69edf6b0cb1544a"

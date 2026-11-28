@@ -91,7 +91,10 @@
    "tzdata==2026.6",
    "urllib3==2.8.0",
    "vtk==9.7.2"
-  ]
+  ],
+  "build_env": {
+   "SETUPTOOLS_SCM_PRETEND_VERSION": "0.0.0+g53721be32"
+  }
  },
  "upstream": {
   "commit": "53721be3248600e08641a9816d094b605e3c93e4"
