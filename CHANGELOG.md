@@ -4,6 +4,10 @@ All notable changes to OpenMHS are recorded here. OpenMHS 0.9 is a first public 
 wire revision 1. Nothing here is a safety certification; OpenMHS is a supervisory software contract and never replaces a
 hardware emergency stop.
 
+## Unreleased
+
+- **`mhs sim`** (`mhs/simenv.py`): `plan`, `build`, `serve`, `list` and `rm` run a simulator package on the real upstream recorded in `sim.lock.json`. `build` installs inside a container that has a network and runs the gate in one that has none; `serve` is that container on stdio or as an MCP server and publishes no port. Optional `environment` fields `display`, `writable_env`, `source_on_path` and `build_env` record how the run was started. A record that only wrote those facts in `notes` still works. See `MHS/sdk/docs/sim-environments.md`.
+
 ## Unreleased: the device market (2026-11-08)
 
 - **`mhs market`** (`mhs/market.py`): every driver package whose gate passed (746) is listed in
