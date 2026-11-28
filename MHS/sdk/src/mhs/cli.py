@@ -2,7 +2,7 @@
 
 The CLI is one of the three control surfaces (with the MCP projection and
 code files).  It is a thin layer over :mod:`mhs.client`, :mod:`mhs.adapter`,
-:mod:`mhs.run`, :mod:`mhs.discovery` and :mod:`mhs.conformance`; the endpoint
+:mod:`mhs.run`, :mod:`mhs.discovery`, :mod:`mhs.conformance` and :mod:`mhs.simenv`; the endpoint
 enforces every safety rule, so the CLI has no more authority than any other
 client.  Every endpoint command takes ``--json`` (the machine-readable
 contract; human output is for people and may change).
@@ -1202,6 +1202,19 @@ def _serve_driver(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _cmd_sim(args: argparse.Namespace) -> int:
+    """``mhs sim``: plan, build and serve a package on the upstream its record names."""
+    from .simenv import SimError, SimUsage, execute
+
+    try:
+        return execute(args)
+    except SimUsage as exc:
+        raise UsageError(str(exc)) from exc
+    except SimError as exc:
+        print(f"mhs sim: {exc}", file=sys.stderr)
+        return EXIT_REJECTED
+
+
 def _cmd_version(_args: argparse.Namespace) -> int:
     print(f"mhs {_ids.SDK_VERSION} ({_ids.PROJECT_NAME} spec {_ids.SPEC_VERSION}, protocol {MHS_VERSION})")
     return EXIT_OK
@@ -1461,6 +1474,60 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--check", action="store_true", help="build: report a stale market.json without writing")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(func=_cmd_market)
+
+    p = sub.add_parser(
+        "sim",
+        help="build and serve a simulator package on the upstream its sim.lock.json records",
+        description="Run a simulator package on the real upstream recorded in sim.lock.json. "
+                    "plan prints the image and the container arguments and changes nothing. "
+                    "build exports the pinned commit, installs it (the only step with a network) and runs the gate "
+                    "with no network. serve replaces this process with that container (stdio or the MCP projection) "
+                    "and publishes no port. list and rm manage built environments; rm keeps the state directory. "
+                    "See MHS/sdk/docs/sim-environments.md.",
+    )
+    p.set_defaults(func=_cmd_sim)
+    sim_sub = p.add_subparsers(dest="sim_command", metavar="<plan|build|serve|list|rm>", required=True)
+    sim_common = argparse.ArgumentParser(add_help=False)
+    sim_common.add_argument("--home", default=None, metavar="DIR",
+                            help="simulator home (default: $MHS_SIM_HOME or ~/.mhs/sim)")
+    sim_common.add_argument("--runtime", default=None, metavar="NAME",
+                            help="container runtime (default: $MHS_SIM_RUNTIME or docker)")
+    sim_json = argparse.ArgumentParser(add_help=False)
+    sim_json.add_argument("--json", action="store_true", help="print the machine-readable result")
+
+    sp = sim_sub.add_parser("plan", parents=[sim_common, sim_json],
+                            help="print the image, the install script and the container arguments")
+    sp.add_argument("package", help="market id, unique name, or driver directory")
+    sp.add_argument("--source", default=None, metavar="DIR",
+                    help="a clone that holds the pinned commit, used only to export the source")
+
+    sp = sim_sub.add_parser("build", parents=[sim_common, sim_json],
+                            help="build the recorded environment and check it with the gate")
+    sp.add_argument("package", help="market id, unique name, or driver directory")
+    sp.add_argument("--source", default=None, metavar="DIR",
+                    help="a clone that holds the pinned commit, used only to export the source")
+    sp.add_argument("--rebuild", action="store_true",
+                    help="discard the built source and environment and start again")
+
+    sp = sim_sub.add_parser("serve", parents=[sim_common],
+                            help="serve the package on the recorded simulator (stdio by default)")
+    sp.add_argument("package", help="market id, unique name, or driver directory")
+    sp.add_argument("--stdio", action="store_true",
+                    help="newline-delimited JSON-RPC on stdin/stdout (the default)")
+    sp.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
+    sp.add_argument("--state-dir", default=None, metavar="DIR",
+                    help="e-stop latch and evidence (default: <home>/state/<slug>)")
+    sp.add_argument("--site-limits", default=None, metavar="FILE",
+                    help="operator overlay, mounted read-only and passed to the endpoint")
+    sp.add_argument("--cpus", default="2", help="container CPU limit (default 2)")
+    sp.add_argument("--memory", default="2500m", help="container memory limit (default 2500m)")
+
+    sim_sub.add_parser("list", parents=[sim_common, sim_json],
+                       help="list built environments and whether they still match the record")
+
+    sp = sim_sub.add_parser("rm", parents=[sim_common],
+                            help="remove the source, environment and build record (keeps the state directory)")
+    sp.add_argument("package", help="market id, unique name, or driver directory")
 
     p = sub.add_parser("version", help="print the SDK, specification and protocol versions")
     p.set_defaults(func=_cmd_version)
