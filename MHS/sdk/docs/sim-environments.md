@@ -85,7 +85,7 @@ The home directory is `$MHS_SIM_HOME`, or `~/.mhs/sim`. `--home` overrides it.
 
 `<slug>` is the package id with `/` replaced by `__`. A failed step leaves `build/<slug>.json` with `ok: false` and the path of the log. `build` reuses an environment only when that file says ok for the current record digest, the current image and the current commit, and `env/<slug>/bin/python` is present. `--rebuild` discards `src` and `env` and starts again. A build for a different record digest, image or commit does the same. The state directory is left in place.
 
-The gate reads the clone at `<root>/<local_path>`. `build` needs that clone to be a directory, at the pinned commit, with no modified tracked files (the gate refuses a dirty clone). When the directory is missing, `build` stops and prints:
+The gate reads the clone at `<root>/<local_path>`. `build` needs that clone to be a directory at the pinned commit. A tracked file of the clone that differs from that commit is reported as a warning and does not stop the build: the export is `git archive` of the commit, and the gate decides about the paths the package reads. A link of the upstream tree that points to an absolute path or above the tree's root is left out of the export and reported. When the directory is missing, `build` stops and prints:
 
 ```text
 python3 tools/fetch_clone.py <package dir>

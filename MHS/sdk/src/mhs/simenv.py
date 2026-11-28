@@ -573,24 +573,57 @@ def _git_ok(result: subprocess.CompletedProcess[Any], what: str) -> None:
     raise SimError(f"{what} failed: {err.strip()[-400:]}")
 
 
-def _extract(blob: bytes, dest: Path) -> None:
+def _link_leaves(member_name: str, target: str) -> bool:
+    """Whether a link at ``member_name`` with ``target`` points outside the directory the archive is extracted to."""
+    if target.startswith("/"):
+        return True
+    depth = len(PurePosixPath(member_name).parent.parts)
+    for part in PurePosixPath(target).parts:
+        if part == "..":
+            depth -= 1
+            if depth < 0:
+                return True
+        elif part != ".":
+            depth += 1
+    return False
+
+
+def _extract(blob: bytes, dest: Path) -> list[str]:
+    """Extract a ``git archive`` tar into ``dest``; return the links that were left out.
+
+    An upstream tree may hold a link to an absolute path or to a path above its own root (a ROS workspace's
+    ``CMakeLists.txt`` -> ``/opt/ros/...``). Such a link is not created: it would point at the host's files from
+    the export. It is returned so the build can report it.
+    """
     try:
         tar = tarfile.open(fileobj=io.BytesIO(blob), mode="r:")
     except tarfile.TarError as exc:
         raise SimError(f"git archive is not a tar: {exc}") from exc
+    left_out: list[str] = []
     with tar:
+        members = []
         for member in tar.getmembers():
             if member.name.startswith("/") or ".." in PurePosixPath(member.name).parts:
                 raise SimError(f"git archive member {member.name!r} leaves the export directory")
+            if (member.issym() or member.islnk()) and _link_leaves(member.name, member.linkname):
+                left_out.append(f"{member.name} -> {member.linkname}")
+                continue
+            members.append(member)
         dest.mkdir(parents=True, exist_ok=True)
         try:
-            tar.extractall(dest, filter="data")
-        except TypeError:  # Python 3.10 has no extractall filter
-            tar.extractall(dest)
+            try:
+                tar.extractall(dest, members=members, filter="data")
+            except TypeError:  # Python 3.10 has no extractall filter
+                tar.extractall(dest, members=members)
+        except (tarfile.TarError, OSError) as exc:
+            raise SimError(f"the export cannot be extracted: {exc}") from exc
+    return left_out
 
 
 def _gitlinks(clone: Path, commit: str) -> list[tuple[str, str]]:
-    result = _git(clone, "ls-tree", commit)
+    # -r: a submodule lives at any depth of the tree (robohive/simhive/Adroit); without it only top-level
+    # gitlinks are listed and every other submodule is exported as an empty directory.
+    result = _git(clone, "ls-tree", "-r", commit)
     _git_ok(result, f"git ls-tree {commit[:12]} in {clone}")
     found = []
     for line in str(result.stdout).splitlines():
@@ -601,9 +634,10 @@ def _gitlinks(clone: Path, commit: str) -> list[tuple[str, str]]:
     return found
 
 
-def _export_submodules(clone: Path, commit: str, dest: Path, depth: int) -> None:
+def _export_submodules(clone: Path, commit: str, dest: Path, depth: int) -> list[str]:
+    left_out: list[str] = []
     if depth > _MAX_SUBMODULE_DEPTH:
-        return
+        return left_out
     for path, gitlink in _gitlinks(clone, commit):
         checkout = clone / path
         if not (checkout / ".git").exists():
@@ -623,12 +657,16 @@ def _export_submodules(clone: Path, commit: str, dest: Path, depth: int) -> None
         target.mkdir(parents=True)
         archive = _git(checkout, "archive", "--format=tar", gitlink, text=False)
         _git_ok(archive, f"git archive of submodule {path}")
-        _extract(archive.stdout or b"", target)
-        _export_submodules(checkout, gitlink, target, depth + 1)
+        left_out += [f"{path}/{item}" for item in _extract(archive.stdout or b"", target)]
+        left_out += [f"{path}/{item}" for item in _export_submodules(checkout, gitlink, target, depth + 1)]
+    return left_out
 
 
-def export_source(clone: Path, commit: str, dest: Path) -> None:
-    """Replace ``dest`` with ``git archive`` of ``commit`` and checked-out submodules, two levels deep."""
+def export_source(clone: Path, commit: str, dest: Path) -> list[str]:
+    """Replace ``dest`` with ``git archive`` of ``commit`` and checked-out submodules, two levels deep.
+
+    Returns the links of the tree that were left out because they point outside it (:func:`_extract`).
+    """
     if dest.is_symlink():
         dest.unlink()
     elif dest.exists():
@@ -636,8 +674,8 @@ def export_source(clone: Path, commit: str, dest: Path) -> None:
     dest.mkdir(parents=True)
     archive = _git(clone, "archive", "--format=tar", commit, text=False)
     _git_ok(archive, f"git archive {commit[:12]} in {clone}")
-    _extract(archive.stdout or b"", dest)
-    _export_submodules(clone, commit, dest, 1)
+    left_out = _extract(archive.stdout or b"", dest)
+    return left_out + _export_submodules(clone, commit, dest, 1)
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -781,14 +819,26 @@ def _require_clone(planned: Mapping[str, Any], package_dir: Path) -> Path:
         _failure(planned, "clone",
                  f"{clone} is at {str(head.stdout).strip()[:12] or '?'}, not the record's commit {commit}. "
                  f"{fetch_command(package_dir)} does not reset an existing clone.")
+    return clone
+
+
+def _clone_changes(clone: Path) -> list[str]:
+    """Tracked files of the clone that differ from its HEAD, as warnings.
+
+    The export is ``git archive`` of the pinned commit, so the environment never contains them. The gate and the
+    endpoint read the mounted clone; the gate applies its own rule to the paths a package uses and refuses a
+    package that relies on a modified one. A changed file elsewhere (a mesh that an LFS filter or a line-ending
+    setting rewrote) does not stop the build.
+    """
     status = _git(clone, "status", "--porcelain", "--untracked-files=no")
     if status.returncode != 0:
-        _failure(planned, "clone", f"git status failed in {clone}", _output(status))
-    if str(status.stdout).strip():
-        _failure(planned, "clone",
-                 f"{clone} has local changes. The gate refuses a modified clone; restore it from the pinned "
-                 "commit yourself.")
-    return clone
+        return [f"git status failed in {clone}; local changes of the clone are unknown"]
+    changed = [line[3:].strip() for line in str(status.stdout).splitlines() if line.strip()]
+    if not changed:
+        return []
+    shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
+    return [f"the clone {clone} has local changes ({shown}); the export uses the pinned commit, the gate decides "
+            "about the paths the package reads"]
 
 
 def _require_source(planned: Mapping[str, Any], source: Path) -> None:
@@ -830,13 +880,14 @@ def build(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
         else:
             shutil.rmtree(env_dir)
     env_dir.mkdir(parents=True)
-    _require_clone(planned, package_dir)
+    clone_notes = _clone_changes(_require_clone(planned, package_dir))
     export_from = Path(planned["clone"])
     if source:
         export_from = Path(source).expanduser().resolve()
         _require_source(planned, export_from)
+    left_out: list[str] = []
     try:
-        export_source(export_from, str(planned["upstream_commit"]), src)
+        left_out = export_source(export_from, str(planned["upstream_commit"]), src)
     except (SimError, OSError) as exc:
         _failure(planned, "export", str(exc))
     lock = _load_lock(package_dir, None)
@@ -854,6 +905,8 @@ def build(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
     if not _has_interpreter(env_dir):
         _failure(planned, "install", "the install container did not create /env/bin/python", _output(installed))
     warnings = list(planned.get("warnings") or [])
+    warnings.extend(clone_notes)
+    warnings.extend(f"left out of the export, a link that points outside the tree: {item}" for item in left_out)
     warnings.extend(_freeze_diff(installed.stdout or "", lock.get("environment", {}).get("resolved") or []))
     for item in warnings:
         _note(f"mhs sim: warning: {item}")
