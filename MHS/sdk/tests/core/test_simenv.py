@@ -534,15 +534,86 @@ class BuildTests(_Case):
         self.assertEqual(saved["step"], "clone")
         self.assertTrue(Path(saved["log"]).is_file())
 
-    def test_the_wrong_commit_and_local_changes_fail_the_build(self) -> None:
+    def test_the_wrong_commit_fails_the_build_and_local_changes_are_a_warning(self) -> None:
         with self.assertRaises(SimError) as caught:
             self._build(_Runner(head=OTHER))
         self.assertIn("does not reset", str(caught.exception))
         saved = json.loads((self.home / "build" / "pkg.json").read_text(encoding="utf-8"))
         self.assertFalse(saved["ok"])
-        with self.assertRaises(SimError) as caught:
-            self._build(_Runner(status=" M README\n"))
-        self.assertIn("local changes", str(caught.exception))
+        # The export is `git archive` of the pinned commit, so a changed tracked file never reaches the
+        # environment; the gate decides about the paths the package reads. Three recorded packages have such a
+        # file in their clone (a mesh) and build all the same.
+        runner = _Runner(status=" M meshes/base.dae\n M README\n", gate_stdout=json.dumps({"passed": True}))
+        built = self._build(runner)
+        self.assertTrue(built["ok"])
+        notes = [item for item in built["warnings"] if "local changes" in item]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("meshes/base.dae", notes[0])
+
+    def test_gitlinks_are_listed_at_every_depth_of_the_tree(self) -> None:
+        # A stubbed `git ls-tree` cannot tell `-r` from its absence, so this runs git itself: a gitlink in a
+        # subdirectory (robohive/simhive/Adroit) is listed only by a recursive ls-tree. Without -r every such
+        # submodule was exported as an empty directory and the package's simulator assets were missing.
+        import shutil as _shutil
+
+        if _shutil.which("git") is None:
+            self.skipTest("git is not installed")
+
+        def git(cwd: Path, *args: str) -> str:
+            env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+            done = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True)
+            return done.stdout.strip()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            outer = Path(tmp) / "outer"
+            inner = outer / "pkg" / "assets" / "sub"
+            inner.mkdir(parents=True)
+            git(inner, "init", "-q")
+            (inner / "model.xml").write_text("<mujoco/>\n", encoding="utf-8")
+            git(inner, "add", "model.xml")
+            git(inner, "commit", "-q", "-m", "inner")
+            inner_commit = git(inner, "rev-parse", "HEAD")
+            git(outer, "init", "-q")
+            (outer / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+            git(outer, "add", "pkg/__init__.py")
+            git(outer, "update-index", "--add", "--cacheinfo", f"160000,{inner_commit},pkg/assets/sub")
+            git(outer, "commit", "-q", "-m", "outer")
+            outer_commit = git(outer, "rev-parse", "HEAD")
+            from mhs.simenv import _gitlinks
+
+            self.assertEqual(_gitlinks(outer, outer_commit), [("pkg/assets/sub", inner_commit)])
+            dest = Path(tmp) / "export"
+            self.assertEqual(export_source(outer, outer_commit, dest), [])
+            self.assertTrue((dest / "pkg" / "__init__.py").is_file())
+            self.assertEqual((dest / "pkg" / "assets" / "sub" / "model.xml").read_text(encoding="utf-8"),
+                             "<mujoco/>\n")
+
+    def test_a_link_that_points_outside_the_tree_is_left_out_of_the_export(self) -> None:
+        # hanshangzhu/collab_qrc has jetson_ws/src/CMakeLists.txt -> /opt/ros/...: the export stopped with a
+        # traceback (tarfile.AbsoluteLinkError). Such a link is not created and is reported.
+        from mhs.simenv import _extract
+
+        blob = io.BytesIO()
+        with tarfile.open(fileobj=blob, mode="w") as tar:
+            def add(name: str, kind: bytes, link: str = "", data: bytes = b"") -> None:
+                info = tarfile.TarInfo(name)
+                info.type, info.linkname, info.size = kind, link, len(data)
+                tar.addfile(info, io.BytesIO(data) if data else None)
+
+            add("ws/src/file.txt", tarfile.REGTYPE, data=b"x")
+            add("ws/src/CMakeLists.txt", tarfile.SYMTYPE, "/opt/ros/toplevel.cmake")
+            add("ws/up", tarfile.SYMTYPE, "../../outside")
+            add("ws/inside", tarfile.SYMTYPE, "src/file.txt")
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "export"
+            left_out = _extract(blob.getvalue(), dest)
+            self.assertEqual(left_out, ["ws/src/CMakeLists.txt -> /opt/ros/toplevel.cmake", "ws/up -> ../../outside"])
+            self.assertTrue((dest / "ws" / "src" / "file.txt").is_file())
+            self.assertFalse(os.path.lexists(dest / "ws" / "src" / "CMakeLists.txt"))
+            self.assertFalse(os.path.lexists(dest / "ws" / "up"))
+            self.assertTrue((dest / "ws" / "inside").is_symlink())
 
     def test_a_failing_install_fails_the_build_and_the_gate_does_not_run(self) -> None:
         runner = _Runner(install_code=1, image_present=False)
