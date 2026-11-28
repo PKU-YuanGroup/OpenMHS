@@ -493,7 +493,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 backends = {"fake": lambda: native}
                 commands = {CAP: {"topic": "/image", "type": RAW, "operation": "subscribe", "image": {}}}
             return build_server(Camera(backend="fake"), artifact_store=store)
-        def serve(projection):
+        def serve(projection, stdout=None):
             projection.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
                 "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "cli-test", "version": "1"}}})
             tools = self.request(projection, "tools/list")["result"]["tools"]
