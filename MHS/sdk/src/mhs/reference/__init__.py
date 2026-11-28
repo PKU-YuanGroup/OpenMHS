@@ -209,19 +209,41 @@ def serve(
     host: str = "127.0.0.1",
     port: int | None = 7400,
     stdio: bool = False,
+    stdout: Any = None,
 ) -> None:
-    """Serve an endpoint over stdio or loopback HTTP until interrupted."""
+    """Serve an endpoint over stdio or loopback HTTP until interrupted.
+
+    ``stdout`` is the binary stream stdio frames are written to.  When it is
+    omitted on a stdio serve, this function claims the protocol channel
+    (descriptor 1 moves to stderr) for the duration of the loop.  A caller
+    that already claimed passes the stream it holds and keeps ownership.
+    HTTP writes its ready line to the process stdout and does not claim.
+    """
 
     if stdio or port is None:
         sys.stderr.write(json.dumps(_ready_event(spec, "stdio")) + "\n")
         sys.stderr.flush()
         server = build_server(spec, log_ready=False)
+        owned_channel = False
         try:
-            server.run_stdio()
-        except KeyboardInterrupt:  # pragma: no cover - interactive path
-            pass
+            if stdout is None:
+                from mhs._server.stdio_channel import claim_stdio_protocol, stdio_protocol_claimed
+
+                # A caller that already claimed and did not pass the stream
+                # still needs frames on that stream. Releasing it here would
+                # put descriptor 1 back while the caller still owns it.
+                owned_channel = not stdio_protocol_claimed()
+                stdout = claim_stdio_protocol()
+            try:
+                server.run_stdio(stdout=stdout)
+            except KeyboardInterrupt:  # pragma: no cover - interactive path
+                pass
         finally:
             spec.close()
+            if owned_channel:
+                from mhs._server.stdio_channel import release_stdio_protocol
+
+                release_stdio_protocol()
         return
 
     server = build_server(spec, log_ready=False)

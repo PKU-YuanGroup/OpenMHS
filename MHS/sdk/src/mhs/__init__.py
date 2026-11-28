@@ -74,8 +74,24 @@ __all__ = [
 
 def serve(server: MHSServer, *, host: str = "127.0.0.1", port: int = 7400,
           stdio: bool = False) -> None:
-    """Serve one :class:`MHSServer` over stdio (T1) or loopback HTTP (T2)."""
-    if stdio:
-        server.run_stdio()
-    else:
+    """Serve one :class:`MHSServer` over stdio (T1) or loopback HTTP (T2).
+
+    A stdio serve claims the protocol channel before the loop, so native
+    writes on file descriptor 1 reach stderr.  HTTP is left untouched.
+    """
+    if not stdio:
         server.run_http(host, port)
+        return
+    from mhs._server.stdio_channel import (
+        claim_stdio_protocol,
+        release_stdio_protocol,
+        stdio_protocol_claimed,
+    )
+
+    owned = not stdio_protocol_claimed()
+    channel = claim_stdio_protocol()
+    try:
+        server.run_stdio(stdout=channel)
+    finally:
+        if owned:
+            release_stdio_protocol()

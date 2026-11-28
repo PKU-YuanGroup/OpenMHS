@@ -15,4 +15,7 @@ is post-pilot).
   lock, the atomically written e-stop latch file, and the journal that holds
   the idempotency index, the write-ahead records of commands in flight and
   the cumulative budget draws (rebuilt against the evidence chain on start).
+* :mod:`mhs._server.stdio_channel` -- for a stdio or MCP serve, points file
+  descriptor 1 at stderr and returns the binary stream protocol frames are
+  written to. Not used by a process that serves HTTP.
 """
