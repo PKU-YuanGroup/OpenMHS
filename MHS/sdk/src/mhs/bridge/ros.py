@@ -287,6 +287,30 @@ class _StopFlight:
     values: Any = None
 
 
+class _PublishReceipt(dict):
+    """A publish result whose whole-object map is the two acknowledgement flags.
+
+    ``message`` is readable by an explicit path (``message.linear.x``) and is absent from ``items()``, so a
+    result map of ``$`` does not put the transmitted payload into an output the package did not name.
+    """
+
+    def __init__(self, published: Any, confirmed: Any, message: Any) -> None:
+        super().__init__(published=published, confirmed=confirmed)
+        self._message = message
+
+    def __getitem__(self, key: Any) -> Any:
+        if key == "message":
+            return self._message
+        return super().__getitem__(key)
+
+
+def _receipt_for_map(raw: Any) -> Any:
+    if (isinstance(raw, Mapping) and not isinstance(raw, _PublishReceipt)
+            and set(raw) == {"published", "confirmed", "message"}):
+        return _PublishReceipt(raw["published"], raw["confirmed"], raw["message"])
+    return raw
+
+
 class RosBridge(Bridge):
     """Compile immutable ROS bindings; connect only when a request is made.
 
@@ -1538,7 +1562,7 @@ class RosBridge(Bridge):
                         raise
                     self._close_stop_flight(flight, ok=True, values=raw)
                 try:
-                    output = jsonable(spec["result"].map(raw)) if spec["result"] is not None else {}
+                    output = jsonable(spec["result"].map(_receipt_for_map(raw))) if spec["result"] is not None else {}
                 except (MappingError, UnitError, TypeError, ValueError) as exc:
                     raise driver_failed("MHS.CAPABILITY.OUTPUT_INVALID", "cannot map ROS response") from exc
                 from mhs.schema import validate
@@ -1596,7 +1620,7 @@ class RosBridge(Bridge):
                         output["frame"] = frame
                     return output
                 if spec["result"] is not None:
-                    return jsonable(spec["result"].map(raw))
+                    return jsonable(spec["result"].map(_receipt_for_map(raw)))
                 if (spec["kind"] == "topic" and spec["operation"] == "publish" and isinstance(raw, Mapping)
                         and set(raw) == {"published", "confirmed", "message"}):
                     return {"published": raw["published"], "confirmed": raw["confirmed"]}

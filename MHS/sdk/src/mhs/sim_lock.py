@@ -126,7 +126,11 @@ def staleness(package_dir: Path, lock: dict[str, Any] | None = None) -> list[str
     if recorded != pin:
         reasons.append(f"upstream.commit {recorded} is not the card's pin {pin}")
     recorded_deployment = lock.get("deployment_digest")
-    if isinstance(recorded_deployment, str):
+    environment = lock.get("environment") if isinstance(lock.get("environment"), dict) else {}
+    ros = isinstance(environment, dict) and "ros" in environment
+    if ros and not isinstance(recorded_deployment, str):
+        reasons.append("a ROS record has no deployment_digest")
+    elif isinstance(recorded_deployment, str):
         current = deployment_file_digest(package_dir)
         if current != recorded_deployment:
             reasons.append("sim.deployment.json changed since this record; the environment is stale")
@@ -318,8 +322,17 @@ def check_record(lock: Mapping[str, Any]) -> list[str]:
     _check_lfs(environment, _upstream(lock), problems)
     _check_assets(environment, problems)
     _check_run_env(environment, problems)
-    _check_install(environment, problems)
-    _check_ros(environment, problems)
+    if "ros" in environment:
+        # The extra pip rules apply to a ROS record. A record without environment.ros keeps the
+        # install entries the schema had before this feature: any non-empty string.
+        _check_install(environment, problems)
+        _check_ros(environment, problems)
+        if all(name in lock for name in ("gate", "fake_gate_digest", "checked_at")):
+            digest = lock.get("deployment_digest")
+            if not isinstance(digest, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+                problems.append(
+                    "a completed ROS record needs deployment_digest (sha256 of the sim.deployment.json the gate ran)"
+                )
     return problems
 
 

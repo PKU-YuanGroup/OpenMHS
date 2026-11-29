@@ -54,10 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--no-report", action="store_true", help="do not write check-report.json")
     check.add_argument("--verbose", action="store_true",
                        help="print warnings of passing gates and the gate process's own output too")
-    check.add_argument("--simulation-deployment", default=None, metavar="FILE",
-                       help="sim.deployment.json of a RosDriver, with --backend sim and --simulation-endpoint")
     check.add_argument("--simulation-endpoint", default=None, metavar="URL",
-                       help="rosbridge WebSocket URL (ws://HOST:PORT), with --simulation-deployment; "
+                       help="rosbridge WebSocket URL (ws://HOST:PORT) of the package's sim.deployment.json; "
                             "the acceptance gate is loopback-only")
 
     reference = commands.add_parser("reference", help="write reference.json and REFERENCE.md",
@@ -104,8 +102,8 @@ def _check(args: argparse.Namespace) -> int:
     from .check import CheckUsageError, format_report, run_check_isolated
 
     try:
-        require_pair(getattr(args, "simulation_deployment", None), getattr(args, "simulation_endpoint", None),
-                     backend=args.backend, allow_remote=False)
+        require_pair(args.directory, getattr(args, "simulation_endpoint", None),
+                     backend=args.backend, allow_remote=False, remote_option=False)
     except DeploymentUsage as exc:
         print(f"usage error: {exc}", file=sys.stderr)
         return 2
@@ -113,7 +111,6 @@ def _check(args: argparse.Namespace) -> int:
         report, output = run_check_isolated(Path(args.directory), backend=args.backend, root=args.root,
                                             clone=args.clone, write_report=not args.no_report,
                                             companions_root=args.companions_root,
-                                            simulation_deployment=getattr(args, "simulation_deployment", None),
                                             simulation_endpoint=getattr(args, "simulation_endpoint", None))
     except CheckUsageError as exc:
         print(f"usage error: {exc}", file=sys.stderr)

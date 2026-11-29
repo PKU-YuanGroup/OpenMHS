@@ -113,8 +113,7 @@ python3 -m mhs serve lab --port 7401                                # a referenc
 | `--arm` | operator decision: arm hardware actuation; without it hardware commands are refused with `MHS.AUTH.HARDWARE_DISABLED` |
 | `--state-dir DIR` | keep the e-stop latch, the evidence chain and the command journal across restarts |
 | `--site-limits FILE` | the operator overlay; it can only narrow limits |
-| `--simulation-deployment FILE` | `sim.deployment.json` of a simulated `RosDriver`, together with `--backend sim` and `--simulation-endpoint` |
-| `--simulation-endpoint URL` | rosbridge WebSocket URL (`ws://HOST:PORT`); on `serve` and `conform`, a host that is not loopback needs `--allow-remote-sim` |
+| `--simulation-endpoint URL` | rosbridge WebSocket URL (`ws://HOST:PORT`) of the package's `sim.deployment.json`, with `--backend sim`; on `serve` and `conform`, a host that is not loopback needs `--allow-remote-sim` |
 | `--allow-remote-sim` | `serve` and `conform` only: allow a simulation endpoint whose host is not loopback. The acceptance gate does not take this flag |
 | `--stdio` / `--port N` / `--mcp` | the transport (default: HTTP on port 7400; `--port 0` picks a free port) |
 | `--host H` | HTTP bind address; anything but loopback needs `--token-file` |
@@ -196,15 +195,18 @@ python3 -m mhs conform MHS/sdk/examples/thermostat --level CL3
 python3 -m mhs conform MHS/sdk/examples/thermostat --level CL4    # exit 5: capped at CL3 by FID-016, FID-025
 ```
 
-`mhs conform` takes the same `--simulation-deployment`, `--simulation-endpoint`
-and `--allow-remote-sim` pair as `serve`, with `--backend sim` and a driver
-directory. `mhs driver check` takes the deployment and the endpoint with
-`--backend sim`, and it is loopback-only: it does not accept `--allow-remote-sim`.
-An empty string for either option is a usage error, on `serve` and on `conform`.
+`mhs conform` takes `--simulation-endpoint` and `--allow-remote-sim` as `serve`
+does, with `--backend sim` and a driver directory, and it takes `--site-limits FILE`
+with the same meaning (an operator overlay, which can only narrow limits). The
+deployment is always `<directory>/sim.deployment.json`. `mhs driver check` takes
+the endpoint with `--backend sim`, and it is loopback-only: it does not accept
+`--allow-remote-sim`. A non-loopback host on the gate says the gate is
+loopback-only. An empty `--simulation-endpoint` is a usage error, on `serve`,
+on `conform` of a driver directory, and on `conform --reference`.
 `conform` runs a driver directory in
 process on its fake backend (`--backend sim` for a simulator); `-e URL`,
-`--command CMD` and `--reference NAME` are the other subjects. The simulation
-pair applies to the directory subject. `conform` prints the failing tests and the tests that cap the
+`--command CMD` and `--reference NAME` are the other subjects. The endpoint
+applies to the directory subject. `conform` prints the failing tests and the tests that cap the
 level; `-o report.json` saves the report. On hardware or hybrid devices,
 actuating tests need the operator's `--allow-actuation`. Over `-e` or
 `--command` the negative tests (commands the endpoint must refuse) are also

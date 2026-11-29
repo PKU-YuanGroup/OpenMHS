@@ -474,17 +474,26 @@ def ros_workspace_script(distro: str, packages: Sequence[str], *, ros_setup: str
     ])
 
 
+def _octal_bytes(word: str) -> str:
+    """Octal text of every UTF-8 byte of ``word``. A code point is not a byte."""
+    return "".join(f"\\{byte:03o}" for byte in str(word).encode("utf-8"))
+
+
 def _printf_word(word: str) -> str:
-    """One ``printf '%b'`` of ``word`` as octal, so no byte of it is shell syntax."""
-    encoded = "".join(f"\\{ord(char):03o}" for char in str(word))
-    return f"printf '%b\\n' '{encoded}'"
+    """One ``printf '%b'`` that writes ``word`` decoded, for a file ``grep`` reads as text.
+
+    Topic names are matched as lines. Argv uses :func:`_argv_file_lines`, which keeps the octal text literal
+    so one word stays one argument.
+    """
+    return f"printf '%b\\n' '{_octal_bytes(word)}'"
 
 
 def _argv_file_lines(path: str, argv: Sequence[str]) -> list[str]:
+    """One literal octal line per argv word. The reader decodes each line into one argument."""
     quoted = shlex.quote(path)
     lines = [f": > {quoted}"]
     for word in argv:
-        lines.append(f"{_printf_word(str(word))} >> {quoted}")
+        lines.append(f"printf '%s\\n' '{_octal_bytes(str(word))}' >> {quoted}")
     return lines
 
 
@@ -495,16 +504,19 @@ def ros_entry_script(distro: str, processes: Sequence[Sequence[str]], *, port: i
     """Start the recorded processes and rosbridge, then exec ``command`` once the graph is ready.
 
     Descriptor 1 is saved and pointed at stderr, so the script's own lines never write the protocol channel.
-    Every process and every probe runs in a child that closes the saved descriptor. The starter also drops
+    Descriptor 3 is closed before the ROS setup files are sourced, and restored afterwards, so a setup script
+    cannot write the protocol channel either. Every process and every probe runs in a child that closes the
+    saved descriptor. The starter also drops
     standard input, output and error, so a process that is still running cannot hold the protocol pipes open.
     Each argv, including the
-    final command, is written as octal and exec'd from that file: no word of a record is in a position the
-    shell parses. The starter reaps that process and writes its status. A status file before readiness means
+    final command, is written as octal text of its UTF-8 bytes and exec'd from that file: one word is one
+    argument, and no word of a record is in a position the shell parses. The starter reaps that process and
+    writes its status. A status file before readiness means
     the process has exited, including with status 0, and the script fails with exit 3 and the log tails.
     ``kill -0`` is also checked, and it is not enough on its own: an unreaped child still answers it. The TCP
-    probe and ``ros2 topic list`` are killed when the deadline is reached, and a non-zero topic list is not
-    ready. ``ros_setup``, ``ws_setup``, ``log_dir`` and ``python`` default to the container paths; a test
-    points them at a temporary tree.
+    probe and ``ros2 topic list`` are killed when the deadline is reached: TERM, one second, KILL, then reap.
+    A non-zero topic list, or a list that omits a required topic, is not ready. ``ros_setup``, ``ws_setup``,
+    ``log_dir`` and ``python`` default to the container paths; a test points them at a temporary tree.
     """
     if type(port) is not int or not 1 <= port <= 65535:
         raise SimUsage("rosbridge port must be an integer from 1 to 65535")
@@ -522,10 +534,14 @@ def ros_entry_script(distro: str, processes: Sequence[Sequence[str]], *, port: i
         "exec 1>&2",
         "set -eu",
         "printf '%s\\n' 'mhs sim: starting the ROS graph'",
+        "exec 4>&3",
+        "exec 3>&-",
         "set +u",
         f". {shlex.quote(setup)}",
         f". {shlex.quote(workspace)}",
         "set -u",
+        "exec 3>&4",
+        "exec 4>&-",
         f"logdir={shlex.quote(log_dir)}",
         "mkdir -p \"$logdir\"",
         "printf '%s\\n' \"$$\" > \"$logdir/entry.pid\"",
@@ -533,7 +549,9 @@ def ros_entry_script(distro: str, processes: Sequence[Sequence[str]], *, port: i
         "mhs_exec_lines() {",
         "  file=$1",
         "  set --",
-        "  while IFS= read -r word || [ -n \"$word\" ]; do",
+        "  while IFS= read -r encoded || [ -n \"$encoded\" ]; do",
+        "    word=$(printf '%b' \"$encoded\"; printf x)",
+        "    word=${word%x}",
         "    set -- \"$@\" \"$word\"",
         "  done < \"$file\"",
         "  exec \"$@\"",
@@ -589,6 +607,15 @@ def ros_entry_script(distro: str, processes: Sequence[Sequence[str]], *, port: i
         "    now=$(date +%s)",
         "    if [ \"$now\" -ge \"$deadline\" ]; then",
         "      kill \"$child\" 2>/dev/null || true",
+        "      grace=10",
+        "      while kill -0 \"$child\" 2>/dev/null; do",
+        "        if [ \"$grace\" -le 0 ]; then",
+        "          kill -9 \"$child\" 2>/dev/null || true",
+        "          break",
+        "        fi",
+        "        grace=$((grace - 1))",
+        "        sleep 0.1",
+        "      done",
         "      wait \"$child\" 2>/dev/null || true",
         "      return 1",
         "    fi",
@@ -681,20 +708,17 @@ def _mounted_at(mounts: Sequence[str], container: str) -> bool:
 def _ros_exec(package_dir: Path, root: Path, port: int, *, mode: str, site: Path | None,
               serve: bool) -> list[str]:
     endpoint = f"ws://127.0.0.1:{int(port)}"
-    deployment = str(package_dir / SIM_DEPLOYMENT_FILE)
     if serve:
         return [
             "/env/venv/bin/python", "-m", "mhs", "serve", str(package_dir),
             "--backend", "sim", "--mcp" if mode == "mcp" else "--stdio",
             "--state-dir", "/state",
-            "--simulation-deployment", deployment,
             "--simulation-endpoint", endpoint,
             *(["--site-limits", str(site)] if site is not None else []),
         ]
     return [
         "/env/venv/bin/python", "-m", "mhs.driver", "check", str(package_dir),
         "--root", str(root), "--backend", "sim", "--json", "--no-report",
-        "--simulation-deployment", deployment,
         "--simulation-endpoint", endpoint,
     ]
 
@@ -723,6 +747,9 @@ def _draft_for_schema(document: Mapping[str, Any]) -> dict[str, Any]:
     environment = copied.get("environment")
     if isinstance(environment, dict):
         environment["resolved"] = ["unresolved==0"]
+        if "ros" in environment and "deployment_digest" not in copied:
+            # The schema requires the digest on every ROS record. The copy is not written.
+            copied["deployment_digest"] = "sha256:" + ("0" * 64)
     return copied
 
 
@@ -1377,7 +1404,8 @@ def fetch_assets(assets: Sequence[Mapping[str, Any]], asset_root: str | Path, ca
 def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
          home: str | Path | None = None, runtime: str | None = None, mode: str = "stdio",
          state_dir: str | Path | None = None, site_limits: str | Path | None = None,
-         cpus: str = "2", memory: str = "2500m", source: str | Path | None = None) -> dict[str, Any]:
+         cpus: str = "2", memory: str = "2500m", source: str | Path | None = None,
+         deployment_digest: str | None = None) -> dict[str, Any]:
     """The image, install script and container arguments. No process is started and nothing is written.
 
     ``mode`` is ``stdio`` (the default) or ``mcp``. ``source`` is recorded for :func:`build`; the export is the
@@ -1544,7 +1572,13 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         if not _mounted_at(gate_mounts, "/src"):
             gate_mounts.append(_mount(src, "/src", read_only=True))
         shared_mounts = list(gate_mounts)
-        gate_mounts = [*shared_mounts, _mount(gate_path, "/mhs-ros-gate.sh", read_only=True)]
+        # The gate sees the bytes build read at the start, mounted over the package file. serve reads the live file.
+        deployment_snapshot = build_dir / f"{slug}.sim.deployment.json"
+        gate_mounts = [
+            *shared_mounts,
+            _mount(deployment_snapshot, str(package_dir / SIM_DEPLOYMENT_FILE), read_only=True),
+            _mount(gate_path, "/mhs-ros-gate.sh", read_only=True),
+        ]
         serve_mounts = [
             *shared_mounts,
             _mount(serve_path, "/mhs-ros-serve.sh", read_only=True),
@@ -1594,6 +1628,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
             "serve_script": serve_script,
             "gate_script_path": str(gate_path),
             "serve_script_path": str(serve_path),
+            "deployment_snapshot": str(deployment_snapshot),
         }
     paths = {
         "home": str(home_path),
@@ -1652,6 +1687,8 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     if workspace_plan is not None and ros_plan is not None:
         planned["workspace"] = workspace_plan
         planned["ros"] = ros_plan
+        planned["deployment_digest"] = deployment_digest
+        paths["deployment_snapshot"] = str(ros_plan["deployment_snapshot"])
     return planned
 
 
@@ -1933,7 +1970,9 @@ def _reusable(existing: Mapping[str, Any] | None, planned: Mapping[str, Any]) ->
     )
     env_dir = Path(planned["paths"]["env"])
     if planned.get("ros"):
-        return bool(same) and os.path.lexists(_interpreter_path(env_dir, True))
+        # A cached pass is the deployment it gated. A different sim.deployment.json is a new build.
+        return (bool(same) and existing.get("deployment_digest") == planned.get("deployment_digest")
+                and os.path.lexists(_interpreter_path(env_dir, True)))
     return bool(same) and _has_interpreter(env_dir)
 
 
@@ -2168,7 +2207,24 @@ def build(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
         reasons = staleness(package_dir, loaded)
         if reasons:
             raise SimError("the simulator record is stale: " + "; ".join(reasons))
-    planned = plan(package_dir, loaded, home=home, runtime=runtime, source=source)
+    environment = loaded.get("environment") if isinstance(loaded.get("environment"), Mapping) else {}
+    deployment_bytes: bytes | None = None
+    deployment_digest: str | None = None
+    if isinstance(environment, Mapping) and "ros" in environment:
+        # One read. The gate container mounts these bytes; a later edit of the live file is not what was gated.
+        deployment_path = package_dir / SIM_DEPLOYMENT_FILE
+        try:
+            if not deployment_path.is_file():
+                raise SimError(
+                    f"{package_dir} has environment.ros and no {SIM_DEPLOYMENT_FILE}; "
+                    "the gate has no deployment to run"
+                )
+            deployment_bytes = deployment_path.read_bytes()
+        except OSError as exc:
+            raise SimError(f"{deployment_path} cannot be read: {exc}") from exc
+        deployment_digest = "sha256:" + hashlib.sha256(deployment_bytes).hexdigest()
+    planned = plan(package_dir, loaded, home=home, runtime=runtime, source=source,
+                   deployment_digest=deployment_digest)
     runtime_name = require_runtime(runtime)
     _ensure_dirs(planned)
     existing = _read_json(Path(planned["paths"]["build_record"]))
@@ -2227,6 +2283,9 @@ def build(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
         gate_script = Path(planned["ros"]["gate_script_path"])
         gate_script.parent.mkdir(parents=True, exist_ok=True)
         gate_script.write_text(str(planned["ros"]["gate_script"]), encoding="utf-8")
+        if deployment_bytes is None:
+            _failure(planned, "gate", f"{package_dir} has environment.ros and no deployment snapshot")
+        Path(planned["ros"]["deployment_snapshot"]).write_bytes(deployment_bytes)
     elif not _has_interpreter(env_dir):
         _failure(planned, "install", "the install container did not create /env/bin/python", _output(installed))
     warnings = list(planned.get("warnings") or [])
@@ -2282,11 +2341,13 @@ def build(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
         "freeze": freeze,
         "gate_report": report,
     }
+    if deployment_digest is not None:
+        document["deployment_digest"] = deployment_digest
     _write_json(Path(planned["paths"]["build_record"]), document)
     return document
 
 
-def _built_for_serve(planned: Mapping[str, Any]) -> dict[str, Any]:
+def _built_for_serve(planned: Mapping[str, Any], lock: Mapping[str, Any] | None = None) -> dict[str, Any]:
     path = Path(planned["paths"]["build_record"])
     built = _read_json(path)
     package = planned["package"]
@@ -2302,6 +2363,13 @@ def _built_for_serve(planned: Mapping[str, Any]) -> dict[str, Any]:
     if built.get("image") != planned["image"]["tag"] or built.get("upstream_commit") != planned["upstream_commit"]:
         raise SimError(f"the built environment of {package} does not match this record's image or commit. "
                        "Run mhs sim build again.")
+    if planned.get("ros"):
+        recorded = lock.get("deployment_digest") if isinstance(lock, Mapping) else None
+        if built.get("deployment_digest") != recorded:
+            raise SimError(
+                f"the built environment of {package} was gated on a different sim.deployment.json. "
+                "Run mhs sim build again."
+            )
     return built
 
 
@@ -2318,7 +2386,7 @@ def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
         raise SimError("the simulator record is stale: " + "; ".join(reasons))
     planned = plan(package_dir, document, home=home, runtime=runtime, mode=mode, state_dir=state_dir,
                    site_limits=site_limits, cpus=cpus, memory=memory)
-    _built_for_serve(planned)
+    _built_for_serve(planned, document)
     env_dir = Path(planned["paths"]["env"])
     if planned.get("ros"):
         ready = os.path.lexists(_interpreter_path(env_dir, True))
@@ -2467,7 +2535,7 @@ def remove(package_dir: str | Path, *, home: str | Path | None = None) -> str:
         removed.append("assets")
     for name in (f"{planned['slug']}.json", f"{planned['slug']}.log", f"{planned['slug']}.constraints.txt",
                  f"{planned['slug']}.ros-workspace.sh", f"{planned['slug']}.ros-gate.sh",
-                 f"{planned['slug']}.ros-serve.sh"):
+                 f"{planned['slug']}.ros-serve.sh", f"{planned['slug']}.sim.deployment.json"):
         if _remove_path(home_path / "build" / name):
             removed.append(name)
     what = ", ".join(removed) if removed else "no source, environment or build record"
@@ -2495,7 +2563,8 @@ def _remove_leftover(name: str, home: str | Path | None, missing: BaseException)
         if _remove_path(path):
             removed.append(label)
     for filename in (f"{slug}.json", f"{slug}.log", f"{slug}.constraints.txt",
-                     f"{slug}.ros-workspace.sh", f"{slug}.ros-gate.sh", f"{slug}.ros-serve.sh"):
+                     f"{slug}.ros-workspace.sh", f"{slug}.ros-gate.sh", f"{slug}.ros-serve.sh",
+                     f"{slug}.sim.deployment.json"):
         if _remove_path(home_path / "build" / filename):
             removed.append(filename)
     state = home_path / "state" / slug
@@ -2590,7 +2659,7 @@ def record(package_dir: str | Path, *, draft: str | Path, home: str | Path | Non
     A failed gate raises and leaves no record. Any existing entry at ``sim.lock.json``, including a
     dangling symlink, is refused, and the file is created with an exclusive create. The draft's commit
     must be the card's pin and ``RESULT.json`` must say pass, both before the build and again before
-    the write. When the package has ``sim.deployment.json``, the lock records that file's digest.
+    the write. A ROS record stores the digest of the deployment bytes the gate ran.
     """
     package_dir = Path(package_dir).resolve()
     lock_path = package_dir / SIM_LOCK_FILE
@@ -2647,9 +2716,15 @@ def record(package_dir: str | Path, *, draft: str | Path, home: str | Path | Non
     }
     completed["fake_gate_digest"] = fake
     completed["checked_at"] = datetime.now(timezone.utc).date().isoformat()
-    deployed = deployment_file_digest(package_dir)
-    if deployed is not None:
+    if "ros" in environment:
+        deployed = built.get("deployment_digest")
+        if not isinstance(deployed, str):
+            raise SimError("the build did not record the deployment it gated")
         completed["deployment_digest"] = deployed
+    else:
+        deployed = deployment_file_digest(package_dir)
+        if deployed is not None:
+            completed["deployment_digest"] = deployed
     problems = default_store().validate(completed, SIM_LOCK_SCHEMA)
     reasons = check_record(completed)
     if problems or reasons:

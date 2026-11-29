@@ -397,12 +397,28 @@ class PlannerTests(_Case):
             self.assertTrue(_has(planned["serve"]["argv"], "--network", "none"))
         self.assertFalse(home.exists())
 
-    def test_shipped_plans_match_the_head_planner_byte_for_byte(self) -> None:
-        """The plans of the records shipped at HEAD, compared with that commit's planner.
+    def test_shipped_plans_match_the_baseline_planner_byte_for_byte(self) -> None:
+        """The plans of the non-ROS records, compared with the planner at ``20bf1438``.
 
-        The baseline is produced in this test by ``git archive HEAD``. Nothing is checked out.
+        The baseline is produced in this test by ``git archive 20bf1438``, the parent of this feature.
+        Nothing is checked out. A record with ``environment.ros`` is planned by this feature and is not
+        part of that comparison. The test skips when that commit is not in the object store.
         """
-        locks = sorted(str(path) for path in (REPO / "MHS" / "drivers").rglob("sim.lock.json"))
+        baseline = "20bf1438"
+        probe = subprocess.run(
+            ["git", "cat-file", "-e", f"{baseline}^{{commit}}"],
+            cwd=REPO, check=False, capture_output=True,
+        )
+        if probe.returncode != 0:
+            self.skipTest(
+                f"{baseline} is not in the object store; the shipped-plan baseline cannot be loaded"
+            )
+        locks = []
+        for path in sorted((REPO / "MHS" / "drivers").rglob("sim.lock.json")):
+            declared = json.loads(path.read_text(encoding="utf-8")).get("environment") or {}
+            if "ros" in declared:
+                continue
+            locks.append(str(path))
         self.assertGreaterEqual(len(locks), 136)
         home = self.home / "unused-head"
         current = {
@@ -425,7 +441,7 @@ class PlannerTests(_Case):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             archive = subprocess.run(
-                ["git", "archive", "HEAD", "MHS/sdk/src/mhs", "MHS/schema", "MHS/spec"],
+                ["git", "archive", baseline, "MHS/sdk/src/mhs", "MHS/schema", "MHS/spec"],
                 cwd=REPO, check=False, capture_output=True,
             )
             self.assertEqual(archive.returncode, 0, archive.stderr.decode("utf-8", "replace")[-2000:])

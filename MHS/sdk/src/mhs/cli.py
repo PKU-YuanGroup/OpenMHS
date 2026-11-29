@@ -652,13 +652,12 @@ def _split_command(command: str) -> list[str]:
     return parts
 
 
-def _simulation_deployment(args: argparse.Namespace) -> dict[str, Any] | None:
-    """The loader mapping when both simulation options are set, or None when neither is."""
+def _simulation_deployment(args: argparse.Namespace, package_dir: str | None) -> dict[str, Any] | None:
+    """The loader mapping for ``<package>/sim.deployment.json``, or None when no endpoint was passed."""
     from .sim_deployment import DeploymentUsage, require_pair
 
     try:
-        return require_pair(getattr(args, "simulation_deployment", None),
-                            getattr(args, "simulation_endpoint", None),
+        return require_pair(package_dir, getattr(args, "simulation_endpoint", None),
                             backend=(args.backend or "fake"),
                             allow_remote=bool(getattr(args, "allow_remote_sim", False)))
     except DeploymentUsage as exc:
@@ -666,15 +665,15 @@ def _simulation_deployment(args: argparse.Namespace) -> dict[str, Any] | None:
 
 
 def _add_simulation_deployment(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--simulation-deployment", default=None, metavar="FILE",
-                        help="sim.deployment.json of a RosDriver (with --backend sim and --simulation-endpoint)")
     parser.add_argument("--simulation-endpoint", default=None, metavar="URL",
-                        help="rosbridge WebSocket URL (ws://HOST:PORT), with --simulation-deployment")
+                        help="rosbridge WebSocket URL (ws://HOST:PORT) of the package's sim.deployment.json, "
+                             "with --backend sim")
     parser.add_argument("--allow-remote-sim", action="store_true",
                         help="allow a simulation endpoint whose host is not loopback")
 
 
-def _driver_factory(directory: str, backend: str, simulation_deployment: Mapping[str, Any] | None = None) -> Any:
+def _driver_factory(directory: str, backend: str, simulation_deployment: Mapping[str, Any] | None = None,
+                    site_limits: str | None = None) -> Any:
     from .adapter import close_server, load
 
     if backend == "hardware":
@@ -687,7 +686,7 @@ def _driver_factory(directory: str, backend: str, simulation_deployment: Mapping
         extra: dict[str, Any] = {}
         if simulation_deployment is not None:
             extra["simulation_deployment"] = simulation_deployment
-        server = load(directory, backend=backend, **extra)
+        server = load(directory, backend=backend, site_limits=site_limits, **extra)
         return server, (lambda: close_server(server))
 
     return factory
@@ -697,6 +696,7 @@ def _cmd_conform(args: argparse.Namespace) -> int:
     from .conformance import level_awarded, save_report
     from .conformance.suite import capping_tests, conformance_summary
     from .driver.spec import DriverDefinitionError
+    from .limits import LimitConfigError
 
     chosen = [name for name in ("directory", "endpoint", "command", "reference") if getattr(args, name, None)]
     if len(chosen) != 1:
@@ -707,15 +707,19 @@ def _cmd_conform(args: argparse.Namespace) -> int:
         raise UsageError(f"unknown level {required!r} (one of {', '.join(_LEVELS)})")
     options: dict[str, Any] = {"allow_actuation": args.allow_actuation, "read_only": args.read_only,
                                "fixtures": args.fixtures}
-    if (getattr(args, "simulation_deployment", None) or getattr(args, "simulation_endpoint", None)
-            or getattr(args, "allow_remote_sim", False)) and not args.directory:
-        raise UsageError("--simulation-deployment is used with a driver directory and --backend sim")
+    endpoint = getattr(args, "simulation_endpoint", None)
+    remote = bool(getattr(args, "allow_remote_sim", False))
+    site_limits = getattr(args, "site_limits", None)
+    if not args.directory and (endpoint is not None or remote or site_limits):
+        raise UsageError("--simulation-endpoint, --allow-remote-sim and --site-limits are used with a driver "
+                         "directory and --backend sim")
     try:
         if args.directory or args.reference:
             from .conformance.inprocess import reference_factory, run_suite_inprocess
 
             if args.directory:
-                factory = _driver_factory(args.directory, args.backend, _simulation_deployment(args))
+                factory = _driver_factory(args.directory, args.backend,
+                                          _simulation_deployment(args, args.directory), site_limits=site_limits)
             else:
                 factory = reference_factory(args.reference, **({"test_profile": True} if args.test_profile else {}))
             report = run_suite_inprocess(factory, profile=args.profile, level=args.level, **options)
@@ -735,6 +739,9 @@ def _cmd_conform(args: argparse.Namespace) -> int:
                 client.close()
     except (DriverDefinitionError, PermissionError) as exc:
         print(f"mhs conform: the subject cannot be served: {exc}", file=sys.stderr)
+        return EXIT_REJECTED
+    except LimitConfigError as exc:
+        print(f"mhs conform: the driver cannot be served: {exc}", file=sys.stderr)
         return EXIT_REJECTED
     except ValueError as exc:
         raise UsageError(str(exc)) from exc
@@ -1089,10 +1096,9 @@ def _serve_mcp(server: Any, args: argparse.Namespace, stdout: Any = None) -> int
 
 
 def _serve_reference(args: argparse.Namespace) -> int:
-    if (getattr(args, "simulation_deployment", None) is not None
-            or getattr(args, "simulation_endpoint", None) is not None
+    if (getattr(args, "simulation_endpoint", None) is not None
             or getattr(args, "allow_remote_sim", False)):
-        raise UsageError("--simulation-deployment, --simulation-endpoint and --allow-remote-sim do not apply to "
+        raise UsageError("--simulation-endpoint and --allow-remote-sim do not apply to "
                          f"the reference endpoint {args.target!r}; serve a driver directory instead")
     for flag, value in (("--backend", args.backend), ("--site-limits", args.site_limits),
                         ("--state-dir", args.state_dir), ("--token-file", args.token_file),
@@ -1214,7 +1220,7 @@ def _serve_driver(args: argparse.Namespace) -> int:
     if args.endpoint_id:
         options["endpoint_id"] = args.endpoint_id
     # A bad pair is a usage error. Resolve it before the protocol channel moves descriptor 1.
-    deployment = _simulation_deployment(args)
+    deployment = _simulation_deployment(args, args.target)
     if deployment is not None:
         options["simulation_deployment"] = deployment
     artifact_store = None
@@ -1520,6 +1526,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--read-only", action="store_true", help="send no command at all (CON-022)")
     p.add_argument("--fixtures", default=None, help="fixture file with test inputs (JSON)")
     p.add_argument("--json", action="store_true", help="print the whole report")
+    p.add_argument("--site-limits", default=None, metavar="FILE", help="operator overlay (site-limits.json)")
     _add_simulation_deployment(p)
     p.set_defaults(func=_cmd_conform)
 

@@ -19,7 +19,7 @@
         "base_image": { "type": "string", "minLength": 1, "description": "The base image the environment was built on. A record without graphics uses python:<minor>-slim-bookworm. A record with graphics vulkan uses python:<minor>-slim-trixie; bookworm's Mesa has no usable lavapipe. A record with ros uses ros:<distro>-ros-base." },
         "system_packages": { "type": "array", "items": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$" }, "description": "Operating-system packages added to the base image, before the packages graphics or display add on their own. Each item is an apt package name." },
         "python": { "type": "string", "pattern": "^3\\.[0-9]+(\\.[0-9]+)?$" },
-        "install": { "type": "array", "items": { "type": "string", "minLength": 1, "pattern": "^pip install [^\\s].*$", "not": { "pattern": "://" } }, "description": "The install commands run in the source tree of the pinned commit. Each one is `pip install ...` and is not a URL." },
+        "install": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "The install commands run in the source tree of the pinned commit." },
         "constraints": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Version pins chosen by the package author (requirement specifiers), applied to every install command." },
         "resolved": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Every installed distribution as name==version, as the installer reported it after the install." },
         "display": { "const": "xvfb", "description": "The gate and the endpoint ran under Xvfb. The only value is xvfb. It may be combined with graphics vulkan." },
@@ -193,7 +193,7 @@
       }
     },
     "fake_gate_digest": { "$ref": "defs.schema.json#/$defs/digest", "description": "RESULT.json gate.digest when this record was written." },
-    "deployment_digest": { "$ref": "defs.schema.json#/$defs/digest", "description": "sha256 of sim.deployment.json when the gate ran against that file. Absent when the package has no deployment file. A changed file makes the record stale." },
+    "deployment_digest": { "$ref": "defs.schema.json#/$defs/digest", "description": "sha256 of the sim.deployment.json bytes the gate ran. Required on a completed record with environment.ros. A changed file makes the record stale. A record without environment.ros may omit it." },
     "checked_at": { "type": "string", "format": "date" },
     "notes": { "type": "string" }
   },
@@ -316,12 +316,27 @@
         }
       },
       "then": {
+        "required": ["deployment_digest"],
         "properties": {
           "environment": {
             "allOf": [
               { "not": { "required": ["graphics"] } },
               { "not": { "required": ["display"] } }
-            ]
+            ],
+            "properties": {
+              "install": {
+                "items": {
+                  "allOf": [
+                    { "pattern": "^pip\\s+install\\s+\\S" },
+                    { "not": { "pattern": "://" } },
+                    { "not": { "pattern": "(^|\\s)--index-url(\\s|=|$)" } },
+                    { "not": { "pattern": "(^|\\s)-i(\\s|=|$)" } },
+                    { "pattern": "^([^']*'[^']*')*[^']*$" },
+                    { "pattern": "^([^\"]*\"[^\"]*\")*[^\"]*$" }
+                  ]
+                }
+              }
+            }
           }
         }
       }
