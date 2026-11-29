@@ -87,30 +87,35 @@ before the transaction ends, and an exchange that returns sooner leaves the
 remainder.
 
 There is at most one bounded protective retry after a superseded observation.
-The proof's generation and pending owners are checked and committed together;
-reset revalidates the exact current proof. A later contrary observation revokes
-it. A successful-looking response, RPC cancellation, local flag, transport
-disconnect, or closing a worker is not physical-stop evidence.
+The generation and the set of pending owners are snapshotted before the
+protective command and committed with the observation, unchanged from the
+proof on the main branch. Reset revalidates the exact current proof. A later
+contrary observation revokes it. A successful-looking response, RPC
+cancellation, local flag, transport disconnect, or closing a worker is not
+physical-stop evidence.
 
 The generation counts every ordinary request, at admission and when the request
 retires. A tool declared non-effectful counts the same as an effectful one.
-Before the committed observation, the transaction waits for pending ordinary
-exchanges to retire. The wait ends at the stop deadline. A short read therefore
-delays the proof by the time that read takes. When the deadline arrives first,
-the proof is withheld, the latch stays engaged, and the server retries. When an
-ordinary exchange retires across a sample and nothing ordinary remains pending,
-that sample is not the proof: the transaction takes one fresh observation, and
-one fresh stop when the peer was not in the declared state. `safety_status`
-reports the safe state reached only when no exchange is pending. `pending_mcp`
+When a normal-lane exchange is still pending at that check, the transaction
+waits for it to retire, inside the time the stop has left. The check then runs
+exactly as it does once the exchange has already retired: the snapshot no
+longer matches, so the one protective retry is a fresh command and a fresh
+observation. A close, a newer stop, or the deadline ends the wait and the
+proof is withheld; the latch stays engaged and the server retries. A read that
+is still pending at the retry is waited out the same way and does not earn
+another command. `safety_status` does not consult the generation. It reports
+the safe state reached only when the committed proof is current for this stop,
+the owner is present, nothing is pending, and there is no debt. `pending_mcp`
 counts every owner.
 
-The server and the bridge share the deadline the bridge stamps when it enters
-the stop. The server's wait ends at that instant, so a delay before entry leaves
-the declared stop intact. A transaction whose remaining budget cannot fund
-dispatch of its protective command reports `performed` false: the software latch
-is engaged and the safe state is not achieved. A definition whose
-`stop_timeout_ms` leaves that command no initial slice is refused when the
-driver is compiled.
+The server waits `safety.estop.latency_ms` from the call and never past the
+caller's `deadline_ms`. It does not take a deadline from the bridge, so a delay
+before the bridge is entered consumes that budget. A transaction whose
+remaining budget cannot fund dispatch of its protective command, and a stop
+the protective lane rejects before dispatch, report `performed` false: the
+software latch is engaged and the safe state is not achieved. A definition
+whose `stop_timeout_ms` leaves that command no initial slice is refused when
+the driver is compiled.
 
 Set `MHS_ESTOP_TRACE` to a file path before the process imports `mhs` to record
 e-stop timing. The variable is read once. Events are buffered and appended to

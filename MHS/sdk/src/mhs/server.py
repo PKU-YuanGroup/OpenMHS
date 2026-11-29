@@ -815,15 +815,10 @@ class _EstopAttempt:
     """
 
     __slots__ = ("done", "ok", "native", "native_error", "failed_actions", "shared_stops", "bridge_safe_state",
-                 "reason", "started", "ended", "thread", "awaiting", "resent", "sensed",
-                 "bridge_entered", "bridge_clock")
+                 "reason", "started", "ended", "thread", "awaiting", "resent", "sensed")
 
     def __init__(self) -> None:
         self.done = threading.Event()
-        #: Set when a bridge that shares its stop deadline has entered that transaction.
-        self.bridge_entered = threading.Event()
-        #: ``deadline_at`` is the monotonic instant that transaction ends.
-        self.bridge_clock: dict[str, Any] = {}
         self.ok = False
         #: "engaged" (native stop returned), "software_only" (no native stop),
         #: "failed" (native stop raised) or "pending" (still running).
@@ -4708,12 +4703,8 @@ class MHSServer:
         native e-stop and every ``safe_state.achieved_by`` action in a daemon
         worker (:meth:`_run_estop_attempt`: the actions run once the native
         stop answered, or once the e-stop budget is spent while it is still
-        pending); (3) wait, and never past the caller's deadline. A bridge that
-        publishes the deadline of its protective transaction
-        (``shares_estop_deadline``) is waited from the moment that transaction
-        is entered until the deadline it stamps there, so a delay before entry
-        does not eat the declared stop. Every other stop path waits at most
-        ``safety.estop.latency_ms`` (default 1000 ms) from this call.  A stop path that did not
+        pending); (3) wait at most ``safety.estop.latency_ms`` (default 1000 ms)
+        and never past the caller's deadline.  A stop path that did not
         confirm in time, raised anything, or does not exist on a hardware or
         hybrid device gives a ``failed`` receipt with
         ``MHS.SAFETY.SAFE_STATE_UNREACHED``; the latch stays engaged and the
@@ -4775,22 +4766,10 @@ class MHSServer:
                 state["confirmed"] = False
             generation = state.get("generation", 0)
         latch_latency_ms = int((time.monotonic() - entered) * 1000)
-        caller_remaining = max(0.0, deadline_ms / 1000.0 - (time.monotonic() - entered))
-        bridge = device.bridge
-        shares_deadline = (bridge is not None and getattr(bridge, "shares_estop_deadline", False)
-                           and self._native_estop_path(device) == "bridge")
-        if shares_deadline:
-            # The caller's remaining time bounds only how long entry itself may take.
-            # The stop budget starts when the bridge enters and ends at its stamp.
-            attempt.bridge_entered.wait(caller_remaining)
-            published = attempt.bridge_clock.get("deadline_at")
-            caller_deadline = entered + deadline_ms / 1000.0
-            if not isinstance(published, (int, float)) or isinstance(published, bool):
-                budget_s = 0.0
-            else:
-                budget_s = max(0.0, min(float(published), caller_deadline) - time.monotonic())
-        else:
-            budget_s = min(self._estop_budget_ms(device) / 1000.0, caller_remaining)
+        budget_s = min(
+            self._estop_budget_ms(device) / 1000.0,
+            max(0.0, deadline_ms / 1000.0 - (time.monotonic() - entered)),
+        )
         if _estop_trace.on:
             _estop_trace.event("server_wait_start", device=did, budget_ms=int(round(budget_s * 1000)),
                                latch_ms=latch_latency_ms)
@@ -5025,21 +5004,7 @@ class MHSServer:
                 _estop_trace.event("native_enter", device=device.device_id, path=path)
             try:
                 if path == "bridge":
-                    if getattr(bridge, "shares_estop_deadline", False):
-                        # No deadline_ms: stamping one here would start the clock
-                        # before the bridge is entered. The bridge stamps it.
-                        ctx = _Context(
-                            device_id=device.device_id,
-                            mode=device.mode,
-                            cancel_event=threading.Event(),
-                            extra={
-                                "estop_bridge_entered": attempt.bridge_entered,
-                                "estop_bridge_clock": attempt.bridge_clock,
-                            },
-                        )
-                        _plain(bridge.estop(reason, ctx))
-                    else:
-                        _plain(bridge.estop(reason))
+                    _plain(bridge.estop(reason))
                 else:
                     # Every binding of the e-stop class (one per arm, say): the
                     # first failure fails the attempt, after all were tried.

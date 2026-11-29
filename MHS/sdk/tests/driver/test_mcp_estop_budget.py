@@ -1,13 +1,11 @@
-"""The MCP e-stop's shared clock, and what G6 counts while the latch is held.
+"""The MCP e-stop's budget, and what G6 counts while the latch is held.
 
 The protective transaction is one command exchange plus a fresh observation
 (``McpClientBridge._stop``). Each exchange is capped at ``request_timeout_ms``
-and the whole transaction at ``stop_timeout_ms``. The bridge stamps that
-deadline when it enters the stop. A driver with ``shares_estop_deadline`` makes
-the server wait until that same instant, so a delay before entry leaves the
-declared stop intact. ``safety.estop.latency_ms`` is still what a device
-without that flag waits, and a class that declares this transaction publishes
-a latency at least as long as ``stop_timeout_ms``.
+and the whole transaction at ``stop_timeout_ms``. The server waits
+``safety.estop.latency_ms`` from the call and never past the caller's
+``deadline_ms``. A class that declares this transaction publishes a latency at
+least as long as ``stop_timeout_ms``.
 
 G6 counts a command that reaches the native or the bridge after the latch.
 The server's own protective retries (phase ``estop``) are not commands that
@@ -189,12 +187,13 @@ class ProtectiveBudgetTests(unittest.TestCase):
         self.assertTrue(stopped["safe_state_achieved"], stopped)
         self.assertEqual(protective[1]["message"]["params"]["name"], "get_status")
 
-    def test_a_delay_before_entry_does_not_shorten_the_shared_deadline(self):
-        """Both budgets are 400 ms, and the bridge is entered 200 ms late.
+    def test_a_delay_before_entry_does_not_extend_the_manifest_budget(self):
+        """Both budgets are 400 ms, the bridge is entered 200 ms late, and the command takes 242 ms.
 
-        The protective command then takes 242 ms. The bridge's own clock still
-        has the full 400 ms from entry. The server used to start its 400 ms at
-        the call and report a timeout while the bridge confirmed.
+        The server answers within ``safety.estop.latency_ms`` of the call
+        (CORE-074), so this receipt fails around 400 ms. A 900 ms caller
+        deadline does not extend that wait, and the stop is not given a fresh
+        400 ms at the moment the bridge is entered.
         """
         peer, client, server, device, session = _open(FIXTURE)
         self.addCleanup(close_server, server)
@@ -220,10 +219,42 @@ class ProtectiveBudgetTests(unittest.TestCase):
 
         McpClientBridge.estop = delayed
         self.addCleanup(setattr, McpClientBridge, "estop", original)
-        stopped = client.estop("budget", device_id=device, session_id=session)
+        started = time.monotonic()
+        stopped = client.estop("budget", device_id=device, session_id=session, deadline_ms=900)
+        elapsed = time.monotonic() - started
         self.assertTrue(burned["done"])
-        self.assertEqual(stopped["status"], "completed", stopped)
-        self.assertTrue(stopped["output"]["safe_state_achieved"], stopped)
+        self.assertEqual(stopped["status"], "failed", stopped)
+        self.assertFalse(stopped["output"]["safe_state_achieved"], stopped)
+        self.assertGreater(elapsed, 0.35)
+        self.assertLess(elapsed, 0.55)
+        # The command is still inside the bridge's own 400 ms when the server
+        # has already answered. Let it return before the server is closed.
+        time.sleep(0.25)
+
+    def test_an_immediate_failure_does_not_wait_out_the_caller_deadline(self):
+        """A stop that fails before it can publish a deadline returns at once.
+
+        Latency is 400 ms and the caller allowed 900 ms. The receipt is
+        ``native_failed`` well inside the manifest budget.
+        """
+        _peer, client, server, device, session = _open(FIXTURE)
+        self.addCleanup(close_server, server)
+        self.addCleanup(client.close)
+        live = server.devices[device]
+        live.safety.estop["latency_ms"] = 400
+        original = McpClientBridge.estop
+
+        def boom(self, reason="", ctx=None):
+            raise RuntimeError("stop refused before any deadline")
+
+        McpClientBridge.estop = boom
+        self.addCleanup(setattr, McpClientBridge, "estop", original)
+        started = time.monotonic()
+        stopped = client.estop("boom", device_id=device, session_id=session, deadline_ms=900)
+        elapsed = time.monotonic() - started
+        self.assertEqual(stopped["status"], "failed", stopped)
+        self.assertLess(elapsed, 0.25, elapsed)
+        self.assertEqual(stopped["error"]["details"]["reason"], "native_failed")
 
     def test_a_stop_that_cannot_fund_its_command_is_refused_at_compile(self):
         """The initial command slice is 0 only when the stop is 1 ms and shorter than the request.

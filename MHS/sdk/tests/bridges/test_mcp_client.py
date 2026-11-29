@@ -234,9 +234,9 @@ class McpLifecycleTests(unittest.TestCase):
 
     def test_a_status_read_released_within_the_budget_delays_the_proof(self):
         # The server reads state while it retires a command the e-stop cancelled.
-        # That read is an ordinary get_status. The proof waits for it, inside the
-        # stop budget, and samples again. While it is pending the safe state is
-        # not achieved.
+        # That read is an ordinary get_status. While it is pending the proof is
+        # withheld. Once it retires inside the stop budget, main's check rejects
+        # the stale sample and the one protective retry samples again.
         bridge,peer=self.make();entered,release=threading.Event(),threading.Event()
         observed,errors,during=[],[],[]
         def before(message,lane):
@@ -294,23 +294,28 @@ class McpLifecycleTests(unittest.TestCase):
         self.assertTrue(bridge.estop()['safe_state_achieved']);self.assertTrue(bridge.reset()['reset'])
 
     def test_a_declared_read_that_changes_the_peer_cannot_commit_a_stale_stop(self):
-        # Review reproduction: the protective get_status samples STOP, then a
-        # normal resource read (declared non-effectful) flips the peer to RUN
-        # before that sample could be committed.
-        bridge,peer=self.make();seen=[]
+        # The protective get_status samples STOP, then a normal resource read
+        # (declared non-effectful) flips the peer to RUN before that sample
+        # could be committed. Main's check rejects the stale sample and the
+        # one fresh command observes STOP. The normal read is what saw RUN.
+        bridge,peer=self.make();seen=[];normal=[]
         def after(message,response,lane):
             name=(message.get('params') or {}).get('name')
-            if name=='get_status' and lane=='protective':
-                seen.append(json.loads(response['result']['content'][0]['text'])['trigger_status'])
-                if len(seen)==1:
-                    peer.trigger_status='RUN'
-                    bridge.read('main')
+            if name=='get_status':
+                status=json.loads(response['result']['content'][0]['text'])['trigger_status']
+                if lane=='protective':
+                    seen.append(status)
+                    if len(seen)==1:
+                        peer.trigger_status='RUN'
+                        bridge.read('main')
+                else:
+                    normal.append(status)
             return response
         peer.after=after
         stopped=bridge.estop()
         self.assertTrue(stopped['safe_state_achieved'],stopped)
         self.assertEqual(peer.trigger_status,'STOP')
-        self.assertEqual(seen[0],'STOP');self.assertIn('RUN',seen);self.assertEqual(seen[-1],'STOP')
+        self.assertEqual(seen[0],'STOP');self.assertEqual(normal,['RUN']);self.assertEqual(seen[-1],'STOP')
         stops=[c for c in peer.calls if c['lane']=='protective' and c['message']['params']['name']=='run_control']
         observations=[c for c in peer.calls if c['lane']=='protective' and c['message']['params']['name']=='get_status']
         self.assertGreaterEqual(len(stops),2)
@@ -318,6 +323,120 @@ class McpLifecycleTests(unittest.TestCase):
         self.assertFalse(bridge._config['tools']['get_status']['effectful'])
         self.assertTrue(bridge.safety_status()['safe_state']['achieved'])
         self.assertFalse(bridge.safety_status()['remote_uncertain'])
+
+    def test_a_relative_deadline_bounds_the_stop(self):
+        # deadline_ms and an absolute deadline_at both cap the transaction.
+        # A command that blocks well past a 10 ms relative deadline does not
+        # hold the stop until the command returns.
+        bridge, peer = self.make()
+        entered, release = threading.Event(), threading.Event()
+
+        def before(message, lane):
+            if lane == 'protective':
+                entered.set()
+                release.wait(2)
+
+        peer.before = before
+        try:
+            started = time.monotonic()
+            stopped = bridge.estop('short', {'deadline_ms': 10})
+            elapsed = time.monotonic() - started
+            self.assertTrue(entered.is_set())
+            self.assertFalse(stopped['safe_state_achieved'], stopped)
+            self.assertLess(elapsed, 0.040, elapsed)
+        finally:
+            release.set()
+
+    def test_a_stop_the_protective_lane_rejects_before_dispatch_is_not_performed(self):
+        # The first stop dispatched its command and then abandoned it. The next
+        # stop is rejected by that lane before it sends anything.
+        bridge, peer = self.make(30)
+        entered, release = threading.Event(), threading.Event()
+
+        def before(message, lane):
+            if lane == 'protective':
+                entered.set()
+                release.wait(2)
+
+        peer.before = before
+        try:
+            stopped = bridge.estop('first', {'deadline_ms': 80})
+            self.assertTrue(entered.is_set())
+            self.assertTrue(stopped['performed'], stopped)
+            self.assertFalse(stopped['safe_state_achieved'])
+            count = len(peer.calls)
+            second = bridge.estop('second')
+            self.assertFalse(second['performed'], second)
+            self.assertFalse(second['safe_state_achieved'])
+            self.assertNotIn('estop', second)
+            self.assertEqual(len(peer.calls), count)
+        finally:
+            release.set()
+
+    def test_a_second_crossing_read_is_waited_out_and_does_not_earn_a_third_command(self):
+        # The first read retires inside the budget, so the stop takes main's one
+        # fresh command. The second read is pending at that retry's check and
+        # also retires inside the budget. The loop ends. No third command, and
+        # the stop does not return while the second read is still pending.
+        bridge, peer = self.make()
+        first_entered, second_entered = threading.Event(), threading.Event()
+        first_release, second_release = threading.Event(), threading.Event()
+        waits = {'n': 0}
+        started = {'second': False}
+        errors = []
+        original = McpClientBridge._wait_normal_if_pending
+
+        def before(message, lane):
+            if lane != 'normal' or (message.get('params') or {}).get('name') != 'get_status':
+                return
+            if not first_entered.is_set():
+                first_entered.set()
+                first_release.wait(2)
+            else:
+                second_entered.set()
+                second_release.wait(2)
+
+        def wait(self, context, epoch):
+            waits['n'] += 1
+            (first_release if waits['n'] == 1 else second_release).set()
+            return original(self, context, epoch)
+
+        def read():
+            try:
+                bridge.read('main')
+            except Exception as exc:
+                errors.append(exc)
+
+        def after(message, response, lane):
+            name = (message.get('params') or {}).get('name')
+            if lane == 'protective' and name == 'get_status' and waits['n'] == 1 and not started['second']:
+                started['second'] = True
+                threading.Thread(target=read).start()
+                if not second_entered.wait(1):
+                    errors.append(TimeoutError('second read did not reach the peer'))
+            return response
+
+        peer.before = before
+        peer.after = after
+        McpClientBridge._wait_normal_if_pending = wait
+        first = threading.Thread(target=read)
+        first.start()
+        self.assertTrue(first_entered.wait(1))
+        try:
+            stopped = bridge.estop()
+            self.assertFalse(stopped['safe_state_achieved'], stopped)
+            commands = [c for c in peer.calls if c['lane'] == 'protective'
+                        and c['message']['params']['name'] == 'run_control']
+            self.assertEqual(len(commands), 2, peer.calls)
+            self.assertEqual(waits['n'], 2)
+            self.assertTrue(second_entered.is_set())
+            self.assertFalse(bridge._pending)
+        finally:
+            first_release.set()
+            second_release.set()
+            McpClientBridge._wait_normal_if_pending = original
+            first.join(2)
+        self.assertEqual(errors, [])
 
     def test_a_stop_whose_budget_cannot_fund_dispatch_reports_not_performed(self):
         bridge,peer=self.make();before=len(peer.calls)
