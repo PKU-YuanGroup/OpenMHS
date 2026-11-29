@@ -76,9 +76,11 @@ its own still verifies locally.
 
 An endpoint refuses a request larger than `hello.limits.max_request_bytes`
 (1 MiB on the reference endpoint) with `MHS.LIMIT.PAYLOAD_TOO_LARGE`. The SDK
-client does not report that code. On stdio it reports the refusal only when
-the request times out (`MHS.OUTCOME.TIMEOUT`). On HTTP the endpoint closes
-the connection and the client raises `MHS.TRANSPORT.UNAVAILABLE`. Do not give
+client does not report that code reliably. On stdio it reports the refusal
+only when the request times out (`MHS.OUTCOME.TIMEOUT`). On HTTP the client
+raises `MHS.LIMIT.PAYLOAD_TOO_LARGE` when the endpoint's 413 answer reaches
+it, and `MHS.TRANSPORT.UNAVAILABLE` when the endpoint closes the connection
+before the client has finished sending. Do not give
 `MHSClient.verify_evidence(bundle)` a bundle above the limit. Its docstring
 says so and points to `verify_bundle`. The limits are not raised.
 
@@ -88,9 +90,13 @@ response, including an export of a larger log, fails with
 with `MHS.TRANSPORT.CLOSED` when the request cannot have had an effect, or
 `MHS.OUTCOME.UNKNOWN` when it can. The reference endpoint returns the whole
 log and ignores `since_receipt`; it does not advertise an export-size limit,
-so it does not return `MHS.EVIDENCE.EXPORT_TOO_LARGE`. A log past the client's
-read bound is the file `<state-dir>/evidence.jsonl`. `EvidenceLog(path=...)`
-loads it and `verify_bundle` checks it in the same process.
+so it does not return `MHS.EVIDENCE.EXPORT_TOO_LARGE`. For an endpoint that was
+started with a state directory, a log past the client's read bound is the file
+`<state-dir>/evidence.jsonl`: `EvidenceLog(endpoint_id, path)` loads it (the
+endpoint id is the one `mhs hello` prints), its `export()` gives the bundle and
+`verify_bundle` checks that bundle in the same process. An endpoint without a
+state directory keeps its log in memory only, and such a log cannot be fetched
+past the read bound.
 
 ## Exit codes
 

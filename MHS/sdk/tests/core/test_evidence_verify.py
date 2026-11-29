@@ -22,7 +22,7 @@ from mhs.bridge.base import Bridge
 from mhs.server import Capability, Device, MHSServer, Resource
 
 HERE = Path(__file__).resolve().parent
-SRC = HERE.parents[2] / "src"
+SRC = HERE.parents[1] / "src"   # MHS/sdk/src
 ENDPOINT_ID = "mhs://localhost/tests/blob-endpoint"
 DEVICE_ID = "mhs://localhost/tests/blob"
 BLOB_N = 1_200_000
