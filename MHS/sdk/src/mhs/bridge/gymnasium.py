@@ -676,10 +676,24 @@ def _rows(raw: bytes, shape: tuple[int, ...]) -> Any:
 _CARRIED = object()
 
 
+def _place(path: tuple) -> tuple:
+    """The kind of position a path leads to: its steps with every key's name left out.
+
+    ``("key", "cam")`` becomes ``"key"`` and ``("index", 2)`` becomes ``2``.
+    Which key of a mapping a value ends under is decided by the keys' own
+    equality, so a name can change between encoding a value and the finished
+    document. The depth, the kind of each container on the way and the index
+    in a Tuple cannot.
+    """
+
+    return tuple("key" if kind == "key" else ident for kind, ident in path)
+
+
 class _Direct:
     """What one encoding keeps for the array shortcut.
 
-    ``shapes`` are the shapes a frame can have. ``live`` is how many carried
+    ``places`` are the kinds of position, with the shape, at which a frame
+    field is. ``deepest`` is the longest of them. ``live`` is how many carried
     arrays the document holds and ``made`` how many were ever made. ``holds``
     are the identities of the containers under which one was made, so that
     settling can pass by every other part of the document. They are numbers,
@@ -688,13 +702,16 @@ class _Direct:
     it did not need to.
     """
 
-    __slots__ = ("shapes", "live", "made", "holds")
+    __slots__ = ("places", "deepest", "live", "made", "holds", "rest")
 
     def __init__(self, fields: Sequence[_FrameField]) -> None:
-        self.shapes = frozenset(tuple(field.shape) for field in fields)
+        self.places = frozenset((_place(field.path), tuple(field.shape)) for field in fields)
+        self.deepest = max((len(field.path) for field in fields), default=0)
         self.live = 0
         self.made = 0
         self.holds: set[int] = set()
+        # The fields whose node ``_settle`` did not turn into a descriptor: ``descriptorize`` reads those.
+        self.rest: list[_FrameField] = list(fields)
 
 
 class _Carried:
@@ -719,17 +736,18 @@ class _Carried:
         self.direct.live -= 1
 
 
-def _carrier(value: Any, direct: _Direct | None) -> dict | None:
+def _carrier(value: Any, direct: _Direct | None, place: tuple | None) -> dict | None:
     """A node carrying the bytes of an array that may be published as a frame, or None for main's encoder.
 
-    The value must be exactly a NumPy ``uint8`` ndarray whose shape is the
-    shape of some frame field: only such a value can be a well-formed frame
-    anywhere in the document. Where it is published, and so whether it is a
-    frame, is not known while the document is being built (``_settle``).
-    Nothing of the value but its type is touched before that is established.
+    The value must be exactly a NumPy ``uint8`` ndarray, and a frame field of
+    its shape must be at a position of its kind (``_place``): only such a
+    value can be a well-formed frame in the finished document. Which key it is
+    published under, and so whether it is one, is not known while the document
+    is being built (``_settle``). Nothing of the value but its type is touched
+    before that is established.
     """
 
-    if direct is None:
+    if direct is None or place is None:
         return None
     numpy = sys.modules.get("numpy")
     if numpy is None or type(value) is not getattr(numpy, "ndarray", None):
@@ -738,7 +756,7 @@ def _carrier(value: Any, direct: _Direct | None) -> dict | None:
         shape = tuple(int(axis) for axis in value.shape)
     except (AttributeError, TypeError, ValueError):
         return None
-    if shape not in direct.shapes:
+    if (place, shape) not in direct.places:
         return None
     raw = native_frame_bytes(value, shape)
     if raw is None:
@@ -781,6 +799,7 @@ def _settle(encoded: Any, fields: Sequence[_FrameField], direct: _Direct) -> Any
     left = direct.live
     if left < 1:
         return encoded
+    rest = []
     for field in fields:
         node = _node_at(encoded, field.path)
         carried = _carried(node)
@@ -788,6 +807,9 @@ def _settle(encoded: Any, fields: Sequence[_FrameField], direct: _Direct) -> Any
             node.clear()
             node.update(frame_descriptor(carried.raw, carried.shape))
             left -= 1
+        else:
+            rest.append(field)
+    direct.rest = rest
     if left < 1 or type(encoded) is not dict:
         return encoded
     holds = direct.holds
@@ -929,7 +951,8 @@ def _child_at(node: Any, kind: str, ident: Any, *, info: bool = False) -> tuple[
         # with the same characters (a ``str`` and an instance of a subclass
         # that does not equal it) make the name ambiguous: neither is the
         # field, and both stay as main published them.
-        matched = [child for key, child in node.items() if _names(key, ident)]
+        matched = [child for key, child in node.items()
+                   if (key == ident if type(key) is str else _names(key, ident))]
         if len(matched) != 1:
             return None
         return node, matched[0]
@@ -2371,39 +2394,65 @@ class GymnasiumBridge(Bridge):
         return list(self._frame_fields_frozen or [])
 
     # -- JSON <-> native ---------------------------------------------------
-    def _observation_json(self, value: Any, space: Any, direct: _Direct | None = None) -> Any:
+    def _observation_json(self, value: Any, space: Any, direct: _Direct | None = None,
+                          place: tuple | None = ()) -> Any:
         # The main branch's encoder. With ``direct``, wherever it would publish
         # ``{"values": ...}`` for an array that may be a frame, the node carries
         # that array's bytes instead, and the caller settles the finished
-        # document (``_settle``) or reads one node of it. Keys, names and their
-        # order are handled by the same expressions as on main; a container
-        # under which an array was carried is noted by its identity.
+        # document (``_settle``) or reads one node of it. ``place`` is the kind
+        # of position this node has (``_place``), or None where no frame field
+        # can be. Keys, names and their order are handled by the same
+        # expressions as on main; a container under which an array was carried
+        # is noted by its identity.
         kind = _space_kind(space)
         if kind == "discrete":
             return {"index": int(_plain_scalar(value))}
         if kind in ("box", "multidiscrete", "multibinary"):
-            carrier = _carrier(value, direct)
+            carrier = _carrier(value, direct, place)
             if carrier is not None:
                 return carrier
             return {"values": jsonable(value)}
-        made = direct.made if direct is not None else 0
+        if direct is None:
+            if kind == "dict" and isinstance(value, Mapping):
+                return {str(key): self._observation_json(value[key], space.spaces.get(key)) for key in value}
+            if kind == "tuple" and isinstance(value, (list, tuple)):
+                return {"items": [self._observation_json(item, sub) for item, sub in zip(value, space.spaces)]}
+            if space is not None and kind is None and isinstance(value, Mapping):
+                return jsonable(dict(value))
+            if isinstance(value, Mapping):
+                return {str(key): self._observation_json(item, None) for key, item in value.items()}
+            if isinstance(value, (list, tuple)) or hasattr(value, "tolist"):
+                plain = jsonable(value)
+                return {"values": plain} if isinstance(plain, list) else {"value": plain}
+            return {"value": jsonable(value)}
+        # The same branches with the shortcut. A container at the depth of the
+        # deepest frame field has nothing below it that can be a frame.
+        made = direct.made
+        below = place is not None and len(place) < direct.deepest
+        inside = place + ("key",) if below else None
         if kind == "dict" and isinstance(value, Mapping):
-            out = {str(key): self._observation_json(value[key], space.spaces.get(key), direct) for key in value}
+            out = {str(key): self._observation_json(value[key], space.spaces.get(key), direct, inside)
+                   for key in value}
         elif kind == "tuple" and isinstance(value, (list, tuple)):
-            out = {"items": [self._observation_json(item, sub, direct) for item, sub in zip(value, space.spaces)]}
+            if below:
+                out = {"items": [self._observation_json(item, sub, direct, place + (index,))
+                                 for index, (item, sub) in enumerate(zip(value, space.spaces))]}
+            else:
+                out = {"items": [self._observation_json(item, sub, direct, None)
+                                 for item, sub in zip(value, space.spaces)]}
         elif space is not None and kind is None and isinstance(value, Mapping):
             return jsonable(dict(value))
         elif isinstance(value, Mapping):
-            out = {str(key): self._observation_json(item, None, direct) for key, item in value.items()}
+            out = {str(key): self._observation_json(item, None, direct, inside) for key, item in value.items()}
         elif isinstance(value, (list, tuple)) or hasattr(value, "tolist"):
-            carrier = _carrier(value, direct)
+            carrier = _carrier(value, direct, place)
             if carrier is not None:
                 return carrier
             plain = jsonable(value)
             return {"values": plain} if isinstance(plain, list) else {"value": plain}
         else:
             return {"value": jsonable(value)}
-        if direct is not None and direct.made != made:
+        if direct.made != made:
             direct.holds.add(id(out))
         return out
 
@@ -2418,7 +2467,9 @@ class GymnasiumBridge(Bridge):
             return self._observation_json(self._last_observation, self.observation_space)
         direct = _Direct(fields)
         encoded = self._observation_json(self._last_observation, self.observation_space, direct)
-        return descriptorize(_settle(encoded, fields, direct), fields)
+        # A field whose node was settled as a descriptor needs no second look; the others are read
+        # by descriptorize exactly as it reads main's document.
+        return descriptorize(_settle(encoded, fields, direct), direct.rest)
 
     def _main_native_field(self, value: Any, space: Any) -> Any:
         """Convert one field the way an undescribed Tuple action is converted."""

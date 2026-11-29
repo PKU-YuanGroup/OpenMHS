@@ -2219,7 +2219,7 @@ class RoundSeventeenReviewTests(unittest.TestCase):
 
 
 class RoundNineteenReviewTests(unittest.TestCase):
-    """Settling reads only where an array was carried, and counts only the arrays the document still holds."""
+    """Settling counts only the arrays the document still holds, and reads only where one was carried."""
 
     def _encoded(self, space: Any, value: Any) -> tuple[Any, Any, Any, Any]:
         import mhs.bridge.gymnasium as module
@@ -2238,29 +2238,25 @@ class RoundNineteenReviewTests(unittest.TestCase):
             self.skipTest("numpy is not installed")
         camera = numpy.full((4, 4), 9, "uint8")
         other = numpy.full((4, 4), 7, "uint8")
-        inner = Dict({"placeholder": Discrete(2)})
-        inner.spaces.clear()
-        inner.spaces[1] = Box(low=0, high=200, shape=(4, 4), dtype="uint8")
-        inner.spaces["1"] = Discrete(2)
-        wide = Tuple(tuple(Discrete(2) for _ in range(50)))
-        space = Tuple((frame_box((4, 4)), wide, inner))
-        module, fields, direct, encoded = self._encoded(space, (camera, tuple(0 for _ in range(50)), {1: other, "1": 1}))
-        self.assertEqual(direct.made, 2)        # the camera, and the array under key 1
+        space = Dict({"cam": frame_box((4, 4))})
+        space.spaces[1] = Box(low=0, high=200, shape=(4, 4), dtype="uint8")
+        space.spaces["1"] = Discrete(2)
+        module, fields, direct, encoded = self._encoded(space, {"cam": camera, 1: other, "1": 1})
+        self.assertEqual(direct.made, 2)        # the camera, and the array under key 1 beside it
         self.assertEqual(direct.live, 1)        # ... which the key "1" replaced: it is gone, bytes and count
-        self.assertEqual(encoded["items"][2], {"1": {"index": 1}})
-        visited: list[int] = []
-        original = module._names
+        self.assertEqual(encoded["1"], {"index": 1})
+        rows: list[int] = []
+        original = module._rows
 
-        def counted(key: Any, name: str) -> bool:
-            visited.append(1)
-            return original(key, name)
+        def counted(raw: bytes, shape: Any) -> Any:
+            rows.append(1)
+            return original(raw, shape)
 
-        module._names = counted
-        self.addCleanup(setattr, module, "_names", original)
+        module._rows = counted
+        self.addCleanup(setattr, module, "_rows", original)
         settled = module._settle(encoded, fields, direct)
-        # The camera is found at its field's path (one "items" step); nothing else of the document is read.
-        self.assertEqual(len(visited), 1)
-        self.assertEqual(settled["items"][0]["frame"]["digest"], digest_of(camera.tobytes()))
+        self.assertEqual(settled["cam"]["frame"]["digest"], digest_of(camera.tobytes()))
+        self.assertEqual(rows, [])              # the camera was settled at its field; nothing was searched for
 
     def test_a_part_of_the_document_without_carried_arrays_is_passed_by(self) -> None:
         try:
@@ -2269,17 +2265,20 @@ class RoundNineteenReviewTests(unittest.TestCase):
             self.skipTest("numpy is not installed")
         camera = numpy.full((4, 4), 9, "uint8")
         other = numpy.full((4, 4), 7, "uint8")
-        wide = Tuple(tuple(Discrete(2) for _ in range(50)))
-        nested = Tuple((Box(low=0, high=200, shape=(4, 4), dtype="uint8"),))
-        space = Tuple((frame_box((4, 4)), wide, nested))
-        module, fields, direct, encoded = self._encoded(space, (camera, tuple(0 for _ in range(50)), (other,)))
-        self.assertEqual((direct.made, direct.live), (2, 2))
+        space = Dict({
+            "a": Dict({"cam": frame_box((4, 4))}),
+            "w": Tuple(tuple(Discrete(2) for _ in range(50))),
+            "b": Dict({"mask": Box(low=0, high=200, shape=(4, 4), dtype="uint8")}),
+        })
+        value = {"a": {"cam": camera}, "w": tuple(0 for _ in range(50)), "b": {"mask": other}}
+        module, fields, direct, encoded = self._encoded(space, value)
+        self.assertEqual((direct.made, direct.live), (2, 2))    # "mask" is at a position of the camera's kind
         self.assertIn(id(encoded), direct.holds)
-        self.assertIn(id(encoded["items"][2]), direct.holds)            # the Tuple that holds the other array
-        self.assertNotIn(id(encoded["items"][1]), direct.holds)         # the wide part holds none
+        self.assertIn(id(encoded["b"]), direct.holds)           # the mapping that holds the other array
+        self.assertNotIn(id(encoded["w"]), direct.holds)        # the wide part holds none
         settled = module._settle(encoded, fields, direct)
-        self.assertEqual(settled["items"][0]["frame"]["digest"], digest_of(camera.tobytes()))
-        self.assertEqual(settled["items"][2], {"items": [{"values": other.tolist()}]})
+        self.assertEqual(settled["a"]["cam"]["frame"]["digest"], digest_of(camera.tobytes()))
+        self.assertEqual(settled["b"], {"mask": {"values": other.tolist()}})
         self.assertEqual(direct.live, 0)
 
     def test_a_bare_array_where_a_mapping_is_declared_is_main_s_rows(self) -> None:
@@ -2296,6 +2295,59 @@ class RoundNineteenReviewTests(unittest.TestCase):
         bridge = bridge_for(self, FrameEnv(space, [pixels]), frame_min_samples=1)
         self.assertTrue(bridge.serves_frames())
         self.assertEqual(bridge.call(RESET, {})["observation"], expected)   # the root is no frame position
+
+
+class RoundTwentyReviewTests(unittest.TestCase):
+    """An array is carried only where a frame field of its shape is at a position of the same kind."""
+
+    def test_arrays_at_positions_of_another_kind_are_main_s_rows_from_the_start(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import mhs.bridge.gymnasium as module
+
+        camera = numpy.full((4, 4), 9, "uint8")
+        other = numpy.full((4, 4), 7, "uint8")
+        mask = Box(low=0, high=200, shape=(4, 4), dtype="uint8")
+        replaced = Dict({"placeholder": Discrete(2)})
+        replaced.spaces.clear()
+        replaced.spaces[1] = mask
+        replaced.spaces["1"] = Discrete(2)
+        worlds = {
+            # the camera is item 0 of the root Tuple; nothing else is at that position
+            "an array a key replaced inside a wide Tuple, and one after it": (
+                Tuple((frame_box((4, 4)), Tuple((replaced,) + tuple(Discrete(2) for _ in range(40))), mask)),
+                (camera, ({1: other, "1": 1},) + tuple(0 for _ in range(40)), other)),
+            "an array in a one-item Tuple after a wide Tuple": (
+                Tuple((frame_box((4, 4)), Tuple(tuple(Discrete(2) for _ in range(40))), Tuple((mask,)))),
+                (camera, tuple(0 for _ in range(40)), (other,))),
+        }
+        for label, (space, value) in worlds.items():
+            with self.subTest(world=label):
+                parent = _parent_bridge_class()(env=FrameEnv(space, [value]))
+                self.addCleanup(parent.close)
+                expected = parent.call(RESET, {})["observation"]
+                bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
+                bridge.call(RESET, {})
+                fields = bridge._frame_fields()
+                direct = module._Direct(fields)
+                encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
+                self.assertEqual((direct.made, direct.live), (1, 1))        # the camera and nothing else
+                self.assertEqual(direct.holds, {id(encoded)})
+                self.assertEqual(encoded["items"][1:], expected["items"][1:])   # main's nodes already
+                published = bridge.observation_json()
+                self.assertEqual(published["items"][0]["frame"]["digest"], digest_of(camera.tobytes()))
+                self.assertEqual(published["items"][1:], expected["items"][1:])
+
+    def test_the_kind_of_a_position_leaves_out_names_and_keeps_tuple_indexes(self) -> None:
+        import mhs.bridge.gymnasium as module
+
+        self.assertEqual(module._place(()), ())
+        self.assertEqual(module._place((("key", "cam"),)), ("key",))
+        self.assertEqual(module._place((("index", 2), ("key", "top"))), (2, "key"))
+        self.assertNotEqual(module._place((("index", 0),)), module._place((("index", 1),)))
+        self.assertEqual(module._place((("key", "a"), ("key", "x"))), module._place((("key", "b"), ("key", "y"))))
 
 
 class MultiBinary:
@@ -2400,26 +2452,32 @@ class RoundEighteenReviewTests(unittest.TestCase):
         wide = 60000
         camera = numpy.full((4, 4), 9, "uint8")
         other = numpy.full((4, 4), 7, "uint8")
-        space = Tuple((frame_box((4, 4)), Tuple(tuple(Discrete(2) for _ in range(wide))),
-                       Box(low=0, high=200, shape=(4, 4), dtype="uint8")))
-        bridge = bridge_for(self, FrameEnv(space, [(camera, tuple(0 for _ in range(wide)), other)]),
-                            frame_min_samples=1)
+        # One mapping holds the camera, a wide run of other fields and, after them, an array of the camera's
+        # shape that is no frame. It is at a position of the camera's kind, so it is carried and must be found.
+        spaces: dict = {"cam": frame_box((4, 4))}
+        value: dict = {"cam": camera}
+        for index in range(wide):
+            spaces["d%d" % index] = Discrete(2)
+            value["d%d" % index] = 0
+        spaces["mask"] = Box(low=0, high=200, shape=(4, 4), dtype="uint8")
+        value["mask"] = other
+        bridge = bridge_for(self, FrameEnv(Dict(spaces), [value]), frame_min_samples=1)
         bridge.call(RESET, {})
         fields = bridge._frame_fields()
         direct = module._Direct(fields)
         encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
-        self.assertEqual(direct.live, 2)        # the camera, and the array after the wide part that is no frame
+        self.assertEqual(direct.live, 2)
         tracemalloc.start()
         try:
             settled = module._settle(encoded, fields, direct)
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
-        self.assertEqual(settled["items"][0], {"frame": {"shape": [4, 4], "dtype": "uint8",
-                                                         "digest": digest_of(camera.tobytes())}})
-        self.assertEqual(settled["items"][2], {"values": other.tolist()})
-        self.assertEqual(len(settled["items"][1]["items"]), wide)
-        # Finding the second array meant passing every entry of the wide part; nothing was collected on the way.
+        self.assertEqual(settled["cam"], {"frame": {"shape": [4, 4], "dtype": "uint8",
+                                                    "digest": digest_of(camera.tobytes())}})
+        self.assertEqual(settled["mask"], {"values": other.tolist()})
+        self.assertEqual(len(settled), wide + 2)
+        # Finding the second array meant passing every entry of the mapping; nothing was collected on the way.
         self.assertLess(peak, 64 * 1024)
 
 
