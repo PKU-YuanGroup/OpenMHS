@@ -2082,6 +2082,343 @@ class RoundSixteenReviewTests(unittest.TestCase):
             self.assertNotEqual(receipt["status"], "completed", receipt)             # no frame is published there
 
 
+class RoundSeventeenReviewTests(unittest.TestCase):
+    def test_an_array_published_at_another_camera_of_its_shape_is_described_without_a_walk(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+
+        class FoldedName(str):
+            """A name that compares and hashes without regard to case: "CAM" and "cam" are one dict key."""
+
+            def __hash__(self) -> int:
+                return hash(str.lower(self))
+
+            def __eq__(self, other: Any) -> bool:
+                return isinstance(other, str) and str.lower(self) == str.lower(other)
+
+            def __ne__(self, other: Any) -> bool:
+                return not self.__eq__(other)
+
+        shared = FoldedName("cam")
+        names = [FoldedName("CAM"), shared, shared]
+
+        class _Key:
+            def __init__(self, index: int) -> None:
+                self.index = index
+
+            def __hash__(self) -> int:
+                return self.index
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+            def __str__(self) -> str:
+                return names[self.index]
+
+        pixels = numpy.arange(16, dtype="uint8").reshape(4, 4)
+
+        def factory() -> FrameEnv:
+            keys = [_Key(0), _Key(1), _Key(2)]
+            space = Dict({"placeholder": Discrete(2)})
+            space.spaces.clear()
+            space.spaces[keys[0]] = frame_box((4, 4))
+            space.spaces[keys[1]] = Discrete(2)
+            space.spaces[keys[2]] = frame_box((4, 4))
+            return FrameEnv(space, [{keys[0]: None, keys[1]: 0, keys[2]: pixels}], render_mode="rgb_array")
+
+        parent = _parent_bridge_class()(env=factory())
+        self.addCleanup(parent.close)
+        expected = parent.call(RESET, {})["observation"]
+        (published,) = expected.values()        # the mapping keeps the first key, "CAM", with the later value
+        self.assertEqual(published, {"values": pixels.tolist()})
+        import mhs.bridge.gymnasium as module
+        original = module._values_bytes
+        calls = {"n": 0}
+
+        def counted(values: Any, shape: Any) -> Any:
+            calls["n"] += 1
+            return original(values, shape)
+
+        module._values_bytes = counted
+        self.addCleanup(setattr, module, "_values_bytes", original)
+        driver, server, client, device = serve(factory(), samples=1)
+        self.addCleanup(close_server, server)
+        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+        calls["n"] = 0
+        current = driver.inner.observation_json()
+        # The rows main publishes under "CAM" are a well-formed frame of that camera, so the document has
+        # its descriptor; the array's own bytes gave it, and no row was built or walked for it.
+        self.assertEqual([(str.__str__(key), value) for key, value in current.items()],
+                         [("CAM", {"frame": {"shape": [4, 4], "dtype": "uint8",
+                                             "digest": digest_of(pixels.tobytes())}})])
+        self.assertEqual(calls["n"], 0)
+        receipt = client.invoke(RENDER, {"width": 4, "height": 4, "camera": "observation.CAM"}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        blob = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
+        self.assertTrue(png_matches(blob, pixels.tobytes(), (4, 4)))
+
+    def test_a_replaced_value_releases_its_bytes_when_it_is_replaced(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+
+        class _Name(str):
+            pass
+
+        class _Key:
+            def __init__(self, number: int) -> None:
+                self.number = number
+
+            def __hash__(self) -> int:
+                return self.number
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+            def __str__(self) -> str:
+                return _Name("cam")        # a separate, equal name each time: one document key
+
+        keys = [_Key(index) for index in range(13)]
+        space = Dict({"placeholder": Discrete(2)})
+        space.spaces.clear()
+        space.spaces[keys[0]] = frame_box((4, 4))
+        for key in keys[1:12]:
+            space.spaces[key] = Box(low=0, high=200, shape=(4, 4), dtype="uint8")
+        space.spaces[keys[12]] = Discrete(2)
+        pixels = numpy.full((4, 4), 9, "uint8")
+        observation = {key: pixels for key in keys[:12]}
+        observation[keys[12]] = 1
+        bridge = bridge_for(self, FrameEnv(space, [observation]), frame_min_samples=1)
+        self.assertTrue(bridge.serves_frames())
+        import mhs.bridge.gymnasium as module
+        original = module.native_frame_bytes
+        live = {"now": 0, "peak": 0}
+
+        class _Counted(bytes):
+            def __del__(self) -> None:
+                live["now"] -= 1
+
+        def counted(value: Any, shape: Any) -> Any:
+            raw = original(value, shape)
+            if raw is None:
+                return None
+            live["now"] += 1
+            live["peak"] = max(live["peak"], live["now"])
+            return _Counted(raw)
+
+        module.native_frame_bytes = counted
+        self.addCleanup(setattr, module, "native_frame_bytes", original)
+        published = bridge.call(RESET, {})["observation"]
+        self.assertEqual([(str.__str__(key), value) for key, value in published.items()], [("cam", {"index": 1})])
+        self.assertGreaterEqual(live["peak"], 1)        # the arrays did take the direct route
+        self.assertLessEqual(live["peak"], 2)           # the one being stored and the one it replaces
+        self.assertEqual(live["now"], 0)
+
+
+class _SubName(str):
+    """Equal to the plain string of its characters: the same document key."""
+
+
+class _AliasName(str):
+    """Equal only to itself: a second document key with the same characters."""
+
+    def __hash__(self) -> int:
+        return id(self) >> 4
+
+    def __eq__(self, other: Any) -> bool:
+        return other is self
+
+    def __ne__(self, other: Any) -> bool:
+        return other is not self
+
+
+class _FoldedName(str):
+    """Compares and hashes without regard to case: "CAM" and "cam" are one document key."""
+
+    def __hash__(self) -> int:
+        return hash(str.lower(self))
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, str) and str.lower(self) == str.lower(other)
+
+    def __ne__(self, other: Any) -> bool:
+        return not self.__eq__(other)
+
+
+class _NamedKey:
+    """A native key that is only itself and converts to a chosen name object."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __hash__(self) -> int:
+        return id(self) >> 4
+
+    def __eq__(self, other: Any) -> bool:
+        return other is self
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class _RecordingBridge(GymnasiumBridge):
+    rendered: Any = None
+
+    @staticmethod
+    def _png_bytes(data: bytes, shape: Any, max_bytes: int) -> Any:
+        _RecordingBridge.rendered = (bytes(data), tuple(shape))
+        return GymnasiumBridge._png_bytes(data, shape, max_bytes)
+
+
+class ShortcutEqualsDescriptorizeTests(unittest.TestCase):
+    """The array shortcut is an optimisation of one rule and never a second rule.
+
+    For generated observations whose keys convert to every kind of name (plain
+    strings, equal and unequal ``str`` subclasses, names that fold case, one
+    shared name object, keys that are equal and convert differently), the
+    published observation equals ``descriptorize`` of the encoding made
+    without the shortcut, and a render returns the bytes of that encoding's
+    well-formed frame or is refused where it has none.
+    """
+
+    SHAPES = [(4, 4), (2, 8), (4, 4, 3)]
+    SPELLINGS = ["cam", "CAM", "Cam", "1", "depth"]
+
+    def _name(self, rng: Any, shared: list) -> str:
+        kind = rng.choice(["exact", "exact", "sub", "alias", "folded", "shared"])
+        spelling = rng.choice(self.SPELLINGS)
+        if kind == "exact":
+            return spelling
+        if kind == "sub":
+            return _SubName(spelling)
+        if kind == "alias":
+            return _AliasName(spelling)
+        if kind == "folded":
+            return _FoldedName(spelling)
+        if not shared:
+            shared.append(rng.choice([_SubName, _AliasName, _FoldedName])(spelling))
+        return rng.choice(shared)
+
+    def _key(self, rng: Any, shared: list) -> Any:
+        roll = rng.random()
+        if roll < 0.15:
+            return rng.choice(self.SPELLINGS)
+        if roll < 0.22:
+            return rng.choice([1, True, 1.0])
+        return _NamedKey(self._name(rng, shared))
+
+    def _value(self, rng: Any, numpy: Any, shape: tuple) -> Any:
+        def array(dims: tuple, dtype: str = "uint8") -> Any:
+            return numpy.asarray(rng.choices(range(256), k=int(numpy.prod(dims))), dtype=dtype).reshape(dims)
+
+        roll = rng.random()
+        if roll < 0.62:
+            return array(shape)
+        if roll < 0.74:
+            return array(rng.choice([other for other in self.SHAPES if other != shape]))
+        if roll < 0.86:
+            return array(shape).tolist()
+        if roll < 0.93:
+            return None
+        return array(shape, "int64")
+
+    def _node(self, rng: Any, numpy: Any, depth: int, shared: list) -> tuple[Any, Any]:
+        roll = rng.random()
+        if depth < 2 and roll < 0.22:
+            return self._mapping(rng, numpy, depth + 1, shared, rng.randint(1, 3))
+        if depth < 2 and roll < 0.32:
+            pairs = [self._node(rng, numpy, depth + 1, shared) for _ in range(rng.randint(1, 3))]
+            return Tuple(tuple(sub for sub, _ in pairs)), tuple(value for _, value in pairs)
+        if roll < 0.80:
+            shape = rng.choice(self.SHAPES)
+            return frame_box(shape), self._value(rng, numpy, shape)
+        if roll < 0.90:
+            shape = rng.choice(self.SHAPES)
+            return Box(low=0, high=200, shape=shape, dtype="uint8"), self._value(rng, numpy, shape)
+        return Discrete(2), rng.randint(0, 1)
+
+    def _mapping(self, rng: Any, numpy: Any, depth: int, shared: list, count: int) -> tuple[Any, Any]:
+        space = Dict({"placeholder": Discrete(2)})
+        space.spaces.clear()
+        value: dict = {}
+        for _ in range(count):
+            key = self._key(rng, shared)
+            space.spaces[key], value[key] = self._node(rng, numpy, depth, shared)
+        return space, value
+
+    def _shown(self, node: Any) -> Any:
+        if type(node) is dict:
+            for key in node:
+                self.assertIsInstance(key, str)             # nothing the encoder carried is published
+            return ("dict", [(str.__str__(key), type(key).__name__, self._shown(value))
+                             for key, value in node.items()])
+        if type(node) is list:
+            return ("list", [self._shown(item) for item in node])
+        return node
+
+    def test_generated_observations(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import random
+
+        import mhs.bridge.gymnasium as module
+
+        frame_worlds = renders = refused = 0
+        for seed in range(700):
+            rng = random.Random(seed)
+            shared: list = []
+            if rng.random() < 0.2:
+                space, value = self._node(rng, numpy, 0, shared)
+            else:
+                space, value = self._mapping(rng, numpy, 0, shared, rng.randint(1, 5))
+            bridge = _RecordingBridge(env=FrameEnv(space, [value]), frame_min_samples=1)
+            store = LocalArtifactStore()
+            store.bind("mhs://localhost/frames")
+            try:
+                bridge.call(RESET, {})
+                if bridge._last_observation is None:
+                    continue
+                fields = bridge._frame_fields()
+                plain = bridge._observation_json(bridge._last_observation, bridge.observation_space)
+                expected = module.descriptorize(plain, fields) if fields else plain
+                with self.subTest(seed=seed):
+                    self.assertEqual(self._shown(bridge.observation_json()), self._shown(expected))
+                if not fields:
+                    continue
+                frame_worlds += 1
+                names = bridge._render_camera_names()
+                for field in fields:
+                    if field.name not in names:
+                        continue
+                    node = module._node_at(plain, field.path)
+                    wanted = module._node_frame_bytes(node, field.shape) if node is not None else None
+                    _RecordingBridge.rendered = None
+                    try:
+                        bridge.call(RENDER, {"width": field.shape[1], "height": field.shape[0],
+                                             "camera": field.name}, publisher_context(store, "generated"))
+                    except MHSError as exc:
+                        self.assertEqual(code(exc), "MHS.DEVICE.PRECONDITION_UNMET", (seed, field.name, exc))
+                    with self.subTest(seed=seed, camera=field.name):
+                        if wanted is None:
+                            refused += 1
+                            self.assertIsNone(_RecordingBridge.rendered)
+                        else:
+                            renders += 1
+                            self.assertEqual(_RecordingBridge.rendered, (wanted, tuple(field.shape)))
+            finally:
+                store.close()
+                bridge.close()
+        # The generator reaches every outcome often enough to mean something.
+        self.assertGreater(frame_worlds, 300)
+        self.assertGreater(renders, 200)
+        self.assertGreater(refused, 100)
+
+
 class RenderBindingTests(unittest.TestCase):
     def test_only_this_bridges_frame_render_is_recognised(self) -> None:
         frame = {
