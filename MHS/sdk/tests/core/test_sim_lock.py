@@ -175,6 +175,7 @@ class RunSettingsTests(unittest.TestCase):
         self.assertEqual(run_settings(lock), {
             "display": "xvfb", "writable_env": True, "source_on_path": True, "build_env": {},
             "graphics": None, "lfs": None, "assets": [], "asset_mount": None, "run_env": {}, "repo_url": None,
+            "checkout_name": None,
         })
         lock["notes"] = "see the installed environment was writable during the gate"
         self.assertFalse(run_settings(lock)["writable_env"])
@@ -215,6 +216,7 @@ class RunSettingsTests(unittest.TestCase):
         self.assertEqual(plain, {
             "display": None, "writable_env": False, "source_on_path": False, "build_env": {},
             "graphics": None, "lfs": None, "assets": [], "asset_mount": None, "run_env": {}, "repo_url": None,
+            "checkout_name": None,
         })
 
 

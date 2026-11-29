@@ -243,6 +243,25 @@ class PlannerTests(_Case):
         self.assertEqual(_command(planned["gate"]["argv"])[:2], ["xvfb-run", "-a"])
         self.assertIn("XDG_RUNTIME_DIR=/tmp", _envs(planned["serve"]["argv"]))
 
+    def test_a_checkout_name_mounts_the_clone_a_second_time_under_that_name(self) -> None:
+        # vikashplus/Adroit: the model's mesh paths are ../Adroit/resources/meshes/..., the clone directory is
+        # `adroit`, and the gate could only load the model where the file system ignored case.
+        plain = plan(self.pkg, self._lock(), home=self.home)
+        clone = Path(plain["clone"])
+        document = self._lock(checkout_name="Adroit")
+        self.assertEqual(STORE.validate(document, SCHEMA), [])
+        planned = plan(self.pkg, document, home=self.home)
+        alias = f"{clone}:{clone.parent / 'Adroit'}:ro"
+        for argv in (planned["gate"]["argv"], planned["serve"]["argv"]):
+            self.assertIn(alias, _mounts(argv), argv)
+            self.assertIn(f"{clone}:{clone}:ro", _mounts(argv))
+        self.assertNotIn(alias, _mounts(planned["install"]["argv"]))
+        self.assertNotIn(alias, _mounts(plain["gate"]["argv"]))
+        same = plan(self.pkg, self._lock(checkout_name=clone.name), home=self.home)   # already that name: no second mount
+        self.assertEqual(_mounts(same["gate"]["argv"]), _mounts(plain["gate"]["argv"]))
+        for bad in ("../x", "a/b", "", ".hidden", "x" * 101):
+            self.assertTrue(STORE.validate(self._lock(checkout_name=bad), SCHEMA), repr(bad))
+
     def test_assets_mount_and_run_env_stay_off_the_install_container(self) -> None:
         cases = (
             (None, "/assets"),

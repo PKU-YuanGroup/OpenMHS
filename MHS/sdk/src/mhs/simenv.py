@@ -1081,6 +1081,10 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     if settings["source_on_path"]:
         gate_mounts.append(_mount(src, "/src", read_only=True))
         pythonpath += ":/src"
+    checkout_name = fetched.get("checkout_name")
+    if checkout_name and checkout_name != clone.name:
+        # The tree refers to its own checkout by name (../<name>/...): the same clone, read-only, under that name.
+        gate_mounts.append(_mount(clone, str(clone.parent / checkout_name), read_only=True))
     asset_items = fetched["assets"]
     asset_root = home_path / "assets" / slug
     asset_mount = container_asset_mount(fetched["asset_mount"]) if asset_items else None

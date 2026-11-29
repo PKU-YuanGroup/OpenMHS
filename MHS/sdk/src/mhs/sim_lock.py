@@ -158,6 +158,10 @@ def container_asset_mount(value: str | None) -> str:
     return value
 
 
+#: ``environment.checkout_name``: one directory name, never a path.
+_CHECKOUT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
 def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
     """Everything the planner needs to start the recorded run.
 
@@ -165,6 +169,7 @@ def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
     fetch settings (``graphics``, ``lfs``, ``assets``, ``asset_mount``, ``run_env``, and ``upstream.repo_url``).
     A field that is present wins, including a false boolean. Otherwise the ``notes`` phrases of records written
     before the fields existed supply the first three. ``build_env`` and the fetch fields have no notes form.
+    ``checkout_name`` is the name the tree uses for its own checkout, or ``None``.
     An absent fetch field is ``None`` (``graphics``, ``lfs``, ``asset_mount``, ``repo_url``) or an empty
     collection (``assets``, ``run_env``, ``build_env``). This does not decide validity; :func:`check_record` does.
     """
@@ -192,6 +197,7 @@ def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
         asset_mount = None
     run_env = _run_env_settings(environment)
     repo = _upstream(lock).get("repo_url")
+    checkout = environment.get("checkout_name")
     return {
         "display": display if display == "xvfb" else None,
         "writable_env": writable,
@@ -203,6 +209,7 @@ def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
         "asset_mount": asset_mount,
         "run_env": run_env,
         "repo_url": repo if isinstance(repo, str) else None,
+        "checkout_name": checkout if isinstance(checkout, str) and _CHECKOUT_NAME.match(checkout) else None,
     }
 
 

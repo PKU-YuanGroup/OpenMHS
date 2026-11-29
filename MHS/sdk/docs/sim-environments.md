@@ -35,6 +35,8 @@ Exit codes are the CLI table. 2 is usage: a bad flag, an unknown package, or a r
 | gate | `--network none`, read-only | `/env/bin/python -m mhs.driver check <package> --root <tree> --backend sim --json --no-report` |
 | serve | `--network none`, read-only, and `-i` | `/env/bin/python -m mhs serve <package> --backend sim --stdio --state-dir /state` |
 
+A record with `checkout_name` gets the clone mounted a second time, read-only, as a sibling directory with that name, for an upstream whose files refer to their own checkout directory by name.
+
 The export never runs git-lfs's smudge filter: `git archive` is called with the filter switched off, so every host exports the pointer files of the commit, and only a record with `lfs` gets them replaced. Without that the export held object contents on a host with git-lfs and the objects, pointer files on any other, and a missing object made the filter download into the clone.
 
 `serve --mcp` passes `--mcp` in place of `--stdio`. Nothing listens on a network port. The serve command never includes `--allow-hardware`, `--arm`, `-p` or `--publish`.
