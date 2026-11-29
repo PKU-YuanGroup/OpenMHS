@@ -591,6 +591,11 @@ class Linorobot2(RosDriver):
     # The device resource reads no topic: /odom/unfiltered, /imu/data and /scan are published from world updates, so
     # they are silent while the e-stop holds the world paused; a resource that waited for them would fail NOT_READY
     # after every reset and delay every command by its timeout.  They stay explicit read capabilities below.
+    # The continuously published topics are those explicit reads, not state fields: the launch bridge publishes
+    # /clock (gazebo.launch.py:140), DiffDrive publishes /odom/unfiltered (diff_drive.urdf.xacro:10), and the IMU and
+    # lidar systems publish /imu/data and /scan (imu.urdf.xacro:17-20, generic_laser.urdf.xacro:6-14).  There is no
+    # free-running state field in the main resource, so nothing is excluded from the state hash.
+    volatile_fields = ()
     estop_latency_ms = 1500
     commands = {
         _CMD_VEL_ID: _CMD_VEL,
