@@ -3142,6 +3142,61 @@ class RoundThirtyOneReviewTests(unittest.TestCase):
         self.assertEqual(published, {"cam": {"values": pixels.tolist()}})   # main's document from the same values
 
 
+class RoundThirtyTwoReviewTests(unittest.TestCase):
+    def test_touching_the_bridge_while_its_decision_is_being_stored_does_not_block(self) -> None:
+        env = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        bridge = bridge_for(self, env, frame_min_samples=1)
+        outcome: dict[str, Any] = {}
+
+        def holder() -> None:
+            # A finaliser that runs on the thread holding the decision's lock and reads the bridge
+            # (as cyclic collection can make one do) must come back.
+            with bridge._frames_lock:
+                outcome["space"] = bridge.action_space
+                outcome["frames"] = bridge.serves_frames()
+
+        thread = threading.Thread(target=holder, daemon=True)
+        thread.start()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(outcome["frames"])
+
+    def test_an_opener_compares_the_decision_with_the_environment_held_now(self) -> None:
+        first = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        bridge = bridge_for(self, first, frame_min_samples=1)
+        decided = bridge._frames
+        self.assertIs(decided.env, first)
+        # An opener that sampled an earlier environment and resumes now finds the held environment's
+        # own decision: it is kept, not marked as replaced.
+        self.assertTrue(bridge._decide_frame_world())
+        self.assertIs(bridge._frames, decided)
+        self.assertTrue(bridge.serves_frames())
+
+    def test_the_decision_object_is_made_before_the_lock_is_taken(self) -> None:
+        import mhs.bridge.gymnasium as module
+
+        env = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        bridge = bridge_for(self, env, frame_min_samples=1)
+        with bridge._frames_lock:
+            bridge._frames = None
+        held: list[bool] = []
+        original = module._Frames
+
+        owned = getattr(bridge._frames_lock, "_is_owned", None)
+        if owned is None:  # pragma: no cover - a runtime whose re-entrant lock does not tell
+            self.skipTest("this runtime's lock does not report its owner")
+
+        class Watching(original):                       # type: ignore[misc, valid-type]
+            def __init__(self, *args: Any) -> None:
+                held.append(bool(owned()))              # does this thread hold the lock right now?
+                super().__init__(*args)
+
+        module._Frames = Watching
+        self.addCleanup(setattr, module, "_Frames", original)
+        self.assertTrue(bridge._decide_frame_world())
+        self.assertEqual(held, [False])                 # one decision, constructed outside the lock
+
+
 class MultiBinary:
     """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
 
