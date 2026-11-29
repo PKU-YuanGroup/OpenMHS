@@ -1079,7 +1079,11 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         _mount(env_dir, "/env", read_only=not settings["writable_env"]),
     ]
     if settings["source_on_path"]:
-        gate_mounts.append(_mount(src, "/src", read_only=True))
+        # An editable install (`pip install -e .`) keeps the package in /src. A record that also says the upstream
+        # writes into its own installed package (writable_env) then needs that directory writable: it is the export
+        # under the simulator home, this build's own copy of the pinned commit, never the clone.
+        editable = any(" -e " in f" {command} " for command in commands)
+        gate_mounts.append(_mount(src, "/src", read_only=not (settings["writable_env"] and editable)))
         pythonpath += ":/src"
     checkout_name = fetched.get("checkout_name")
     if checkout_name and checkout_name != clone.name:

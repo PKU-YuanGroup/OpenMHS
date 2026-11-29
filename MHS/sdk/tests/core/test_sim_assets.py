@@ -262,6 +262,25 @@ class PlannerTests(_Case):
         for bad in ("../x", "a/b", "", ".hidden", "x" * 101):
             self.assertTrue(STORE.validate(self._lock(checkout_name=bad), SCHEMA), repr(bad))
 
+    def test_an_editable_install_with_a_writable_environment_gets_a_writable_source_mount(self) -> None:
+        # etaoxing/kitchen-shift: setup.py lists no package data, so only `pip install -e .` has the models, and the
+        # constructor writes a generated MJCF into its own package directory, which is then the export at /src.
+        src = "/src"
+        def mode(**environment: object) -> list[str]:
+            planned = plan(self.pkg, self._lock(**environment), home=self.home)
+            return [item for argv in (planned["gate"]["argv"], planned["serve"]["argv"])
+                    for item in _mounts(argv) if item.split(":")[1] == src]
+        both = mode(install=["pip install -e ."], source_on_path=True, writable_env=True)
+        self.assertEqual(len(both), 2)
+        self.assertTrue(all(not item.endswith(":ro") for item in both), both)
+        for environment in (
+            {"install": ["pip install -e ."], "source_on_path": True},                       # not writable
+            {"install": ["pip install ."], "source_on_path": True, "writable_env": True},     # not editable
+        ):
+            mounts = mode(**environment)
+            self.assertEqual(len(mounts), 2)
+            self.assertTrue(all(item.endswith(":ro") for item in mounts), (environment, mounts))
+
     def test_assets_mount_and_run_env_stay_off_the_install_container(self) -> None:
         cases = (
             (None, "/assets"),
@@ -310,12 +329,22 @@ class PlannerTests(_Case):
         self.assertGreaterEqual(len(locks), 136)
         home = self.home / "unused"
         path_keys = {"home", "src", "env", "state", "cache_uv", "constraints", "build_record", "log"}
+        with_lfs = 0
         for path in locks:
             planned = plan(path.parent, home=home)
+            declared = json.loads(path.read_text(encoding="utf-8"))["environment"]
             self.assertEqual(set(planned["settings"]),
                              {"display", "writable_env", "source_on_path", "build_env"}, str(path))
+            # A record that states none of the fetch fields plans exactly what it planned before they existed.
             for key in ("graphics", "lfs", "assets", "run_env"):
-                self.assertNotIn(key, planned, str(path))
+                if key in declared:
+                    self.assertIn(key, planned, str(path))
+                else:
+                    self.assertNotIn(key, planned, str(path))
+            with_lfs += "lfs" in declared
+            if "lfs" in declared or "assets" in declared:
+                self.assertTrue(path_keys <= set(planned["paths"]), str(path))
+                continue
             self.assertEqual(set(planned["paths"]), path_keys, str(path))
             self.assertIn("slim-bookworm", planned["image"]["dockerfile"])
             self.assertNotIn("-vulkan-", planned["image"]["tag"])
