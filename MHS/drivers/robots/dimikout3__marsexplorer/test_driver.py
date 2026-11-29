@@ -97,7 +97,9 @@ class MarsExplorerCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("gym:explorer-v01", "F0"))
+        # The fake backend publishes the fake's contract; the sim contract is fidelity_by_backend["sim"].
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:mars-explorer pure Python grid-world fake", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "none")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))

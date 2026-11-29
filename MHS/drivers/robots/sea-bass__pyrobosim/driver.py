@@ -14,8 +14,11 @@ Scope: world reset (``cap.world.reset.v1``), location/hallway open and close,
 the world inflation radius, and a read-only world state.  Robot navigation,
 pick/place, dynamics stepping, editing of world entities, sensors, rendering
 and the optional ROS 2 interface are NOT COVERED.  The fake backend is an
-analytic package stand-in; it never imports or runs the clone.  This package
-is model-authored and unreviewed, and it is checked on the fake backend only.
+analytic package stand-in; it never imports or runs the clone.  The sim backend
+opens the upstream ``pyrobosim.core.world.World`` from the packaged
+``roscon_2024_workshop_world.yaml`` scene, unchanged.  Rendering, a window and
+the ROS 2 interface are not used.  This package is model-authored and
+unreviewed.
 """
 
 from mhs.driver import (
@@ -45,6 +48,77 @@ _OPEN_RESULT = {
     "success": Field("boolean", description="True only when the native ExecutionResult is a success"),
 }
 
+#: The packaged upstream scene the sim backend loads.  It is the upstream's own ROSCon 2024
+#: workshop world (``pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:1-2``) and the only
+#: packaged scene that declares the ``table`` and ``fridge`` locations the package's conformance
+#: inputs name (``pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:192-216``).  It is loaded
+#: unchanged; no entity is added, renamed, removed, unlocked or otherwise edited by this package.
+_SIM_SCENE = "roscon_2024_workshop_world.yaml"
+
+#: Fidelity of the real simulator, served only on ``backend="sim"``.  The class-level ``fidelity``
+#: below describes the analytic fake.  Every statement cites the pinned clone line.
+_SIM_FIDELITY = {
+    "engine": "pyrobosim 5.0.1: 2D world model with collision geometry "
+              "(docs/source/index.rst:6; pyrobosim/pyproject.toml:5-7; "
+              "pyrobosim/pyrobosim/core/world.py:26-92)",
+    "fidelity_level": "F0",
+    "determinism": {
+        "kind": "none",
+        "seed_control": "reset_required",
+        "notes": "World.reset(deterministic=False, seed=seed) calls np.random.seed(seed) and reloads the world "
+                 "(pyrobosim/pyrobosim/core/world.py:100-125); the reset action echoes that seed.  A supplied "
+                 "seed controls the inspected sampling path (pyrobosim/pyrobosim/core/world.py:846-868, "
+                 "1145-1158; pyrobosim/pyrobosim/utils/polygon.py:216-233).  Matching endpoint hashes have yet "
+                 "to be established.  The initial load and the other actions draw no seed from this driver.",
+    },
+    "timestep_ms": 0,
+    "realtime_factor": 0,
+    "reset": "partial",
+    "snapshot_restore": False,
+    "gaps": [
+        "the driver serves the world-level interface only (reset, location/hallway open and close, the "
+         "inflation radius and read-only state); it binds no step action and never advances simulated time, so "
+         "timestep_ms is 0 and no dynamics or contact is integrated (pyrobosim/pyrobosim/core/world.py:26-92; "
+         "pyrobosim/pyrobosim/core/dynamics.py:46-70)",
+        "the scene is the packaged roscon_2024_workshop_world.yaml loaded unchanged; the driver adds no "
+         "location, object or robot and builds no scene of its own (pyrobosim/pyrobosim/core/yaml_utils.py:93-108)",
+        "World.reset reloads source_yaml_file and, with deterministic=False, resamples object and robot poses "
+         "from the seeded global NumPy RNG.  Pose coordinates are omitted from served reads.  Sampling can still "
+         "affect published entity membership or the result of closing a hallway.  Open and close draw no random "
+         "values and operate on the current world.  The reload does not reapply the YAML params to the existing "
+         "World and add_robot only raises the inflation radius to the robot radius, so the reset does not restore "
+         "inflation_radius to the YAML value and a written value above the robot radius survives it "
+         "(pyrobosim/pyrobosim/core/world.py:100-125, 674-715, 717-771, 758-766, 846-868, 947-962, 1110-1115, "
+         "1145-1158, 1179-1190; pyrobosim/pyrobosim/core/yaml_utils.py:119-127)",
+        "snapshot_restore is false: the driver binds no mhs.snapshot/mhs.restore, and the pinned source states "
+         "no World snapshot or restore method (searched pyrobosim/pyrobosim/core/world.py:26-1811; the only "
+         "snapshot in the core is robot.py:335-341, about planner graphs)",
+        "no wall-clock pacing: the actions return when their world update is done; the YAML-started lidar "
+         "sensor thread only computes measurements and is stopped by World.shutdown "
+         "(pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:33; "
+         "pyrobosim/pyrobosim/sensors/lidar.py:75-115; pyrobosim/pyrobosim/core/world.py:130-143)",
+    ],
+}
+
+
+def _build_sim_world(**_options):
+    """Open the real upstream ``World`` from the packaged, unchanged scene YAML.
+
+    ``WorldYamlLoader.from_file`` reads the file, builds the world with the upstream constructors and
+    stores the path as ``world.source_yaml_file`` so ``World.reset`` reloads that same file
+    (``pyrobosim/pyrobosim/core/yaml_utils.py:93-108``, ``pyrobosim/pyrobosim/core/world.py:119-120``).
+    Importing ``pyrobosim.core`` runs the plugin registration the scene needs: the ``rrt`` path planner
+    (``pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:20``,
+    ``pyrobosim/pyrobosim/navigation/rrt.py:20``, ``pyrobosim/pyrobosim/navigation/__init__.py:8-11``)
+    and the ``lidar`` sensor (``pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:26``,
+    ``pyrobosim/pyrobosim/sensors/lidar.py:21``, ``pyrobosim/pyrobosim/sensors/__init__.py:7-9``), because
+    ``pyrobosim.core.robot`` imports both packages (``pyrobosim/pyrobosim/core/robot.py:19,27``).
+    """
+    from pyrobosim.core.yaml_utils import WorldYamlLoader
+    from pyrobosim.utils.general import get_data_folder
+
+    return WorldYamlLoader().from_file(get_data_folder() / _SIM_SCENE)
+
 
 class PyrobosimWorld(Driver):
     device_id = "pyrobosim"
@@ -53,7 +127,9 @@ class PyrobosimWorld(Driver):
     mode = "simulated"
     risk = "R1"
     native = "pyrobosim.core.world:World"
-    backends = {"fake": ".fake:FakePyrobosim"}
+    # The fake is a package entry point; the sim entry is a callable so the unchanged
+    # driver.lock.json (which names only the fake, G2) stays authoritative for the fake surface.
+    backends = {"fake": ".fake:FakePyrobosim", "sim": _build_sim_world}
     display_name = "PyRoboSim world simulator"
     vendor = "sea-bass"
     model = "PyRoboSim World"
@@ -107,6 +183,36 @@ class PyrobosimWorld(Driver):
         Fact("The world YAML schema documents inflation_radius as the collision padding radius around rooms, "
              "hallways and locations and does not give a numeric range.", source="vendor_doc",
              ref="docs/source/yaml/world_schema.rst:11"),
+        Fact("WorldYamlLoader.from_file reads a world YAML, builds it with the upstream constructors, and stores "
+             "the path as world.source_yaml_file.", source="upstream_code",
+             ref="pyrobosim/pyrobosim/core/yaml_utils.py:93-108"),
+        Fact("World.reset(deterministic=False) reloads world.source_yaml_file, so a reset restores the packaged "
+             "scene file.", source="upstream_code", ref="pyrobosim/pyrobosim/core/world.py:119-120"),
+        Fact("The packaged ROSCon 2024 workshop scene declares the locations table (category table) and fridge "
+             "(category storage, is_open true) that the package's conformance inputs name.",
+             source="upstream_code", ref="pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:192-216"),
+        Fact("The ROSCon 2024 workshop scene asks for the 'rrt' path planner.",
+             source="upstream_code",
+             ref="pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:20"),
+        Fact("RRTPlanner registers itself under the plugin name 'rrt' when pyrobosim.navigation.rrt is imported.",
+             source="upstream_code", ref="pyrobosim/pyrobosim/navigation/rrt.py:20"),
+        Fact("pyrobosim.navigation imports a_star, prm, rrt and world_graph, running their plugin registration.",
+             source="upstream_code", ref="pyrobosim/pyrobosim/navigation/__init__.py:8-11"),
+        Fact("The ROSCon 2024 workshop scene asks for the 'lidar' sensor and sets start_sensor_threads true.",
+             source="upstream_code",
+             ref="pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:26-33"),
+        Fact("Lidar2D registers itself under the plugin name 'lidar' when pyrobosim.sensors.lidar is imported.",
+             source="upstream_code", ref="pyrobosim/pyrobosim/sensors/lidar.py:21"),
+        Fact("pyrobosim.sensors imports fov and lidar, running their plugin registration.",
+             source="upstream_code", ref="pyrobosim/pyrobosim/sensors/__init__.py:7-9"),
+        Fact("Robot starts its sensor threads in its constructor when start_sensor_threads is true.",
+             source="upstream_code", ref="pyrobosim/pyrobosim/core/robot.py:138-140"),
+        Fact("pyrobosim.core.robot imports the navigation types and the sensors package, so importing "
+             "pyrobosim.core runs both plugin registrations before the scene is loaded.", source="upstream_code",
+             ref="pyrobosim/pyrobosim/core/robot.py:19-28"),
+        Fact("RobotDynamics2D.step takes the timestep dt as a per-call argument and no world-level physics "
+             "step exists; this driver binds no step action.", source="upstream_code",
+             ref="pyrobosim/pyrobosim/core/dynamics.py:46-70"),
     ]
     safe_state = (
         "Every robot's dynamics velocity is zeroed, World.shutdown cancels busy simulated robot actions and "
@@ -146,6 +252,16 @@ class PyrobosimWorld(Driver):
             "snapshot; the fake models only a fixed placeholder initial state",
         ],
     }
+    #: The real simulator's contract, selected on ``backend="sim"`` only.  The class-level ``fidelity``
+    #: above stays the fake's contract, so the fake endpoint never publishes the simulator's claims.
+    fidelity_by_backend = {"sim": _SIM_FIDELITY}
+
+    def fidelity_for(self, backend=None):
+        """The fidelity contract of the opened backend (the fake unless this is the sim backend)."""
+        selected = self.backend if backend is None else backend
+        out = dict(type(self).fidelity or {})
+        out.update(dict(type(self).fidelity_by_backend.get(selected, {})))
+        return out
 
     @read("world_state", type="object", description="Names and open states of the simulated world entities",
           properties={
@@ -203,6 +319,15 @@ class PyrobosimWorld(Driver):
         self._zero_velocities()
         self.native.shutdown()
         self._zero_velocities()
+
+    def teardown(self):
+        # The packaged scene starts a lidar sensor thread
+        # (pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:33; the
+        # Robot constructor starts it, pyrobosim/pyrobosim/core/robot.py:138-140); World.shutdown joins
+        # that thread (pyrobosim/pyrobosim/core/world.py:130-143).  Only the sim backend owns it; the
+        # fake's close behaviour is unchanged.
+        if self.backend == "sim":
+            self.native.shutdown()
 
     def _zero_velocities(self):
         for name in list(self.native.get_robot_names()):
