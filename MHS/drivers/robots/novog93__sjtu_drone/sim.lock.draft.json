@@ -1,0 +1,78 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/amd64",
+    "base_image": "ros:humble-ros-base",
+    "python": "3.10",
+    "system_packages": [
+      "build-essential",
+      "cmake",
+      "gazebo",
+      "libgazebo-dev",
+      "pkg-config",
+      "python3-lxml",
+      "python3-setuptools",
+      "python3-yaml",
+      "ros-humble-ament-cmake",
+      "ros-humble-ament-cmake-ros",
+      "ros-humble-gazebo-dev",
+      "ros-humble-gazebo-msgs",
+      "ros-humble-gazebo-plugins",
+      "ros-humble-gazebo-ros",
+      "ros-humble-geometry-msgs",
+      "ros-humble-joint-state-publisher",
+      "ros-humble-nav-msgs",
+      "ros-humble-rclcpp",
+      "ros-humble-rclpy",
+      "ros-humble-robot-state-publisher",
+      "ros-humble-ros2launch",
+      "ros-humble-sensor-msgs",
+      "ros-humble-std-msgs",
+      "ros-humble-tf2",
+      "ros-humble-tf2-geometry-msgs",
+      "ros-humble-tf2-msgs",
+      "ros-humble-tf2-ros",
+      "ros-humble-xacro"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "ros": {
+      "distro": "humble",
+      "packages": [
+        "sjtu_drone_description",
+        "sjtu_drone_bringup"
+      ],
+      "processes": [
+        [
+          "ros2",
+          "launch",
+          "sjtu_drone_bringup",
+          "sjtu_drone_gazebo.launch.py",
+          "use_gui:=false",
+          "world:=/opt/ros/humble/share/gazebo_ros/worlds/empty.world"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/simple_drone/state",
+          "/simple_drone/gt_pose"
+        ],
+        "timeout_s": 300
+      }
+    },
+    "run_env": {
+      "GAZEBO_MODEL_PATH": "/usr/share/gazebo-11/models"
+    }
+  },
+  "upstream": {
+    "commit": "3f8627ebddf390fd35ffb84b8654b62e0b66fca2"
+  },
+  "notes": "linux/amd64, not arm64: Gazebo Classic 11 and the ROS 2 Humble gazebo_ros/gazebo_plugins integration have amd64 binaries but no arm64 binaries. The package that decided it is ros-humble-gazebo-ros (with ros-humble-gazebo-plugins and the plain gazebo/libgazebo-dev packages it needs): ros-humble-gazebo-ros and ros-humble-gazebo-plugins are absent from the Humble arm64 index, and ros-humble-gazebo-dev depends on gazebo and libgazebo-dev, which Ubuntu jammy arm64 does not provide. Humble, not Jazzy: README.md:9-11 says the package is tested with ROS 2 on Ubuntu 22.04 and Gazebo 11, and sjtu_drone_description/README.md:3 says the plugin is for Gazebo 11 and ROS 2 Humble. The graph is the upstream sjtu_drone_bringup/sjtu_drone_gazebo.launch.py with use_gui:=false, so it starts no gzclient, RViz, teleop or joystick node; it includes gazebo_ros's gzserver.launch.py, which loads the init and factory system plugins that serve /pause_physics, /get_model_list and /reset_world, and starts robot_state_publisher, joint_state_publisher, the upstream spawn_drone node and a static transform. The launch loads gazebo_ros's empty.world instead of the upstream playground.world, to keep the offline amd64 server small; the empty world has the sun and ground plane, which resolve through run_env GAZEBO_MODEL_PATH=/usr/share/gazebo-11/models, and it leaves Gazebo's default ODE step and real-time factor (the upstream playground.world explicitly sets 0.001 s, real-time factor 1 and 1000 Hz). The playground's decorative model:// scenery is not in the pinned tree and is not loaded, so no model-database download is attempted. The bringup package.xml also declares rviz2, xterm, imu_tools, teleop_twist_keyboard and joy for its interactive launch and teleop; this record starts only sjtu_drone_gazebo.launch.py, which imports and starts none of them, so they are not installed. ready.topics are the two topics the driver reads. The amd64 image runs under emulation, so wall-clock timing (the 250 ms stall interval, the 2 s read timeouts and the 300 s ready timeout) is not native. This is a draft until mhs sim record writes sim.lock.json after a passing gate."
+}

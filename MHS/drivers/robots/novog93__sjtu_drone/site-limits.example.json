@@ -19,6 +19,22 @@
         "angular_z": {"min": -100, "max": 100, "unit": "1", "source": "operator",
                       "reason": "example only: replace with the deployment's cmd_vel component envelope"}
       }
+    },
+    "mhs://localhost/sjtu-drone/sim/sjtu-drone-gazebo": {
+      "x-cap.novog93.cmd_vel.v1": {
+        "linear_x": {"min": -100, "max": 100, "unit": "1", "source": "operator",
+                     "reason": "example only: replace with the deployment's cmd_vel component envelope"},
+        "linear_y": {"min": -100, "max": 100, "unit": "1", "source": "operator",
+                     "reason": "example only: replace with the deployment's cmd_vel component envelope"},
+        "linear_z": {"min": -100, "max": 100, "unit": "1", "source": "operator",
+                     "reason": "example only: replace with the deployment's cmd_vel component envelope"},
+        "angular_x": {"min": -100, "max": 100, "unit": "1", "source": "operator",
+                      "reason": "example only: replace with the deployment's cmd_vel component envelope"},
+        "angular_y": {"min": -100, "max": 100, "unit": "1", "source": "operator",
+                      "reason": "example only: replace with the deployment's cmd_vel component envelope"},
+        "angular_z": {"min": -100, "max": 100, "unit": "1", "source": "operator",
+                      "reason": "example only: replace with the deployment's cmd_vel component envelope"}
+      }
     }
   }
 }

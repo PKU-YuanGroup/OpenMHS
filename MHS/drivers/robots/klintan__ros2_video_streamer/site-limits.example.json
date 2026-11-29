@@ -1,0 +1,33 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
+  "openmhs": "0.9",
+  "site": "Example ROS 2 video-streamer deployment (operator data, not a device fact)",
+  "issued_by": {
+    "id": "operator:example"
+  },
+  "notes": "This R0 sensor-only profile declares no numeric actuation or measurement limit. Its only overlayable input is the closed camera selector of cap.sensing.image.v1, already enumerated as 'color'; the example repeats that value rather than inventing a bound. The live device id is the declared id plus /sim/camera-simulator.",
+  "devices": {
+    "mhs://localhost/video_streamer": {
+      "cap.sensing.image.v1": {
+        "camera": {
+          "allowed": [
+            "color"
+          ],
+          "source": "operator",
+          "reason": "operator confirms the only declared color stream; no other camera is served"
+        }
+      }
+    },
+    "mhs://localhost/video_streamer/sim/camera-simulator": {
+      "cap.sensing.image.v1": {
+        "camera": {
+          "allowed": [
+            "color"
+          ],
+          "source": "operator",
+          "reason": "operator confirms the only declared color stream; no other camera is served"
+        }
+      }
+    }
+  }
+}

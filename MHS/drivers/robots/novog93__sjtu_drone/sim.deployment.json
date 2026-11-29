@@ -1,0 +1,71 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "sjtu-drone-gazebo",
+  "fidelity": {
+    "engine": "Gazebo 11 gzserver with the pinned sjtu_drone model plugin libplugin_drone.so; the deployment runs the upstream sjtu_drone_gazebo.launch.py with use_gui:=false (no GUI client), spawns the upstream xacro model, and loads gazebo_ros's empty.world instead of the upstream playground.world; the loaded world declares no <physics> block, so Gazebo's default engine type and step are not stated for it by the pinned tree (see the gaps)",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "seed_control": "none",
+      "notes": "The loaded empty world declares no physics block; the process passes no gzserver --seed or --lockstep, so gzserver's wall-clock-paced World::Step sets the time base, the plugin calls drand48() without a seed (its noise coefficients are 0.00 in the shipped drone.yaml), and ODE contacts, gzserver scheduling and ROS 2 DDS delivery make runs non-repeatable; the default 1 ms step and real-time factor 1 are not measured here."
+    },
+    "timestep_ms": 1,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "partial",
+    "snapshot_restore": false,
+    "gaps": [
+      "The deployment loads gazebo_ros's empty.world instead of the upstream playground.world, because the playground's decorative model:// scenery is not in the pinned tree and the offline gate cannot fetch it (sjtu_drone_description/README.md:16-20; playground.world:124-125); the empty world's sun and ground_plane resolve through GAZEBO_MODEL_PATH=/usr/share/gazebo-11/models, so no model-database download is attempted. The upstream playground.world explicitly sets the ODE 0.001 s maximum step, real-time factor 1 and 1000 Hz update rate (playground.world:71-75); the loaded empty.world:3-12 declares no <physics> block, so Gazebo's default engine type, 1 ms maximum step and real-time factor 1 apply, but neither the loaded world nor the pinned gazebo_classic source states those defaults (the gazebo_classic companion's gazebo/physics/PhysicsEngine.cc:74-79 reads them from the SDF, whose defaults are outside the clone); the upstream playground.world states 0.001 s and real-time factor 1, but that world is not loaded, and the record does not measure the realized step or rate. The deployment also does not prove the apt Gazebo/gazebo_ros versions are the pinned gazebo_ros 3.9.0 and Gazebo 11.15.1 releases the companion citations name, and rosbridge cannot read the installed versions.",
+      "The upstream launch starts robot_state_publisher, joint_state_publisher and a static transform in addition to gzserver and the spawn_drone node; the driver binds none of them. The record passes use_gui:=false, so no gzclient is started; the gazebo launch also starts no RViz, teleop or joystick node, and the separate bringup/teleop launch is not used.",
+      "The plugin publishes state and gt_pose from its world-update callback; both are silent while the world is paused, so the driver's state and pose reads time out after the e-stop. The device resource reads no topic and stays readable.",
+      "cmd_mode is published only from SwitchModeCallback (the dronevel_mode callback), and cmd_vel carries only client publications; the driver does not declare reads for them. The cmd_vel receipt reports the values handed to rosbridge, not a measured pose or velocity.",
+      "The e-stop is the gazebo_ros world pause: it freezes the world's simulation time and stops the plugin's world-update callback, but it is not a measured standstill. Another ROS 2 client of /unpause_physics, the Gazebo GUI or a WorldControl multi_step can resume or advance the world, and MHS does not watch it after the confirmation window. No unpause or re-enable is offered.",
+      "The plugin keeps navi_state, the stored cmd_vel and the control-mode flags through /reset_world and through its own reset publication; a zero Twist is not a stop and, in position-control mode, its linear fields are position targets. The reset paths do not clear the stored command; the shipped drone.yaml sets the plugin's drift and small-noise coefficients to 0.00 (drone.yaml:54-57), so the stored command is what the client sent, and the operator recovers outside MHS.",
+      "The launch's spawn_drone node calls the gazebo_ros /spawn_entity service and exits after the call; ros2 launch keeps the graph alive. The drone is spawned at the world origin from the upstream xacro with the shipped /simple_drone namespace; the launch supplies no other pose.",
+      "The camera, IMU, sonar, GPS and odometry topics and the Python control nodes are outside the declared surface. The model's camera and ray sensors are always_on in the xacro; whether the headless server can initialize the camera rendering without a display is unverified, and the driver does not read them.",
+      "The record runs the linux/amd64 image under emulation on the orchestrator's host, because Gazebo Classic 11 and gazebo_ros have no arm64 binaries: the 250 ms stall interval and the SDK's 2 s read timeout are client execution bounds, and the 300 s ready timeout is a record setting; none has been measured on native amd64.",
+      "Contact and actuator fidelity are not validated: the drone is a rigid body with the plugin's PID controllers and the shipped maxForce 30 (sjtu_drone_bringup/config/drone.yaml:52-53), and the empty world's ground contact and motor/thrust response are not calibrated against a real quadrotor; there is no F2 actuator/sensor/noise model and no F3 validation record."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "operator_required",
+        "reason": "the launch includes gazebo_ros's gzserver.launch.py and passes its world argument (sjtu_drone_bringup/launch/sjtu_drone_gazebo.launch.py:98-105), processes the xacro with drone.yaml and spawns it (launch:39-44, 109-114; urdf/sjtu_drone.urdf.xacro:69); the record passes use_gui:=false and .../empty.world (sim.lock environment.ros), and README.md:11 names Gazebo 11. The loaded empty.world declares no <physics> block, so the default engine type and step are not stated by the pinned source."
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the deployed graph is a rigid-body physics simulation with the upstream PID controllers and contacts, not calibrated against a real quadrotor; F1 records that level, and the gaps state that contact and actuator fidelity is not validated"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "the loaded empty world declares no physics block; the process passes no gzserver --seed or --lockstep and gzserver's World::Step is wall-clock paced, so no seed or lockstep time base is set; the plugin calls drand48() without a seed (its noise coefficients are 0.00), and ODE contacts, gzserver scheduling and ROS 2 DDS delivery are not deterministic"
+      },
+      "timestep_ms": {
+        "source": "operator_required",
+        "reason": "the loaded gazebo_ros empty.world:3-12 declares no physics block; Gazebo's default ODE maximum step is 1 ms, but neither the world file nor the pinned gazebo_classic tree states that number (gazebo/physics/PhysicsEngine.cc:74-79 reads it from the SDF, whose defaults are outside the clone), and the record does not measure the realized step"
+      },
+      "realtime_factor": {
+        "source": "operator_required",
+        "reason": "the loaded gazebo_ros empty.world:3-12 declares no physics block; Gazebo's default real-time factor is 1.0, but neither the world file nor the pinned gazebo_classic tree states that number (PhysicsEngine.cc:74-79 reads it from the SDF, whose defaults are outside the clone), and the record does not measure the realized factor under amd64 emulation"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "gzserver runs on its own clock: gzserver.launch.py leaves lockstep false (companion gazebo_ros_pkgs/gazebo_ros/launch/gzserver.launch.py:110-113), the init plugin publishes /clock from its world-update callback (gazebo_ros_init.cpp:206-207), and the deployment starts no lockstep controller or replay"
+      },
+      "reset": {
+        "source": "upstream_code",
+        "ref": "sjtu_drone_description/src/plugin_drone_private.cpp:36-56"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the launch and the world declare no snapshot or restore path; the reset paths are the gazebo_ros /reset_world service and the plugin's reset publication/Reset(), and neither saves or restores state"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the launch (launch/sjtu_drone_gazebo.launch.py:67-75, 98-105, 109-114), the unloaded upstream physics (playground.world:71-75), the loaded empty.world:3-12 and the pinned source that reads defaults from the SDF (PhysicsEngine.cc:74-79), the plugin's world-update outputs, cmd_mode and partial reset (plugin_drone.cpp:134-154, plugin_drone_private.cpp:36-56, 328-339), the zero noise (drone.yaml:52-57), amd64 emulation, and unfetched scenery (sjtu_drone_description/README.md:16-20)"
+      }
+    }
+  }
+}

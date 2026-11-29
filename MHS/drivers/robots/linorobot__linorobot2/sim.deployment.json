@@ -1,0 +1,72 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "linorobot2-gazebo",
+  "fidelity": {
+    "engine": "Gazebo Sim 8 (Harmonic) with the gz-sim DiffDrive and IMU systems and the Sensors system for the gpu_lidar and rgbd_camera; gz-sim loads its default gz-physics DART engine (the world SDF declares type=ode, but the Physics system plugin names no engine), and the upstream turtlebot3_world runs headless (-r -s --headless-rendering, no GUI client)",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "seed_control": "none",
+      "notes": "The world SDF names no seed (turtlebot3_world.sdf:14-18); the server runs in real time (-r) and is paced by the wall clock, and gz-physics contacts, sensor sampling and ROS 2 DDS delivery are not deterministic; no replay or seed is claimed."
+    },
+    "timestep_ms": 10,
+    "realtime_factor": 1,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The clone has no stop of its own: its only parameter_bridge carries topics only (linorobot2_gazebo/launch/gazebo.launch.py:136-157), so /world/turtlebot3_world/control and /world/turtlebot3_world/stats exist only through the operator-run ros_gz parameter_bridge (companion ros_gz README.md:86 and :52); without them the e-stop fails closed.",
+      "The WorldControl reply is true for any request the simulator queued (companion gz_sim SimulationRunner.cc:1375-1377); it is not a confirmation. The e-stop is confirmed by fresh /world/turtlebot3_world/stats samples whose paused flag is true (PublishStats copies currentInfo.paused at SimulationRunner.cc:534), after discarding the first sample. The statistics publisher is throttled to 10 messages per second (SimulationRunner.cc:806-808); the 40 ms minimum spacing and the 600 ms window are this package's client bounds, not upstream values, and two samples in that window must report paused true.",
+      "The paused flag is not a measured standstill: the GUI (not started here), a WorldControl multi_step (SimulationRunner.cc:1445-1452) or any other control-service client can unpause or step the world, and MHS does not watch the flag after the e-stop.",
+      "While paused, DiffDrive does not publish /odom/unfiltered (DiffDrive.cc:501-503) and the IMU system does not publish /imu/data (Imu.cc:145-146); the device resource reads no topic and the explicit odometry, IMU and scan reads time out. /clock keeps the frozen time.",
+      "The world is the launch default turtlebot3_world (linorobot2_gazebo/launch/gazebo.launch.py:66-69, linorobot2_gazebo/worlds/turtlebot3_world.sdf:11); the docker gazebo service defaults to playground (docs/docker.md:322). This deployment starts turtlebot3_world explicitly; any other world leaves the declared endpoints absent.",
+      "The 2wd robot description includes the generic_laser and depth_sensor macros (linorobot2_description/urdf/robots/2wd.urdf.xacro:66-76); they instantiate a gpu_lidar (linorobot2_description/urdf/sensors/laser.urdf.xacro:48) and an rgbd_camera (linorobot2_description/urdf/sensors/depth_sensor.urdf.xacro:57). Rendering runs through Mesa software with --headless-rendering because this container has no GPU or display, and EGL_PLATFORM=surfaceless with GALLIUM_DRIVER=llvmpipe selects that path. The camera and point-cloud topics are not exposed by the driver and image capture is NOT COVERED.",
+      "The deployment starts gz sim, the description launch, create and the bridge directly, not the upstream gazebo.launch.py; it does not start the EKF (robot_localization) or command_timeout nodes, and it does not bridge /joint_states or the camera topics. The spawner is ros_gz_sim create with -topic robot_description and -name linorobot2 (the pinned launch passes -entity at gazebo.launch.py:128, which create does not define; companion ros_gz ros_gz_sim/src/create.cpp:47 defines -name); create exits after one spawn, so a Python supervisor waits for one gz /scan sample, writes a marker and keeps the process alive, and the bridge starts only after that marker. The declared surface is /clock, /cmd_vel, /odom/unfiltered, /imu/data, /scan, /world/turtlebot3_world/control and /world/turtlebot3_world/stats.",
+      "The declared re-enable publishes a zero Twist on /cmd_vel before the unpause: DiffDrive keeps the last Twist it received (DiffDrive.cc:637-644) and the bridge forwards /cmd_vel while paused, but the zero is unacknowledged and a stored command can still act for a few world steps; the world resumes from the state it paused in, body velocities included.",
+      "The drive and sensors are ideal: DiffDrive applies the commanded body velocity as wheel-joint speeds with no motor torque, current, saturation or wheel-slip model (linorobot2_description/urdf/controllers/diff_drive.urdf.xacro:4-17), and the wheel links declare no friction or contact surface (linorobot2_description/urdf/mech/wheel.urdf.xacro:19-32); contacts and traction use the DART engine's defaults. The IMU, gpu_lidar and rgbd_camera declare no noise model (linorobot2_description/urdf/sensors/imu.urdf.xacro:16-22, linorobot2_description/urdf/sensors/laser.urdf.xacro:47-75, linorobot2_description/urdf/sensors/depth_sensor.urdf.xacro:56-76).",
+      "The apt ros-jazzy-ros-gz-* and gz packages are whatever the Jazzy Debian repository resolves to; the companion citations pin the source behavior of gz-sim 8.15.0, ros_gz 1.0.25 and gz-transport 13.6.0, not the installed patch version. rosbridge cannot read their versions.",
+      "The e-stop's control call timeout is 400 ms and the fresh read-back bound is 600 ms; both are client execution bounds, and estop_latency_ms 1500 is this package's declared budget, leaving margin for the bridge. The world starts unpaused (-r), so the first pause is the e-stop. A world reset is not offered: the started gz-sim control service can rewind the world (companion gz_sim SimulationRunner.cc:1354-1361, 370-386, 891-894; companion ros_gz ros_gz_interfaces/msg/WorldControl.msg:4), but the robot is spawned after the server's initial entity state is captured (SimulationRunner.cc:1776), so a reset returns to the world without the robot; mhs.safety.reset only releases the latch and leaves the world paused. No snapshot/restore path is bridged either (companion gz_sim src/systems/scene_broadcaster/SceneBroadcaster.cc:669-675, SimulationRunner.cc:326)."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "operator_required",
+        "reason": "the world declares an ODE profile (turtlebot3_world.sdf:14-18: type=ode, 0.01 s step, RTF 1) and the DiffDrive, IMU and Sensors systems (linorobot2_description/urdf/controllers/diff_drive.urdf.xacro:4-17, linorobot2_description/urdf/sensors/imu.urdf.xacro:11-14, linorobot2_description/urdf/sensors/plugins.urdf.xacro:3-7); gz-sim 8 loads gz-physics-dartsim-plugin when the Physics plugin names no engine (companion gz_sim src/systems/physics/Physics.cc:909-929)"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "gz-physics DART with the DiffDrive, IMU and sensor systems is a rigid-body physics model with contacts, but it declares no actuator torque/saturation, wheel-slip or sensor-noise model; F1 records that level: not F2 (no actuator/sensor/noise dynamics) and not F3 (not validated against the physical robot)"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "the world SDF names no seed and the deployment starts no deterministic scheduler or replay; the server runs in real time (-r) and is paced by the wall clock, and DART contacts, sensor sampling and ROS 2 DDS delivery remain non-deterministic"
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "linorobot2_gazebo/worlds/turtlebot3_world.sdf:15"
+      },
+      "realtime_factor": {
+        "source": "upstream_code",
+        "ref": "linorobot2_gazebo/worlds/turtlebot3_world.sdf:16"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "gz sim is started with -r (real time) and its /clock is bridged; no lockstep controller or external scheduler is started"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "the started gz-sim control service accepts reset.all and reset.time_only (companion gz_sim SimulationRunner.cc:1354-1361, 370-386, 891-894; companion ros_gz ros_gz_interfaces/msg/WorldControl.msg:4), but the robot is spawned after the server's initial entity state is captured (SimulationRunner.cc:1776), so a reset returns to the world without the robot; the package exposes no reset binding and mhs.safety.reset only releases the latch"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the deployment starts no state save and bridges neither gz-sim's state getter (companion gz_sim src/systems/scene_broadcaster/SceneBroadcaster.cc:669-675) nor its control/state setter (SimulationRunner.cc:326), so mhs.snapshot/restore are unsupported"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the pinned clone and companions: the bridge is topics only (gazebo.launch.py:136-157) and create passes -entity (:128), gz-sim selects its default DART engine (companion Physics.cc:909-929), pause/stats are gz-sim/ros_gz behavior, the paused world silences odometry/IMU, the 2wd description has rendering sensors, the drive and sensors are ideal, and the deployment omits the EKF, command_timeout and camera bridges and offers no reset or snapshot"
+      }
+    }
+  }
+}

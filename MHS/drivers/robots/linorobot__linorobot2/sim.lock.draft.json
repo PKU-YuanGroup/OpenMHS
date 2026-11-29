@@ -1,0 +1,117 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:jazzy-ros-base",
+    "python": "3.12",
+    "system_packages": [
+      "ros-jazzy-ros-gz-sim",
+      "ros-jazzy-ros-gz-bridge",
+      "ros-jazzy-ros-gz-interfaces",
+      "ros-jazzy-robot-localization",
+      "ros-jazzy-xacro",
+      "ros-jazzy-robot-state-publisher",
+      "ros-jazzy-joint-state-publisher",
+      "ros-jazzy-joint-state-publisher-gui",
+      "ros-jazzy-rviz2",
+      "ros-jazzy-image-proc",
+      "ros-jazzy-depth-image-proc",
+      "ros-jazzy-urdf",
+      "ros-jazzy-ament-cmake-python",
+      "ros-jazzy-geometry-msgs",
+      "ros-jazzy-nav-msgs",
+      "ros-jazzy-sensor-msgs",
+      "ros-jazzy-rosgraph-msgs",
+      "ros-jazzy-std-msgs",
+      "git",
+      "python3-setuptools",
+      "python3-numpy",
+      "python3-scipy",
+      "python3-networkx",
+      "python3-tk",
+      "libegl1",
+      "libegl-mesa0",
+      "libgl1",
+      "libgl1-mesa-dri",
+      "libgles2",
+      "libgbm1"
+    ],
+    "run_env": {
+      "LINOROBOT2_BASE": "2wd",
+      "GZ_SIM_RESOURCE_PATH": "/env/ws/share:/env/ws/share/linorobot2_gazebo/models",
+      "EGL_PLATFORM": "surfaceless",
+      "GALLIUM_DRIVER": "llvmpipe",
+      "LIBGL_ALWAYS_SOFTWARE": "1",
+      "GIT_CONFIG_COUNT": "1",
+      "GIT_CONFIG_KEY_0": "safe.directory",
+      "GIT_CONFIG_VALUE_0": "*"
+    },
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "ros": {
+      "distro": "jazzy",
+      "packages": [
+        "linorobot2_base",
+        "linorobot2_description",
+        "linorobot2_gazebo"
+      ],
+      "processes": [
+        [
+          "gz",
+          "sim",
+          "-r",
+          "-s",
+          "--headless-rendering",
+          "{ws}/share/linorobot2_gazebo/worlds/turtlebot3_world.sdf"
+        ],
+        [
+          "ros2",
+          "launch",
+          "linorobot2_description",
+          "description.launch.py",
+          "use_sim_time:=true",
+          "publish_joints:=false",
+          "rviz:=false"
+        ],
+        [
+          "python3",
+          "-c",
+          "import subprocess,time;subprocess.run(['ros2','run','ros_gz_sim','create','-topic','robot_description','-name','linorobot2','-x','0.0','-y','0.0','-z','0.0','-Y','0.0'],check=True);subprocess.run(['gz','topic','-e','-t','/scan','-n','1'],check=True,stdout=subprocess.DEVNULL);open('/tmp/mhs-linorobot-spawned','w').close();time.sleep(1000000)"
+        ],
+        [
+          "python3",
+          "-c",
+          "import os,sys,time;exec(\"while not os.path.exists('/tmp/mhs-linorobot-spawned'): time.sleep(0.2)\");os.execvp('ros2',['ros2','run','ros_gz_bridge','parameter_bridge',*sys.argv[1:]])",
+          "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
+          "/cmd_vel@geometry_msgs/msg/Twist@gz.msgs.Twist",
+          "/odom/unfiltered@nav_msgs/msg/Odometry[gz.msgs.Odometry",
+          "/imu/data@sensor_msgs/msg/Imu[gz.msgs.IMU",
+          "/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
+          "/world/turtlebot3_world/control@ros_gz_interfaces/srv/ControlWorld",
+          "/world/turtlebot3_world/stats@ros_gz_interfaces/msg/WorldStatistics[gz.msgs.WorldStatistics"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/clock",
+          "/odom/unfiltered",
+          "/imu/data",
+          "/scan",
+          "/world/turtlebot3_world/stats"
+        ],
+        "timeout_s": 180
+      }
+    }
+  },
+  "upstream": {
+    "commit": "f6b0bd0350c4a9d6b815ef4bb5c701a1e5129711"
+  },
+  "notes": "ROS 2 Jazzy only (Python 3.12): README.md:8 marks the Jazzy branch and docker/Dockerfile:1 sets DOCKER_ROS_DISTRO=jazzy. The graph starts the pinned robot as the 2wd description (LINOROBOT2_BASE=2wd), the upstream turtlebot3_world under headless gz sim 8 (Harmonic), and the ros_gz parameter_bridge. The upstream gazebo.launch.py is not used: it starts gz sim with -r -s but without --headless-rendering (gazebo.launch.py:107-120), its parameter_bridge carries topics only (gazebo.launch.py:136-157), and its create call passes -entity (gazebo.launch.py:128), while the companion ros_gz 1.0.25 create.cpp:47 defines -name; the driver's e-stop and E2 read-back need /world/turtlebot3_world/control and /world/turtlebot3_world/stats (operator_bridges; cited to the ros_gz companion README). The one bridge process therefore carries the five driver topics and the two operator endpoints. The description launch starts only robot_state_publisher (publish_joints false, rviz false); the create wrapper runs ros_gz_sim create -topic robot_description -name linorobot2, waits for one /scan sample on the gz side, writes /tmp/mhs-linorobot-spawned and then sleeps, because create exits after one spawn and the graph starter rejects any process exit before readiness; the bridge wrapper waits for that marker before it starts parameter_bridge, so the ready topics appear only after the robot exists and the lidar has produced a sample. The EKF and command_timeout nodes of the upstream launch are not started: the driver reads /odom/unfiltered, not the EKF's /odom, and the world pause is the stop. Headless rendering uses Mesa software (LIBGL_ALWAYS_SOFTWARE, EGL_PLATFORM=surfaceless, GALLIUM_DRIVER=llvmpipe) with libgl1-mesa-dri; GZ_SIM_RESOURCE_PATH is set to the merged install share and the package's models directory so model://turtlebot3_world resolves, and GZ_SIM_SYSTEM_PLUGIN_PATH is left to the gz_sim_vendor/ros_gz setup hooks. python3-trimesh is not in the Jazzy/Noble apt repositories and the upstream package.xml names the pip-only rosdep key python3-trimesh-pip; only map_to_gazebo.py imports trimesh and no recorded process starts it, so no trimesh package is installed (a missing apt name fails the image build with exit 100). The image build that failed with exit 100 was caused by python3-trimesh; every other listed name resolves in the Jazzy Noble lists. The plain git package is installed because the gate, not the build, reads the companion clones at their pinned commits with git rev-parse/status/cat-file; ros:jazzy-ros-base does not carry git, and without it G1 reports COMPANION_NOT_GIT and G4/G7 cannot read any companion citation. The gate mounts the tree read-only and runs as root, so the three GIT_CONFIG_* run_env entries add safe.directory=* for the same read-only checkout; without it git refuses a host-owned clone as dubious ownership and the companions still read as not pinned. The record is a draft until mhs sim record writes sim.lock.json after a passing gate. The platform stays linux/arm64 because every listed Debian package, including ros-jazzy-ros-gz-sim (Gazebo Harmonic) and the plain git package, resolves for arm64; no listed package forced amd64."
+}
