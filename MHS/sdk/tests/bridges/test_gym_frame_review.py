@@ -1910,6 +1910,65 @@ class RoundTwelveReviewTests(unittest.TestCase):
                 self.assertEqual(receipt["error"]["mhs_code"], "MHS.DEVICE.PRECONDITION_UNMET")
 
 
+class RoundThirteenReviewTests(unittest.TestCase):
+    def test_the_dict_branch_evaluates_entries_in_the_main_branchs_order(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+
+        class _Counting(dict):
+            """A mapping whose ``__len__`` changes a measurement: main never asks for the length."""
+
+            def __len__(self) -> int:
+                self["marker"][0] = 7
+                return dict.__len__(self)
+
+        def lengthy() -> FrameEnv:
+            space = Dict({"cam": frame_box((4, 4)), "marker": Box(0, 200, (1,), "uint8")})
+            value = _Counting({"cam": numpy.full((4, 4), 9, "uint8"), "marker": numpy.array([3], "uint8")})
+            return FrameEnv(space, [value])
+
+        class _Setter:
+            """A key whose conversion to a string sets the shared marker to its own number."""
+
+            def __init__(self, label: str, marker: Any, number: int) -> None:
+                self.label, self.marker, self.number = label, marker, number
+
+            def __hash__(self) -> int:
+                return hash(self.label)
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+            def __str__(self) -> str:
+                self.marker[0] = self.number
+                return self.label
+
+        def interleaved() -> FrameEnv:
+            marker = numpy.array([0], "uint8")
+            before, after = _Setter("before", marker, 3), _Setter("after", marker, 7)
+            space = Dict({"cam": frame_box((4, 4)), "marker": Box(0, 200, (1,), "uint8")})
+            space.spaces[before] = Discrete(2)
+            space.spaces[after] = Discrete(2)
+            value = {"cam": numpy.full((4, 4), 9, "uint8"), before: 0, "marker": marker, after: 1}
+            return FrameEnv(space, [value])
+
+        for label, factory, marker in (("length", lengthy, [3]), ("conversion order", interleaved, [3])):
+            with self.subTest(case=label):
+                parent = _parent_bridge_class()(env=factory())
+                self.addCleanup(parent.close)
+                current = bridge_for(self, factory(), frame_min_samples=1)
+                self.assertTrue(current.serves_frames())
+                expected = parent.call(RESET, {})["observation"]
+                self.assertEqual(expected["marker"], {"values": marker})      # what main measured
+                got = current.call(RESET, {})["observation"]
+                self.assertEqual(got["marker"], expected["marker"])
+                self.assertEqual(set(got["cam"]), {"frame"})
+                self.assertEqual({k: v for k, v in got.items() if k != "cam"},
+                                 {k: v for k, v in expected.items() if k != "cam"})
+
+
 class RenderBindingTests(unittest.TestCase):
     def test_only_this_bridges_frame_render_is_recognised(self) -> None:
         frame = {

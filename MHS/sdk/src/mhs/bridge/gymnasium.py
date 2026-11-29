@@ -648,6 +648,35 @@ def _exact_str(text: str) -> str:
     return str.encode(text, "utf-8", "surrogatepass").decode("utf-8", "surrogatepass")
 
 
+def _rows(raw: bytes, shape: tuple[int, ...]) -> Any:
+    """The nested lists ``tolist()`` gives for a C-order uint8 array of ``shape`` holding ``raw``."""
+
+    def build(offset: int, dims: tuple[int, ...]) -> tuple[Any, int]:
+        if len(dims) == 1:
+            return list(raw[offset:offset + dims[0]]), offset + dims[0]
+        items = []
+        for _ in range(dims[0]):
+            item, offset = build(offset, dims[1:])
+            items.append(item)
+        return items, offset
+
+    return build(0, tuple(shape))[0]
+
+
+def _undescribe(idents: Sequence[int], capture: dict | None) -> None:
+    """Turn descriptors the encoder's shortcut produced back into main's ``{"values": rows}`` node, in place."""
+
+    if capture is None:
+        return
+    for ident in idents:
+        entry = capture.pop(ident, None)
+        if entry is None:
+            continue
+        descriptor, raw, shape = entry
+        descriptor.clear()
+        descriptor["values"] = _rows(raw, shape)
+
+
 def _values_bytes(values: Any, shape: tuple[int, ...]) -> bytes | None:
     """C-order bytes when ``values`` is nested lists of ints 0..255 with ``shape``.
 
@@ -2204,28 +2233,32 @@ class GymnasiumBridge(Bridge):
                     return described
             return {"values": jsonable(value)}
         if kind == "dict" and isinstance(value, Mapping):
-            # One conversion per key, as on the main branch: the name a field
-            # is published under is the name its path is matched by. The path
-            # step is an exact ``str`` copy, so no key object (or a ``str``
+            # The main branch's loop, entry by entry and in its order: one
+            # ``str`` of the key, then the value. The path step is an exact
+            # ``str`` copy of that name, so no key object (or a ``str``
             # subclass a key's ``__str__`` returned) is ever compared.
-            keys = list(value)
-            names = [str(key) for key in keys]
-            plains = [_exact_str(name) for name in names]
-            # A spelling shared by published keys that are not all exact
-            # strings may stand for two entries of the document (a ``str`` and
-            # an instance of a subclass that does not equal it). Then no node
-            # under that spelling is a frame field's: all are main's encoding.
-            first: dict[str, Any] = {}
-            mixed: set[str] = set()
-            for name, plain in zip(names, plains):
-                earlier = first.setdefault(plain, name)
-                if earlier is not name and (type(earlier) is not str or type(name) is not str):
-                    mixed.add(plain)
             out: dict[str, Any] = {}
-            for key, name, plain in zip(keys, names, plains):
+            first: dict[str, Any] = {}
+            described: dict[str, list[int]] = {}
+            mixed: set[str] = set()
+            for key in value:
+                name = str(key)
+                plain = _exact_str(name)
+                earlier = first.setdefault(plain, name)
+                if (plain not in mixed and earlier is not name
+                        and (type(earlier) is not str or type(name) is not str)):
+                    # A spelling shared by published keys that are not all
+                    # exact strings may stand for two entries of the document.
+                    # No node under it is a frame field's: what was described
+                    # under it so far becomes main's encoding again, in place.
+                    mixed.add(plain)
+                    _undescribe(described.pop(plain, ()), capture)
                 step = None if path is None or plain in mixed else path + (("key", plain),)
+                mark = len(capture) if capture is not None else 0
                 out[name] = self._observation_json(
                     value[key], space.spaces.get(key), step, describe=describe, capture=capture)
+                if capture is not None and len(capture) > mark:
+                    described.setdefault(plain, []).extend(list(capture)[mark:])
             return out
         if kind == "tuple" and isinstance(value, (list, tuple)):
             return {"items": [self._observation_json(
@@ -2258,14 +2291,15 @@ class GymnasiumBridge(Bridge):
         field = next((item for item in self._frame_fields() if item.path == path), None)
         if field is None:
             return None
+        if capture is None:
+            return None         # the shortcut needs the registry that lets it be taken back
         raw = native_frame_bytes(value, field.shape)
         if raw is None:
             return None
         descriptor = frame_descriptor(raw, field.shape)
-        if capture is not None:
-            # Keyed by the node object: a later key that replaces this node in
-            # the document, even with an equal-looking mapping, has no bytes.
-            capture[id(descriptor)] = (descriptor, raw)
+        # Keyed by the node object: a later key that replaces this node in the
+        # document, even with an equal-looking mapping, has no bytes.
+        capture[id(descriptor)] = (descriptor, raw, field.shape)
         return descriptor
 
     @_owns_native
@@ -2274,10 +2308,10 @@ class GymnasiumBridge(Bridge):
             return copy.deepcopy(self._restored_observation)
         if self._last_observation is None:
             return {}
-        encoded = self._observation_json(self._last_observation, self.observation_space)
         fields = self._frame_fields()
         if not fields:
-            return encoded
+            return self._observation_json(self._last_observation, self.observation_space)
+        encoded = self._observation_json(self._last_observation, self.observation_space, capture={})
         return descriptorize(encoded, fields)
 
     def _main_native_field(self, value: Any, space: Any) -> Any:
