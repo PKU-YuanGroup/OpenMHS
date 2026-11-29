@@ -102,6 +102,22 @@ class VABCases(unittest.TestCase):
         self.assertEqual(refused["error"]["mhs_code"], INPUT_INVALID)
         self.assertEqual(self.state(client)["tick"], 0)
 
+    def test_a_short_action_is_refused_before_the_native_step(self) -> None:
+        client = self.serve()
+        self.reset(client)
+        refused = self.step(client, values=[0.0])
+        self.assertEqual(refused["status"], "rejected")
+        self.assertEqual(refused["error"]["mhs_code"], INPUT_INVALID)
+        self.assertEqual(self.state(client)["tick"], 0)
+
+    def test_an_action_outside_the_osc_pose_envelope_is_refused(self) -> None:
+        client = self.serve()
+        self.reset(client)
+        refused = self.step(client, values=[2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(refused["status"], "rejected")
+        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE)
+        self.assertEqual(self.state(client)["tick"], 0)
+
     def test_the_reset_seed_is_required(self) -> None:
         client = self.serve()
         refused = client.invoke("cap.world.reset.v1", {}, **self.ids)
@@ -121,10 +137,20 @@ class VABCases(unittest.TestCase):
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["safety"]["risk_class"], "R0")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("robosuite:libero.vab.env/VABEnv", "F1"))
+                         ("analytic:libero.vab.env/VABEnv fake (no physics)", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual(fidelity["timestep_ms"], 50.0)
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+
+    def test_the_sim_fidelity_contract_is_declared(self) -> None:
+        from mhs.adapter import load_driver
+        driver = load_driver(HERE, "fake")
+        self.addCleanup(driver.close)
+        sim = driver.fidelity_for("sim")
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("mujoco:libero.vab.env/VABEnv", "F1"))
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (50.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertGreaterEqual(len(sim["gaps"]), 6)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

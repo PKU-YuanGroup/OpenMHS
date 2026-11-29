@@ -11,14 +11,18 @@ The driver names the card's first entry symbol, ``kitchen_shift.kitchen_v0:Kitch
 id ``kitchen-v0`` (``kitchen_shift/__init__.py:6-10``).  The card's second entry symbol, ``Kitchen_v1``, is a
 separate environment and is not covered by this package.
 
-The gate cannot import the upstream environment (it needs MuJoCo, dm_control and gym, ``kitchen_v0.py:15-24``), so
-the ``fake`` backend is the package's own pure Python stand-in (fake.py).  A backend name that ``backends`` does not
-list (``sim``) is served by ``gym.make(env_id)`` (GymnasiumDriver.open_native); that path needs the upstream package
-and MuJoCo and was not run here.  This package is model-authored and unreviewed: it is checked on the fake backend
-only.
+The ``fake`` backend is the package's own pure Python stand-in (fake.py).  A backend name that ``backends`` does not
+list (``sim``) is served by importing ``env_module`` and calling ``gym.make(env_id)`` (GymnasiumDriver.open_native);
+importing ``kitchen_shift`` runs the module-level ``register(...)`` call (``kitchen_shift/__init__.py:1-12``).  The
+sim path installs the upstream the way its own README does: editable at /src (``README.md:12-13``, because
+``setup.py:6`` packages only the top level), with the dm-control/mujoco/gym pins of the fix's constraints.txt.  The
+constructor derives its assets path from ``__file__`` (``kitchen_v0.py:72-74``) and writes a temporary MJCF into
+that same package directory (``kitchen_v0.py:139-143``); that directory is writable for the gate as this run's own
+export.  This package is model-authored and unreviewed.
 
-Every Fact cites a line of the read-only clone at commit 6d0928000d4843df43791d3efd9e58af72c3acac.  The fidelity
-contract below describes the fake as deployed, not the upstream MuJoCo model (spec 05-fidelity FID-002).
+Every Fact cites a line of the read-only clone at commit 6d0928000d4843df43791d3efd9e58af72c3acac.  The class-level
+``fidelity`` below describes the fake as deployed; ``fidelity_by_backend["sim"]`` describes the upstream MuJoCo
+environment (spec 05-fidelity FID-002).
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -31,6 +35,8 @@ MODEL = "kitchen_shift/assets/kitchen.xml"
 class KitchenShiftV0(GymnasiumDriver):
     device_id = "kitchen-v0"
     env_id = "kitchen-v0"
+    #: Importing kitchen_shift runs the register(...) call that registers kitchen-v0 (kitchen_shift/__init__.py:1-12).
+    env_module = "kitchen_shift"
     native = "kitchen_shift.kitchen_v0:Kitchen_v0"
     backends = {"fake": ".fake:FakeKitchenV0"}
     action_space_ref = f"{KITCHEN}:129"
@@ -68,6 +74,20 @@ class KitchenShiftV0(GymnasiumDriver):
         Fact("The default frame_skip is 40", source="upstream_code", ref=f"{KITCHEN}:44"),
         Fact("kitchen-v0 is registered as a gym environment with max_episode_steps=280", source="upstream_code",
              ref=f"{REGISTRATION}:6-10"),
+        Fact("Importing kitchen_shift runs the register(...) call for kitchen-v0 before it imports worldgen",
+             source="upstream_code", ref=f"{REGISTRATION}:1-26"),
+        Fact("The constructor derives its assets directory from __file__ and takes no model path argument",
+             source="upstream_code", ref=f"{KITCHEN}:40-49"),
+        Fact("The constructor reads assets/kitchen.xml next to kitchen_v0.py", source="upstream_code",
+             ref=f"{KITCHEN}:72-74"),
+        Fact("load_sim writes a temporary MJCF into that assets directory and loads it with dm_control",
+             source="upstream_code", ref=f"{KITCHEN}:139-143"),
+        Fact("reset restores the simulator, then reset_model restores init_qpos/init_qvel and integrates 10 physics "
+             "steps", source="upstream_code", ref=f"{KITCHEN}:293-318"),
+        Fact("The constructor creates a DMRenderer for the default camera 6", source="upstream_code",
+             ref=f"{KITCHEN}:147-151"),
+        Fact("The upstream requirements name dm-control, gym, lxml, matplotlib, numpy, opencv-python and tqdm",
+             source="upstream_code", ref="requirements.txt:1-7"),
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
@@ -104,4 +124,50 @@ class KitchenShiftV0(GymnasiumDriver):
             "no physical device is modelled and nothing was validated against hardware or against the upstream "
             "simulator",
         ],
+    }
+    #: The real environment's contract (spec 05-fidelity FID-002).  Importing kitchen_shift registers kitchen-v0
+    #: (kitchen_shift/__init__.py:1-12) and gym.make builds Kitchen_v0() with its default absvel control,
+    #: frame_skip 40 and camera 6 (kitchen_v0.py:40-49); the class reads assets/kitchen.xml beside itself
+    #: (kitchen_v0.py:72-74) and loads it through dm_control.mujoco.Physics (kitchen_v0.py:139-145).  Only the sim
+    #: backend selects this contract; ``fidelity`` above stays the fake's F0 contract.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco:kitchen-v0",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "seed(seed) reseeds gym's numpy generator (kitchen_v0.py:361-363) and reset restores the "
+                         "model plus init_qpos/init_qvel deterministically (kitchen_v0.py:293-318), so one seed and "
+                         "one action sequence repeat the MuJoCo trajectory and the observation-noise stream drawn "
+                         "from that generator (adept_envs/franka_robot.py:87-109)",
+            },
+            "timestep_ms": 80.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1: MuJoCo rigid-body dynamics with contacts, not F2/F3: the actuator gains and contact "
+                "parameters are the model's defaults (assets/franka/actuator0.xml:19-29, assets/kitchen.xml:16-18) "
+                "and the model was never validated against a physical Franka",
+                "one tick is Kitchen_v0.step: clip the action to [-1, 1], map it with act_mid=0 and act_amp=2 "
+                "(kitchen_v0.py:129-131, :222-231) and integrate frame_skip=40 physics steps of 0.002 s "
+                "(kitchen_v0.py:44, assets/kitchen.xml:16), i.e. 80 ms",
+                "step always returns reward 0.0 and done False (kitchen_v0.py:215-220); the registration's "
+                "280-step TimeLimit is the only episode end (kitchen_shift/__init__.py:9), and gym 0.25.2's "
+                "legacy step API reports that limit as done, which the bridge records as terminated",
+                "reset calls sim.reset(), restores init_qpos/init_qvel, forwards and integrates 10 physics steps "
+                "(kitchen_v0.py:293-318); it is a full reset of the model state, not a replay of the previous "
+                "episode",
+                "snapshot and restore are not offered: Kitchen_v0 exposes no get_state/set_state and the bridge "
+                "declares snapshot_restore=False",
+                "rendering is not exercised: the constructor stores a DMRenderer (kitchen_v0.py:147-151) but "
+                "creates no window until render(mode='human') (kitchen_v0.py:356-357), and cap.world.render.v1 is "
+                "unbound",
+                "the task is the registered kitchen-v0 only (kitchen_shift/__init__.py:6-10), not Kitchen_v1 or "
+                "the worldgen wrapper",
+                "no wall-clock pacing: realtime_factor 0 and only ticks advance simulated time",
+            ],
+        },
     }
