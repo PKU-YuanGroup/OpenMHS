@@ -1401,6 +1401,29 @@ def fetch_assets(assets: Sequence[Mapping[str, Any]], asset_root: str | Path, ca
     return placed
 
 
+def _companion_mounts(root: Path, card: Mapping[str, Any]) -> list[str]:
+    """Read-only mounts of the companion clones a task card declares, each at its own resolved path.
+
+    The gate checks citations into a companion (``companion:<alias>/path:line``) and the companion's ``LOCK.json``
+    entry. In the tree a companion is reached through a link (``work/companions``, or the corpus directories), so
+    the gate container needs the directory the link points at. A companion whose clone is missing is not mounted:
+    the gate reports it (G1). A card without ``companions`` adds nothing.
+    """
+    from .driver.upstream import COMPANION_LOCK_FILE, companion_sources
+
+    sources, _problems = companion_sources(card, root)
+    wanted: set[Path] = set()
+    for source in sources.values():
+        if source.path is None or not Path(source.path).is_dir():
+            continue
+        wanted.add(Path(source.path).resolve())
+        if source.lock_root is not None:
+            lock_file = Path(source.lock_root).resolve() / COMPANION_LOCK_FILE
+            if lock_file.is_file():
+                wanted.add(lock_file)
+    return [_mount(item, str(item), read_only=True) for item in sorted(wanted)]
+
+
 def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
          home: str | Path | None = None, runtime: str | None = None, mode: str = "stdio",
          state_dir: str | Path | None = None, site_limits: str | Path | None = None,
@@ -1525,6 +1548,8 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     asset_mount = container_asset_mount(fetched["asset_mount"]) if asset_items else None
     if asset_items and asset_mount is not None:
         gate_mounts.append(_mount(asset_root, asset_mount, read_only=True))
+    # Only the gate reads citations: the endpoint does not get the companion clones.
+    companion_mounts = _companion_mounts(root, card)
     gate_env = [f"PYTHONPATH={pythonpath}"]
     if graphics == "vulkan":
         gate_env.append("XDG_RUNTIME_DIR=/tmp")
@@ -1537,7 +1562,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     gate_argv = _run_argv(
         runtime_name, str(platform), tag, gate_command,
         network_none=True, read_only=True, interactive=False, workdir="/tmp",
-        mounts=gate_mounts, env=gate_env, display=display,
+        mounts=[*gate_mounts, *companion_mounts], env=gate_env, display=display,
     )
     serve_mounts = list(gate_mounts)
     serve_mounts.append(_mount(state, "/state", read_only=False))
@@ -1578,6 +1603,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
             *shared_mounts,
             _mount(deployment_snapshot, str(package_dir / SIM_DEPLOYMENT_FILE), read_only=True),
             _mount(gate_path, "/mhs-ros-gate.sh", read_only=True),
+            *companion_mounts,
         ]
         serve_mounts = [
             *shared_mounts,
