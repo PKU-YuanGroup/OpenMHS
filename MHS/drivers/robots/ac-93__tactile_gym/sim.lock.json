@@ -35,7 +35,7 @@
    "opencv-python==4.11.0.86"
   ],
   "resolved": [
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "contourpy==1.3.2",
    "cuda-bindings==13.4.4",
    "cuda-pathfinder==1.8.3",
@@ -70,7 +70,7 @@
    "nvidia-nvtx==13.0.85",
    "opencv-python==4.11.0.86",
    "opensimplex==0.4.5.1",
-   "packaging==26.3",
+   "packaging==26.4",
    "pandas==2.3.3",
    "pillow==12.3.0",
    "pybullet==3.2.7",
@@ -101,5 +101,5 @@
   ]
  },
  "fake_gate_digest": "sha256:b823d1376dd620442432fe87c7a6eec68cd445ea87b573fa2e2561a1c6146e07",
- "checked_at": "2026-11-17"
+ "checked_at": "2026-11-28"
 }

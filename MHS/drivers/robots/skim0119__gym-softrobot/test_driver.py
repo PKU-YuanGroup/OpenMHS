@@ -113,6 +113,23 @@ class OctoMuscleCases(unittest.TestCase):
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 
+    def test_channel_0_alone_changes_the_response(self) -> None:
+        # muscle_crawl_env.py:83 writes command[:, [0, 1, 2, 3, 4, 7, 8]] into the muscle groups.
+        # The flat action is row-major (8 arms, 9 channels), so index 0 is arm 0, channel 0.
+        def once(channel0: float):
+            client = self.serve()
+            self.assertEqual(self.reset(client, seed=7)["status"], "completed")
+            values = self.action(0.0)
+            values[0] = channel0
+            receipt = self.step(client, values)
+            self.assertEqual(receipt["status"], "completed")
+            output = receipt["output"]
+            return output["observation"]["values"], output["reward"]
+
+        held = once(0.0)
+        moved = once(1.0)
+        self.assertNotEqual(moved, held)
+
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()
         self.assertEqual(self.step(client, self.action())["status"], "completed")

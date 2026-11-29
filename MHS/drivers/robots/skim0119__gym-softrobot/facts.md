@@ -13,6 +13,7 @@ written into `driver.py` (`facts = [...]`); the reference file is generated from
 | The observation space is a Box with shape (6,) | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:58-63 |
 | The observation is the central body's displacement from its reset pose (3 values) followed by its translational velocity (3 values) | vendor_doc | docs/envs/octopus_muscle.md:123-130 |
 | One step advances the simulation by one control interval, control_dt | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:103 |
+| advance integrates max(1, ceil(duration / time_step)) substeps of the configured timestepper | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py:299-302 |
 | The default control interval control_dt is 1/60 s | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:95 |
 | The default horizon is the number of control intervals in episode_duration_s | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:47-49 |
 | The default episode duration is five cycles of T_L = 2.4 s, 12 s | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:93-101 |
@@ -22,21 +23,30 @@ written into `driver.py` (`facts = [...]`); the reference file is generated from
 | lateral_penalty is 0.5 | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:106 |
 | A non-finite simulation sets terminated and reaching the horizon sets truncated | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:111-112 |
 | reset(seed) seeds the environment random generator and returns the observation with an info dict that reports time | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:87-95 |
-| The simulation uses the Position Verlet integrator | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py:123 |
+| The simulation assigns the Position Verlet timestepper | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py:123 |
 | The default physics timestep is 3.0e-4 s | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:94 |
 | The robot is a rigid central sphere of radius 0.09 m with arms of length 0.45 m, base radius 0.02 m and 15 elements | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:28-33 |
 | Gravity acts in the negative y direction with -9.80665 m/s^2 | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:53 |
 | Rod-rod contact is disabled by default | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:87 |
 | The environment supports an rgb_array render mode | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:33 |
+| The full model is intentionally detailed and can be expensive | vendor_doc | docs/envs/octopus_muscle.md:192 |
 
 `env_module` is `gym_softrobot`. Importing that module runs `register(...)` at `gym_softrobot/__init__.py:1` and
 `:27-30`, which is what puts `OctoMuscleCrawl-v0` in the gymnasium registry. The registration passes no `kwargs`, so
 the sim backend calls `gymnasium.make("OctoMuscleCrawl-v0")` with the constructor defaults (`muscle_crawl_env.py:35-46`).
 The `fake` backend is still the package factory `.fake:FakeOctoMuscleCrawlEnv` and does not import `env_module`.
 
-Limits: the driver declares none. The action bound comes from the environment's `Box(-1, 1, shape=(8, 9))` and is
-derived by the Gymnasium bridge; `ticks` is bounded by the bridge's `max_ticks` (10000). The device is simulated (R0),
-so no limit is `operator_required`.
+Limits: the driver declares no safety `Limit`. The action bound comes from the environment's `Box(-1, 1, shape=(8, 9))`
+at `muscle_crawl_env.py:52-57` (`action_space_ref`) and is derived by the Gymnasium bridge; `ticks` is bounded by the
+bridge's `max_ticks` (10000). `cap.world.step.v1` is long-running and not cancellable, with `max_duration_ms` 600000.
+That value is the binding's execution budget (CORE-100, `MHS/spec/core.md`), not a wall-clock bound of the simulator
+and not the caller's response deadline. The deadline is `deadline_ms`, which the endpoint caps at 600000 ms
+(CORE-103). When the execution budget passes, the server records `unknown` while the native call, which this
+synchronous bridge cannot interrupt, runs on (SAFE-017, `MHS/spec/04-safety.md`). The upstream states no wall-clock
+duration for one step (`docs/envs/octopus_muscle.md:192` only says the full model can be expensive). One step calls
+`advance(control_dt)` (`muscle_crawl_env.py:103`). `advance` takes `max(1, ceil(duration / time_step))` substeps
+(`phase_simulation.py:299-302`) of the Position Verlet timestepper assigned at `phase_simulation.py:123`. The device
+is simulated (R0), so no limit is `operator_required`.
 
 Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:OctoMuscleCrawl-v0`, level F0 (the deployed
 fake is a kinematic point-mass surrogate, not the upstream Cosserat-rod simulation), determinism `seeded` with

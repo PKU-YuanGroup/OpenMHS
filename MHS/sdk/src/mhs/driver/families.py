@@ -1663,7 +1663,10 @@ class _SimDriver(_FamilyDriver):
                 semantics = entry.get("semantics")
                 if isinstance(semantics, Mapping) and semantics.get("effects") == ["measurement.capture"]:
                     binding.semantics = {"effects": ["measurement.capture"]}
-            if capability_id not in declared:
+            if capability_id not in declared or capability_id == "cap.world.step.v1":
+                # The step input schema is always the bridge's, also for a declared step action (declared for its
+                # limits or its duration), so the family's descriptions and the required action belong to it too;
+                # the helper only fills what is missing.
                 cls._describe_world_inputs(binding)
             determinism = entry.get("determinism")
             if determinism in ("exact", "seeded", "statistical", "none"):

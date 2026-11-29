@@ -41,7 +41,7 @@ The shared adapter calls the selected raw environment once per requested tick, p
 distance; line 58 contains stale phase4 angle text. `panda_robot.py:36-40` falls back from the unsupported phase4 name
 to default Panda. The sim factory selects default explicitly and uses DIRECT rendering with non-realtime stepping,
 as `template_env.py:59-61` configures. Numeric gripper open/close strings remain outside this published scope because
-`panda_gripper.py:84-88` performs additional physics steps for them. No numeric safety bound was invented.
+`panda_gripper.py:84-88` performs additional physics steps for them. The pinned clone states no numeric range for `joint_position_cmd` or a numeric `gripper_cmd` (`template_env.py:167-168` and `:208-209`, `bullet_robot.py:896-906`, `panda_gripper.py:60-65`). Both inputs are `operator_required`. `site-limits.example.json` fills them with example operator bounds only; those numbers are not Franka or Grip limits.
 
 The sim observation's camera arrays are the upstream 512x512 rgb, depth and seg arrays (`camera.py:18-19,153-218`;
 `template_env.py:176-179,190-204`). A uint8 image of at least 16384 elements is a frame descriptor (shape, dtype

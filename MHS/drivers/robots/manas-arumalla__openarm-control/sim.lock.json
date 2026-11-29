@@ -31,7 +31,7 @@
   "constraints": [],
   "resolved": [
    "absl-py==2.5.1",
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "contourpy==1.3.2",
    "cycler==0.12.1",
    "etils==1.13.0",
@@ -45,7 +45,7 @@
    "mujoco==3.8.1",
    "networkx==3.4.2",
    "numpy==2.2.6",
-   "packaging==26.3",
+   "packaging==26.4",
    "pillow==12.3.0",
    "pyopengl==3.1.10",
    "pyparsing==3.3.3",
@@ -64,7 +64,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:a447c806559b8ca5aaf162f83eb3e3d978360baf92f31e42a491815ffb877600",
+  "digest": "sha256:e9cf8f514eaee4b157c724704997b732111701a52561fba9ccb5efc59168c6b4",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -74,5 +74,5 @@
   ]
  },
  "fake_gate_digest": "sha256:1f4057bfe451a442146688e6997c60efee89718b8f24adbb201b24d14a9b8b87",
- "checked_at": "2026-11-17"
+ "checked_at": "2026-11-28"
 }

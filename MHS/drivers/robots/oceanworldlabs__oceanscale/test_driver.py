@@ -1,13 +1,15 @@
 """Acceptance run of the OceanScale package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): the upstream simulator,
-its CUDA stack and the sim backend were not run, so nothing here compares the fake with the upstream environment.
+Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py) and do not compare it
+with the upstream environment.  sim.lock.json records a 2026-11-28 CPU run of the sim backend; these cases do not
+repeat it.  README.md:14-20 lists CUDA 12.8+ as the supported platform; oceanscale/devices.py:37-40 returns cpu
+when no CUDA device exists.
 """
 
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -115,13 +117,28 @@ class OceanScaleCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("oceanscale.rov_env:ROVEnv", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "statistical")
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("analytic:FakeROVEnv", "F0"))
+        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 240.0, places=9)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
-        self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+        gaps = " ".join(fidelity["gaps"])
+        self.assertIn("absence of dynamics", gaps)
+        self.assertIn("CORE-100", gaps)
+        self.assertIn("SAFE-017", gaps)
+
+        driver = load_driver(HERE, "fake")
+        self.addCleanup(driver.close)
+        sim = driver.fidelity_for("sim")
+        self.assertEqual((sim["engine"], sim["fidelity_level"]),
+                         ("newton.solvers.SolverSemiImplicit", "F1"))
+        self.assertEqual(sim["determinism"]["kind"], "statistical")
+        self.assertAlmostEqual(sim["timestep_ms"], 1000.0 / 240.0, places=9)
+        sim_gaps = " ".join(sim["gaps"])
+        self.assertIn("oceanscale/rov_env.py:401", sim_gaps)
+        self.assertIn("contact fidelity is not claimed", sim_gaps)
+        self.assertIn("CORE-100", sim_gaps)
+        self.assertIn("SAFE-017", sim_gaps)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

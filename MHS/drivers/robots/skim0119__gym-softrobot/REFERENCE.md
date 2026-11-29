@@ -27,7 +27,7 @@ None.
 
 ### `step`
 
-`cap.world.step.v1` on `world`: invoke, risk R0.
+`cap.world.step.v1` on `world`: invoke, risk R0, long-running.
 
 Advance the simulated world by a bounded number of fixed timesteps, optionally applying an action for each step, and return the resulting observation and terminal flags.
 
@@ -37,7 +37,7 @@ Inputs:
 |---|---|---|---|---|---|
 | `ticks` | integer |  |  |  | Transitions to advance; the action is applied at every tick |
 | `action` | object |  | yes |  | The action applied at each tick, shaped by the environment's action space |
-| `action.values` | array |  | yes | [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0] .. [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]; (no source: action_space of the fake backend .fake:FakeOctoMuscleCrawlEnv) |  |
+| `action.values` | array |  | yes | [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0] .. [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]; (upstream_code: gym_softrobot/envs/octopus/muscle_crawl_env.py:52-57) |  |
 
 Outputs:
 
@@ -106,6 +106,7 @@ Outputs:
 - The observation space is a Box with shape (6,) (upstream_code: gym_softrobot/envs/octopus/muscle_crawl_env.py:58-63)
 - The observation is the central body's displacement from its reset pose (3 values) followed by its translational velocity (3 values) (vendor_doc: docs/envs/octopus_muscle.md:123-130)
 - One step advances the simulation by one control interval, control_dt (upstream_code: gym_softrobot/envs/octopus/muscle_crawl_env.py:103)
+- advance integrates max(1, ceil(duration / time_step)) substeps of the configured timestepper (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py:299-302)
 - The default control interval control_dt is 1/60 s (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/config.py:95)
 - The default horizon is the number of control intervals in episode_duration_s (upstream_code: gym_softrobot/envs/octopus/muscle_crawl_env.py:47-49)
 - The default episode duration is five cycles of T_L = 2.4 s, 12 s (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/config.py:93-101)
@@ -115,13 +116,14 @@ Outputs:
 - lateral_penalty is 0.5 (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/config.py:106)
 - A non-finite simulation sets terminated and reaching the horizon sets truncated (upstream_code: gym_softrobot/envs/octopus/muscle_crawl_env.py:111-112)
 - reset(seed) seeds the environment random generator and returns the observation with an info dict that reports time (upstream_code: gym_softrobot/envs/octopus/muscle_crawl_env.py:87-95)
-- The simulation uses the Position Verlet integrator (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py:123)
+- The simulation assigns the Position Verlet timestepper (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py:123)
 - The default physics timestep is 3.0e-4 s (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/config.py:94)
 - The robot is a rigid central sphere of radius 0.09 m with arms of length 0.45 m, base radius 0.02 m and 15 elements (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/config.py:28-33)
 - Gravity acts in the negative y direction with -9.80665 m/s^2 (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/config.py:53)
 - Rod-rod contact is disabled by default (upstream_code: gym_softrobot/envs/octopus/crawling_simulation/config.py:87)
 - The environment supports an rgb_array render mode (upstream_code: gym_softrobot/envs/octopus/muscle_crawl_env.py:33)
+- The full model is intentionally detailed and can be expensive (vendor_doc: docs/envs/octopus_muscle.md:192)
 
 Tags: octopus, soft-robot, cosserat, crawling, reinforcement-learning, simulation, gymnasium.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:2a80821e8a5e2504413767da50ffe0d5c39a73e49252ef8dd15cd8616490b76f`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:624d7f122f878905ff2027bb40616e026d25227970f6c9400315b6f9e25e9cbc`.
