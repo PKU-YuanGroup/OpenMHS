@@ -48,7 +48,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:b07b2a108d70b14c25643360d24228567e60815b372aebcd94c6e68d91322f68",
+  "digest": "sha256:8d22f3c50f9e438869e977bfa9cad727c0b05f2b2e07e43a1d5523048db3beb3",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -58,5 +58,5 @@
   ]
  },
  "fake_gate_digest": "sha256:c92c36a1bfc7a3b712f6b7edbe8fde8218064456f5dab720b7338c831e40bdc0",
- "checked_at": "2026-11-28"
+ "checked_at": "2026-11-29"
 }

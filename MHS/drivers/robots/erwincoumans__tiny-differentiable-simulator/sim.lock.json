@@ -44,7 +44,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:2fb09b0e651ca40b12efa15465ce8d73a6c6ce8849f840cd58e80309b9653cef",
+  "digest": "sha256:3b3b4f31c0664811889d2b0f615686c6df74d3776b573a0607d5674925ca1e44",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -54,6 +54,6 @@
   ]
  },
  "fake_gate_digest": "sha256:e01a63c61484a324ae6ea1b35225702ea44f2c4a7868b0364a536dc533002279",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): third_party/CppAD, third_party/CppADCodeGen, third_party/boost, third_party/bullet3, third_party/ceres-solver, third_party/gflags, third_party/glog, third_party/oneTBB, third_party/osqp, third_party/osqp/lin_sys/direct/qdldl/qdldl_sources, third_party/pagmo2, third_party/qpOASES, third_party/tinyrenderer"
 }

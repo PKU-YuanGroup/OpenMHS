@@ -88,7 +88,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:2089fdf8027b58212db9f6847067f70669cb69d53e6aa8dce010d1984b1c9213",
+  "digest": "sha256:120e8c8aa32401d1ce86b333e3a97ef27d4b8f4ff22c59fb3a42924ef8d2eb31",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -98,6 +98,6 @@
   ]
  },
  "fake_gate_digest": "sha256:19677c245676554b8c92f1bed94fbd43eeb8a21c7ee797ae515218c96a69489a",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): third_party/openpi, third_party/openpi/third_party/aloha, third_party/openpi/third_party/libero"
 }

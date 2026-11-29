@@ -66,13 +66,13 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:c6bfd68571722a258e8d2bf716ed30980d15723dcfe0af390713ce003d416d6f",
+  "digest": "sha256:60fbfe22712e5f81b7fd57e085e4b230d267caad039e080a740ab668cff07afc",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE"
   ]
  },
  "fake_gate_digest": "sha256:86e0a3e8a19f4b7f2121cf611c3e9998ebd5b183c97101fc67727cdc86e2969a",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); gymnasium added as the gymnasium family runtime (the upstream does not declare it)"
 }

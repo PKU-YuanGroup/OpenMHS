@@ -35,7 +35,7 @@
    "attrs==26.1.0",
    "certifi==2026.11.20",
    "charset-normalizer==3.5.3",
-   "clearml==2.2.0",
+   "clearml==2.3.0",
    "click==8.5.1",
    "cloudpickle==3.1.3",
    "cuda-bindings==13.4.4",
@@ -124,7 +124,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:3204950e2cc507e8f40bf8f88b6e41956fde03c3c385a80249d72872bf05cbed",
+  "digest": "sha256:f354df8e61864848bb585fa916be19173df4a6695c2b1cefe764213ff8c67dfa",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -134,5 +134,5 @@
   ]
  },
  "fake_gate_digest": "sha256:d9a7963b3436299067161024410a6b2df2fa02664a3fe44b7004a2d4c113ab2e",
- "checked_at": "2026-11-28"
+ "checked_at": "2026-11-29"
 }

@@ -120,7 +120,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:3b00d0cc8fdb809a7e4c4f7befc3e287ffe6da9b060c487000ac84cef6e460b8",
+  "digest": "sha256:5886c3d14a35d78ed2a2dcb44d4200edb27bd84ab0b525f32a360202bd254a0d",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -128,6 +128,6 @@
   ]
  },
  "fake_gate_digest": "sha256:dd5bb4a394164e6b56909d1e3887f0697de26efaa5fdeec8ca6abdf2b627508d",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "not run, because only pip commands are run: `colcon build`"
 }

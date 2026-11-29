@@ -51,7 +51,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:9c607f2bfcb82dffbba3f2208a23269b28e7b0cc9a218e1f11767d4b18901614",
+  "digest": "sha256:8b3cd8b11cdf77877ba84548c863c754f6ddc55951d820500e4cf947e48fd636",
   "evidence_state": "contract_checked",
   "warnings": [
    "G1.CLONE_NOTE",
@@ -62,6 +62,6 @@
   ]
  },
  "fake_gate_digest": "sha256:4fe50faac6d81f071108d39087bbe6193de177f928b2e373c9c996903d1efd08",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install)"
 }

@@ -106,7 +106,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:9334c49886beaeec4abcabedae7f089070adafba4b88258b0b7d1c2ac9af5abb",
+  "digest": "sha256:13afa10c00dd4cf43e9de4f33f8352a86ee5ea95ce97251fb3c048b6a5c7b9ad",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -116,6 +116,6 @@
   ]
  },
  "fake_gate_digest": "sha256:1f06889c042e9f2270990e966ac0065fe71d83a82c63ce28c0ed597a455280b2",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): ros2/champ_teleop, ros2/robots"
 }
