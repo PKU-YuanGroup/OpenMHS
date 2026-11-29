@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -34,7 +35,11 @@ DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "--no-optional-locks", *args], cwd=cwd, capture_output=True, text=True, check=False)
+    # GIT_LFS_SKIP_SMUDGE: a host with git-lfs would download every git-lfs object of the upstream on checkout (1.6 GB
+    # for one package). The gates read source text, never those objects, and `mhs sim build` fetches the objects a
+    # simulator record names itself, digest by digest; so the clone keeps the pointer files, on every host.
+    return subprocess.run(["git", "--no-optional-locks", *args], cwd=cwd, capture_output=True, text=True, check=False,
+                          env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"))
 
 
 #: ssh forms of a GitHub URL that an anonymous fetch (CI, a reader without keys) cannot use, and their https form
