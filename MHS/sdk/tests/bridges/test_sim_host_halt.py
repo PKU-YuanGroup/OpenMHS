@@ -37,7 +37,7 @@ HALT = {
     "stop_timeout_s": 1.0, "settle_timeout_s": 2.0,
 }
 # A test that holds a step waits on events, not on time: its bounds only have to outlast a loaded machine.
-HELD = {**HALT, "step_timeout_s": 60.0, "settle_timeout_s": 60.0, "stop_timeout_s": 20.0}
+HELD = {**HALT, "step_timeout_s": 300.0, "settle_timeout_s": 60.0, "stop_timeout_s": 20.0}
 SEED = "cap.world.seed.v1"
 # The main branch before the built-in halt, and what its attribute-path profile published for ``PROFILE``.
 MAIN_COMMIT = "79c20f81f674c66ec2b22689b69b8c335f1a0d93"
@@ -386,32 +386,38 @@ class BuiltinHostTests(unittest.TestCase):
     def test_a_close_that_fails_still_finalizes_what_the_environment_owns(self) -> None:
         # An exit, and an AttributeError whose ``obj`` is the environment itself: neither the frames of the
         # exception nor the exception object may keep the environment past the collection on the world lane.
-        for how in ("exit", "attribute"):
+        for how, outcome in (("exit", "settled"), ("attribute", "unsettled")):
             with self.subTest(close=how):
                 log = _log(self)
                 created = host(self, profile=HALT, log=str(log), own_cycle=True, close=how)
                 created.reset()
-                created.close()
+                # An exit requested by close is a normal end; an error raised by close is not.
+                self.assertTrue(created.close().startswith(outcome))
                 text = log.read_text(encoding="utf-8")
                 self.assertIn(f"finalizer owned {WORLD}", text, text)
                 self.assertEqual(text.count("finalizer owned"), 1, text)
 
     def test_an_exception_that_cannot_be_altered_is_the_outcome_and_the_lane_is_idle(self) -> None:
-        created = host(self, profile=HALT, step="frozen")
+        log = _log(self)
+        created = host(self, profile=HALT, step="frozen", log=str(log))
         created.reset()
         with self.assertRaises(ChildCallError) as caught:
             created.step([1.0, 0.0])
         self.assertIn("_FrozenError", str(caught.exception))
         self.assertIn("the simulator refused", str(caught.exception))
+        # The collection that ends the call ran, on the world lane, before the error was sent.
+        self.assertIn(f"finalizer frozen-step {WORLD}", log.read_text(encoding="utf-8"))
         self.assertIs(created.ping()["world_active"], False)
         self.assertEqual(created.stop(), {"world_active": False})
         self.assertIs(created.readback(), True)
 
     def test_a_constructor_that_raises_such_an_exception_fails_the_start(self) -> None:
-        created = host(self, profile=HALT, start=False, construct="frozen")
+        log = _log(self)
+        created = host(self, profile=HALT, start=False, construct="frozen", log=str(log))
         with self.assertRaisesRegex(HostUnavailable, "could not be built in the simulator host.*_FrozenError"):
             created.start()
         self.assertEqual(created.state()["state"], "failed")
+        self.assertIn(f"finalizer frozen-construct {WORLD}", log.read_text(encoding="utf-8"))
 
     def test_close_finalizes_what_the_environment_owns_on_the_world_lane(self) -> None:
         log = _log(self)

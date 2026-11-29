@@ -133,6 +133,8 @@ class Env:
         if construct == "raise":
             raise ValueError("the simulator could not be launched")
         if construct == "frozen":
+            if options.get("log"):
+                _Cycle(options["log"], "frozen-construct")   # garbage the collection after the failure must find
             raise _FrozenError(self)
         if construct == "exit":
             raise SystemExit(3)
@@ -198,6 +200,8 @@ class Env:
         if what == "raise":
             raise ValueError("the step failed")
         if what == "frozen":
+            if self.options.get("log"):
+                _Cycle(self.options["log"], "frozen-step")
             raise _FrozenError(self)
         if what == "exit":
             raise SystemExit(4)

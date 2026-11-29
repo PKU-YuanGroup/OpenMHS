@@ -110,9 +110,14 @@ class Described(Exception):
 def wire_of(exc):
     """``describe_error`` that cannot fail (an exception whose ``__str__`` raises is still an outcome)."""
     try:
-        return describe_error(exc)
+        wire = describe_error(exc)
     except BaseException:  # noqa: BLE001
         return {"type": type(exc).__name__, "message": "the error could not be described"}
+    code = wire.get("code")
+    if type(code) not in (int, str, bool, type(None)):
+        # A subclass instance (an int that carries a reference) would keep its object alive in this dict.
+        wire["code"] = int(code) if isinstance(code, int) else str(code)[:100]
+    return wire
 
 
 # -- values --------------------------------------------------------------------------------------------------------
