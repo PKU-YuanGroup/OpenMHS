@@ -3239,7 +3239,9 @@ class RoundThirtyThreeReviewTests(unittest.TestCase):
             self.assertTrue(bridge._frames_reentered())
             bridge._env = FrameEnv(Dict({"cam": frame_box((2, 8))}), [{"cam": Screen((2, 8), fill=2)}])
             try:
-                self.assertFalse(bridge._decide_frame_world())      # it answers for what it finds ...
+                # It answers from the stored decision alone (the environment is not read while the
+                # lock is owned) ...
+                self.assertTrue(bridge._decide_frame_world())
                 self.assertIs(bridge._frames, decided)              # ... and changes nothing
             finally:
                 bridge._env = first
