@@ -2865,15 +2865,15 @@ class RoundTwentySevenReviewTests(unittest.TestCase):
             self.assertEqual(bridge._frozen_fields(), ())
             self.assertFalse(bridge.snapshot_supported)
             self.assertIs(bridge._frames, decided)          # no reader made a decision
-            # What opens the environment decides, for the environment it holds.
-            self.assertTrue(bridge._decide_frame_world())
+            # What opens the environment finds a decision for another object: the environment was
+            # replaced, and from then on this bridge publishes the main branch's documents.
+            self.assertFalse(bridge._decide_frame_world())
             self.assertIs(bridge._frames.env, other)
-            self.assertEqual([field.shape for field in bridge._frozen_fields()], [(2, 8)])
+            self.assertIsNone(bridge._frames.plan)
+            self.assertFalse(bridge.serves_frames())
+            self.assertEqual(bridge._frozen_fields(), ())
         finally:
             bridge._env = first
-        self.assertIsNone(bridge._frame_world)              # ... and that decision is not the first one's
-        self.assertTrue(bridge._decide_frame_world())
-        self.assertEqual([field.shape for field in bridge._frozen_fields()], [(4, 4)])
 
 
 class RoundTwentyEightReviewTests(unittest.TestCase):
@@ -2888,9 +2888,9 @@ class RoundTwentyEightReviewTests(unittest.TestCase):
 
         def interrupted(space: Any) -> Any:
             fields = original(space)                        # the first opener classifies its environment ...
-            bridge._env = second                            # ... while a second opening installs another one
-            bridge._decide_frame_world()                    # ... and decides for it
             bridge._classify_space = original
+            bridge._env = second                            # ... while a second opening installs another one
+            self.assertTrue(bridge._decide_frame_world())   # ... and decides for it
             return fields
 
         bridge._classify_space = interrupted
@@ -2905,7 +2905,6 @@ class RoundTwentyEightReviewTests(unittest.TestCase):
             import numpy
         except ImportError:  # pragma: no cover
             self.skipTest("numpy is not installed")
-        import mhs.bridge.gymnasium as module
 
         camera_space = Dict({"cam": frame_box((4, 4))})
         plain_space = Dict({"cam": Box(low=0, high=200, shape=(4, 4), dtype="uint8")})
@@ -2913,12 +2912,15 @@ class RoundTwentyEightReviewTests(unittest.TestCase):
         second_pixels = numpy.full((4, 4), 2, "uint8")
         second = FrameEnv(plain_space, [{"cam": second_pixels}])
         swapped = {"armed": False, "done": False}
+        calls = {"with": 0}
 
         class Interrupted(GymnasiumBridge):
             def _observation_json(self, value: Any, space: Any, direct: Any = None, where: Any = None) -> Any:
+                if direct is not None:
+                    calls["with"] += 1
                 if direct is not None and swapped["armed"] and not swapped["done"]:
-                    # While this read encodes with the first environment's plan, another opening
-                    # finishes: a second environment that is no camera, its decision and its reset.
+                    # While this read encodes, another opening finishes: a second environment that
+                    # is no camera, and its reset.
                     swapped["done"] = True
                     self._env = second
                     self._decide_frame_world()
@@ -2930,10 +2932,18 @@ class RoundTwentyEightReviewTests(unittest.TestCase):
         bridge.call(RESET, {})
         self.assertIsNotNone(bridge._plan())                # a camera world so far
         swapped["armed"] = True
+        calls["with"] = 0
         published = bridge.observation_json()
         self.assertTrue(swapped["done"])
-        self.assertIsNone(bridge._plan())                   # the held environment is no frame world
-        self.assertEqual(published, {"cam": {"values": second_pixels.tolist()}})    # ... and gets main's document
+        # One pass over what the bridge held when the read began: the first environment's pixels
+        # with the first environment's plan and space. Nothing of the second environment is in it.
+        self.assertEqual(published, {"cam": {"frame": {"shape": [4, 4], "dtype": "uint8",
+                                                       "digest": digest_of(first_pixels.tobytes())}}})
+        self.assertEqual(calls["with"], 2)                  # the mapping and its camera, once each
+        # The environment was replaced: from now on this bridge publishes the main branch's documents.
+        self.assertIsNone(bridge._plan())
+        self.assertFalse(bridge.serves_frames())
+        self.assertEqual(bridge.observation_json(), {"cam": {"values": second_pixels.tolist()}})
 
     def test_closing_releases_the_environment(self) -> None:
         import gc

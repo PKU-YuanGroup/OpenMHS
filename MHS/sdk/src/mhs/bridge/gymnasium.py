@@ -2529,12 +2529,24 @@ class GymnasiumBridge(Bridge):
         from the environment directly: the ``observation_space`` property
         admits native work. The decision, the fields and their plan are stored
         together with the environment they belong to, by one assignment.
+
+        Opening is not serialised (it is not on the main branch either), so
+        two overlapping first openings can leave the bridge with another
+        environment object than the one a decision was made for. A decision
+        is only ever used with its own environment, and once a decision for
+        another object is found here, this bridge publishes the main branch's
+        documents from then on: it does not classify a second environment.
         """
 
         env = self._env
         frames = self._frames
-        if frames is not None and frames.env is env:
-            return frames.plan is not None
+        if frames is not None:
+            if frames.env is env:
+                return frames.plan is not None
+            if self._process is None and env is not None:
+                self._frames = _Frames(env, None)       # the environment was replaced: main's documents
+                self._served_frames = False
+            return False
         if self._process is not None or env is None:
             if self._process is not None:
                 self._frames = _Frames(env, None)
@@ -2547,9 +2559,9 @@ class GymnasiumBridge(Bridge):
             # everything it publishes is the main branch's.
             fields = []
         plan = _Plan(fields) if fields else None
-        if self._env is not env:
-            # Another opening replaced the environment while this one was being classified: its
-            # own opener decides for it, and this decision is not stored over that one.
+        if self._env is not env or self._frames is not None:
+            # Another opening got ahead while this one classified. Its decision stands if it is
+            # about the held environment; otherwise the held environment gets main's documents.
             return plan is not None
         self._frames = _Frames(env, plan)
         self._served_frames = plan is not None
@@ -2694,33 +2706,41 @@ class GymnasiumBridge(Bridge):
             direct.holds.add(id(out))
         return out
 
+    def _frame_moment(self) -> tuple[_Plan, Any, Any] | None:
+        """``(plan, environment, observation)`` as the bridge holds them at one moment, or None.
+
+        None when there is no frame decision for the environment the bridge
+        holds, or no observation. The three are read and then the decision and
+        the environment are read again: an observation that a later opening
+        or its reset stored cannot be paired with an earlier environment's
+        plan, because that opening replaces the environment first.
+        """
+
+        frames = self._frames
+        env = self._env
+        if frames is None or frames.env is not env or frames.plan is None:
+            return None
+        observation = self._last_observation
+        if observation is None or self._env is not env or self._frames is not frames:
+            return None
+        return frames.plan, env, observation
+
     @_owns_native
     def observation_json(self) -> dict[str, Any]:
         if self._restored_observation is not None:
             return copy.deepcopy(self._restored_observation)
         if self._last_observation is None:
             return {}
-        # The decision, the environment it was made for and the observation are read together and
-        # checked again after encoding: when another opening or a reset replaced one of them
-        # meanwhile, the document is made again from what the bridge holds then. A world that
-        # keeps changing under the read gets the main branch's document.
-        for _ in range(3):
-            frames = self._frames
-            env = self._env
-            observation = self._last_observation
-            plan = frames.plan if frames is not None and frames.env is env else None
-            if plan is None or observation is None:
-                break
-            # The encoding is this call's own document: settling changes it in place into what
-            # descriptorize of the main branch's document is.
-            direct = _Direct()
-            encoded = _settle(self._observation_json(observation, self.observation_space, direct, plan.kind),
-                              plan, direct)
-            if self._frames is frames and self._env is env and self._last_observation is observation:
-                return encoded
-        if self._last_observation is None:
-            return {}
-        return self._observation_json(self._last_observation, self.observation_space)
+        moment = self._frame_moment()
+        if moment is None:
+            return self._observation_json(self._last_observation, self.observation_space)
+        # One pass over what the bridge held at that moment, with that environment's own space. The
+        # encoding is this call's own document: settling changes it in place into what descriptorize
+        # of the main branch's document is.
+        plan, env, observation = moment
+        direct = _Direct()
+        encoded = self._observation_json(observation, getattr(env, "observation_space", None), direct, plan.kind)
+        return _settle(encoded, plan, direct)
 
     def _main_native_field(self, value: Any, space: Any) -> Any:
         """Convert one field the way an undescribed Tuple action is converted."""
@@ -2984,17 +3004,14 @@ class GymnasiumBridge(Bridge):
                 # bytes of the array published there, when that array has this
                 # camera's shape, or the bytes of main's own {"values": ...}
                 # node. Nothing is sampled twice.
-                frames = self._frames
-                held = self._env
-                observation = self._last_observation
-                plan = frames.plan if frames is not None and frames.env is held else None
-                node = _node_at(self._observation_json(
-                    observation, self.observation_space, _Direct(),
-                    plan.kind if plan is not None else None), field.path)
-                if (plan is None or field not in plan.fields or self._frames is not frames
-                        or self._env is not held or self._last_observation is not observation):
-                    # The camera belongs to a decision that another opening or a reset has replaced.
+                # The frame is that of the observation the bridge held at one moment, encoded with
+                # that environment's own space and plan; a camera of another decision is refused.
+                moment = self._frame_moment()
+                if moment is None or not any(item is field for item in moment[0].fields):
                     raise unavailable
+                plan, held, observation = moment
+                node = _node_at(self._observation_json(
+                    observation, getattr(held, "observation_space", None), _Direct(), plan.kind), field.path)
                 carried = _carried(node)
                 if carried is not None:
                     # An array of another shape is not this camera's frame: main's rows
