@@ -1687,20 +1687,38 @@ class RoundNineReviewTests(unittest.TestCase):
 
             def __init__(self) -> None:
                 self.calls = 0
+                self.in_render = False
+                self.render_calls: list[int] = []
 
             def tolist(self) -> Any:
                 self.calls += 1
+                if self.in_render:
+                    self.render_calls.append(self.calls)
                 return copy.deepcopy(first if self.calls % 2 else second)
 
-        env = FrameEnv(frame_box((4, 4)), [_Alternating()], render_mode="rgb_array")
+        frame_object = _Alternating()
+        env = FrameEnv(frame_box((4, 4)), [frame_object], render_mode="rgb_array")
         driver, server, client, device = serve(env, samples=1)
         self.addCleanup(close_server, server)
         self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+        inner_render = driver.inner._render
+
+        def marked(args: Any, context: Any) -> Any:
+            frame_object.in_render = True
+            try:
+                return inner_render(args, context)
+            finally:
+                frame_object.in_render = False
+
+        driver.inner._render = marked
         receipt = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
         self.assertEqual(receipt["status"], "completed", receipt)
         blob = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
-        flat = [bytes(value for row in sample for value in row) for sample in (first, second)]
-        self.assertTrue(any(png_matches(blob, data, (4, 4)) for data in flat))   # one whole sample, not a mixture
+        # Samples so far: one for the reset's output and one for each world read the server made; the render
+        # took exactly one more, and its picture is that sample (odd calls give ``first``, even ``second``).
+        self.assertEqual(len(frame_object.render_calls), 1)       # the render sampled the frame once
+        rendered = first if frame_object.render_calls[0] % 2 else second
+        self.assertTrue(png_matches(blob, bytes(value for row in rendered for value in row), (4, 4)))
 
         class _NoIndex(list):
             """A Tuple value that can be iterated and refuses indexing."""
@@ -1717,6 +1735,82 @@ class RoundNineReviewTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "completed", receipt)
         blob = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
         self.assertTrue(png_matches(blob, bytes(value for row in frame for value in row), (4, 4)))
+
+
+class RoundTenReviewTests(unittest.TestCase):
+    def test_a_key_is_converted_once_and_matched_as_an_exact_string(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        pixels = numpy.full((4, 4), 3, "uint8")
+
+        class _Shifting:
+            """A key whose first ``str`` is "elsewhere" and whose later ones are "1"."""
+
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def __hash__(self) -> int:
+                return hash(1)
+
+            def __eq__(self, other: Any) -> bool:
+                return other == 1 if not isinstance(other, _Shifting) else other is self
+
+            def __str__(self) -> str:
+                self.calls += 1
+                return "elsewhere" if self.calls == 1 else "1"
+
+        def factory() -> FrameEnv:
+            return FrameEnv(Dict({1: frame_box((4, 4))}), [{_Shifting(): pixels.copy()}])
+
+        parent = _parent_bridge_class()(env=factory())
+        self.addCleanup(parent.close)
+        current = bridge_for(self, factory(), frame_min_samples=1)
+        expected = parent.call(RESET, {})["observation"]
+        self.assertEqual(expected, {"elsewhere": {"values": pixels.tolist()}})     # main: inline under that name
+        self.assertEqual(current.call(RESET, {})["observation"], expected)
+
+        class _Name(str):
+            """What a key's ``__str__`` may return: a ``str`` subclass that refuses comparison."""
+
+            __hash__ = str.__hash__
+
+            def __eq__(self, other: Any) -> bool:
+                raise RuntimeError("this name is not comparable")
+
+        class _Named:
+            def __hash__(self) -> int:
+                return 11
+
+            def __str__(self) -> str:
+                return _Name("mode")
+
+        space = Dict({"cam": frame_box((4, 4))})
+        named = _Named()
+        space.spaces[named] = Discrete(3)
+        bridge = bridge_for(self, FrameEnv(space, [{"cam": pixels.copy(), named: 2}]), frame_min_samples=1)
+        observation = bridge.call(RESET, {})["observation"]           # main completes this reset too
+        self.assertEqual(observation["cam"]["frame"]["digest"], digest_of(pixels.tobytes()))
+
+    def test_render_refuses_a_node_another_key_put_in_the_frames_place(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        pixels = numpy.full((4, 4), 3, "uint8")
+        lookalike = {"frame": {"shape": [4, 4], "dtype": "uint8", "digest": digest_of(pixels.tobytes())}}
+        # The frame is declared at the integer key; a later native key with the same served name carries a
+        # plain mapping that only LOOKS like the frame's descriptor. Main publishes that mapping.
+        space = Dict({1: frame_box((4, 4)), "1": SimpleNamespace()})
+        env = FrameEnv(space, [{1: pixels, "1": copy.deepcopy(lookalike)}], render_mode="rgb_array")
+        driver, server, client, device = serve(env, samples=1)
+        self.addCleanup(close_server, server)
+        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+        self.assertEqual(client.read("world", device_id=device)["state"]["observation"]["1"], lookalike)
+        receipt = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
+        self.assertNotEqual(receipt["status"], "completed", receipt)       # no bytes belong to that node
+        self.assertEqual(receipt["error"]["mhs_code"], "MHS.DEVICE.PRECONDITION_UNMET")
 
 
 class RenderBindingTests(unittest.TestCase):

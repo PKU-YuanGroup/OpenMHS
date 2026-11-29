@@ -623,7 +623,8 @@ def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_Fram
                     for key, sub in spaces.items():
                         # The served key: what the published document is read by. Native key objects
                         # are never compared (True equals 1 in Python and is served as "True").
-                        walk(sub, aliases + (str(key),), path + (("key", str(key)),), stack, depth + 1)
+                        name = _exact_str(str(key))
+                        walk(sub, aliases + (name,), path + (("key", name),), stack, depth + 1)
             elif kind == "tuple":
                 spaces = getattr(node, "spaces", ())
                 for index, sub in enumerate(spaces):
@@ -637,6 +638,14 @@ def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_Fram
     if len(names) != len(set(names)):
         return []
     return found
+
+
+def _exact_str(text: str) -> str:
+    """An exact ``str`` with the characters of ``text`` (which may be an instance of a subclass)."""
+
+    if type(text) is str:
+        return text
+    return str.encode(text, "utf-8", "surrogatepass").decode("utf-8", "surrogatepass")
 
 
 def _values_bytes(values: Any, shape: tuple[int, ...]) -> bytes | None:
@@ -677,6 +686,16 @@ def _values_bytes(values: Any, shape: tuple[int, ...]) -> bytes | None:
     return bytes(buffer)
 
 
+def _only_entry(node: Any, name: str) -> tuple[bool, Any]:
+    """``(True, value)`` when ``node`` is a plain dict whose single key is exactly the string ``name``."""
+
+    if type(node) is dict and len(node) == 1:
+        for key, value in node.items():
+            if type(key) is str and key == name:
+                return True, value
+    return False, None
+
+
 def _node_frame_bytes(node: Any, shape: tuple[int, ...], *, info: bool = False) -> bytes | None:
     """Bytes of one encoded node, or None when the node is not a well-formed frame.
 
@@ -690,9 +709,8 @@ def _node_frame_bytes(node: Any, shape: tuple[int, ...], *, info: bool = False) 
 
     if info:
         return _values_bytes(node, shape) if type(node) is list else None
-    if isinstance(node, Mapping) and set(node) == {"values"}:
-        return _values_bytes(node.get("values"), shape)
-    return None
+    found, rows = _only_entry(node, "values")
+    return _values_bytes(rows, shape) if found else None
 
 
 def _child_at(node: Any, kind: str, ident: Any, *, info: bool = False) -> tuple[Any, Any] | None:
@@ -705,12 +723,15 @@ def _child_at(node: Any, kind: str, ident: Any, *, info: bool = False) -> tuple[
     """
 
     if kind == "key":
-        if not isinstance(node, Mapping):
+        if type(node) is not dict or type(ident) is not str:
             return None
-        key = str(ident)
-        if key not in node:
-            return None
-        return node, node[key]
+        # Read by iteration and compare exact strings only: a document key
+        # that is an instance of a ``str`` subclass is not this field, and
+        # its comparison methods are never called.
+        for key, child in node.items():
+            if type(key) is str and key == ident:
+                return node, child
+        return None
     if kind == "index":
         if type(ident) is not int or isinstance(ident, bool) or ident < 0:
             return None
@@ -718,8 +739,8 @@ def _child_at(node: Any, kind: str, ident: Any, *, info: bool = False) -> tuple[
             if type(node) is list and ident < len(node):
                 return node, node[ident]
             return None
-        if isinstance(node, Mapping) and set(node) == {"items"} and type(node["items"]) is list:
-            items = node["items"]
+        found, items = _only_entry(node, "items")
+        if found and type(items) is list:
             if ident >= len(items):
                 return None
             return items, items[ident]
@@ -757,12 +778,9 @@ def _replace_frame(node: Any, path: tuple, shape: tuple[int, ...], *, info: bool
         out_list[ident] = replaced
         if container is node:
             return out_list
-        copied = dict(node)
-        copied["items"] = out_list
-        return copied
-    copied = dict(node)
-    copied[str(ident)] = replaced
-    return copied
+        return {"items": out_list}      # ``node`` is exactly {"items": container}
+    # Rebuilt in the document's own order; only the exact-string key that was matched is replaced.
+    return {key: (replaced if type(key) is str and key == ident else value) for key, value in node.items()}
 
 
 def descriptorize(encoded: Any, fields: Sequence[_FrameField], *, info: bool = False) -> Any:
@@ -807,7 +825,9 @@ def _rewrite_info(info: Any, fields: Sequence[_FrameField], seen: set[int]) -> A
         out: dict[str, Any] | None = None
         for key, value in info.items():
             replaced = value
-            if key in _INFO_OBSERVATION_KEYS:
+            if type(key) is not str:
+                pass
+            elif key in _INFO_OBSERVATION_KEYS:
                 replaced = descriptorize(value, fields, info=True)
             elif key == _INFO_NESTED_KEY:
                 replaced = _rewrite_info(value, fields, seen)
@@ -2162,10 +2182,17 @@ class GymnasiumBridge(Bridge):
                     return described
             return {"values": jsonable(value)}
         if kind == "dict" and isinstance(value, Mapping):
-            return {str(key): self._observation_json(
-                value[key], space.spaces.get(key),
-                None if path is None else path + (("key", str(key)),),
-                describe=describe, capture=capture) for key in value}
+            # One conversion per key, as on the main branch: the name a field
+            # is published under is the name its path is matched by. The path
+            # step is an exact ``str`` copy, so no key object (or a ``str``
+            # subclass a key's ``__str__`` returned) is ever compared.
+            out: dict[str, Any] = {}
+            for key in value:
+                name = str(key)
+                step = None if path is None else path + (("key", _exact_str(name)),)
+                out[name] = self._observation_json(
+                    value[key], space.spaces.get(key), step, describe=describe, capture=capture)
+            return out
         if kind == "tuple" and isinstance(value, (list, tuple)):
             return {"items": [self._observation_json(
                 item, sub, None if path is None else path + (("index", index),),
@@ -2200,9 +2227,12 @@ class GymnasiumBridge(Bridge):
         raw = native_frame_bytes(value, field.shape)
         if raw is None:
             return None
+        descriptor = frame_descriptor(raw, field.shape)
         if capture is not None:
-            capture[path] = raw
-        return frame_descriptor(raw, field.shape)
+            # Keyed by the node object: a later key that replaces this node in
+            # the document, even with an equal-looking mapping, has no bytes.
+            capture[id(descriptor)] = (descriptor, raw)
+        return descriptor
 
     @_owns_native
     def observation_json(self) -> dict[str, Any]:
@@ -2480,12 +2510,11 @@ class GymnasiumBridge(Bridge):
                 captured: dict = {}
                 node = _node_at(self._observation_json(
                     self._last_observation, self.observation_space, capture=captured), field.path)
-                if isinstance(node, Mapping) and set(node) == {"frame"}:
-                    candidate = captured.get(field.path)
-                    if candidate is not None and frame_descriptor(candidate, field.shape) == dict(node):
-                        raw = candidate
+                described = captured.get(id(node))
+                if described is not None and described[0] is node:
+                    raw = described[1]          # the node the encoder itself put there
                 elif node is not None:
-                    raw = _node_frame_bytes(node, field.shape)
+                    raw = _node_frame_bytes(node, field.shape)   # main's {"values": rows}, or nothing
             if field is None or raw is None:
                 raise unavailable
             shape = field.shape
