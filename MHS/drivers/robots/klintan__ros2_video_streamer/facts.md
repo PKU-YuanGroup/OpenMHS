@@ -85,6 +85,53 @@ review of 2026-11-04), the e-stop latch, and the ROS-free peer.
 All checks are controlled fake-backend evidence (`contract_checked`), not a ROS, video or hardware
 run. `driver.lock.json` keeps `reviewed_by: null`.
 
+## Simulation deployment
+
+The pinned tree names ROS 2 but no distribution (`README.md:1-5`, `package.xml:11-17`). The
+record uses Humble (Python 3.10) because the pinned 2024 Python node needs `rclpy`,
+`sensor_msgs`, `builtin_interfaces`, `vision_opencv`/`cv_bridge`, `python3-opencv`,
+`python3-natsort` and `python3-yaml`, all available for Humble on `linux/arm64`. No upstream
+line claims Jazzy, so nothing here selects it.
+
+The pinned tree has no video or image input. `git ls-tree` at
+`4fc6d858d748322250cb0dc5a7864ac2576d148f` lists `data/camera.yaml` and no video or image file, although
+`README.md:49` says the data folder holds example images. In video mode the node requires
+`--path` (`camera_simulator.py:180-185`) and only a looping video keeps publishing
+(`camera_simulator.py:80-110`); image-folder mode publishes every image once inside the
+constructor before `rclpy.spin` (`camera_simulator.py:36-98`, `191-196`). The recorded process
+therefore generates a 300 s 64x48 MJPEG AVI at 10 fps with `ffmpeg` and then execs the upstream
+node with `--type video --path /tmp/mhs-camera-loop.avi --loop`. It is one argv with no shell;
+the wrapper is not upstream code, supplies only the missing input file, and the final process
+is the upstream `camera_simulator`. `ffmpeg` is a plain Debian run dependency of that wrapper,
+not an upstream dependency. No calibration file is supplied, so `CameraInfo` is not published
+(`camera_simulator.py:56-76`, `120-124`, `181`); the driver binds only the `Image` stream.
+
+## Volatile state fields
+
+None. This profile declares no resource state field and no `reads`/`parameters` mapping: its
+only sampled endpoint is the bounded image artifact returned by `cap.sensing.image.v1`, which
+is a command output, not a hashed state field. There is nothing to exclude from the state hash,
+so `driver.py` has no `volatile_fields` entry. The image stream itself is published on every
+timer tick (`camera_simulator.py:90-93`, `117-124`), but it is not exposed as resource state.
+
+## Operator overlay
+
+This R0 sensor-only profile has no numeric actuation or measurement limit. The only overlayable
+input is the closed `camera` selector of `cap.sensing.image.v1`, already enumerated as
+`color`; `site-limits.example.json` repeats that value for the declared device id and for the
+live id `mhs://localhost/video_streamer/sim/camera-simulator` rather than inventing a bound.
+The endpoint's narrow-only check accepts the repeated value; no overlay rule is needed for
+safety.
+
+## Fidelity of the live deployment
+
+`sim.deployment.json` records the real graph: OpenCV `VideoCapture` decodes the generated MJPEG file
+at its 10 fps rate, the node's timer is `1.0/video_fps`, its header stamp is the node's
+free-running clock, and there is no physics, reset, snapshot, display, camera or hardware. Its
+gaps say that the 64x48 content is operator test data, that only `--loop` video mode streams
+repeatedly, that the calibration stream is absent, and that the e-stop is only the stock
+software latch because the clone has no stop endpoint.
+
 ## Tags
 
 `ros`, `ros2`, `camera`, `simulator`, `image`, `video`, `replay`

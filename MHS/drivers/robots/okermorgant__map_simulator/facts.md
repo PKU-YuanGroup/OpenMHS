@@ -19,7 +19,7 @@ statement spans adjacent lines. The same facts are written into `driver.py`
 | The SimulatorNode class declares two ROS service members, spawn_srv and anchor_srv, and no other service member. | upstream_code | include/map_simulator/simulator.h:17-44 |
 | SimulatorNode::addRobot appends a trailing slash to the requested namespace and, for an existing robot, calls resetTo with the requested pose instead of creating a new robot. | upstream_code | src/simulator.cpp:53-65 |
 | Robot::resetTo assigns the requested pose, writes it to initial_pose when that transform has a child frame, and clears odom.pose.pose and odom.twist.twist. | upstream_code | include/map_simulator/robot.h:135-143 |
-| Robot::loadModel assigns odom_pub from create_publisher<nav_msgs::msg::Odometry>(robot_namespace + "odom", 10). | upstream_code | src/robot.cpp:214 |
+| Robot::loadModel assigns odom_pub from create_publisher<nav_msgs::msg::Odometry>(robot_namespace + "odom", 10); the publisher is volatile depth 10, and SimulatorNode::refresh republishes odom on every wall tick, so /robot1/odom pose and twist are free-running samples. | upstream_code | src/robot.cpp:214 |
 | Robot::loadModel creates a geometry_msgs/Twist subscription on <robot_namespace>cmd_vel; the callback copies only linear.x, linear.y and angular.z into odom.twist.twist. | upstream_code | src/robot.cpp:219-226 |
 | parseLaser defaults to 100 samples and the relative scan topic. | upstream_code | src/robot.cpp:131-132 |
 | Without a Gazebo ray plugin and with force_scanner true, loadModel sets angle_max=49*M_PI/50, angle_min=-angle_max, range_min=0.1, range_max=5, resizes the ranges array to the sample count and creates the LaserScan publisher. | upstream_code | src/robot.cpp:194-211 |
@@ -56,9 +56,15 @@ configured robot namespace, `/robot1`, and declares these extension capabilities
   `/robot1/scan`.
 
 The resource state (`odom_pose`, `odom_twist`) is read from `/robot1/odom`; it is
-an automatic snapshot for this driver, not the scan. The odom and scan endpoints
-use relative upstream names in `source_name`; a deployment that starts the robot in
-another namespace must expose the matching resolved endpoints. Multi-robot
+an automatic snapshot for this driver, not the scan. Both fields are declared
+in `volatile_fields` (`driver.py`): `SimulatorNode::refresh` republishes every
+connected robot on each 20 Hz wall tick (`src/simulator.cpp:114-136`,
+`src/robot.cpp:72-89`) through the odom publisher created with depth 10 and no
+transient-local durability (`src/robot.cpp:214`). They are free-running
+telemetry, not applied state, so the state hash excludes them on every backend.
+The odom and scan endpoints use relative upstream names in `source_name`; a
+deployment that starts the robot in another namespace must expose the matching
+resolved endpoints. Multi-robot
 deployments, `/simulator/add_anchor`, `/tf`, `/joint_states`, `/ranges`, the
 map_server lifecycle and world step/reset are NOT COVERED. `kinematics.py` is
 not a command of this package. When its `pub_cmd` parameter is true it publishes

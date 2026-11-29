@@ -117,6 +117,18 @@ _SCAN_FIELDS = {
 _PUBLISHED = {
     "published": Field("boolean", description="True when the driver handed the publication to rosbridge"),
     "confirmed": Field("boolean", description="Always false: a rosbridge publication carries no execution confirmation"),
+    "sent_linear_x": Field(
+        "number", unit="1",
+        description="The linear.x handed to rosbridge (the transmitted request, not a measured speed)",
+    ),
+    "sent_linear_y": Field(
+        "number", unit="1",
+        description="The linear.y handed to rosbridge (the transmitted request, not a measured speed)",
+    ),
+    "sent_angular_z": Field(
+        "number", unit="1",
+        description="The angular.z handed to rosbridge (the transmitted request, not a measured rate)",
+    ),
 }
 
 _TWIST_LIMIT_LINEAR_X = Limit.operator_required(
@@ -182,6 +194,15 @@ _TWIST_COMMAND = {
         "linear.y": {"from": "input.linear_y"},
         "angular.z": {"from": "input.angular_z"},
     },
+    # The bridge keeps the transmitted payload as message.  The odometry is free-running and excluded from the
+    # state hash, so two different publications stay distinguishable only in this receipt (conformance TCAP-003).
+    "result": {"map": {
+        "published": "published",
+        "confirmed": "confirmed",
+        "sent_linear_x": "message.linear.x",
+        "sent_linear_y": "message.linear.y",
+        "sent_angular_z": "message.angular.z",
+    }},
 }
 
 _ODOM = {
@@ -423,7 +444,8 @@ class MapSimulator(RosDriver):
              "child frame, and clears odom.pose.pose and odom.twist.twist.",
              source="upstream_code", ref=_RESET_REF),
         Fact("Robot::loadModel assigns odom_pub from create_publisher<nav_msgs::msg::Odometry>(robot_namespace + "
-             "\"odom\", 10).",
+             "\"odom\", 10); the publisher is volatile depth 10, and SimulatorNode::refresh republishes odom on "
+             "every wall tick, so /robot1/odom pose and twist are free-running samples.",
              source="upstream_code", ref=_ODOM_REF),
         Fact("Robot::loadModel creates a geometry_msgs/Twist subscription on <robot_namespace>cmd_vel; the "
              "callback copies only linear.x, linear.y and angular.z into odom.twist.twist.",
@@ -541,6 +563,10 @@ class MapSimulator(RosDriver):
         "odom_pose": _POSE,
         "odom_twist": _TWIST,
     }
+    # Free-running sensed values, sampled from /robot1/odom on every 20 Hz simulator tick
+    # (src/simulator.cpp:114-136, published at src/robot.cpp:74-77 through the depth-10 publisher at
+    # src/robot.cpp:214). They are not applied state (ADPT-014): the state hash excludes them on every backend.
+    volatile_fields = ("odom_pose", "odom_twist")
     reads = {
         "odom_pose": _ODOM_READ_POSE,
         "odom_twist": _ODOM_READ_TWIST,
@@ -580,8 +606,9 @@ class MapSimulator(RosDriver):
             description=(
                 "Publish one geometry_msgs/Twist to the upstream /robot1/cmd_vel subscription. The callback "
                 "copies linear.x, linear.y and angular.z into the robot odometry twist. The receipt proves only "
-                "that rosbridge accepted the publication; it does not prove motion or a stopped robot. cmd_vel "
-                "is a topic a physical mobile robot also consumes, so this action is R2 (REVIEW.md item 12)."
+                "that rosbridge accepted the publication and names the three values handed over (the transmitted "
+                "request, not a measurement); it does not prove motion or a stopped robot. cmd_vel is a topic a "
+                "physical mobile robot also consumes, so this action is R2 (REVIEW.md item 12)."
             ),
             input=_TWIST_INPUT,
             output=_PUBLISHED,

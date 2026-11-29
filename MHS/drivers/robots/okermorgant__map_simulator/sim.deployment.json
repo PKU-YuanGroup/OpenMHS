@@ -1,0 +1,111 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "robot1",
+  "fidelity": {
+    "engine": "2-D occupancy-grid simulator: Robot::move integrates the stored cmd_vel twist into a pose and OccupancyGrid traces laser rays over the map image; there is no physics engine",
+    "fidelity_level": "F0",
+    "determinism": {
+      "kind": "none",
+      "notes": "No seed. The spawn request leaves linear_noise and angular_noise at 0 (srv/Spawn.srv:14-15), so withNoise returns the stored command (src/robot.cpp:54-58), but the 20 Hz wall timer (src/simulator.cpp:39-40) and DDS delivery are not deterministic."
+    },
+    "timestep_ms": 50,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The simulator runs headless here: display:=false skips the OpenCV window and the double-click removal path (src/simulator.cpp:25-37). A robot can be removed only by a double click in that window, so this deployment never removes /robot1.",
+      "There is no physics engine. Robot::move integrates the stored odom.twist.twist command into the pose (src/robot.cpp:282-293), and OccupancyGrid::computeLaserScan casts rays over the occupancy-grid image (src/occupancy_grid.cpp:95-123). There is no collision response, contact, friction, gravity or dynamic model; robots pass through walls.",
+      "The odom and scan publishers exist only after /robot1/robot_description arrives (src/robot.cpp:113-126, 170-214). This deployment publishes a one-link URDF through robot_state_publisher in /robot1; that is not the package's own robot model and it has no Gazebo ray plugin.",
+      "The default scan is the 100-sample fallback with angle_max=49*pi/50, angle_min=-angle_max and range_min/range_max 0.1/5 m when the URDF has no Gazebo ray plugin (src/robot.cpp:194-211). The one-link URDF has none, so this deployment uses that fallback; a URDF with a ray plugin changes the sample count, angles, range and possibly the scan topic.",
+      "/robot1 is this record's deployment namespace, not an upstream default. The examples spawn /turtlebot1 or /r2d2, /r2d3 and /r2d4 and start slider_publisher (example/turtlebot3/turtlebot3_world_launch.py:8-36, example/multirobot/multi_launch.py:21-46), a competing cmd_vel publisher; no shipped launch spawns /robot1.",
+      "The upstream spawn executable exits immediately after the service call, and the mhs sim entry script treats a process exit before the graph is ready as failure. This record starts a one-argv rclpy client that sends the same upstream /simulator/spawn request and then spins; it publishes no topic and implements no simulator behaviour.",
+      "A duplicate spawn of /robot1 calls resetTo (src/simulator.cpp:53-65, include/map_simulator/robot.h:135-143), which resets the pose and clears odom. It is not a stop and is not exposed as a reset binding.",
+      "The simulator is free-running: the 20 Hz wall timer (src/simulator.cpp:17, 39-40) keeps integrating the last cmd_vel command until another command or a duplicate spawn arrives. The zero linear_noise and angular_noise make withNoise pass the stored command unchanged (src/robot.cpp:54-58), but tick timing and DDS delivery are not deterministic.",
+      "The record exposes only /robot1. /simulator/add_anchor, /tf, /joint_states, /ranges, the map_server lifecycle and any multi-robot namespace are not covered. kinematics.py (src/kinematics.py:101-103, 121-122) is a competing cmd_vel publisher when pub_cmd is true and is not started.",
+      "The simulator loads the installed share default example/multirobot/house.yaml (src/simulator.cpp:22, installed by CMakeLists.txt:58-59); no nav2 map_server is started. robot_state_publisher is a declared exec dependency of the package and publishes the transient-local /robot1/robot_description; it is not part of the simulator."
+    ]
+  },
+  "estop_confirmation": {
+    "thresholds": {
+      "rest_x": 0.01,
+      "rest_y": 0.01,
+      "rest_qz": 0.001,
+      "rest_qw": 0.001,
+      "rest_vx": 0.001,
+      "rest_vy": 0.001,
+      "rest_wz": 0.001
+    }
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "upstream_code",
+        "ref": "src/robot.cpp:282-293"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the simulator integrates the commanded twist into a pose and casts laser rays over a map image; it has no physics engine, contact model or dynamic response, so the deployed level is the F0 kinematic level"
+      },
+      "determinism": {
+        "source": "upstream_code",
+        "ref": "src/simulator.cpp:39-40"
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "src/simulator.cpp:17"
+      },
+      "realtime_factor": {
+        "source": "operator_required",
+        "reason": "the node advances by a 20 Hz wall timer with dt = 1/20 s (src/simulator.cpp:17, 39-40); 1.0 is the nominal wall-clock factor, not a measured one"
+      },
+      "clock": {
+        "source": "upstream_code",
+        "ref": "src/simulator.cpp:39-40"
+      },
+      "reset": {
+        "source": "upstream_code",
+        "ref": "src/simulator.cpp:42-50"
+      },
+      "snapshot_restore": {
+        "source": "upstream_code",
+        "ref": "src/simulator.cpp:42-50"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the pinned clone: display false (src/simulator.cpp:25-37), no physics (src/robot.cpp:282-293), ray-cast scan (src/occupancy_grid.cpp:95-123), the robot_description handshake (src/robot.cpp:113-126, 170-214), the fallback scan (src/robot.cpp:194-211), /robot1 as a deployment choice and duplicate-spawn reset (src/simulator.cpp:53-65), and the free-running 20 Hz timer (src/simulator.cpp:17, 39-40)."
+      }
+    },
+    "thresholds": {
+      "rest_x": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry pose; the operator supplies the largest change over the confirmation window that counts as stopped"
+      },
+      "rest_y": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry pose; the operator supplies the largest change over the confirmation window that counts as stopped"
+      },
+      "rest_qz": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry pose; the operator supplies the largest change over the confirmation window that counts as stopped"
+      },
+      "rest_qw": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry pose; the operator supplies the largest change over the confirmation window that counts as stopped"
+      },
+      "rest_vx": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry twist; the operator supplies the largest absolute value that counts as stopped"
+      },
+      "rest_vy": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry twist; the operator supplies the largest absolute value that counts as stopped"
+      },
+      "rest_wz": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry twist; the operator supplies the largest absolute value that counts as stopped"
+      }
+    }
+  }
+}
