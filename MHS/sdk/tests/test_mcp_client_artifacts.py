@@ -317,16 +317,13 @@ class McpStockTests(unittest.TestCase):
     def test_stock_cancel_retains_unknown_owner_until_real_retirement(self):
         peer,driver,store,server,client,device=self.make();entered,release=threading.Event(),threading.Event()
         def before(m,l):
-            # Longer than the stop budget: cancellation settles by a protective
-            # transaction that waits out pending ordinary exchanges, then reports
-            # unknown while this owner is still retained.
-            if l=='normal' and m['params'].get('name')=='get_waveform':entered.set();release.wait(5)
+            if l=='normal' and m['params'].get('name')=='get_waveform':entered.set();release.wait(3)
         peer.before=before
         try:
             running=client.invoke(fixture.CAPS['get_waveform'],{},device_id=device,deadline_ms=20)
             self.assertIn(running['status'],('running','accepted'),running);self.assertTrue(entered.wait(1))
             cancelled=client.cancel(running['operation_id'],deadline_ms=100);self.assertIsNotNone(cancelled)
-            deadline=time.monotonic()+driver.inner._config['stop_timeout_ms']/1000+1
+            deadline=time.monotonic()+1
             while time.monotonic()<deadline:
                 operation=client.get_operation(running['operation_id'])
                 if operation.get('status')=='unknown':break
