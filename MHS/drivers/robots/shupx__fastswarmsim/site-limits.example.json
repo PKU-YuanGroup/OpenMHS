@@ -15,6 +15,17 @@
           "reason": "example only: the simulation-time to wall-time ratio this site allows; the coordinator accepts a configured factor and the clone states no numeric maximum"
         }
       }
+    },
+    "mhs://localhost/fastswarmsim/sim/fastswarmsim-time": {
+      "x-cap.shupx.resume.v1": {
+        "max_real_time_factor": {
+          "min": 0.01,
+          "max": 100.0,
+          "unit": "1",
+          "source": "operator",
+          "reason": "example only: the simulation-time to wall-time ratio this site allows; the coordinator accepts a configured factor and the clone states no numeric maximum"
+        }
+      }
     }
   }
 }
