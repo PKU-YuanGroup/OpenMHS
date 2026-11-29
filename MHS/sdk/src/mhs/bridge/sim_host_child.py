@@ -42,6 +42,7 @@ if __name__ == "__main__":
     if sys.path and os.path.realpath(sys.path[0] or os.curdir) == _HERE:
         del sys.path[0]
 
+import base64  # noqa: E402
 import importlib  # noqa: E402
 import importlib.util  # noqa: E402
 import json  # noqa: E402
@@ -96,6 +97,50 @@ def _numpy_like(value):
     return module == "numpy" or module.startswith("numpy.")
 
 
+# Fixed-width dtypes the parent reconstructs.  bool_ is numpy's name for bool.
+_ARRAY_CODE = {
+    "bool": "?", "bool_": "?", "uint8": "B", "int8": "b", "uint16": "H", "int16": "h",
+    "uint32": "I", "int32": "i", "uint64": "Q", "int64": "q", "float32": "f", "float64": "d",
+}
+
+
+def _compact_array(value):
+    """A tagged dtype/shape/bytes document, or None when the value stays on ``tolist``.
+
+    A known-dtype array of rank at least 1 is never sent as nested numbers.
+    ``tobytes(order="C")`` failing is a ``TypeError`` (no bare ``tobytes`` fallback).
+    """
+    dtype = getattr(value, "dtype", None)
+    name = getattr(dtype, "name", None)
+    if not isinstance(name, str):
+        name = dtype if isinstance(dtype, str) else None
+    if name not in _ARRAY_CODE:
+        return None
+    if name == "bool_":
+        name = "bool"
+    shape = getattr(value, "shape", None)
+    if shape is None:
+        return None
+    try:
+        axes = [int(item) for item in shape]
+    except (TypeError, ValueError):
+        return None
+    if not axes:
+        return None
+    try:
+        raw = value.tobytes(order="C")
+    except TypeError:
+        raise
+    if not isinstance(raw, (bytes, bytearray)):
+        raise TypeError("frame bytes are not C-order addressable")
+    return {
+        "__mhs_array__": 1,
+        "dtype": name,
+        "shape": axes,
+        "data": base64.b64encode(bytes(raw)).decode("ascii"),
+    }
+
+
 def jsonable(value, lossy=False, depth=0, budget=None):
     """A JSON value (NaN and infinities kept) of ``value``; with ``lossy`` an unknown leaf becomes a type label."""
     if budget is None:
@@ -111,8 +156,12 @@ def jsonable(value, lossy=False, depth=0, budget=None):
         return int(value)
     if isinstance(value, float):
         return float(value)
-    if _numpy_like(value) and callable(getattr(value, "tolist", None)):
-        return jsonable(value.tolist(), lossy, depth + 1, budget)
+    if _numpy_like(value):
+        compact = _compact_array(value)
+        if compact is not None:
+            return jsonable(compact, lossy, depth + 1, budget)
+        if callable(getattr(value, "tolist", None)):
+            return jsonable(value.tolist(), lossy, depth + 1, budget)
     if isinstance(value, dict):
         out = {}
         for key, item in value.items():

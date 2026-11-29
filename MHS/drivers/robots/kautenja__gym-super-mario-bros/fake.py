@@ -9,10 +9,10 @@ reward range and the reward components (smb_env.py:32-33 and :564-577), the full
 
 What this is not: the NES emulator or its ROM.  The state is a small deterministic model -- x advances on any
 non-NOOP action, the in-game clock ticks every few frames, and three lives end the episode.  Every number below is
-test data, not a documented value of the device, and is marked ``# placeholder``.  The real observation is the
-emulator's NES screen, a 240 x 256 x 3 uint8 array (nes-py ``nes_py/_native.pyx:21-22,31`` and ``nes_env.py:61-65``
-at commit 8d27b099f24a57afaac7339fab7ec0f1f96a59c8); the fake returns a 2 x 2 x 3 uint8 stand-in of the same type
-and rank so receipts stay small (playbook section 8).
+test data, not a documented value of the device, and is marked ``# placeholder``.  The observation space matches
+the emulator's NES screen, a 240 x 256 x 3 uint8 array (nes-py ``nes_py/_native.pyx:21-22,31`` and
+``nes_env.py:61-65`` at commit 8d27b099f24a57afaac7339fab7ec0f1f96a59c8).  The pixel bytes are a deterministic
+placeholder, not an emulated picture; the bridge serves that frame as a descriptor.
 
 The public members are the ones the upstream class exposes to Gymnasium -- ``reset``, ``step`` and ``close`` (gate
 G7); the state helpers are private.
@@ -26,7 +26,8 @@ _START_LIVES = 2                    # placeholder
 _GAME_OVER_LIFE = 0xFF              # placeholder; the upstream game-over sentinel (smb_env.py:277-281)
 _TIME_EVERY = 4                     # placeholder: frames per in-game clock tick
 _REWARD_MIN, _REWARD_MAX = -15, 15  # smb_env.py:33
-_SCREEN_SHAPE = (2, 2, 3)           # placeholder; the real NES screen is 240 x 256 x 3
+# nes-py nes_py/_native.pyx:21-22,31 and nes_env.py:61-65 at commit 8d27b099f24a57afaac7339fab7ec0f1f96a59c8
+_SCREEN_SHAPE = (240, 256, 3)
 _SEED_SPREAD = 7                    # placeholder: number of distinct seeded starting positions
 _DEATH_PENALTY = -25.0              # smb_env.py:415-421
 _PROGRESS_CAP = 5                   # smb_env.py:399-400
@@ -55,6 +56,26 @@ class Box:
         self.dtype = dtype
 
 
+class _Screen:
+    """A compact uint8 frame.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+
+    def __init__(self, shape):
+        self.shape = tuple(int(item) for item in shape)
+        self.dtype = "uint8"
+        self._data = bytearray(self.shape[0] * self.shape[1] * self.shape[2])
+
+    def tobytes(self, order="C"):
+        if order != "C":
+            raise ValueError("only C order is available")
+        return bytes(self._data)
+
+    def put_rgb(self, pixel):
+        """Write one placeholder pixel.  The rest of the frame stays zero."""
+        self._data[0] = pixel
+        self._data[1] = pixel
+        self._data[2] = pixel
+
+
 class FakeSuperMarioBrosEnv:
     """``SuperMarioBros-v0`` without nes-py: ``reset(seed, options)`` and ``step(action)`` return the same shapes."""
 
@@ -69,7 +90,8 @@ class FakeSuperMarioBrosEnv:
         self._lost_levels = lost_levels
         self._target = target
         self.action_space = Discrete(256)                       # README.md:50-53
-        self.observation_space = Box(0, 255, _SCREEN_SHAPE)      # placeholder pixel range
+        self.observation_space = Box(0, 255, _SCREEN_SHAPE)      # nes_env.py:61-65
+        self._screen = _Screen(_SCREEN_SHAPE)
         self._seed = 0                                          # placeholder default seed
         self._tick = 0
         self._started = False
@@ -189,10 +211,10 @@ class FakeSuperMarioBrosEnv:
         self._reward_clipped = max(_REWARD_MIN, min(_REWARD_MAX, self._reward_unclipped))
 
     def _observation(self):
-        """A small uint8 screen stand-in: the same value in every pixel of a 2 x 2 x 3 image."""
+        """The upstream 240 x 256 x 3 uint8 screen, with one placeholder pixel."""
         pixel = (self._x + self._time + self._tick) % 256       # placeholder
-        return [[[pixel for _ in range(_SCREEN_SHAPE[2])] for _ in range(_SCREEN_SHAPE[1])]
-                for _ in range(_SCREEN_SHAPE[0])]
+        self._screen.put_rgb(pixel)
+        return self._screen
 
     def _info(self):
         """The info keys of the upstream class (smb_env.py:585-616), filled from the stand-in state."""

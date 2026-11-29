@@ -35,7 +35,8 @@ Fidelity contract (`driver.py`, `fidelity = {...}`): engine `nes-py:NESEnv`, lev
 stand-in with no emulated CPU, PPU, mapper, memory or audio dynamics), determinism `seeded` with `seed_control`
 `parameter`, timestep 16.67 ms (one frame at the declared `render_fps` 60, `nes_py/nes_env.py:54`),
 `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled,
-that the fake returns a 24 x 32 x 3 downscale of the real 240 x 256 x 3 frame, and that no run was compared with the
+that the fake's observation space matches the real 240 x 256 x 3 uint8 frame (nes_env.py:31-36 and :61-66) while its
+pixel bytes are a deterministic placeholder, and that no run was compared with the
 upstream environment. The sim backend passes the absolute path of `nes_py/tests/games/super-mario-bros-1.nes`
 (`nes_py/tests/test_nes_env.py:42-45`); the installed wheel omits that file (`pyproject.toml:64`). The fake still
 accepts an optional path and does not read it.

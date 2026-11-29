@@ -6,6 +6,7 @@ upstream clone are not imported or run where the gate runs, so nothing here comp
 
 import array
 import base64
+import hashlib
 import unittest
 from pathlib import Path
 
@@ -66,6 +67,25 @@ class PlainProjectionCases(unittest.TestCase):
         out = self.module()._plain({"camera": {"rgb": [1, 2, 3]}})
         self.assertEqual(out["camera"]["rgb"], [1, 2, 3])
 
+    def test_a_descriptor_sized_uint8_frame_has_no_pixel_bytes(self) -> None:
+        # camera.py:18-19 and :201: rgb is uint8 (height, width, 3), here 128 x 128 x 3.
+        payload = bytes(range(256)) * (128 * 128 * 3 // 256)
+
+        class Array:
+            dtype = "uint8"
+            shape = (128, 128, 3)
+            size = 128 * 128 * 3
+
+            def tobytes(self, order="C") -> bytes:
+                return payload
+
+        out = self.module()._plain({"shoulder_camera": {"rgb": Array()}})
+        frame = out["shoulder_camera"]["rgb"]["frame"]
+        self.assertEqual((frame["shape"], frame["dtype"]), ([128, 128, 3], "uint8"))
+        self.assertEqual(frame["digest"], "sha256:" + hashlib.sha256(payload).hexdigest())
+        self.assertNotIn("data", out["shoulder_camera"]["rgb"])
+        self.assertNotIn("values", out["shoulder_camera"]["rgb"])
+
 
 class GripCases(unittest.TestCase):
     def serve(self):
@@ -104,6 +124,12 @@ class GripCases(unittest.TestCase):
         self.assertEqual(len(robot["positions"]), 7)
         self.assertAlmostEqual(robot["positions"][0], 0.05, places=7)   # 0.25 * (0.2 - 0.0)
         self.assertAlmostEqual(robot["gripper_state"]["displacement"], 0.03, places=7)
+        frame = output["observation"]["shoulder_camera"]["rgb"]["frame"]
+        # camera.py:18-19 and :201, served for camera_mode on_shoulder (template_env.py:51, :127-128)
+        self.assertEqual((frame["shape"], frame["dtype"]), ([512, 512, 3], "uint8"))
+        self.assertEqual(len(frame["digest"]), len("sha256:") + 64)
+        self.assertNotIn("depth", output["observation"]["shoulder_camera"])
+        self.assertNotIn("seg", output["observation"]["shoulder_camera"])
         self.assertEqual(self.state(client)["tick"], 1)
 
     def test_a_reset_restores_the_start_state_and_echoes_the_constructor_seed(self) -> None:

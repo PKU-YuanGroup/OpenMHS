@@ -11,10 +11,9 @@ info)``), and ``getEnvState``, ``getObservation``, ``getTargetPos``, ``getGround
 ``getRobotPos``, ``render``, ``actionPolicyTowardTarget``, ``closeServerConnection`` and ``close`` are present.  The
 bridge adapts the legacy API; the fake does not modernise the native signatures.
 
-The constants below are the clone's values, cited in comments.  The observation image size and the pixel colours are
-test data (marked ``placeholder``), not device facts: the device returns a 224 x 224 x 3 image
-(``environments/omnirobot_gym/omnirobot_env.py:29-30,120-122``) and this fake returns a smaller marker image whose real
-size is named in RESULT.json and in the driver's fidelity gaps.
+The constants below are the clone's values, cited in comments.  The observation is a 224 x 224 x 3 uint8 frame, the
+size the device returns (``environments/omnirobot_gym/omnirobot_env.py:29-30,120-122``).  The pixel colours are test
+data (marked ``placeholder``): two marker pixels, not a camera picture.
 
 Differences from the upstream simulator, all repeated in the fidelity gaps of the driver:
 
@@ -53,8 +52,7 @@ N_DISCRETE_ACTIONS = 4
 # real_robots/constants.py:114-119
 FORWARD, BACKWARD, LEFT, RIGHT = 0, 1, 2, 3
 
-# placeholder: a small stand-in for the 224 x 224 x 3 image, to keep receipts small
-FAKE_OBS_SIZE = 16
+# The device image is 224 x 224 x 3 (environments/omnirobot_gym/omnirobot_env.py:29-30,120-122).
 # placeholder: marker colours of the stand-in image (red target, green robot, both when they overlap)
 TARGET_PIXEL = [255, 0, 0]
 ROBOT_PIXEL = [0, 128, 0]
@@ -82,6 +80,28 @@ class Box:
         self.high = high
         self.shape = tuple(shape)
         self.dtype = dtype
+
+
+class _Frame:
+    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+
+    def __init__(self, shape):
+        self.shape = tuple(int(item) for item in shape)
+        self.dtype = "uint8"
+        count = 1
+        for item in self.shape:
+            count *= item
+        self._data = bytearray(count)
+
+    def tobytes(self, order="C"):
+        if order != "C":
+            raise ValueError("only C order is available")
+        return bytes(self._data)
+
+    def put(self, row, column, pixel):
+        channels = self.shape[2]
+        offset = (row * self.shape[1] + column) * channels
+        self._data[offset:offset + channels] = bytes(int(item) % 256 for item in pixel)
 
 
 class FakeOmniRobotEnv:
@@ -238,20 +258,20 @@ class FakeOmniRobotEnv:
         return False
 
     def _render(self):
-        """Placeholder image: one target pixel and one robot pixel on a black background."""
-        image = [[[0, 0, 0] for _ in range(FAKE_OBS_SIZE)] for _ in range(FAKE_OBS_SIZE)]
+        """Placeholder image: one target pixel and one robot pixel on a black 224 x 224 frame."""
+        image = _Frame((RENDER_HEIGHT, RENDER_WIDTH, 3))
         target_x, target_y = self._pixel(self.target_pos)
         robot_x, robot_y = self._pixel(self.robot_pos)
         if (target_x, target_y) == (robot_x, robot_y):
-            image[target_y][target_x] = list(OVERLAP_PIXEL)
+            image.put(target_y, target_x, OVERLAP_PIXEL)
         else:
-            image[target_y][target_x] = list(TARGET_PIXEL)
-            image[robot_y][robot_x] = list(ROBOT_PIXEL)
+            image.put(target_y, target_x, TARGET_PIXEL)
+            image.put(robot_y, robot_x, ROBOT_PIXEL)
         return image
 
     @staticmethod
     def _pixel(position):
-        """Map a world position inside the boundary to a placeholder pixel index."""
-        x = int(round((position[0] - MIN_X) / (MAX_X - MIN_X) * (FAKE_OBS_SIZE - 1)))
-        y = int(round((position[1] - MIN_Y) / (MAX_Y - MIN_Y) * (FAKE_OBS_SIZE - 1)))
-        return max(0, min(FAKE_OBS_SIZE - 1, x)), max(0, min(FAKE_OBS_SIZE - 1, y))
+        """Map a world position inside the boundary to a pixel of the 224 x 224 frame."""
+        x = int(round((position[0] - MIN_X) / (MAX_X - MIN_X) * (RENDER_WIDTH - 1)))
+        y = int(round((position[1] - MIN_Y) / (MAX_Y - MIN_Y) * (RENDER_HEIGHT - 1)))
+        return max(0, min(RENDER_WIDTH - 1, x)), max(0, min(RENDER_HEIGHT - 1, y))

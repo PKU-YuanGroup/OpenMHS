@@ -119,6 +119,28 @@ class Dict:
         self.dtype = None
 
 
+class _Frame:
+    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+
+    def __init__(self, shape):
+        self.shape = tuple(int(item) for item in shape)
+        self.dtype = "uint8"
+        count = 1
+        for item in self.shape:
+            count *= item
+        self._data = bytearray(count)
+
+    def tobytes(self, order="C"):
+        if order != "C":
+            raise ValueError("only C order is available")
+        return bytes(self._data)
+
+    def put(self, row, column, pixel):
+        channels = self.shape[2]
+        offset = (row * self.shape[1] + column) * channels
+        self._data[offset:offset + channels] = bytes(int(item) % 256 for item in pixel)
+
+
 class FakeAlohaEnv:
     """``AlohaEnv`` without MuJoCo: ``reset(seed, options)`` and ``step(action)`` return what the upstream returns."""
 
@@ -196,6 +218,10 @@ class FakeAlohaEnv:
         truncated = self._ticks >= MAX_EPISODE_STEPS        # gym_aloha/__init__.py:6, the TimeLimit of make()
         return self._observation(), reward, terminated, truncated, {"is_success": terminated}
 
+    def render(self):
+        """The current camera frame.  ``render_mode`` is ``rgb_array`` (gym_aloha/env.py:30-31)."""
+        return self._image()
+
     def close(self):
         """``gym_aloha/env.py:189-190``: the upstream close does nothing, so neither does this one."""
 
@@ -221,4 +247,7 @@ class FakeAlohaEnv:
         # 480 x 640 x 3 (gym_aloha/tasks/sim.py:92).
         levels = [int(round(value * _IMAGE_LEVEL_SCALE)) % _IMAGE_LEVEL_MODULUS for value in self._peg]
         pixel = [levels[channel % len(levels)] for channel in range(_IMAGE_CHANNELS)]
-        return [[list(pixel) for _ in range(_IMAGE_WIDTH)] for _ in range(_IMAGE_HEIGHT)]
+        # gym_aloha/tasks/sim.py:92: the render is 480 x 640 x 3.  One pixel carries the peg colour.
+        frame = _Frame((self.observation_height, self.observation_width, _IMAGE_CHANNELS))
+        frame.put(0, 0, pixel)                                      # placeholder
+        return frame

@@ -130,9 +130,8 @@ class PushT(GymnasiumDriver):
             "reaches is decided by its simplified contacts",
             "no wall-clock pacing: realtime_factor 0, one tick runs 10 physics substeps of dt 0.01 s and advances "
             "0.1 s of simulated time (gym_pusht/envs/pusht.py:242)",
-            "no rendering and no image observation: only the obs_type state observation is served; render(), the "
-            "human window and the pixels, pixels_agent_pos and environment_state_agent_pos observation types are "
-            "not modelled",
+            "cap.world.render.v1 is bound because render_mode is rgb_array; the fake does not model render(), "
+            "the human window or the pixels observation types, and only the state observation is served",
             "snapshot and restore are not offered: PushTEnv exposes no get_state or set_state",
         ],
     }

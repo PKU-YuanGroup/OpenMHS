@@ -40,9 +40,9 @@ transitions state directly; no dynamics are claimed), determinism `seeded` with 
 uses the seed for its starting offset; upstream registers `nondeterministic=True`, so upstream's emulator RNG is not
 claimed to follow the seed), `timestep_ms` 0 (the pinned clone states no frame duration; one step is one NES frame),
 `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled,
-including that the real observation is a 240 x 256 x 3 uint8 NES screen (nes-py `_native.pyx:21-22,31` and
-`nes_env.py:61-65` at commit `8d27b099f24a57afaac7339fab7ec0f1f96a59c8`) while the fake returns a 2 x 2 x 3 stand-in
-of the same type and rank.
+including that the fake's observation space matches the 240 x 256 x 3 uint8 NES screen (nes-py `_native.pyx:21-22,31`
+and `nes_env.py:61-65` at commit `8d27b099f24a57afaac7339fab7ec0f1f96a59c8`) while its pixel bytes are a
+deterministic placeholder, not an emulated picture.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

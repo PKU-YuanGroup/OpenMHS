@@ -79,9 +79,9 @@ class MultiMapCases(unittest.TestCase):
         second = self.reset(client, seed=4)
         self.assertEqual((first["status"], second["status"]), ("completed", "completed"))
         self.assertEqual(first["output"]["seed"], 4)
-        # the fake puts the map index in the blue sample, so two resets of one world must differ
-        self.assertNotEqual(first["output"]["observation"]["values"],
-                            second["output"]["observation"]["values"])
+        # the fake puts the map index in the placeholder pixel, so two resets of one world must differ
+        self.assertNotEqual(first["output"]["observation"]["frame"]["digest"],
+                            second["output"]["observation"]["frame"]["digest"])
         self.assertEqual(self.state(client)["tick"], 0)
 
     def test_a_step_advances_the_tick_and_changes_the_state(self) -> None:
@@ -91,9 +91,11 @@ class MultiMapCases(unittest.TestCase):
         receipt = self.step(client, [0.5, 0.5])
         self.assertEqual(receipt["status"], "completed")
         output = receipt["output"]
-        values = output["observation"]["values"]
-        self.assertEqual(len(values), 3)                                 # the fake's reduced RGB sample
-        self.assertTrue(all(0 <= value <= 255 for value in values), values)
+        frame = output["observation"]["frame"]
+        # simulator.py:318-320: uint8 camera (480, 640, 3), served as a descriptor
+        self.assertEqual((frame["shape"], frame["dtype"]), ([480, 640, 3], "uint8"))
+        self.assertTrue(frame["digest"].startswith("sha256:"))
+        self.assertNotIn("values", output["observation"])
         self.assertEqual(output["tick"], 1)
         self.assertFalse(output["terminated"])
         self.assertFalse(output["truncated"])

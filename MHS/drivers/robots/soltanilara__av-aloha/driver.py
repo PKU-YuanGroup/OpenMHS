@@ -115,8 +115,8 @@ class AVAlohaInsertPeg(GymnasiumDriver):
             "the fake backend is an analytic stand-in, not the upstream MuJoCo simulator: it has no rigid-body "
             "dynamics, contacts, gravity, constraints, actuator model, peg or hole object, or contact-based "
             "reward; its joints follow the commanded targets immediately and its reward is always 0",
-            "the upstream renders six cameras at 480x640x3 uint8 (env.py:66-85, __init__.py:9-11); the fake "
-            "returns a 2x2x3 placeholder image per camera to keep receipts small",
+            "the fake's six cameras match the upstream 480x640x3 uint8 render (env.py:66-85, __init__.py:9-11) "
+            "and are served as descriptors; the pixel bytes are a zero placeholder, not a MuJoCo picture",
             "the fake is not a recording and was not compared with the upstream environment: gym_guided_vision, "
             "MuJoCo and dm_control were not importable where the gate ran",
             "reset(seed) does not control the upstream peg and hole placement (env.py:482, 489), so even the real "

@@ -38,7 +38,7 @@ The code registers gym or gymnasium environments and needs no external simulator
 | `env.reset(seed=...)` | cap.world.reset.v1 | output: the initial observation and the seed |
 | seed | cap.world.seed.v1 | applies at the next reset |
 | `env.step(action)` | cap.world.step.v1 {ticks, action} | Discrete, Box, Dict, MultiDiscrete and Tuple spaces become the input schema; Box low/high become per-element limits |
-| `env.render()` | not mapped | GymnasiumDriver leaves cap.world.render.v1 unbound |
+| `env.render()` | cap.world.render.v1 | bound for a publishable frame, or when render_mode is rgb_array and the backend is not an isolated process (that profile does not advertise render); a lossless PNG through the artifact store, refused MHS.CAPABILITY.NOT_BOUND without one; a frame the schema cannot name is omitted, not inlined |
 | `env.close()` | lifecycle: teardown | never cap.world.restore.v1 |
 | `get_state()` / `set_state()` | mhs.snapshot / mhs.restore | only when the environment restores its complete state |
 

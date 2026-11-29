@@ -110,8 +110,9 @@ class GenWurtzExtract(GymnasiumDriver):
             "Action, but the fake does not execute the named events",
             "no physical device is modelled and the model was never validated against one",
             "reset options are accepted and ignored, as the upstream reset does not read them",
-            "no rendering, no snapshot or restore (the environment exposes no get_state/set_state), and no "
-            "wall-clock pacing",
+            "cap.world.render.v1 is bound because the bench metadata declares rgb_array; the fake's render() "
+            "returns None and draws no picture. No snapshot or restore (the environment exposes no "
+            "get_state/set_state) and no wall-clock pacing",
             "the fake returns the full observation shape (three vessels, each with 100 layer values and a "
             "seven-element target one-hot) but the values are placeholder data",
         ],

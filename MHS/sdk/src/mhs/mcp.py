@@ -938,6 +938,7 @@ class MCPProjection:
         safety = device.get("safety") if isinstance(device.get("safety"), Mapping) else {}
         fidelity = device.get("fidelity") if isinstance(device.get("fidelity"), Mapping) else {}
         determinism = fidelity.get("determinism") if isinstance(fidelity.get("determinism"), Mapping) else {}
+        published_kind = _published_determinism(capability, determinism.get("kind"))
         hardware_disabled = self._is_hardware(device.get("device_id")) and not self.policy.allow_hardware
         title = str(capability.get("title") or entry["ref_entry"].get("name") or capability.get("capability_id"))
         tool: dict[str, Any] = {
@@ -960,10 +961,13 @@ class MCPProjection:
             "verb": entry["verb"],
             "risk_class": safety.get("risk_class"),
             "mode": device.get("mode"),
-            "determinism": determinism.get("kind"),
+            "determinism": published_kind,
             "requires_permit": bool(capability.get("requires_permit")),
             "mhs_version": _ids.WIRE_VERSION,
         }
+        if str(capability.get("capability_id")) == "cap.world.render.v1":
+            # Catalogue class: exact and shared.  Step and reset keep the device fidelity.
+            x_mhs["concurrency"] = "shared"
         if hardware_disabled:
             x_mhs["hardware_disabled"] = True
         tool["x-mhs"] = x_mhs
@@ -2033,6 +2037,21 @@ def _fit_bytes(text: str, limit: int) -> str:
     return data[: max(0, limit - 3)].decode("utf-8", "ignore").rstrip() + "..."
 
 
+def _published_determinism(capability: Mapping[str, Any], fidelity_kind: Any) -> Any:
+    """Determinism the MCP tool publishes.
+
+    ``cap.world.render.v1`` follows its catalogue class (``exact``), not the
+    device fidelity.  Every other binding keeps the fidelity kind.
+    """
+
+    if str(capability.get("capability_id")) == "cap.world.render.v1":
+        declared = capability.get("determinism")
+        if declared in ("exact", "seeded", "statistical", "none"):
+            return declared
+        return "exact"
+    return fidelity_kind
+
+
 def _capability_description(entry: Mapping[str, Any], *, hardware_disabled: bool, operator_tools: bool) -> str:
     """The tool description: what it does, what the endpoint enforces, and the device facts (<= 2 KB)."""
     capability = entry["capability"]
@@ -2044,13 +2063,14 @@ def _capability_description(entry: Mapping[str, Any], *, hardware_disabled: bool
     safety = device.get("safety") if isinstance(device.get("safety"), Mapping) else {}
     fidelity = device.get("fidelity") if isinstance(device.get("fidelity"), Mapping) else {}
     determinism = fidelity.get("determinism") if isinstance(fidelity.get("determinism"), Mapping) else {}
+    published_kind = _published_determinism(capability, determinism.get("kind") or "none")
     title = str(capability.get("title") or entry["ref_entry"].get("name") or capability_id)
     summary = str(semantics.get("summary") or entry["ref_entry"].get("description") or "")
     head = _clip(title, 120) + "." + (f" {_clip(summary, 300)}" if summary and summary != title else "")
     facts_line = f"Mode: {device.get('mode')}. Risk: {safety.get('risk_class')}."
     if device.get("mode") in ("simulated", "replay", "hybrid"):
         gaps = fidelity.get("gaps") or []
-        facts_line += (f" Determinism: {determinism.get('kind') or 'none'}. Fidelity gaps: "
+        facts_line += (f" Determinism: {published_kind}. Fidelity gaps: "
                        + ("; ".join(_clip(gap, 80) for gap in gaps[:2]) if gaps else "none declared") + ".")
     segments: list[tuple[int, str]] = [(0, head), (0, facts_line)]
     rule_map = limits.get("limits") if isinstance(limits.get("limits"), Mapping) else {}

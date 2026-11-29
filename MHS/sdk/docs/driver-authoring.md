@@ -381,8 +381,14 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
 - Numbers in a fake (start positions, canned replies) are test data, not facts: mark each `# placeholder`, and never copy one
   into a `Fact`, a `Limit` or the reference. The one exception is the action space of a Gymnasium fake: the reference shows
   the bounds derived from it, marked as the fake's (section 5); when they are placeholders, say so in `RESULT.json` notes and
-  the fidelity `gaps`. A fake may return a smaller array than the device does (an image, a scan) to keep
-  receipts small and the gate under its time bound (a 480 x 640 x 3 stand-in cost 3.4 MB and 3.7 s per step); the real size
+  the fidelity `gaps`. A uint8 image `Box` (low 0, high 255, shape `(H, W)` or `(H, W, C)` with `C` in 1, 3, 4)
+  of at least `frame_min_samples` elements (default 16384; a positive integer not above 16384) is served as a frame descriptor, so the fake uses the
+  upstream shape, dtype and bounds; shrinking it changes the served contract. A smaller symbolic grid stays inline.
+  A frame whose camera name is longer than 64 characters, or whose width or height is outside 1..8192, is omitted
+  (`unavailable`) and is not a camera. Tuple item cameras are `observation.items.<n>`. An isolated-process backend
+  does not advertise the `render` camera.
+  A fake may still return a smaller array for data that is not a frame space (a scan, a float depth image) to keep
+  receipts small and the gate under its time bound (a 480 x 640 x 3 number array cost 3.4 MB and 3.7 s per step); the real size
   goes into `RESULT.json` notes and, for a simulator, into the fidelity `gaps`. If the large data is what the device is for,
   publish it as an artifact ([image-artifacts.md](image-artifacts.md); a file the native writes to disk:
   [file-artifacts.md](file-artifacts.md)) or stop with `NEEDS_ARTIFACTS`.

@@ -8,7 +8,7 @@ info dictionary -- on a small kinematic grid.  Gate G7 checks that every public 
 ``RoomNavTask``; the members are ``reset``, ``step`` and the ``info`` property.
 
 What this is not: the upstream environment.  There is no renderer, no SUNCG house, no semantic or depth image and
-no learned reward.  The observation is a reduced 4x4x4 array (the real shape is ``(120, 90, 4)`` at the default
+no learned reward.  The observation matches the real shape ``(120, 90, 4)`` at the default
 resolution named in ``House3D/roomnav.py:58`` and computed in ``:119-127``); the success test uses a distance
 threshold instead of the pixel count of ``:57-60``; and the reward omits the delta/speed/indicator shaping of
 ``:324-345``.  The driver's fidelity ``gaps`` and ``RESULT.json`` state all of this.
@@ -50,7 +50,7 @@ SUCCESS_REWARD = 10.0
 # The real observation size: the default resolution 120 x 90 (roomnav.py:58) with segment_input=True (3 base
 # channels), joint_visual_signal=False and depth_signal=True (+1) (roomnav.py:82-84, 119-127).
 REAL_OBSERVATION_SHAPE = (120, 90, 4)
-# placeholder: the stand-in returns a 4 x 4 x 4 coarse map so every receipt stays small.
+# placeholder: the first 4 x 4 x 4 samples of the real frame carry the stand-in grid.
 OBSERVATION_SIDE = 4
 # placeholder: the stand-in world is a 5 x 5 grid of unit cells.
 GRID_MAX = 4
@@ -61,6 +61,23 @@ YAWS = (0.0, 90.0, 180.0, 270.0)
 TARGET_CELL = (4, 4)
 # House3D/roomnav.py:85: max_steps defaults to -1, which disables the cut-off.
 MAX_STEPS_DEFAULT = -1
+
+
+class _Frame:
+    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+
+    def __init__(self, shape):
+        self.shape = tuple(int(item) for item in shape)
+        self.dtype = "uint8"
+        count = 1
+        for item in self.shape:
+            count *= item
+        self._data = bytearray(count)
+
+    def tobytes(self, order="C"):
+        if order != "C":
+            raise ValueError("only C order is available")
+        return bytes(self._data)
 
 
 class Discrete:
@@ -157,7 +174,7 @@ class FakeRoomNavTask:
         self.collision_flag = False
         self.last_obs = self._render()
         self.last_info = self.info
-        return list(self.last_obs), dict(self.last_info)
+        return self.last_obs, dict(self.last_info)
 
     def step(self, action):
         """Apply one discrete action and return (observation, reward, terminated, truncated, info)."""
@@ -199,17 +216,20 @@ class FakeRoomNavTask:
 
         self.last_obs = self._render()
         self.last_info = current
-        return list(self.last_obs), reward, terminated, truncated, dict(current)
+        return self.last_obs, reward, terminated, truncated, dict(current)
 
     def _render(self):
-        """A coarse 4 x 4 x 4 stand-in for the real (120, 90, 4) observation array."""
+        """The upstream (120, 90, 4) uint8 frame.  The first 64 bytes are the placeholder grid."""
         distance = math.hypot(self._x - self._target[0], self._y - self._target[1])
         near_target = 255 if distance <= SUCCESS_DISTANCE_RANGE else 0
         x_level = int(round(self._x / GRID_MAX * 255))
         y_level = int(round(self._y / GRID_MAX * 255))
-        cells = []
+        frame = _Frame(REAL_OBSERVATION_SHAPE)
+        index = 0
         for row in range(OBSERVATION_SIDE):
             for column in range(OBSERVATION_SIDE):
                 depth = max(0, min(255, int((distance + row + column) * 24)))
-                cells.extend((depth, near_target, x_level, y_level))
-        return cells
+                for value in (depth, near_target, x_level, y_level):   # placeholder
+                    frame._data[index] = value
+                    index += 1
+        return frame

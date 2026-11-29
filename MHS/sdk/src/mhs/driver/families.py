@@ -1652,6 +1652,17 @@ class _SimDriver(_FamilyDriver):
                             binding.operator_reasons[str(path)] = reason[:500]
                 except Exception as exc:  # noqa: BLE001
                     problems.append(f"the step contract cannot be derived: {_message(exc)}")
+            if capability_id == "cap.world.render.v1":
+                # The bridge narrows camera and format to this environment.  The
+                # class schema (any camera, jpeg and rgb_array) must not be inherited.
+                schema = entry.get("input_schema")
+                if isinstance(schema, Mapping):
+                    binding.input_schema = copy.deepcopy(dict(schema))
+                # Receipt effects follow the catalogue class.  Step and reset stay
+                # simulation advances and do not copy this object.
+                semantics = entry.get("semantics")
+                if isinstance(semantics, Mapping) and semantics.get("effects") == ["measurement.capture"]:
+                    binding.semantics = {"effects": ["measurement.capture"]}
             if capability_id not in declared:
                 cls._describe_world_inputs(binding)
             determinism = entry.get("determinism")
@@ -1762,6 +1773,16 @@ class GymnasiumDriver(_SimDriver):
     with the action derived from the action space (``Discrete`` ->
     ``{index}``, ``Box`` -> ``{values}`` with per-element limits).
 
+    A uint8 image ``Box`` (low 0, high 255, shape ``(H, W)`` or ``(H, W, C)``
+    with ``C`` in 1, 3, 4) of at least ``frame_min_samples`` elements is served
+    as a frame descriptor.  ``frame_min_samples`` defaults to 16384 and must be
+    a positive integer not above 16384.  ``cap.world.render.v1`` is bound when
+    a publishable frame is in the observation, or when ``render_mode`` is
+    ``rgb_array`` and the backend is not an isolated process.  The process
+    profile does not advertise the ``render`` camera.  A frame the schema
+    cannot name (camera longer than 64 characters, or a side outside 1..8192)
+    is omitted, not inlined.
+
     The limits derived from the space of a ``backends`` environment (the
     package's fake) carry no ``source``, only a ``ref`` naming that backend;
     ``action_space_ref`` (``path/in/clone:LINE``, the upstream line that
@@ -1782,6 +1803,8 @@ class GymnasiumDriver(_SimDriver):
     autoreset: bool = False
     seed: int | None = None
     max_ticks: int = 10_000
+    #: Element count at which a uint8 0..255 image Box becomes a frame descriptor.
+    frame_min_samples: int = 16384
     fidelity_level: str = "F0"
     #: ``path/in/clone:LINE`` of the upstream code that defines the action space (None: not cited)
     action_space_ref: str | None = None
@@ -2024,9 +2047,14 @@ class GymnasiumDriver(_SimDriver):
             name = target if isinstance(target, str) else getattr(target, "__qualname__", type(target).__name__)
             origin = f"the {self.backend} backend {name}"
         ref = cls.action_space_ref if isinstance(cls.action_space_ref, str) else None
+        samples = cls.frame_min_samples
+        if type(samples) is not int or not 1 <= samples <= 16384:
+            raise DriverDefinitionError(
+                f"{cls.__qualname__}: frame_min_samples must be a positive integer not above 16384, "
+                f"got {samples!r}")
         return GymnasiumBridge(env=native, env_id=cls.env_id, env_spec=spec, seed=cls.seed,
                                device_id=self.device_id, autoreset=cls.autoreset, max_ticks=cls.max_ticks,
-                               env_origin=origin, action_space_ref=ref,
+                               env_origin=origin, action_space_ref=ref, frame_min_samples=samples,
                                timing=copy.deepcopy(cls._timing_configs().get(self.backend)),
                                checkpoint=copy.deepcopy(cls._checkpoint_configs().get(self.backend)),
                                asynchronous=copy.deepcopy(cls._async_configs().get(self.backend)),

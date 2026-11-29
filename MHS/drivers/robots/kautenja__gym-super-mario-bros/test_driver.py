@@ -60,8 +60,11 @@ class SuperMarioBrosCases(unittest.TestCase):
         reset = self.reset(client, seed=0, options={})
         self.assertEqual(reset["status"], "completed")
         self.assertEqual(reset["output"]["seed"], 0)
-        values = reset["output"]["observation"]["values"]
-        self.assertEqual((len(values), len(values[0]), len(values[0][0])), (2, 2, 3))
+        frame = reset["output"]["observation"]["frame"]
+        # nes-py nes_env.py:61-65: uint8 Box of shape (240, 256, 3), served as a descriptor
+        self.assertEqual((frame["shape"], frame["dtype"]), ([240, 256, 3], "uint8"))
+        self.assertTrue(frame["digest"].startswith("sha256:"))
+        self.assertNotIn("values", reset["output"]["observation"])
         receipt = self.step(client, 1)
         self.assertEqual(receipt["status"], "completed")
         output = receipt["output"]

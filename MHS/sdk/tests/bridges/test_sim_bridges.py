@@ -132,12 +132,32 @@ class GymnasiumTests(unittest.TestCase):
             bridge.close()
 
     def test_render_is_left_unbound(self) -> None:
-        bridge = GymnasiumBridge(env=support.FakeCartPole(), render_mode="rgb_array")
+        # No frame space and no rgb_array mode: the capability is absent.
+        # A call still needs a store before the bridge can say the camera is missing.
+        bridge = GymnasiumBridge(env=support.FakeCartPole())
         try:
             ids = [item["capability_id"] for item in bridge.capabilities()]
             self.assertNotIn("cap.world.render.v1", ids)
-            with self.assertRaises(Exception):
+            with self.assertRaises(Exception) as caught:
                 bridge.call("cap.world.render.v1", {"width": 64, "height": 64})
+            self.assertEqual(getattr(caught.exception, "code", None), "MHS.CAPABILITY.NOT_BOUND")
+            self.assertEqual(getattr(caught.exception, "message", ""),
+                             "image capture needs an endpoint artifact store")
+        finally:
+            bridge.close()
+
+    def test_rgb_array_render_mode_binds_the_capability(self) -> None:
+        bridge = GymnasiumBridge(env=support.FakeCartPole(), render_mode="rgb_array")
+        try:
+            ids = [item["capability_id"] for item in bridge.capabilities()]
+            self.assertIn("cap.world.render.v1", ids)
+            schema = next(item for item in bridge.capabilities()
+                          if item["capability_id"] == "cap.world.render.v1")["input_schema"]
+            self.assertEqual(schema["properties"]["camera"]["enum"], ["render"])
+            with self.assertRaises(Exception) as caught:
+                bridge.call("cap.world.render.v1", {"width": 64, "height": 64})
+            self.assertEqual(getattr(caught.exception, "message", ""),
+                             "image capture needs an endpoint artifact store")
         finally:
             bridge.close()
 

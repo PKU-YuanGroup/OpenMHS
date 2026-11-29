@@ -9,8 +9,9 @@ three), and package code never imports the clone.  This module mirrors the publi
 ``low``, ``high``, ``shape``, ``dtype`` and ``spaces``).
 
 What this is not: MuJoCo, dm_control or the upstream environment.  The model is kinematic: the action drives a score
-and a small stand-in image, not the ViperX physics.  The real observation is 480 x 640 x 3 (env.py:56-66); the fake
-returns 4 x 4 x 3 so a receipt stays small.  The differences are listed in the fidelity ``gaps`` of ``driver.py``.
+and a placeholder image, not the ViperX physics.  The observation matches the 480 x 640 x 3 uint8 top camera
+(env.py:56-66).  One pixel carries the stand-in colour; the bridge serves the frame as a descriptor.  The
+differences are listed in the fidelity ``gaps`` of ``driver.py``.
 
 Nothing here talks to a device.
 """
@@ -21,8 +22,7 @@ import random
 # The insertion task is bimanual (env.py:126-132) and ACTIONS has 14 entries (constants.py:30-48).
 ACTION_COUNT = 14
 MAX_EPISODE_STEPS = 300
-# placeholder: the fake's small stand-in image, its success rule and its score target are test data, not facts.
-IMAGE_SHAPE = (4, 4, 3)
+# placeholder: the success rule and the score target are test data, not facts.
 SCORE_TARGET = 4
 SUCCESS_ACTION_THRESHOLD = 0.5
 
@@ -54,22 +54,37 @@ class Dict:
         self.spaces = dict(spaces)
 
 
-def _copy_image(image):
-    return [row[:] for row in image]
+class _Frame:
+    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+
+    def __init__(self, shape):
+        self.shape = tuple(int(item) for item in shape)
+        self.dtype = "uint8"
+        count = 1
+        for item in self.shape:
+            count *= item
+        self._data = bytearray(count)
+
+    def tobytes(self, order="C"):
+        if order != "C":
+            raise ValueError("only C order is available")
+        return bytes(self._data)
+
+    def put(self, row, column, pixel):
+        channels = self.shape[2]
+        offset = (row * self.shape[1] + column) * channels
+        self._data[offset:offset + channels] = bytes(int(item) % 256 for item in pixel)
 
 
-def _make_image(seed, tick, action):
-    """A deterministic small stand-in for the top camera frame (placeholder test data)."""
+def _make_image(seed, tick, action, shape):
+    """A deterministic placeholder pixel in a frame of the upstream shape."""
     rng = random.Random(0 if seed is None else seed)
     base = rng.randrange(256)
     lift = 0 if not action else int(round((sum(action) / len(action) + 1.0) * 40.0))
-    return [
-        [
-            [(base + tick * 3 + row * 17 + col * 29 + lift) % 256 for _ in range(IMAGE_SHAPE[2])]
-            for col in range(IMAGE_SHAPE[1])
-        ]
-        for row in range(IMAGE_SHAPE[0])
-    ]
+    frame = _Frame(shape)
+    level = (base + tick * 3 + lift) % 256                              # placeholder
+    frame.put(0, 0, (level, level, level))
+    return frame
 
 
 class FakeAlohaEnv:
@@ -99,15 +114,15 @@ class FakeAlohaEnv:
         self._seed = None
         self._elapsed = 0
         self._score = 0
-        self._image = _make_image(None, 0, None)
+        self._image = _make_image(None, 0, None, self.observation_space.spaces["top"].shape)
         self._closed = False
 
     def reset(self, seed=None, options=None):
         self._seed = seed
         self._elapsed = 0
         self._score = 0
-        self._image = _make_image(seed, 0, None)
-        return {"top": _copy_image(self._image)}, {"is_success": False}
+        self._image = _make_image(seed, 0, None, self._image.shape)
+        return {"top": self._image}, {"is_success": False}
 
     def step(self, action):
         if not isinstance(action, (list, tuple)) or len(action) != ACTION_COUNT:
@@ -124,12 +139,12 @@ class FakeAlohaEnv:
         reward = float(self._score)
         terminated = reward == float(SCORE_TARGET)  # env.py:240: terminated is reward == 4
         truncated = self._elapsed >= MAX_EPISODE_STEPS
-        self._image = _make_image(self._seed, self._elapsed, values)
+        self._image = _make_image(self._seed, self._elapsed, values, self._image.shape)
         info = {"is_success": terminated}
-        return {"top": _copy_image(self._image)}, reward, terminated, truncated, info
+        return {"top": self._image}, reward, terminated, truncated, info
 
     def render(self):
-        return _copy_image(self._image)
+        return self._image
 
     def close(self):
         self._closed = True

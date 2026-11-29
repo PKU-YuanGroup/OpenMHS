@@ -1551,6 +1551,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--stdio", action="store_true",
                     help="newline-delimited JSON-RPC on stdin/stdout (the default)")
     sp.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
+    sp.add_argument("--artifacts", action="store_true",
+                    help="pass --artifacts to the in-container endpoint (requires --mcp; the store uses /tmp)")
     sp.add_argument("--state-dir", default=None, metavar="DIR",
                     help="e-stop latch and evidence (default: <home>/state/<slug>)")
     sp.add_argument("--site-limits", default=None, metavar="FILE",

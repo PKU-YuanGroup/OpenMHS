@@ -387,7 +387,8 @@ def _run_argv(runtime: str, platform: str, image: str, command: Sequence[str], *
 def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
          home: str | Path | None = None, runtime: str | None = None, mode: str = "stdio",
          state_dir: str | Path | None = None, site_limits: str | Path | None = None,
-         cpus: str = "2", memory: str = "2500m", source: str | Path | None = None) -> dict[str, Any]:
+         cpus: str = "2", memory: str = "2500m", source: str | Path | None = None,
+         artifacts: bool = False) -> dict[str, Any]:
     """The image, install script and container arguments. No process is started and nothing is written.
 
     ``mode`` is ``stdio`` (the default) or ``mcp``. ``source`` is recorded for :func:`build`; the export is the
@@ -395,6 +396,8 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     """
     if mode not in ("stdio", "mcp"):
         raise SimUsage(f"unknown serve mode {mode!r} (stdio or mcp)")
+    if artifacts and mode != "mcp":
+        raise SimUsage("--artifacts is refused with --stdio; pass --mcp --artifacts")
     package_dir = Path(package_dir).resolve()
     document = _load_lock(package_dir, lock)
     environment = document.get("environment") if isinstance(document.get("environment"), Mapping) else {}
@@ -476,7 +479,9 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         serve_mounts.append(_mount(site, str(site), read_only=True))
     serve_command = _command(display, [
         "/env/bin/python", "-m", "mhs", "serve", str(package_dir),
-        "--backend", "sim", "--mcp" if mode == "mcp" else "--stdio", "--state-dir", "/state",
+        "--backend", "sim", "--mcp" if mode == "mcp" else "--stdio",
+        *(["--artifacts"] if artifacts else []),
+        "--state-dir", "/state",
         *(["--site-limits", str(site)] if site is not None else []),
     ])
     serve_argv = _run_argv(
@@ -971,7 +976,7 @@ def _built_for_serve(planned: Mapping[str, Any]) -> dict[str, Any]:
 
 def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: str | None = None,
           mode: str = "stdio", state_dir: str | Path | None = None, site_limits: str | Path | None = None,
-          cpus: str = "2", memory: str = "2500m") -> int:
+          cpus: str = "2", memory: str = "2500m", artifacts: bool = False) -> int:
     """Replace this process with the serve container. Refuses a stale record or a build that is not current."""
     package_dir = Path(package_dir).resolve()
     if site_limits is not None and not Path(site_limits).expanduser().is_file():
@@ -981,7 +986,7 @@ def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
     if reasons:
         raise SimError("the simulator record is stale: " + "; ".join(reasons))
     planned = plan(package_dir, document, home=home, runtime=runtime, mode=mode, state_dir=state_dir,
-                   site_limits=site_limits, cpus=cpus, memory=memory)
+                   site_limits=site_limits, cpus=cpus, memory=memory, artifacts=artifacts)
     _built_for_serve(planned)
     if not _has_interpreter(Path(planned["paths"]["env"])):
         raise SimError(f"the built environment of {planned['package']} has no interpreter. Run mhs sim build again.")
@@ -1146,8 +1151,12 @@ def execute(args: Any) -> int:
         return 0 if document.get("ok") else 1
     stdio = bool(getattr(args, "stdio", False))
     mcp = bool(getattr(args, "mcp", False))
+    artifacts = bool(getattr(args, "artifacts", False))
     if stdio and mcp:
         raise SimUsage("choose one of --stdio and --mcp")
+    if artifacts and not mcp:
+        raise SimUsage("--artifacts is refused with --stdio; pass --mcp --artifacts")
     return serve(package, home=home, runtime=runtime, mode="mcp" if mcp else "stdio",
                  state_dir=getattr(args, "state_dir", None), site_limits=getattr(args, "site_limits", None),
-                 cpus=str(getattr(args, "cpus", None) or "2"), memory=str(getattr(args, "memory", None) or "2500m"))
+                 cpus=str(getattr(args, "cpus", None) or "2"), memory=str(getattr(args, "memory", None) or "2500m"),
+                 artifacts=artifacts)

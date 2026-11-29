@@ -117,8 +117,9 @@ class MultiMap(GymnasiumDriver):
             "tire-slip, actuator, sensor or noise dynamics; a collision terminates the episode instead of "
             "producing contact forces",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
-            "the deployed observation is a rendered 480 x 640 x 3 OpenGL camera image; the fake returns one "
-            "3-value RGB pixel sample while its observation space still declares the real shape",
+            "the fake's observation space matches the rendered 480 x 640 x 3 uint8 camera image "
+            "(simulator.py:318-320) and the frame is served as a descriptor; the pixel bytes are a deterministic "
+            "placeholder, not an OpenGL picture",
             "the fake uses a straight placeholder lane and synthetic RGB values, not the geometry, textures, "
             "distortion or domain randomization of the two map files",
             "the fake converts the velocity and the steering angle to the two wheel commands as DuckietownEnv.step "

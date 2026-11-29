@@ -126,8 +126,9 @@ class NESPy(GymnasiumDriver):
             "the fake is a pure Python stand-in for the native C++ emulator core: it does not emulate the CPU, "
             "PPU, mappers, RAM, controllers or audio, and it returns reward 0 with terminated and truncated false "
             "like the base NESEnv hooks; it was not compared with the upstream environment",
-            "the fake returns a 24 x 32 x 3 uint8 stand-in for the real 240 x 256 x 3 NES frame "
-            "(docs/ml-observation-fast-paths.md:5-6); the resolution is scaled down to keep receipts small",
+            "the fake's observation space matches the upstream uint8 Box of shape 240 x 256 x 3 "
+            "(docs/ml-observation-fast-paths.md:5-6; nes_env.py:31-36 and :61-66); the pixel bytes are a "
+            "deterministic placeholder, not an emulated picture, and the frame is served as a descriptor",
             "one tick advances one emulator frame; the declared render_fps is 60 (nes_env.py:54), so timestep_ms "
             "is 1000/60; no wall-clock pacing is applied (realtime_factor 0)",
             "snapshot and restore are not offered: NESEnv has dump_state/load_state (nes_env.py:214-225), but the "

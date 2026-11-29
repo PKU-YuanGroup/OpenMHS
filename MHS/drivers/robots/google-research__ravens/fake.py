@@ -47,11 +47,33 @@ POSITION_LOW = [0.25, -0.5, 0.0]                     # placeholder (environment.
 POSITION_HIGH = [0.75, 0.5, 0.28]                    # placeholder (environment.py:89-93)
 ROTATION_LOW = [-1.0, -1.0, -1.0, -1.0]              # placeholder (environment.py:98)
 ROTATION_HIGH = [1.0, 1.0, 1.0, 1.0]                 # placeholder (environment.py:98)
-# The upstream camera images are 480x640 (cameras.py:27-28); the fake only publishes that shape and returns 2x2.
-CAMERA_SHAPE = (480, 640, 3)                         # placeholder
-DEPTH_SHAPE = (480, 640)                             # placeholder
-IMAGE_SIDE = 2                                       # placeholder
+# The upstream camera images are 480x640 (cameras.py:27-28).
+CAMERA_SHAPE = (480, 640, 3)
+DEPTH_SHAPE = (480, 640)                             # placeholder: the space shape; the returned depth stays small
+IMAGE_SIDE = 2                                       # placeholder: depth samples, not the color frame
 CAMERA_COUNT = 3                                     # placeholder
+
+
+class _Frame:
+    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+
+    def __init__(self, shape):
+        self.shape = tuple(int(item) for item in shape)
+        self.dtype = "uint8"
+        count = 1
+        for item in self.shape:
+            count *= item
+        self._data = bytearray(count)
+
+    def tobytes(self, order="C"):
+        if order != "C":
+            raise ValueError("only C order is available")
+        return bytes(self._data)
+
+    def put(self, row, column, pixel):
+        channels = self.shape[2]
+        offset = (row * self.shape[1] + column) * channels
+        self._data[offset:offset + channels] = bytes(int(item) % 256 for item in pixel)
 
 
 class FakeRavensEnvironment:
@@ -110,8 +132,8 @@ class FakeRavensEnvironment:
         red = _clamp_byte((x - 0.25) / 0.5 * 255.0)                        # placeholder: encode the target
         green = _clamp_byte((y + 0.5) / 1.0 * 255.0)                       # placeholder
         blue = self._tick % 256                                            # placeholder
-        color = [[[0, 0, 0] for _ in range(IMAGE_SIDE)] for _ in range(IMAGE_SIDE)]
-        color[0][0] = [red, green, blue]
+        color = _Frame(CAMERA_SHAPE)
+        color.put(0, 0, (red, green, blue))                         # placeholder pixel
         depth = [[0.0 for _ in range(IMAGE_SIDE)] for _ in range(IMAGE_SIDE)]
         depth[0][0] = float(z)
         return {

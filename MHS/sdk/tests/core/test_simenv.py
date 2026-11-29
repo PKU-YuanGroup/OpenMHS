@@ -307,6 +307,43 @@ class PlannerTests(_Case):
         self.assertIn("--site-limits", command)
         self.assertIn(str(limits.resolve()), command)
 
+    def test_serve_forwards_artifacts_and_does_not_start_a_container(self) -> None:
+        captured: dict[str, Any] = {}
+
+        def capture(argv: list[str], replace: bool = False) -> int:
+            captured["argv"] = list(argv)
+            captured["replace"] = replace
+            return 0
+
+        with patch("mhs.simenv.staleness", return_value=[]), \
+                patch("mhs.simenv._built_for_serve", return_value={"ok": True}), \
+                patch("mhs.simenv._has_interpreter", return_value=True), \
+                patch("mhs.simenv.require_runtime", return_value="docker"), \
+                patch("mhs.simenv.start_process", capture):
+            code = serve(self.pkg, home=self.home, mode="mcp", artifacts=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(captured["replace"])
+        command = _command(captured["argv"])
+        self.assertIn("--mcp", command)
+        self.assertIn("--artifacts", command)
+        self.assertLess(command.index("--mcp"), command.index("--artifacts"))
+
+    def test_mcp_artifacts_is_passed_through_and_stdio_refuses_it(self) -> None:
+        planned = plan(self.pkg, home=self.home, mode="mcp", artifacts=True)
+        command = _command(planned["serve"]["argv"])
+        plain = _command(plan(self.pkg, home=self.home, mode="mcp")["serve"]["argv"])
+        self.assertIn("--mcp", command)
+        self.assertIn("--artifacts", command)
+        self.assertLess(command.index("--mcp"), command.index("--artifacts"))
+        self.assertLess(command.index("--artifacts"), command.index("--state-dir"))
+        self.assertNotIn("--artifacts", plain)
+        self.assertEqual(_mounts(planned["serve"]["argv"]),
+                         _mounts(plan(self.pkg, home=self.home, mode="mcp")["serve"]["argv"]))
+        with self.assertRaises(SimUsage) as caught:
+            plan(self.pkg, home=self.home, mode="stdio", artifacts=True)
+        self.assertIn("--artifacts", str(caught.exception))
+        self.assertIn("--mcp", str(caught.exception))
+
     def test_a_symlink_clone_is_mounted_at_the_path_the_gate_resolves(self) -> None:
         outside = Path(self.tmp.name) / "outside"
         outside.mkdir()
@@ -992,6 +1029,12 @@ class CliTests(_Case):
         code, _out, err = self._cli("sim", "serve", str(self.pkg), "--stdio", "--mcp", "--home", str(self.home))
         self.assertEqual(code, 2)
         self.assertIn("--stdio", err)
+        code, _out, err = self._cli("sim", "serve", str(self.pkg), "--stdio", "--artifacts", "--home", str(self.home))
+        self.assertEqual(code, 2)
+        self.assertIn("artifacts", err)
+        code, _out, err = self._cli("sim", "serve", str(self.pkg), "--artifacts", "--home", str(self.home))
+        self.assertEqual(code, 2)
+        self.assertIn("artifacts", err)
         self._result("blocked", DIGEST)
         code, _out, err = self._cli("sim", "serve", str(self.pkg), "--home", str(self.home))
         self.assertEqual(code, 1)

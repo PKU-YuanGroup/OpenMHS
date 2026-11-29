@@ -91,7 +91,8 @@ class StableRetro(GymnasiumDriver):
             "rewards, termination and info are test data, not a game's scenario rules (retro_env.py:366-373)",
             "the fake returns a flat 60-element uint8 stand-in for an RGB frame; the real screen shape depends on "
             "the emulator core and the game's crop_info (retro_env.py:157-161, 333-351)",
-            "no rendering is modelled: render() is not implemented by the fake; only observations are served",
+            "cap.world.render.v1 is bound because render_mode is rgb_array; the fake's render() returns None "
+            "and no emulator picture is produced",
             "the seed seeds gymnasium's RNG, not the emulator (retro_env.py:261-267); the fake mirrors a fixed "
             "state and does not draw a random start state",
             "snapshot and restore are not offered: RetroEnv exposes no get_state/set_state, so the bridge reports "

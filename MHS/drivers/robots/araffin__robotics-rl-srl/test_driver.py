@@ -15,23 +15,17 @@ ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 PRECONDITION = "MHS.DEVICE.PRECONDITION_UNMET"
 
-# fake.py placeholder marker colours (16 x 16 x 3 stand-in; the device returns 224 x 224 x 3)
-TARGET = (255, 0, 0)
-ROBOT = (0, 128, 0)
-BOTH = (255, 128, 0)
+def _local(seed):
+    """A second fake with the same seed the bridge applies (``seed(n)`` then ``reset()``)."""
+    import importlib.util
 
-
-def markers(image):
-    """The placeholder target and robot pixels of an observation."""
-    target = robot = None
-    for y, row in enumerate(image):
-        for x, pixel in enumerate(row):
-            pixel = tuple(pixel)
-            if pixel == TARGET or pixel == BOTH:
-                target = (x, y)
-            if pixel == ROBOT or pixel == BOTH:
-                robot = (x, y)
-    return robot, target
+    spec = importlib.util.spec_from_file_location("omnirobot_fake", HERE / "fake.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    env = module.FakeOmniRobotEnv()
+    env.seed(seed)
+    env.reset()
+    return env
 
 
 class DriverGate(unittest.TestCase):
@@ -72,11 +66,11 @@ class OmniRobotCases(unittest.TestCase):
         client = self.serve()
         receipt = self.reset(client, seed=3)
         self.assertEqual(receipt["status"], "completed")
-        values = receipt["output"]["observation"]["values"]
-        self.assertEqual((len(values), len(values[0]), len(values[0][0])), (16, 16, 3))
-        robot, target = markers(values)
-        self.assertIsNotNone(robot)
-        self.assertIsNotNone(target)
+        frame = receipt["output"]["observation"]["frame"]
+        # omnirobot_env.py:29-30,120-122: uint8 image (224, 224, 3), served as a descriptor
+        self.assertEqual((frame["shape"], frame["dtype"]), ([224, 224, 3], "uint8"))
+        self.assertTrue(frame["digest"].startswith("sha256:"))
+        self.assertNotIn("values", receipt["output"]["observation"])
 
     def test_a_seed_repeats_the_trajectory(self) -> None:
         def trajectory(seed):
@@ -99,18 +93,12 @@ class OmniRobotCases(unittest.TestCase):
         # The clone pays +1 within 0.2 m of the target (real_robots/omnirobot_utils/omnirobot_manager_base.py:152-158).
         for seed in range(20):
             client = self.serve()
-            observation = self.reset(client, seed=seed)["output"]["observation"]["values"]
+            self.reset(client, seed=seed)
+            local = _local(seed)
             for _ in range(40):
-                robot, target = markers(observation)
-                self.assertIsNotNone(robot)
-                self.assertIsNotNone(target)
-                dx, dy = target[0] - robot[0], target[1] - robot[1]
-                if abs(dx) >= abs(dy):
-                    action = 0 if dx > 0 else 1                  # FORWARD raises x, BACKWARD lowers it
-                else:
-                    action = 2 if dy > 0 else 3                  # LEFT raises y, RIGHT lowers it
+                action = local.actionPolicyTowardTarget()
                 output = self.step(client, action)["output"]
-                observation = output["observation"]["values"]
+                local.step(action)
                 if output["reward"] == 1.0:
                     self.assertGreaterEqual(output["tick"], 1)
                     return
@@ -121,11 +109,12 @@ class OmniRobotCases(unittest.TestCase):
         # (real_robots/omnirobot_utils/omnirobot_manager_base.py:155-156).
         for seed in range(20):
             client = self.serve()
-            observation = self.reset(client, seed=seed)["output"]["observation"]["values"]
-            robot, target = markers(observation)
-            if max(abs(target[0] - robot[0]), abs(target[1] - robot[1])) < 3:
+            self.reset(client, seed=seed)
+            local = _local(seed)
+            if max(abs(local.target_pos[0] - local.robot_pos[0]),
+                   abs(local.target_pos[1] - local.robot_pos[1])) < 0.3:
                 continue                                              # too close: the step may reach the target
-            action = 1 if target[0] > robot[0] else 0                 # move away from the target in x
+            action = 1 if local.target_pos[0] > local.robot_pos[0] else 0  # move away from the target in x
             for _ in range(15):
                 reward = self.step(client, action)["output"]["reward"]
                 if reward == -1.0:

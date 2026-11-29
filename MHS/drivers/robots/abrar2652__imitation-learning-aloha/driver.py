@@ -105,8 +105,8 @@ class Aloha(GymnasiumDriver):
             "the upstream is a MuJoCo/dm_control rigid-body model of two ViperX arms, a peg, a socket and a table; "
             "this package's fake is kinematic and models none of the contacts, friction, actuator dynamics or "
             "gravity, so it is an F0 stand-in for the F1 upstream model",
-            "the fake returns a 4 x 4 x 3 uint8 stand-in for the environment's 480 x 640 x 3 top camera RGB frame "
-            "(env.py:56-66) to keep receipts small; it does not render MuJoCo",
+            "the fake's top camera matches the 480 x 640 x 3 uint8 frame (env.py:56-66) and is served as a "
+            "descriptor; the pixel bytes are a deterministic placeholder, not a MuJoCo render",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
             "the fake's reset draws from Python's random.Random while upstream uses numpy RandomState and MuJoCo "
             "physics, so one seed does not give the same trajectory on the two",

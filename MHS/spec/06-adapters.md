@@ -549,6 +549,67 @@ pitfalls: reset returns (obs, info) — map tuple explicitly; action space discr
           render may open a window with mode="human" (use rgb_array).
 ```
 
+For a Gymnasium-family device the observation encoding of a frame space is normative.
+A frame space is a `Box` of dtype `uint8` whose `low` is 0 and whose `high` is 255
+everywhere, and whose shape is `(H, W)` or `(H, W, C)` with `C` one of 1, 3, 4.
+`frame_min_samples` is a positive integer not above 16384 (the element count `H*W*C`).
+A driver MAY lower it. A value outside that range is `MHS.ADAPTER.MANIFEST_INVALID`
+at definition. When a frame space has at least that many elements,
+`cap.world.reset.v1`, `cap.world.step.v1`, the world resource and any snapshot that
+embeds the observation MUST carry a descriptor in place of `{"values": [...]}`.
+The digest is the SHA-256 of the frame bytes in C order, so the state hash still
+commits to the pixels. A smaller frame space, including a symbolic grid, keeps
+`{"values": [...]}`.
+
+```json
+{"frame": {"shape": [240, 256, 3], "dtype": "uint8", "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+```
+
+A frame-sized uint8 picture is never inline in a receipt, a resource, evidence or a
+snapshot observation. `info` members that are observation copies use the same rule:
+`final_observation` and `final_obs`, including those keys nested under `final_info`.
+A non-frame copy stays ordinary JSON. A camera name is `observation` for a top-level
+frame, `observation.<field>` for a `Dict` field (the served alias; an integer key
+keeps `str(key)`), and `observation.items.<n>` for tuple item `n`. A name longer
+than 64 characters, or a width or height outside 1..8192, is not advertised as a
+camera and is not a descriptor. The node is
+`{"unavailable": {"reason", "shape", "dtype", "caller"}}` with no pixels. The caller
+can use a frame whose sides are at most 8192 and whose camera name is at most 64
+characters, or read the environment outside this endpoint.
+
+A legacy snapshot that still inlines such a picture is converted to a descriptor
+(or to that omission) before the digest check. A picture that does not match the
+declared space is `MHS.CONFLICT.SNAPSHOT_MISMATCH` and the setter does not run.
+After a descriptor-only restore the observation camera is
+`MHS.DEVICE.PRECONDITION_UNMET` (`pixels were not retained; reset before rendering`).
+The native checkpoint stays the opaque JSON the setter needs, inside its size bound
+(default 256 KiB, from 1 KiB to 1 MiB). Those bytes are not a served picture.
+
+`cap.world.render.v1` is bound when a publishable frame is in the observation, or
+when `render_mode` is `rgb_array` and the backend is not an isolated process. The
+process profile's world lane is step, reset and close, so it does not advertise the
+`render` camera. Observation frames on that profile travel as dtype, shape and
+C-order bytes, not as nested integers. An asynchronous profile runs `env.render`
+on the owned loop within `close_timeout_s` and refuses it `MHS.DEVICE.BUSY` while
+a call is still owned. The `render` camera is appended when `render_mode` is
+`rgb_array`. If naming every camera would make the driver-owned MCP tool larger
+than 2048 bytes, the published schema has no enum and the call checks the name
+against the real list. One camera keeps the enum. The call publishes a lossless
+PNG through the endpoint artifact store and returns `image_ref`, `width`, `height`
+and `media_type` (`image/png`). The store is preflighted before `env.render` and
+again before the PNG is encoded. `width` and `height` MUST be the frame's own
+size; `format` other than `png` is `MHS.CAPABILITY.INPUT_INVALID`. The call does
+not advance simulated time, the tick or the state hash. A renderer that changes
+checkpointed state is undone and the call fails `MHS.DEVICE.FAULTED`; a setter
+that cannot restore it is `MHS.OUTCOME.UNKNOWN`. The binding's effect is
+`measurement.capture`, its determinism is `exact` and its MCP concurrency is
+`shared`. With no artifact store the capability stays advertised and the call is
+refused `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an endpoint artifact
+store`). Before the first reset every camera is refused
+`MHS.DEVICE.PRECONDITION_UNMET`, and the endpoint records that refusal as a
+rejected receipt. The bridge e-stop latch does not cover this call. The endpoint
+latch still refuses it, because the catalogue verb is `invoke`.
+
 ### 12.2 MuJoCo model → MHS-Sim (tier B, E2, target CL2–CL4)
 
 ```yaml

@@ -34,7 +34,7 @@ Exit codes are the CLI table. 2 is usage: a bad flag, an unknown package, or a r
 | gate | `--network none`, read-only | `/env/bin/python -m mhs.driver check <package> --root <tree> --backend sim --json --no-report` |
 | serve | `--network none`, read-only, and `-i` | `/env/bin/python -m mhs serve <package> --backend sim --stdio --state-dir /state` |
 
-`serve --mcp` passes `--mcp` in place of `--stdio`. Nothing listens on a network port. The serve command never includes `--allow-hardware`, `--arm`, `-p` or `--publish`.
+`serve --mcp` passes `--mcp` in place of `--stdio`. `serve --mcp --artifacts` also appends `--artifacts`, so the in-container endpoint creates its artifact store. The flag is refused with `--stdio`. The store uses a temporary directory under the container's `/tmp` and the plan adds no mount for it. Nothing listens on a network port. The serve command never includes `--allow-hardware`, `--arm`, `-p` or `--publish`.
 
 A record command `pip install ARGS` runs as `uv pip install --python /env/bin/python -c /constraints.txt ARGS`. Nothing else is run: a command that is not `pip install`, a pip option outside a short list (`-r`, `-e`, `-c`, `--no-build-isolation`, `--no-deps`, `--pre`, `--no-binary`, `--only-binary`), a URL and an absolute path are refused, so a record cannot point the installer at another index or outside the source tree. Each command's status is checked on its own; a failure fails the build. The install container also sets `UV_INDEX_STRATEGY=unsafe-best-match`.
 
