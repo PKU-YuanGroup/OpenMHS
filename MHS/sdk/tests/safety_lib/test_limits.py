@@ -775,15 +775,164 @@ class ArrayCoverageTests(unittest.TestCase):
         self.assertEqual(present_paths(bare, {"action": {"items": [{}, []]}}, bare.unlimited), [])
 
 
+class CoverageCapTests(unittest.TestCase):
+    """The strict gate sees a position the coverage walk stopped at."""
+
+    def _gate(self, schema: dict, rules: dict, payload: dict):
+        from mhs._server.limits_plan import compile_binding
+        from mhs.server import Capability, Device, MHSServer, Resource, SafetyEnvelope
+
+        capability = Capability(
+            "x-cap.tuple.cover.v1", "world", verb="invoke",
+            input_schema=schema, output_schema={"type": "object"}, limits=rules,
+        )
+        device = Device(
+            device_id="sim/cov", mode="hybrid",
+            resources=[Resource("world", kind="world.sim")],
+            capabilities=[capability], safety=SafetyEnvelope(risk_class="R1"),
+        )
+        plan = compile_binding(device, capability, overlay=None, key="cov")
+        self.assertIsNone(plan.error, plan.error)
+        server = MHSServer.__new__(MHSServer)
+        return plan, server._check_input(device, capability, plan, payload, 0, strict=True)
+
+    def test_breadth_one_below_at_and_above_the_cap(self) -> None:
+        cap = limits._COVERAGE_INDEX_CAP
+        empty = {"type": "object", "additionalProperties": False}
+        box = {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
+        integer = {"type": "integer", "minimum": 0, "maximum": 1}
+
+        def shared(length: int) -> dict:
+            return {"type": "object", "properties": {"a": _items_array(integer, length)}}
+
+        def prefixed(length: int, positions: list) -> dict:
+            return {"type": "object", "properties": {"a": {
+                "type": "array", "minItems": length, "maxItems": length,
+                "prefixItems": positions, "items": False,
+            }}}
+
+        for length in (cap - 1, cap):
+            schema = shared(length)
+            self.assertEqual(limits.numeric_leaf_paths(schema), ("a",))
+            plan, error = self._gate(schema, {"a": {"min": 0, "max": 1}}, {"a": [0] * length})
+            self.assertEqual(plan.unlimited, ())
+            self.assertIsNone(error)
+            _plan, unset = self._gate(schema, {}, {"a": [0] * length})
+            self.assertEqual(unset.code, "MHS.SAFETY.LIMITS_UNSET")
+            self.assertEqual(unset.data["details"]["paths"], ["a"])
+
+        at = prefixed(cap, [empty] * (cap - 1) + [box])
+        box_path = f"a[{cap - 1}]"
+        self.assertEqual(limits.numeric_leaf_paths(at), (box_path,))
+        plan, error = self._gate(at, {}, {"a": [{}] * (cap - 1) + [[0.0, 0.0]]})
+        self.assertEqual(plan.unlimited, (box_path,))
+        self.assertEqual(error.code, "MHS.SAFETY.LIMITS_UNSET")
+        self.assertEqual(error.data["details"]["paths"], [box_path])
+        _plan, covered = self._gate(
+            at, {box_path: {"max": [1.0, 1.0]}}, {"a": [{}] * (cap - 1) + [[0.0, 0.0]]},
+        )
+        self.assertEqual(_plan.unlimited, ())
+        self.assertIsNone(covered)
+
+        over = prefixed(cap + 1, [empty] * cap + [box])
+        self.assertEqual(limits.numeric_leaf_paths(over), ("a",))
+        plan, error = self._gate(
+            over, {f"a[{cap}]": {"max": [1.0, 1.0]}}, {"a": [{}] * cap + [[0.0, 0.0]]},
+        )
+        self.assertEqual(plan.unlimited, ("a",))
+        self.assertEqual(error.code, "MHS.SAFETY.LIMITS_UNSET")
+        self.assertEqual(error.data["details"]["paths"], ["a"])
+
+    def test_depth_one_below_at_and_above_the_cap(self) -> None:
+        def schema_for(k_count: int) -> dict:
+            node: dict = {"type": "number"}
+            for _ in range(k_count):
+                node = {"type": "object", "properties": {"k": node}, "required": ["k"]}
+            return {"type": "object", "properties": {"a": node}, "required": ["a"]}
+
+        def payload_for(k_count: int) -> dict:
+            node: Any = 0
+            for _ in range(k_count):
+                node = {"k": node}
+            return {"a": node}
+
+        for depth in (limits._MAX_DEPTH - 1, limits._MAX_DEPTH):
+            k_count = depth - 1
+            path = "a" + (".k" * k_count)
+            schema = schema_for(k_count)
+            self.assertEqual(limits.numeric_leaf_paths(schema), (path,))
+            plan, error = self._gate(schema, {path: {"min": 0, "max": 1}}, payload_for(k_count))
+            self.assertEqual(plan.unlimited, ())
+            self.assertIsNone(error)
+            _plan, unset = self._gate(schema, {}, payload_for(k_count))
+            self.assertEqual(unset.code, "MHS.SAFETY.LIMITS_UNSET")
+            self.assertEqual(unset.data["details"]["paths"], [path])
+
+        k_count = limits._MAX_DEPTH
+        path = "a" + (".k" * k_count)
+        schema = schema_for(k_count)
+        self.assertEqual(limits.numeric_leaf_paths(schema), (path,))
+        _plan, unset = self._gate(schema, {}, payload_for(k_count))
+        self.assertEqual(unset.code, "MHS.SAFETY.LIMITS_UNSET")
+        self.assertEqual(unset.data["details"]["paths"], [path])
+
+    def test_a_nested_tuple_under_shared_items_is_covered_when_its_positions_are(self) -> None:
+        empty = {"type": "object", "properties": {}, "additionalProperties": False}
+        inner = {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"type": "integer"}, empty], "items": False,
+        }
+        schema = {"type": "object", "properties": {"action": {
+            "type": "object", "properties": {"items": _items_array(inner, 1)},
+            "required": ["items"], "additionalProperties": False,
+        }}, "required": ["action"]}
+        self.assertEqual(limits.numeric_leaf_paths(schema), ("action.items[0][0]",))
+        payload = {"action": {"items": [[0, {}]]}}
+        plan, error = self._gate(schema, {"action.items[0][0]": {"min": 0, "max": 1}}, payload)
+        self.assertEqual(plan.unlimited, ())
+        self.assertIsNone(error)
+        _plan, unset = self._gate(schema, {}, payload)
+        self.assertEqual(unset.code, "MHS.SAFETY.LIMITS_UNSET")
+        self.assertEqual(unset.data["details"]["paths"], ["action.items[0][0]"])
+
+        member = {"type": "object", "properties": {
+            "x": {"type": "integer", "minimum": 0, "maximum": 1},
+        }, "required": ["x"], "additionalProperties": False}
+        pair = _items_array(_items_array(member, 1), 2)
+        nested = {"type": "object", "properties": {"action": {
+            "type": "object", "properties": {"items": pair},
+            "required": ["items"], "additionalProperties": False,
+        }}, "required": ["action"]}
+        self.assertEqual(
+            limits.numeric_leaf_paths(nested), ("action.items[0][*].x", "action.items[1][*].x"))
+        # Two identical inner tuples, each one Dict. The outer item schema is
+        # shared, so the value is a pair of one-element arrays.
+        payload = {"action": {"items": [[{"x": 0}], [{"x": 1}]]}}
+        rules = {
+            "action.items[0][0].x": {"min": 0, "max": 1},
+            "action.items[1][0].x": {"min": 0, "max": 1},
+        }
+        plan, error = self._gate(nested, rules, payload)
+        self.assertEqual(plan.unlimited, ())
+        self.assertIsNone(error)
+        _plan, gap = self._gate(nested, {"action.items[0][0].x": {"min": 0, "max": 1}}, payload)
+        self.assertEqual(gap.code, "MHS.SAFETY.LIMITS_UNSET")
+        self.assertEqual(gap.data["details"]["paths"], ["action.items[1][*].x"])
+
+
 class UnreachableVectorTests(unittest.TestCase):
     def test_an_index_past_max_items_does_not_resolve(self) -> None:
         schema = {"type": "object", "properties": {"a": {
             "type": "array", "maxItems": 1,
             "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
         }}}
+        # A vector on an index past maxItems is refused. The path itself resolves,
+        # so a scalar rule on that index still compiles.
         with self.assertRaises(LimitConfigError) as caught:
             compile_limits(schema, [("binding", {"a[1]": {"max": [1, 2]}})])
-        self.assertEqual(caught.exception.rule, "limit-path-resolves")
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        scalar = compile_limits(schema, [("binding", {"a[1]": {"max": 1}})])
+        self.assertEqual(scalar.rules["a[1]"].max.value, 1)
         # Index 0 is reachable and is a fixed array of numbers: the vector rule stands.
         effective = compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
         self.assertEqual(check({"a": [[0, 0]]}, effective), [])
@@ -795,6 +944,68 @@ class UnreachableVectorTests(unittest.TestCase):
         with self.assertRaises(LimitConfigError) as caught:
             compile_limits(closed, [("binding", {"a[2]": {"max": 1}})])
         self.assertEqual(caught.exception.rule, "limit-path-resolves")
+
+    def test_allof_max_items_refuses_an_indexed_vector_past_the_combined_bound(self) -> None:
+        vector = {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "allOf": [{"maxItems": 1}, {"items": vector}],
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[1]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        effective = compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(check({"a": [[0, 0]]}, effective), [])
+        self.assertEqual([item.path for item in check({"a": [[3, 0]]}, effective)], ["a[0][0]"])
+        # A looser maxItems on the node does not hide a tighter allOf branch.
+        looser = {"type": "object", "properties": {"a": {
+            "type": "array", "maxItems": 5, "allOf": [{"maxItems": 1}], "items": vector,
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(looser, [("binding", {"a[1]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+
+    def test_a_short_vector_does_not_walk_the_declared_positions(self) -> None:
+        wide = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 3000, "maxItems": 3000, "items": {"type": "number"},
+        }}}
+        calls = {"n": 0}
+        original = limits._Resolver.field
+
+        def counting(self, tokens):
+            calls["n"] += 1
+            return original(self, tokens)
+
+        limits._Resolver.field = counting
+        try:
+            with self.assertRaises(LimitConfigError) as caught:
+                compile_limits(wide, [("binding", {"a": {"max": [1]}})])
+            self.assertEqual(caught.exception.rule, "array-bound-length")
+            self.assertLess(calls["n"], 10)
+            calls["n"] = 0
+            indexed = {"type": "object", "properties": {"a": {
+                "type": "array", "minItems": 1, "maxItems": 1,
+                "items": {"type": "array", "minItems": 3000, "maxItems": 3000, "items": {"type": "number"}},
+            }}}
+            with self.assertRaises(LimitConfigError) as caught:
+                compile_limits(indexed, [("binding", {"a[0]": {"max": [1]}})])
+            self.assertEqual(caught.exception.rule, "array-bound-length")
+            self.assertLess(calls["n"], 10)
+        finally:
+            limits._Resolver.field = original
+
+    def test_a_whole_array_vector_on_untyped_items_compiles(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {},
+        }}}
+        effective = compile_limits(schema, [("binding", {"a": {"max": [1, 2]}})])
+        self.assertEqual(check({"a": [0, 1]}, effective), [])
+        self.assertEqual([item.path for item in check({"a": [3, 0]}, effective)], ["a[0]"])
+        mixed = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"type": "number"}, {"minimum": 0}], "items": False,
+        }}}
+        effective = compile_limits(mixed, [("binding", {"a": {"max": [1, 2]}})])
+        self.assertEqual([item.path for item in check({"a": [0, 4]}, effective)], ["a[1]"])
 
     def test_a_flat_vector_needs_a_numeric_scalar_at_every_position(self) -> None:
         schema = {"type": "object", "properties": {"a": {
@@ -832,26 +1043,32 @@ class UnreachableVectorTests(unittest.TestCase):
         self.assertEqual(effective.rules["a[*]"].max.value, 1)
 
 
+# Parent of the Tuple change. Never HEAD: a helper that loads HEAD compares the
+# working tree with itself once the change is committed.
+_PARENT_LIMITS = "ac0cb375da3fe1906e3e3c8fced5a46f749fbd27"
+
+
 def _load_head_limits():
-    """The limits engine at the base commit, loaded beside the working tree."""
-    import importlib.util
+    """The limits engine at ``_PARENT_LIMITS``, executed from the git blob in memory."""
     import subprocess
     import sys
-    import tempfile
+    import types
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[4]
-    source = subprocess.check_output(["git", "show", "HEAD:MHS/sdk/src/mhs/limits.py"], cwd=root)
-    name = "_mhs_limits_at_head"
-    path = Path(tempfile.mkstemp(suffix=".py")[1])
-    path.write_bytes(source)
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
+    spec = f"{_PARENT_LIMITS}:MHS/sdk/src/mhs/limits.py"
+    probe = subprocess.run(["git", "-C", str(root), "cat-file", "-e", spec], capture_output=True)
+    if probe.returncode != 0:
+        raise unittest.SkipTest(
+            f"commit {_PARENT_LIMITS} is not in the object store (a shallow clone has no {spec}); "
+            "the parent limits comparison was skipped"
+        )
+    source = subprocess.check_output(["git", "-C", str(root), "show", spec])
+    name = "_mhs_limits_at_" + _PARENT_LIMITS[:12]
+    module = types.ModuleType(name)
+    module.__file__ = f"<git {spec}>"
     sys.modules[name] = module  # Python 3.14 dataclasses look the module up while the class body runs
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        path.unlink(missing_ok=True)
+    exec(compile(source, module.__file__, "exec"), module.__dict__)
     return module
 
 
@@ -881,11 +1098,11 @@ def _rule_view(module: Any, schema: dict, rules: dict, samples: tuple) -> tuple:
 class ResolvedVectorTests(unittest.TestCase):
     """A vector rule follows ``$ref`` and ``allOf`` to the same rule the base commit compiled.
 
-    The refusal for a flat vector is only for a fixed array whose resolved
-    positions are not all numeric leaves. Rows marked ``head`` must match the
-    base commit, including bounds and the paths ``check`` reports. Rows marked
-    ``refuse`` are that new refusal and are not compared with the base commit,
-    which still compiled some of them.
+    Rows marked ``head`` must match the parent commit, including bounds and the
+    paths ``check`` reports. A whole-array vector matches the parent even when
+    a position is untyped or an array. An index path matches the parent when
+    the parent refused it. ``like-direct`` is the new acceptance: an index path
+    whose resolved positions are numeric scalars.
     """
 
     @classmethod
@@ -958,10 +1175,9 @@ class ResolvedVectorTests(unittest.TestCase):
         vector = {"a": {"max": [1, 2]}}
         samples = ({"a": [0, 0]}, {"a": [3, 0]})
         index_samples = ({"a": [[0, 0]]}, {"a": [[3, 0]]})
-        # expect "head": the working tree matches the base commit.
-        # expect "refuse": resolved positions are not all numeric leaves.
+        # expect "head": the working tree matches the parent commit.
         # expect "like-direct": an index path whose items are a $ref compiles as a direct numeric schema.
-        # The base commit refused that index path (it rejected every vector on [N]).
+        # The parent commit refused that index path (it rejected every vector on [N]).
         rows = (
             ("items $ref", "head", ref_items, vector, samples),
             ("items allOf", "head", allof_items, vector, samples),
@@ -972,9 +1188,9 @@ class ResolvedVectorTests(unittest.TestCase):
             ("scalar max on a $ref array", "head", ref_items, {"a": {"max": 1}}, samples),
             ("wrong-length vector", "head", direct, {"a": {"max": [1]}}, samples),
             ("terminal wildcard through allOf", "head", wildcard, {"a[*]": {"max": [1, 2]}}, index_samples),
-            ("mixed number and array", "refuse", mixed, vector, samples),
-            ("mixed number and array via $ref", "refuse", mixed_ref, vector, samples),
-            ("mixed index path", "refuse", mixed_index, {"a[0]": {"max": [1, 2]}}, index_samples),
+            ("mixed number and array", "head", mixed, vector, samples),
+            ("mixed number and array via $ref", "head", mixed_ref, vector, samples),
+            ("mixed index path", "head", mixed_index, {"a[0]": {"max": [1, 2]}}, index_samples),
             ("index path items $ref", "like-direct", inner_ref, {"a[0]": {"max": [1, 2]}}, index_samples),
         )
         for name, expect, schema, rules, payloads in rows:

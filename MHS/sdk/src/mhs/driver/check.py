@@ -3062,17 +3062,38 @@ def _no_limits_exempt(ctx: _Context, test: Mapping[str, Any]) -> bool:
     return not any(binding.limits for binding in ctx.model.bindings)
 
 
+def _schema_kinds(schema: Mapping[str, Any]) -> list[str]:
+    kinds = schema.get("type")
+    if isinstance(kinds, str):
+        return [kinds]
+    return [item for item in (kinds or []) if isinstance(item, str)]
+
+
 def _schema_numbers(schema: Any, path: str, out: list[tuple[str, str, bool]]) -> None:
     """``(path, type, has unit)`` of every numeric leaf of ``schema``.
 
-    A node is read as its own type. Array keywords on a number or an object
-    change nothing. An untyped node that carries ``items`` or ``prefixItems``
-    is still an array.
+    The result is the union of two walks. One reads ``prefixItems`` and an
+    untyped array, and reads a number or an object as itself. The other is the
+    walk at ac0cb375: a node is an array when its type is ``array`` or ``items``
+    is a schema, and otherwise its properties are walked. A leaf that walk
+    reports is always reported here, so a unit check cannot go silent on it.
     """
+    found: list[tuple[str, str, bool]] = []
+    _schema_numbers_visit(schema, path, found)
+    parent: list[tuple[str, str, bool]] = []
+    _schema_numbers_parent(schema, path, parent)
+    seen: set[tuple[str, str, bool]] = set()
+    for item in found + parent:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+
+
+def _schema_numbers_visit(schema: Any, path: str, out: list[tuple[str, str, bool]]) -> None:
+    """The current walk. Recurses into itself, not into the union."""
     if not isinstance(schema, Mapping):
         return
-    kinds = schema.get("type")
-    kinds = [kinds] if isinstance(kinds, str) else [item for item in (kinds or []) if isinstance(item, str)]
+    kinds = _schema_kinds(schema)
     prefix = schema.get("prefixItems")
     items = schema.get("items")
     if any(kind in ("number", "integer") for kind in kinds) and "array" not in kinds:
@@ -3080,27 +3101,53 @@ def _schema_numbers(schema: Any, path: str, out: list[tuple[str, str, bool]]) ->
         return
     if "object" in kinds and "array" not in kinds:
         for name, sub in (schema.get("properties") or {}).items():
-            _schema_numbers(sub, f"{path}.{name}", out)
+            _schema_numbers_visit(sub, f"{path}.{name}", out)
         return
     array = "array" in kinds or (
         not kinds and (isinstance(items, Mapping) or (isinstance(prefix, list) and bool(prefix))))
     if array:
         if isinstance(prefix, list) and prefix:
             for index, item in enumerate(prefix):
-                _schema_numbers(item, f"{path}[{index}]", out)
-            if items is False:
+                _schema_numbers_visit(item, f"{path}[{index}]", out)
+            if items is False and kinds:
                 return
-        item_schema = items if isinstance(items, Mapping) else {}
-        item_kinds = item_schema.get("type")
-        item_kinds = [item_kinds] if isinstance(item_kinds, str) else list(item_kinds or [])
-        if any(kind in ("number", "integer") for kind in item_kinds):
-            unit = bool(item_schema.get("x-mhs-unit") or schema.get("x-mhs-unit"))
-            out.append((f"{path}[*]", "number" if "number" in item_kinds else "integer", unit))
-        else:
-            _schema_numbers(item_schema, f"{path}[*]", out)
+        if items is not False:
+            item_schema = items if isinstance(items, Mapping) else {}
+            item_kinds = _schema_kinds(item_schema) if isinstance(item_schema, Mapping) else []
+            if any(kind in ("number", "integer") for kind in item_kinds):
+                unit = bool(item_schema.get("x-mhs-unit") or schema.get("x-mhs-unit"))
+                out.append((f"{path}[*]", "number" if "number" in item_kinds else "integer", unit))
+            else:
+                _schema_numbers_visit(item_schema, f"{path}[*]", out)
+        if not kinds:
+            for name, sub in (schema.get("properties") or {}).items():
+                _schema_numbers_visit(sub, f"{path}.{name}", out)
         return
     for name, sub in (schema.get("properties") or {}).items():
-        _schema_numbers(sub, f"{path}.{name}", out)
+        _schema_numbers_visit(sub, f"{path}.{name}", out)
+
+
+def _schema_numbers_parent(schema: Any, path: str, out: list[tuple[str, str, bool]]) -> None:
+    """The numeric-leaf walk at ac0cb375. Recurses into itself."""
+    if not isinstance(schema, Mapping):
+        return
+    kinds = schema.get("type")
+    kinds = [kinds] if isinstance(kinds, str) else list(kinds or [])
+    if "array" in kinds or isinstance(schema.get("items"), Mapping):
+        items = schema.get("items") if isinstance(schema.get("items"), Mapping) else {}
+        item_kinds = items.get("type")
+        item_kinds = [item_kinds] if isinstance(item_kinds, str) else list(item_kinds or [])
+        if any(kind in ("number", "integer") for kind in item_kinds):
+            unit = bool(items.get("x-mhs-unit") or schema.get("x-mhs-unit"))
+            out.append((f"{path}[*]", "number" if "number" in item_kinds else "integer", unit))
+        else:
+            _schema_numbers_parent(items, f"{path}[*]", out)
+        return
+    if any(kind in ("number", "integer") for kind in kinds):
+        out.append((path, "number" if "number" in kinds else "integer", bool(schema.get("x-mhs-unit"))))
+        return
+    for name, sub in (schema.get("properties") or {}).items():
+        _schema_numbers_parent(sub, f"{path}.{name}", out)
 
 
 def _g8_mcp(ctx: _Context, gate: Gate) -> None:

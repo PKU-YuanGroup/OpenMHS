@@ -8,7 +8,6 @@ accepted it, and ``int(None)`` failed inside the bridge after the check.
 from __future__ import annotations
 
 import contextlib
-import copy
 import io
 import json
 import unittest
@@ -22,7 +21,7 @@ from mhs.bridge.gymnasium import GymnasiumBridge, _MAX_SPACE_DEPTH
 from mhs.conformance.inprocess import client_for
 from mhs.conformance.synth import bindings_for, envelope_probes, valid_input
 from mhs.driver.check import TOOL_LIMIT_BYTES, Gate, _g8_tool, _schema_numbers
-from mhs.mcp import MCPProjection, _describe_property, _schema_unit, projection_tool_name
+from mhs.mcp import MCPProjection, _schema_unit, projection_tool_name
 from mhs.reference_file import _field_entries
 from mhs.schema import validate
 from mhs.server import Capability, Device, Resource, SafetyEnvelope
@@ -348,13 +347,19 @@ class TupleActionTests(unittest.TestCase):
                 self.assertEqual(validate(payload, schema), [])
                 bridge.call("cap.world.step.v1", payload)
                 self.assertEqual(len(env.actions), 1)
+                expected = {
+                    "discrete": {"action.items[0]", "action.items[1]"},
+                    "mixed": {"action.items[0]", "action.items[1][0]", "action.items[1][1]"},
+                    "in-dict": {"action.move[0]", "action.move[1][0]"},
+                    "nested": {"action.items[0][0]", "action.items[0][1][0]", "action.items[0][1][1]"},
+                }[name]
                 probes = [item for item in envelope_probes(binding, payload) if str(item.path).startswith("action")]
-                self.assertTrue(probes, "no out-of-limit action was synthesized")
+                self.assertEqual({str(item.path) for item in probes}, expected)
                 steps = len(env.actions)
-                probe = probes[0]
-                with self.assertRaises(Exception) as caught:
-                    bridge.call("cap.world.step.v1", probe.payload)
-                self.assertEqual(code_of(caught.exception), "MHS.SAFETY.ENVELOPE_VIOLATION")
+                for probe in probes:
+                    with self.assertRaises(Exception) as caught:
+                        bridge.call("cap.world.step.v1", probe.payload)
+                    self.assertEqual(code_of(caught.exception), "MHS.SAFETY.ENVELOPE_VIOLATION")
                 self.assertEqual(len(env.actions), steps)
 
     def test_mcp_input_schema_is_valid_and_within_the_g8_budget(self) -> None:
@@ -399,20 +404,25 @@ class TupleActionTests(unittest.TestCase):
         self.assertIn(("action.items[0]", "integer", False), numbers)
         self.assertIn(("action.items[1][*]", "number", False), numbers)
         # A Dict member inside a positional element gets a description; the element itself does not.
-        # The description is built from the action property, the same path the MCP tool uses, so a
-        # rule at ``action.items[0].flag`` contributes its bound. Removing that bound text fails this test.
+        # The text is the tools/list projection (describe_inputs, as `python3 -m mhs.mcp` serves),
+        # so a rule at ``action.items[0].flag`` contributes its bound there.
         move = Tuple([support.Dict({"flag": support.Discrete(2)}), support.Discrete(3)])
-        nested, _nested_env = self.bridge(move)
-        described = copy.deepcopy(nested.action_schema())
-        rules = {path: {"min": rule["min"], "max": rule["max"]} for path, rule in nested.action_limits().items()}
-        _describe_property("action", described, required=True, rules=rules, unset=set())
-        flag = described["properties"]["items"]["prefixItems"][0]["properties"]["flag"]
+        nested_bridge, _nested_env = self.bridge(move)
+        nested_harness = self._endpoint(nested_bridge)
+        nested_projection = MCPProjection(client_for(nested_harness.server), describe_inputs=True)
+        with contextlib.redirect_stderr(io.StringIO()):
+            nested_projection.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        nested_listed = nested_projection.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        nested_tool = next(
+            item for item in nested_listed["result"]["tools"] if str(item.get("name", "")).endswith("world_step"))
+        nested_items = nested_tool["inputSchema"]["properties"]["action"]["properties"]["items"]
+        flag = nested_items["prefixItems"][0]["properties"]["flag"]
         self.assertIn("0..1", flag["description"])
-        self.assertNotIn("description", described["properties"]["items"]["prefixItems"][0])
+        self.assertNotIn("description", nested_items["prefixItems"][0])
         nested_limits = _limits.compile_limits(
-            nested.step_input_schema(), [_limits.LimitSource("bridge", nested.action_limits())])
+            nested_bridge.step_input_schema(), [_limits.LimitSource("bridge", nested_bridge.action_limits())])
         self.assertIn("action.items[0]", {item["name"] for item in _field_entries(
-            nested.step_input_schema(), nested_limits)})
+            nested_bridge.step_input_schema(), nested_limits)})
 
     def _endpoint(self, bridge: GymnasiumBridge) -> support.Harness:
         schema = bridge.step_input_schema()
@@ -537,7 +547,27 @@ class TupleActionTests(unittest.TestCase):
         except ImportError:
             np = None
         if np is not None:
-            self.reject(bridge, env, {"values": [np.float64("nan")]}, NON_FINITE)
+            for label, space, action_of, finite_action, native in (
+                ("box-bounded", bounded, lambda value: {"values": [value]}, {"values": [0.0]}, [0.0]),
+                ("box-unbounded", unbounded, lambda value: {"values": [value]}, {"values": [0.25]}, [0.25]),
+            ):
+                for dtype in (np.float32, np.float64):
+                    numpy_bridge, numpy_env = self.bridge(space)
+                    numpy_harness = self._endpoint(numpy_bridge)
+                    numpy_projection, numpy_tool = self._projection(numpy_harness)
+                    for raw in ("nan", "inf", "-inf"):
+                        value = dtype(raw)
+                        with self.subTest(space=label, dtype=dtype.__name__, value=raw, channel="direct"):
+                            self.reject(numpy_bridge, numpy_env, action_of(value), NON_FINITE)
+                        with self.subTest(space=label, dtype=dtype.__name__, value=raw, channel="endpoint"):
+                            self.assertEqual(self._endpoint_code(numpy_harness, action_of(value)), NON_FINITE)
+                        with self.subTest(space=label, dtype=dtype.__name__, value=raw, channel="mcp"):
+                            self.assertEqual(
+                                self._mcp_code(numpy_projection, numpy_tool, action_of(value)), NON_FINITE)
+                        self.assertEqual(numpy_env.actions, [])
+                        self.assertEqual(numpy_env.resets, 0)
+                    numpy_bridge.call("cap.world.step.v1", {"ticks": 1, "action": finite_action})
+                    self.assertEqual(numpy_env.actions, [native])
 
     def test_a_step_without_action_is_input_invalid(self) -> None:
         bridge, env = self.bridge(Tuple([support.Discrete(2)]))
@@ -565,6 +595,23 @@ class TupleActionTests(unittest.TestCase):
         bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"mhs_key_0": [1]}})
         self.assertEqual(env.actions, [{native: (1,)}])
         self.assertIsInstance(env.actions[0][native][0], int)
+
+    def test_a_tuple_past_the_coverage_cap_is_a_definition_error(self) -> None:
+        cap = _limits._COVERAGE_INDEX_CAP
+        within, _env = self.bridge(Tuple([support.Discrete(2)] * cap))
+        self.assertEqual(within.action_schema()["properties"]["items"]["maxItems"], cap)
+        self.assertEqual(len(within.action_limits()), cap)
+        over, _over_env = self.bridge(Tuple([support.Discrete(2)] * (cap + 1)))
+        for method in (over.action_schema, over.action_limits):
+            with self.assertRaises(Exception) as caught:
+                method()
+            self.assertEqual(code_of(caught.exception), "MHS.ADAPTER.MANIFEST_INVALID")
+            self.assertIn(str(cap), str(caught.exception))
+        nested, _nested_env = self.bridge(support.Dict({"move": Tuple([support.Discrete(2)] * (cap + 1))}))
+        with self.assertRaises(Exception) as caught:
+            nested.action_schema()
+        self.assertEqual(code_of(caught.exception), "MHS.ADAPTER.MANIFEST_INVALID")
+        self.assertIn(str(cap), str(caught.exception))
 
     def test_identical_dict_elements_are_printed_once(self) -> None:
         bridge, env = self.bridge(Tuple([
@@ -620,6 +667,16 @@ class SchemaWalkerTests(unittest.TestCase):
         found = []
         _schema_numbers(obj, "value", found)
         self.assertEqual(found, [("value.gain", "number", False)])
+        untyped = {"properties": {"gain": {"type": "number"}},
+                   "prefixItems": [{"type": "integer", "x-mhs-unit": "1"}], "items": False}
+        found = []
+        _schema_numbers(untyped, "value", found)
+        self.assertIn(("value.gain", "number", False), found)
+        gate = Gate("G8", "Protocol and surface")
+        untyped_tool = {"name": "t", "description": "Step.", "inputSchema": {
+            "type": "object", "properties": {"value": {**untyped, "description": "Value."}}}}
+        _g8_tool(gate, untyped_tool, hardware=True)
+        self.assertIn("t.value.gain", [item.path for item in gate.findings if item.code == "G8.NO_UNIT"])
         gate = Gate("G8", "Protocol and surface")
         tool = {"name": "t", "description": "Step.", "inputSchema": {
             "type": "object", "properties": {"value": number}}}

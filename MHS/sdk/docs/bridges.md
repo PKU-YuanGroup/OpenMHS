@@ -298,7 +298,9 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   `maxItems`. When the elements differ, the array uses `prefixItems` and `items: false`. A `Discrete`
   element is an integer in its range, a `Box` a number array of its length, and `MultiDiscrete` and
   `MultiBinary` integer arrays. A nested `Dict` or `Tuple` is expanded the same way. Past the depth limit
-  the element is `{"not": {}}`. The bridge emits a limit for every bounded element (`action.items[i]`, and
+  the element is `{"not": {}}`. A `Tuple` of more than 4096 elements is refused at publication
+  (`MHS.ADAPTER.MANIFEST_INVALID`): the coverage walk stops there and does not treat the tail as limited.
+  The bridge emits a limit for every bounded element (`action.items[i]`, and
   `action.<field>[i]` for a `Tuple` inside a `Dict`), with the same provenance as the other derived limits.
   A `Tuple` whose elements use different schemas repeats each schema under `prefixItems`. That can push the
   MCP tool over the 2048-byte budget G8 enforces. The gate reports `G8.TOOL_DESCRIPTION` when the description

@@ -24,7 +24,9 @@ inside one, is described from its subspace to the same depth as a nested
 in its range, a ``Box`` a number array of its length, and ``MultiDiscrete``
 and ``MultiBinary`` integer arrays.  A nested ``Dict`` is an object bounded
 member by member.  Past the depth limit the element is refused
-(``{"not": {}}``).  A limit is emitted for every bounded element
+(``{"not": {}}``).  A ``Tuple`` of more than 4096 elements is a definition
+error (``MHS.ADAPTER.MANIFEST_INVALID``): the bridge does not publish an
+action whose positions the coverage walk cannot visit.  A limit is emitted for every bounded element
 (``action.items[i]``, or ``action.<field>[i]`` inside a ``Dict``), with the
 same provenance as the other derived limits.  :meth:`GymnasiumBridge.capabilities`
 publishes the derived input schema and limits; :meth:`call` enforces them
@@ -142,6 +144,11 @@ def _dict_items(space: Any, prefix: str = "action", member_depth: int = 0) -> li
             char.isalnum() or char == "_" for char in key)
 
     def fits(key: str, sub: Any) -> bool:
+        # A Tuple-free subspace keeps an identifier verbatim, however long the
+        # path is. Aliasing a key only because a Tuple under it would overflow
+        # the path limit is what the length check is for.
+        if not _contains_tuple(sub):
+            return True
         extra = _trailing_len(sub, member_depth, f"{prefix}.{key}")
         return len(prefix) + 1 + len(key) + extra <= _limits._PATH_MAX
 
@@ -156,6 +163,46 @@ def _dict_items(space: Any, prefix: str = "action", member_depth: int = 0) -> li
         reserved.add(alias)
         number += 1
     return [(aliases[key], key, sub) for key, sub in spaces.items()]
+
+
+def _contains_tuple(space: Any, depth: int = 0) -> bool:
+    """True when ``space`` is a Tuple or contains one, within a depth guard."""
+    if depth > _limits._MAX_DEPTH:
+        return False
+    kind = _space_kind(space)
+    if kind == "tuple":
+        return True
+    if kind == "dict":
+        return any(_contains_tuple(child, depth + 1) for child in space.spaces.values())
+    return False
+
+
+def _refuse_uncovered_tuple(space: Any, depth: int = 0) -> None:
+    """Refuse a Tuple the coverage walk would stop inside of.
+
+    The walk reports a fixed array longer than ``_COVERAGE_INDEX_CAP`` as one
+    unlimited position. Publishing that Tuple would leave the tail unchecked.
+    """
+    if depth > _limits._MAX_DEPTH:
+        return
+    kind = _space_kind(space)
+    if kind == "tuple":
+        count = len(space.spaces)
+        if count > _limits._COVERAGE_INDEX_CAP:
+            raise make_mhs_error(
+                "MHS.ADAPTER.MANIFEST_INVALID",
+                f"a Tuple of {count} elements exceeds the coverage limit "
+                f"{_limits._COVERAGE_INDEX_CAP}; the bridge will not publish an action it cannot cover",
+                {"retryable": False, "details": {
+                    "limit": _limits._COVERAGE_INDEX_CAP, "length": count,
+                }},
+            )
+        for child in space.spaces:
+            _refuse_uncovered_tuple(child, depth + 1)
+        return
+    if kind == "dict":
+        for child in space.spaces.values():
+            _refuse_uncovered_tuple(child, depth + 1)
 
 
 def _non_finite_path(value: Any, prefix: str = "") -> str | None:
@@ -1113,7 +1160,8 @@ class GymnasiumBridge(Bridge):
     def observation_space(self) -> Any:
         return getattr(self._ensure_env(), "observation_space", None)
 
-    def _field_schema(self, space: Any, depth: int = 0, prefix: str = "") -> dict[str, Any]:
+    def _field_schema(self, space: Any, depth: int = 0, prefix: str = "",
+                      *, refuse_unknown: bool = False) -> dict[str, Any]:
         kind = _space_kind(space)
         if kind == "dict":
             if depth >= _MAX_SPACE_DEPTH:
@@ -1124,7 +1172,10 @@ class GymnasiumBridge(Bridge):
         if kind == "tuple":
             if depth >= _MAX_SPACE_DEPTH:
                 return {"not": {}}   # same depth limit as a Dict: refuse, never pass the element unbounded
-            elements = [self._field_schema(sub, depth + 1, f"{prefix}[{index}]")
+            # Only a Tuple element the bridge does not know is ``{"not": {}}``.
+            # A Dict member, including one the bridge does not know, stays an
+            # open schema, as it did before Tuple elements were typed.
+            elements = [self._field_schema(sub, depth + 1, f"{prefix}[{index}]", refuse_unknown=True)
                         for index, sub in enumerate(space.spaces)]
             return _tuple_array_schema(elements)
         if kind == "discrete":
@@ -1145,7 +1196,7 @@ class GymnasiumBridge(Bridge):
             count = int(_box_count(space) or space.n)
             return {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1},
                     "minItems": count, "maxItems": count}
-        return {"not": {}}
+        return {"not": {}} if refuse_unknown else {}
 
     def _dict_properties(self, space: Any, depth: int = 0, prefix: str = "action") -> dict[str, Any]:
         properties = {}
@@ -1162,6 +1213,7 @@ class GymnasiumBridge(Bridge):
         """The JSON schema of the ``action`` object derived from the action space."""
 
         space = self.action_space
+        _refuse_uncovered_tuple(space)
         kind = _space_kind(space)
         if kind == "discrete":
             low, high = _discrete_range(space)
@@ -1176,7 +1228,7 @@ class GymnasiumBridge(Bridge):
                     "additionalProperties": False}
         if kind == "tuple":
             # Top-level elements start at depth 0, the same slot a Dict member uses.
-            elements = [self._field_schema(sub, 0, f"action.items[{index}]")
+            elements = [self._field_schema(sub, 0, f"action.items[{index}]", refuse_unknown=True)
                         for index, sub in enumerate(space.spaces)]
             return {"type": "object", "properties": {"items": _tuple_array_schema(elements)},
                     "required": ["items"], "additionalProperties": False}
@@ -1211,6 +1263,7 @@ class GymnasiumBridge(Bridge):
         """
 
         space = self.action_space
+        _refuse_uncovered_tuple(space)
         kind = _space_kind(space)
         provenance = self._space_provenance()
 
