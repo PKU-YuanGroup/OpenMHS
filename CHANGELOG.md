@@ -7,6 +7,7 @@ hardware emergency stop.
 ## Unreleased
 
 - **`mhs sim`** (`mhs/simenv.py`): `plan`, `build`, `serve`, `list` and `rm` run a simulator package on the real upstream recorded in `sim.lock.json`. `build` installs inside a container that has a network and runs the gate in one that has none; `serve` is that container on stdio or as an MCP server and publishes no port. Optional `environment` fields `display`, `writable_env`, `source_on_path` and `build_env` record how the run was started. A record that only wrote those facts in `notes` still works. See `MHS/sdk/docs/sim-environments.md`.
+- **Gymnasium `Tuple` actions** (`mhs/bridge/gymnasium.py`): each element of a `Tuple` action, at the top level or inside a `Dict`, including a nested `Tuple`, is typed from its subspace up to the existing depth limit. Identical elements share an `items` schema with `minItems` equal to `maxItems`. Elements that differ use `prefixItems` with `items: false`. Bounded elements (`Discrete`, `Box`, `MultiDiscrete`, `MultiBinary`) publish limits at `action.items[i]` (or the `Dict` field path). Those limits are enforced before `env.step`. An element past the depth limit is refused with `{"not": {}}`.
 
 ### Safety and security
 

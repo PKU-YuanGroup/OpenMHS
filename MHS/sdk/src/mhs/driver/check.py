@@ -2845,23 +2845,41 @@ def _no_limits_exempt(ctx: _Context, test: Mapping[str, Any]) -> bool:
 
 
 def _schema_numbers(schema: Any, path: str, out: list[tuple[str, str, bool]]) -> None:
-    """``(path, type, has unit)`` of every numeric leaf of ``schema``."""
+    """``(path, type, has unit)`` of every numeric leaf of ``schema``.
+
+    A node is read as its own type. Array keywords on a number or an object
+    change nothing. An untyped node that carries ``items`` or ``prefixItems``
+    is still an array.
+    """
     if not isinstance(schema, Mapping):
         return
     kinds = schema.get("type")
-    kinds = [kinds] if isinstance(kinds, str) else list(kinds or [])
-    if "array" in kinds or isinstance(schema.get("items"), Mapping):
-        items = schema.get("items") if isinstance(schema.get("items"), Mapping) else {}
-        item_kinds = items.get("type")
+    kinds = [kinds] if isinstance(kinds, str) else [item for item in (kinds or []) if isinstance(item, str)]
+    prefix = schema.get("prefixItems")
+    items = schema.get("items")
+    if any(kind in ("number", "integer") for kind in kinds) and "array" not in kinds:
+        out.append((path, "number" if "number" in kinds else "integer", bool(schema.get("x-mhs-unit"))))
+        return
+    if "object" in kinds and "array" not in kinds:
+        for name, sub in (schema.get("properties") or {}).items():
+            _schema_numbers(sub, f"{path}.{name}", out)
+        return
+    array = "array" in kinds or (
+        not kinds and (isinstance(items, Mapping) or (isinstance(prefix, list) and bool(prefix))))
+    if array:
+        if isinstance(prefix, list) and prefix:
+            for index, item in enumerate(prefix):
+                _schema_numbers(item, f"{path}[{index}]", out)
+            if items is False:
+                return
+        item_schema = items if isinstance(items, Mapping) else {}
+        item_kinds = item_schema.get("type")
         item_kinds = [item_kinds] if isinstance(item_kinds, str) else list(item_kinds or [])
         if any(kind in ("number", "integer") for kind in item_kinds):
-            unit = bool(items.get("x-mhs-unit") or schema.get("x-mhs-unit"))
+            unit = bool(item_schema.get("x-mhs-unit") or schema.get("x-mhs-unit"))
             out.append((f"{path}[*]", "number" if "number" in item_kinds else "integer", unit))
         else:
-            _schema_numbers(items, f"{path}[*]", out)
-        return
-    if any(kind in ("number", "integer") for kind in kinds):
-        out.append((path, "number" if "number" in kinds else "integer", bool(schema.get("x-mhs-unit"))))
+            _schema_numbers(item_schema, f"{path}[*]", out)
         return
     for name, sub in (schema.get("properties") or {}).items():
         _schema_numbers(sub, f"{path}.{name}", out)

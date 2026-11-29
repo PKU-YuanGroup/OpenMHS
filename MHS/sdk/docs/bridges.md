@@ -293,7 +293,18 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   driver's attribute of the same name) cites the upstream line that defines the space instead; see
   [driver-authoring.md](driver-authoring.md) section 5.
 - A `Dict` maps to named fields, and nested `Dict` members are bounded member by member. `Tuple` is
-  `{"items": [...]}`, with structure but no element limits (a simulation-only residual).
+  `{"items": [...]}`. Each element is described from its subspace, to the same depth as a nested `Dict`.
+  When every element has the same schema, the array uses that schema as `items` with `minItems` equal to
+  `maxItems`. When the elements differ, the array uses `prefixItems` and `items: false`. A `Discrete`
+  element is an integer in its range, a `Box` a number array of its length, and `MultiDiscrete` and
+  `MultiBinary` integer arrays. A nested `Dict` or `Tuple` is expanded the same way. Past the depth limit
+  the element is `{"not": {}}`. The bridge emits a limit for every bounded element (`action.items[i]`, and
+  `action.<field>[i]` for a `Tuple` inside a `Dict`), with the same provenance as the other derived limits.
+  A `Tuple` whose elements use different schemas repeats each schema under `prefixItems`. That can push the
+  MCP tool over the 2048-byte budget G8 enforces. The gate reports `G8.TOOL_DESCRIPTION` when the description
+  alone is over the budget, and `G8.TOOL_SIZE` when the driver-owned name, description and input fields are.
+  Equal element schemas are published once, as one shared `items` schema. Shorten the descriptions, or publish
+  one shared element schema when the elements really match.
 - A step input is `{"ticks", "action"}`. The bridge steps `ticks` times, stops at a terminal state unless
   `autoreset`, and returns `{observation, reward, terminated, truncated, tick, state_hash}`. The seed and reset
   classes are `cap.world.seed.v1` (`{seed}` -> `{seed, accepted}`) and `cap.world.reset.v1`. Snapshots are offered

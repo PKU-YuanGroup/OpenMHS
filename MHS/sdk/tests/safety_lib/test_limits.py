@@ -541,5 +541,454 @@ class ManifestHelperTests(unittest.TestCase):
         self.assertEqual(sources, snapshot)
 
 
+def _items_array(item: dict, length: int = 2) -> dict:
+    return {"type": "array", "minItems": length, "maxItems": length, "items": item}
+
+
+TUPLE_ITEMS = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "object",
+            "properties": {"items": _items_array({"type": "integer", "minimum": 0, "maximum": 2})},
+            "required": ["items"],
+        }
+    },
+    "required": ["action"],
+}
+
+NESTED_ITEMS = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "object",
+            "properties": {"items": _items_array(_items_array({"type": "integer"}), 1)},
+            "required": ["items"],
+        }
+    },
+    "required": ["action"],
+}
+
+PREFIX_VALUES = {
+    "type": "object",
+    "properties": {
+        "values": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"type": "integer"}, {"type": "number"}],
+            "items": False,
+        }
+    },
+}
+
+OBJECT_ITEMS = {
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "items": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]},
+        }
+    },
+}
+
+
+class ArrayCoverageTests(unittest.TestCase):
+    def test_every_index_of_a_fixed_array_covers_the_leaf(self) -> None:
+        both = {"action.items[0]": {"min": 0, "max": 2}, "action.items[1]": {"min": 0, "max": 2}}
+        covered = compile_limits(TUPLE_ITEMS, [("binding", both)])
+        self.assertEqual(limits.numeric_leaf_paths(TUPLE_ITEMS), ("action.items",))
+        self.assertEqual(limits.unlimited_numeric_leaves(covered), ())
+        one = compile_limits(TUPLE_ITEMS, [("binding", {"action.items[0]": {"min": 0, "max": 2}})])
+        self.assertEqual(limits.unlimited_numeric_leaves(one), ("action.items",))
+
+        nested_rules = {"action.items[0][0]": {"min": 0, "max": 1}, "action.items[0][1]": {"min": 0, "max": 1}}
+        nested = compile_limits(NESTED_ITEMS, [("binding", nested_rules)])
+        self.assertEqual(limits.numeric_leaf_paths(NESTED_ITEMS), ("action.items",))
+        self.assertEqual(limits.unlimited_numeric_leaves(nested), ())
+        missing = compile_limits(NESTED_ITEMS, [("binding", {"action.items[0][0]": {"min": 0, "max": 1}})])
+        self.assertEqual(limits.unlimited_numeric_leaves(missing), ("action.items",))
+
+        prefix = compile_limits(PREFIX_VALUES, [("binding", {
+            "values[0]": {"min": 0, "max": 1}, "values[1]": {"max": 3}})])
+        self.assertEqual(limits.unlimited_numeric_leaves(prefix), ())
+        prefix_gap = compile_limits(PREFIX_VALUES, [("binding", {"values[0]": {"min": 0, "max": 1}})])
+        self.assertEqual(limits.unlimited_numeric_leaves(prefix_gap), ("values",))
+
+        objects = compile_limits(OBJECT_ITEMS, [("binding", {
+            "items[0].x": {"min": 0, "max": 1}, "items[1].x": {"min": 0, "max": 1}})])
+        self.assertEqual(limits.numeric_leaf_paths(OBJECT_ITEMS), ("items[*].x",))
+        self.assertEqual(limits.unlimited_numeric_leaves(objects), ())
+        objects_gap = compile_limits(OBJECT_ITEMS, [("binding", {"items[0].x": {"min": 0, "max": 1}})])
+        self.assertEqual(limits.unlimited_numeric_leaves(objects_gap), ("items[*].x",))
+
+        # A variable-length array is not covered by imagining indexes. The wildcard leaf stays.
+        waypoints = compile_limits(POSE, [("binding", {"waypoints[*].x": {"max": 1}})])
+        self.assertNotIn("waypoints[*].x", limits.unlimited_numeric_leaves(waypoints))
+        partial = compile_limits(POSE, [("binding", {"position.x": {"max": 1}})])
+        self.assertIn("waypoints[*].x", limits.unlimited_numeric_leaves(partial))
+
+    def test_the_server_presence_check_uses_that_coverage(self) -> None:
+        from mhs._server.limits_plan import compile_binding, present_paths
+        from mhs.server import Capability, Device, Resource, SafetyEnvelope
+
+        def plan_for(rules: dict) -> Any:
+            capability = Capability(
+                "x-cap.tuple.cover.v1", "world", verb="invoke",
+                input_schema=TUPLE_ITEMS, output_schema={"type": "object"}, limits=rules,
+            )
+            device = Device(
+                device_id="sim/cov", mode="hybrid",
+                resources=[Resource("world", kind="world.sim")],
+                capabilities=[capability], safety=SafetyEnvelope(risk_class="R1"),
+            )
+            return compile_binding(device, capability, overlay=None, key="cov")
+
+        both = plan_for({"action.items[0]": {"min": 0, "max": 2}, "action.items[1]": {"min": 0, "max": 2}})
+        payload = {"action": {"items": [0, 1]}}
+        self.assertEqual(both.unlimited, ())
+        self.assertEqual(present_paths(both, payload, ("action.items",)), [])
+        gap = plan_for({"action.items[0]": {"min": 0, "max": 2}})
+        self.assertIn("action.items", gap.unlimited)
+        self.assertEqual(present_paths(gap, payload, gap.unlimited), ["action.items"])
+
+    def test_a_position_is_covered_when_every_numeric_leaf_is(self) -> None:
+        """One coverage rule, applied to the walker and to the server presence check.
+
+        A position is covered when every numeric leaf below it has an effective
+        rule. An object or array with no numeric leaf is covered: there is
+        nothing to bound. An array is covered when every position is. The
+        schemas below have no ``ticks`` field, so a covered action has no
+        unlimited leaf at all.
+        """
+        from mhs._server.limits_plan import compile_binding, present_paths
+        from mhs.server import Capability, Device, Resource, SafetyEnvelope
+
+        discrete = {"type": "integer", "minimum": 0, "maximum": 2}
+        box = {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}}
+        member = {"type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 1}},
+                  "required": ["x"], "additionalProperties": False}
+        empty = {"type": "object", "properties": {}, "additionalProperties": False}
+        pose = {"type": "object", "properties": {"pose": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
+        }}, "required": ["pose"], "additionalProperties": False}
+        left = {"type": "object", "properties": {"x": {"type": "integer"}, "p": {"type": "string"}},
+                "required": ["x"], "additionalProperties": False}
+        right = {"type": "object", "properties": {"x": {"type": "integer"}, "q": {"type": "string"}},
+                 "required": ["x"], "additionalProperties": False}
+
+        def action(elements: list[dict]) -> dict:
+            items = {"type": "array", "minItems": len(elements), "maxItems": len(elements),
+                     "prefixItems": elements, "items": False}
+            return {"type": "object", "properties": {"action": {
+                "type": "object", "properties": {"items": items},
+                "required": ["items"], "additionalProperties": False,
+            }}, "required": ["action"]}
+
+        mixed = action([discrete, box, member])
+        empty_box = action([empty, box])
+        nested = action([pose, empty])
+        split_objects = {"type": "object", "properties": {"items": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [left, right], "items": False,
+        }}}
+        rows = (
+            # Tuple of a Discrete, a bounded Box and a Dict of bounded members.
+            ("discrete-box-dict covered", mixed, {
+                "action.items[0]": {"min": 0, "max": 2},
+                "action.items[1]": {"min": [-1.0], "max": [1.0]},
+                "action.items[2].x": {"min": 0, "max": 1},
+            }, ("action.items[0]", "action.items[1]", "action.items[2].x"), (),
+             {"action": {"items": [1, [0.0], {"x": 1}]}}, ()),
+            # The same Tuple with one unbounded member.
+            ("discrete-box-dict one unbounded member", mixed, {
+                "action.items[0]": {"min": 0, "max": 2},
+                "action.items[1]": {"min": [-1.0], "max": [1.0]},
+            }, ("action.items[0]", "action.items[1]", "action.items[2].x"), ("action.items[2].x",),
+             {"action": {"items": [1, [0.0], {"x": 1}]}}, ("action.items[2].x",)),
+            # An empty Dict followed by an unbounded Box.
+            ("empty dict then unbounded box", empty_box, {},
+             ("action.items[1]",), ("action.items[1]",),
+             {"action": {"items": [{}, [0.5]]}}, ("action.items[1]",)),
+            # An empty Dict followed by a bounded Box.
+            ("empty dict then bounded box", empty_box, {
+                "action.items[1]": {"min": [-1.0], "max": [1.0]},
+            }, ("action.items[1]",), (),
+             {"action": {"items": [{}, [0.5]]}}, ()),
+            # prefixItems of numeric scalars stay one leaf.
+            ("prefixItems both covered", PREFIX_VALUES, {
+                "values[0]": {"min": 0, "max": 1}, "values[1]": {"max": 3},
+            }, ("values",), (), {"values": [0, 1.5]}, ()),
+            ("prefixItems one gap", PREFIX_VALUES, {"values[0]": {"min": 0, "max": 1}},
+             ("values",), ("values",), {"values": [0, 1.5]}, ("values",)),
+            # A shared items schema with a fixed length.
+            ("shared items both covered", TUPLE_ITEMS, {
+                "action.items[0]": {"min": 0, "max": 2}, "action.items[1]": {"min": 0, "max": 2},
+            }, ("action.items",), (), {"action": {"items": [0, 1]}}, ()),
+            ("shared items one gap", TUPLE_ITEMS, {"action.items[0]": {"min": 0, "max": 2}},
+             ("action.items",), ("action.items",), {"action": {"items": [0, 1]}}, ("action.items",)),
+            # Nested object and array, then an empty object.
+            ("nested object array covered", nested, {
+                "action.items[0].pose": {"max": [1.0, 2.0]},
+            }, ("action.items[0].pose",), (),
+             {"action": {"items": [{"pose": [0.0, 0.0]}, {}]}}, ()),
+            ("nested object array unbounded", nested, {},
+             ("action.items[0].pose",), ("action.items[0].pose",),
+             {"action": {"items": [{"pose": [0.0, 0.0]}, {}]}}, ("action.items[0].pose",)),
+            # Shared object items: the wildcard leaf, covered only when every position is.
+            ("shared object items covered", OBJECT_ITEMS, {
+                "items[0].x": {"min": 0, "max": 1}, "items[1].x": {"min": 0, "max": 1},
+            }, ("items[*].x",), (), {"items": [{"x": 0}, {"x": 1}]}, ()),
+            ("shared object items one gap", OBJECT_ITEMS, {"items[0].x": {"min": 0, "max": 1}},
+             ("items[*].x",), ("items[*].x",), {"items": [{"x": 0}, {"x": 1}]}, ("items[*].x",)),
+            # A wildcard rule covers each concrete position of a heterogeneous prefix.
+            ("wildcard rule covers split positions", split_objects, {"items[*].x": {"max": 1}},
+             ("items[0].x", "items[1].x"), (),
+             {"items": [{"x": 1, "p": "a"}, {"x": 0, "q": "b"}]}, ()),
+            # A rule on the whole array covers every numeric leaf under it.
+            ("array rule covers split leaves", action([discrete, box]), {"action.items": {"max": 1}},
+             ("action.items[0]", "action.items[1]"), (),
+             {"action": {"items": [1, [0.0]]}}, ()),
+        )
+
+        def plan_for(schema: dict, rules: dict) -> Any:
+            capability = Capability(
+                "x-cap.tuple.cover.v1", "world", verb="invoke",
+                input_schema=schema, output_schema={"type": "object"}, limits=rules,
+            )
+            device = Device(
+                device_id="sim/cov", mode="hybrid",
+                resources=[Resource("world", kind="world.sim")],
+                capabilities=[capability], safety=SafetyEnvelope(risk_class="R1"),
+            )
+            return compile_binding(device, capability, overlay=None, key="cov")
+
+        for name, schema, rules, leaves, unlimited, payload, present in rows:
+            with self.subTest(name=name):
+                effective = compile_limits(schema, [("binding", rules)])
+                self.assertEqual(limits.numeric_leaf_paths(schema), leaves)
+                self.assertEqual(limits.unlimited_numeric_leaves(effective), unlimited)
+                plan = plan_for(schema, rules)
+                self.assertIsNone(plan.error)
+                self.assertEqual(plan.unlimited, unlimited)
+                self.assertEqual(tuple(present_paths(plan, payload, plan.unlimited)), present)
+        # An empty object sets nothing, so it does not make the unbounded Box present.
+        bare = plan_for(empty_box, {})
+        self.assertEqual(present_paths(bare, {"action": {"items": [{}, []]}}, bare.unlimited), [])
+
+
+class UnreachableVectorTests(unittest.TestCase):
+    def test_an_index_past_max_items_does_not_resolve(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "maxItems": 1,
+            "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[1]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "limit-path-resolves")
+        # Index 0 is reachable and is a fixed array of numbers: the vector rule stands.
+        effective = compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(check({"a": [[0, 0]]}, effective), [])
+        self.assertEqual([item.path for item in check({"a": [[3, 0]]}, effective)], ["a[0][0]"])
+        # An index past prefixItems when items is false is already unreachable.
+        closed = {"type": "object", "properties": {"a": {
+            "type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": False,
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(closed, [("binding", {"a[2]": {"max": 1}})])
+        self.assertEqual(caught.exception.rule, "limit-path-resolves")
+
+    def test_a_flat_vector_needs_a_numeric_scalar_at_every_position(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+                "type": "array", "minItems": 2, "maxItems": 2,
+                "prefixItems": [{"type": "number"}, {"type": "array", "items": {"type": "number"}}],
+                "items": False,
+            },
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        numbers = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"type": "number"}, {"type": "integer"}], "items": False,
+        }}}
+        effective = compile_limits(numbers, [("binding", {"a": {"max": [1, 2]}})])
+        self.assertEqual(check({"a": [0, 1]}, effective), [])
+        self.assertTrue(check({"a": [3, 1]}, effective))
+
+    def test_a_terminal_wildcard_that_is_not_canonicalized_refuses_a_vector(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "object",
+            "allOf": [{"type": "array", "minItems": 2, "maxItems": 2, "items": {
+                "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
+            }}],
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[*]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        # A scalar bound on the same path still compiles, as it did before the vector relaxation.
+        effective = compile_limits(schema, [("binding", {"a[*]": {"max": 1}})])
+        self.assertIn("a[*]", effective.rules)
+        self.assertEqual(effective.rules["a[*]"].max.value, 1)
+
+
+def _load_head_limits():
+    """The limits engine at the base commit, loaded beside the working tree."""
+    import importlib.util
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[4]
+    source = subprocess.check_output(["git", "show", "HEAD:MHS/sdk/src/mhs/limits.py"], cwd=root)
+    name = "_mhs_limits_at_head"
+    path = Path(tempfile.mkstemp(suffix=".py")[1])
+    path.write_bytes(source)
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # Python 3.14 dataclasses look the module up while the class body runs
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        path.unlink(missing_ok=True)
+    return module
+
+
+def _bound_values(bound: Any) -> Any:
+    if bound is None:
+        return None
+    if isinstance(bound, tuple):
+        return [item.value for item in bound]
+    return bound.value
+
+
+def _rule_view(module: Any, schema: dict, rules: dict, samples: tuple) -> tuple:
+    try:
+        effective = module.compile_limits(schema, [("binding", rules)])
+    except module.LimitConfigError as exc:
+        return ("refuse", exc.rule)
+    summarized = []
+    for path in sorted(effective.rules):
+        rule = effective.rules[path]
+        summarized.append((path, _bound_values(rule.min), _bound_values(rule.max)))
+    checks = []
+    for sample in samples:
+        checks.append(tuple((item.path, item.kind) for item in module.check(sample, effective)))
+    return ("compile", tuple(summarized), tuple(checks))
+
+
+class ResolvedVectorTests(unittest.TestCase):
+    """A vector rule follows ``$ref`` and ``allOf`` to the same rule the base commit compiled.
+
+    The refusal for a flat vector is only for a fixed array whose resolved
+    positions are not all numeric leaves. Rows marked ``head`` must match the
+    base commit, including bounds and the paths ``check`` reports. Rows marked
+    ``refuse`` are that new refusal and are not compared with the base commit,
+    which still compiled some of them.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.head = _load_head_limits()
+
+    def test_a_vector_on_a_ref_or_allof_matches_the_base_commit(self) -> None:
+        number = {"$defs": {"n": {"type": "number"}, "i": {"type": "integer"}}}
+        ref_items = {"type": "object", **number, "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/n"},
+        }}}
+        allof_items = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"allOf": [{"type": "number"}]},
+        }}}
+        ref_prefix = {"type": "object", **number, "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"$ref": "#/$defs/n"}, {"$ref": "#/$defs/i"}], "items": False,
+        }}}
+        allof_prefix = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"allOf": [{"type": "number"}]}, {"allOf": [{"type": "integer"}]}],
+            "items": False,
+        }}}
+        direct = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
+        }}}
+        wrapped = {"type": "object", "properties": {"a": {"allOf": [{
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
+        }]}}}
+        inner_ref = {"type": "object", **number, "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/n"}},
+        }}}
+        inner_direct = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+        }}}
+        mixed = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [
+                {"type": "number"},
+                {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}},
+            ],
+            "items": False,
+        }}}
+        mixed_ref = {"type": "object", "$defs": {
+            "n": {"type": "number"},
+            "arr": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}},
+        }, "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"$ref": "#/$defs/n"}, {"$ref": "#/$defs/arr"}], "items": False,
+        }}}
+        mixed_index = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+                "type": "array", "minItems": 2, "maxItems": 2,
+                "prefixItems": [
+                    {"type": "number"},
+                    {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}},
+                ],
+                "items": False,
+            },
+        }}}
+        wildcard = {"type": "object", "properties": {"a": {
+            "type": "object",
+            "allOf": [{"type": "array", "minItems": 2, "maxItems": 2, "items": {
+                "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
+            }}],
+        }}}
+        vector = {"a": {"max": [1, 2]}}
+        samples = ({"a": [0, 0]}, {"a": [3, 0]})
+        index_samples = ({"a": [[0, 0]]}, {"a": [[3, 0]]})
+        # expect "head": the working tree matches the base commit.
+        # expect "refuse": resolved positions are not all numeric leaves.
+        # expect "like-direct": an index path whose items are a $ref compiles as a direct numeric schema.
+        # The base commit refused that index path (it rejected every vector on [N]).
+        rows = (
+            ("items $ref", "head", ref_items, vector, samples),
+            ("items allOf", "head", allof_items, vector, samples),
+            ("prefixItems $ref", "head", ref_prefix, vector, samples),
+            ("prefixItems allOf", "head", allof_prefix, vector, samples),
+            ("direct items", "head", direct, vector, samples),
+            ("array wrapped in allOf", "head", wrapped, vector, samples),
+            ("scalar max on a $ref array", "head", ref_items, {"a": {"max": 1}}, samples),
+            ("wrong-length vector", "head", direct, {"a": {"max": [1]}}, samples),
+            ("terminal wildcard through allOf", "head", wildcard, {"a[*]": {"max": [1, 2]}}, index_samples),
+            ("mixed number and array", "refuse", mixed, vector, samples),
+            ("mixed number and array via $ref", "refuse", mixed_ref, vector, samples),
+            ("mixed index path", "refuse", mixed_index, {"a[0]": {"max": [1, 2]}}, index_samples),
+            ("index path items $ref", "like-direct", inner_ref, {"a[0]": {"max": [1, 2]}}, index_samples),
+        )
+        for name, expect, schema, rules, payloads in rows:
+            with self.subTest(name=name):
+                current = _rule_view(limits, schema, rules, payloads)
+                if expect == "head":
+                    self.assertEqual(current, _rule_view(self.head, schema, rules, payloads))
+                elif expect == "refuse":
+                    self.assertEqual(current, ("refuse", "array-bound-length"))
+                else:
+                    direct_view = _rule_view(limits, inner_direct, {"a[0]": {"max": [1, 2]}}, payloads)
+                    self.assertEqual(current[0], "compile")
+                    self.assertEqual(current, direct_view)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

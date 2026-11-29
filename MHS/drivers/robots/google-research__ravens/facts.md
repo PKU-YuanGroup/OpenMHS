@@ -18,10 +18,11 @@ Every fact cites its source at commit `4752ffab487ebd387781ad7890aa540ae2780970`
 | The PyBullet physics time step is 1./hz | upstream_code | ravens/environments/environment.py:138 |
 | The hz parameter of the Environment constructor defaults to 240 | upstream_code | ravens/environments/environment.py:50 |
 
-Limits: the driver declares none.  The only device bounds are the environment's action space (position and rotation
-boxes, `environment.py:89-103`); the gymnasium bridge exports the Tuple structure but no per-element limits inside a
-Tuple, which is the SDK's simulation-only residual and is listed in `fidelity.gaps`.  The device is simulated at R0,
-so no operator bound is needed, and `site-limits.example.json` is absent.
+Limits: the driver declares none of its own.  The Gymnasium bridge types each element of `pose0` and `pose1` and
+publishes a vector limit for the position box and the rotation box from the fake's action space.  Those numbers
+copy `environment.py:89-103` and are marked placeholder in `fake.py`; the limit provenance names the fake, not an
+`upstream_code` citation.  The device is simulated at R0, so no operator bound is needed, and
+`site-limits.example.json` is absent.
 
 Fidelity: engine `pybullet`, level F1 (rigid-body dynamics with contacts), determinism `none` because
 `Environment.seed()` only seeds the camera-noise generator (`environment.py:175-177`) while task resets use the global

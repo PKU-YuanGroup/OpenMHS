@@ -15,11 +15,21 @@ space's ``low``/``high`` as per-element limits, ``Dict`` maps to named fields
 (a ``Discrete`` field is an integer, a ``Box`` field a number array, a
 nested ``Dict`` an object bounded member by member, a ``Tuple`` field an
 array of its items), ``MultiDiscrete``/``MultiBinary`` are
-``{"values": [ints]}`` and ``Tuple`` is ``{"items": [..]}``.  The elements of
-a ``Tuple`` (top level or inside a ``Dict``) get structure but no limits: a
-simulation-only residual.  :meth:`GymnasiumBridge.capabilities` publishes the
-derived input schema and limits; :meth:`call` enforces them itself too
-(structure, then limits -> ``MHS.SAFETY.ENVELOPE_VIOLATION``, then the rest of
+``{"values": [ints]}`` and ``Tuple`` is ``{"items": [..]}``.  Every element of
+a ``Tuple``, at the top level or inside a ``Dict``, and a ``Tuple`` nested
+inside one, is described from its subspace to the same depth as a nested
+``Dict``.  Elements that share one schema use that schema as ``items`` with
+``minItems`` equal to ``maxItems``.  Elements whose schemas differ use
+``prefixItems`` and ``items: false``.  A ``Discrete`` element is an integer
+in its range, a ``Box`` a number array of its length, and ``MultiDiscrete``
+and ``MultiBinary`` integer arrays.  A nested ``Dict`` is an object bounded
+member by member.  Past the depth limit the element is refused
+(``{"not": {}}``).  A limit is emitted for every bounded element
+(``action.items[i]``, or ``action.<field>[i]`` inside a ``Dict``), with the
+same provenance as the other derived limits.  :meth:`GymnasiumBridge.capabilities`
+publishes the derived input schema and limits; :meth:`call` enforces them
+itself too (a non-finite number is ``MHS.PROTOCOL.PARSE_ERROR``, then
+structure, then limits -> ``MHS.SAFETY.ENVELOPE_VIOLATION``, then the rest of
 the schema) before any ``env.step``.
 
 The derived limits say where the space came from.  A space of an environment
@@ -78,8 +88,8 @@ from mhs.bridge.dm_env_adapter import is_timestep_like
 __all__ = ["GymnasiumBridge", "main"]
 
 _FLOAT_MAX = sys.float_info.max
-# Dict spaces nest at most this deep in the derived schema and limits; a
-# deeper Dict member is refused by the schema (``{"not": {}}``).
+# Dict and Tuple spaces nest at most this deep in the derived schema and
+# limits.  A deeper Dict or Tuple is refused by the schema (``{"not": {}}``).
 _MAX_SPACE_DEPTH = 8
 # Effectful world calls. A direct caller is refused these after the e-stop
 # latch engages. Reads (``read``, state, snapshot) stay available.
@@ -91,21 +101,51 @@ _EFFECT_CALLS = frozenset({
 })
 
 
-def _dict_items(space: Any) -> list[tuple[str, str, Any]]:
+def _trailing_len(space: Any, depth: int, prefix: str) -> int:
+    """Characters a limit path appends after ``prefix`` for ``space``.
+
+    ``depth`` is the depth at which the limit walk visits ``space``. A
+    container at the depth limit adds nothing, because that walk emits no rule.
+    """
+    kind = _space_kind(space)
+    if kind == "tuple" and depth < _MAX_SPACE_DEPTH:
+        extra = 0
+        for index, child in enumerate(space.spaces):
+            segment = f"[{index}]"
+            extra = max(extra, len(segment) + _trailing_len(child, depth + 1, prefix + segment))
+        return extra
+    if kind == "dict" and depth < _MAX_SPACE_DEPTH:
+        extra = 0
+        for alias, _native_key, child in _dict_items(space, prefix, depth + 1):
+            segment = "." + alias
+            extra = max(extra, len(segment) + _trailing_len(child, depth + 1, prefix + segment))
+        return extra
+    return 0
+
+
+def _dict_items(space: Any, prefix: str = "action", member_depth: int = 0) -> list[tuple[str, str, Any]]:
     """Map native string keys to distinct limit-path names without changing native calls.
 
-    Existing identifier keys are retained. Other keys receive short numbered
-    aliases in sorted native-key order; identifiers already present in the
-    native Dict reserve their spelling. Descriptions disclose the mapping.
+    An identifier key is kept when every limit path under it fits the compiler's
+    path limit. Any other key, including an identifier whose path would be
+    longer than that limit, receives a short numbered alias in sorted
+    native-key order. Identifiers already present in the native Dict reserve
+    their spelling. Descriptions disclose the mapping.
     """
     spaces = space.spaces
     if any(not isinstance(key, str) for key in spaces):
         raise make_mhs_error("MHS.ADAPTER.MANIFEST_INVALID", "Gym Dict action keys must be strings",
                              {"retryable": False})
+
     def ordinary(key: str) -> bool:
         return bool(key) and key.isascii() and (key[0].isalpha() or key[0] == "_") and all(
             char.isalnum() or char == "_" for char in key)
-    aliases = {key: key for key in spaces if ordinary(key)}
+
+    def fits(key: str, sub: Any) -> bool:
+        extra = _trailing_len(sub, member_depth, f"{prefix}.{key}")
+        return len(prefix) + 1 + len(key) + extra <= _limits._PATH_MAX
+
+    aliases = {key: key for key, sub in spaces.items() if ordinary(key) and fits(key, sub)}
     reserved = set(aliases.values())
     number = 0
     for key in sorted(key for key in spaces if key not in aliases):
@@ -116,6 +156,35 @@ def _dict_items(space: Any) -> list[tuple[str, str, Any]]:
         reserved.add(alias)
         number += 1
     return [(aliases[key], key, sub) for key, sub in spaces.items()]
+
+
+def _non_finite_path(value: Any, prefix: str = "") -> str | None:
+    """The first numeric position of ``value`` that is NaN or an infinity."""
+    if isinstance(value, bool) or isinstance(value, int):
+        return None
+    if isinstance(value, float):
+        return (prefix or "$") if not math.isfinite(value) else None
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            found = _non_finite_path(item, f"{prefix}.{key}" if prefix else str(key))
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            found = _non_finite_path(item, f"{prefix}[{index}]")
+            if found is not None:
+                return found
+        return None
+    shape = getattr(value, "shape", None)
+    if shape == () and type(value).__module__.split(".", 1)[0] == "numpy":
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(number):
+            return prefix or "$"
+    return None
 
 
 def _space_kind_by_name(name: str, space: Any) -> str | None:
@@ -205,6 +274,25 @@ def _box_count(space: Any) -> int:
             count *= item
         return count
     return len(_flat(space.low))
+
+
+def _tuple_array_schema(elements: list[dict[str, Any]]) -> dict[str, Any]:
+    """JSON Schema for a fixed-length ``Tuple``.
+
+    Elements that publish the same schema share ``items``.  Elements that
+    differ use ``prefixItems`` with ``items: false`` (JSON Schema 2020-12).
+    ``minItems`` and ``maxItems`` are set in both forms so a consumer can see
+    the length without reading ``prefixItems``.
+    """
+
+    count = len(elements)
+    schema: dict[str, Any] = {"type": "array", "minItems": count, "maxItems": count}
+    if not elements or all(item == elements[0] for item in elements):
+        schema["items"] = elements[0] if elements else False
+        return schema
+    schema["prefixItems"] = elements
+    schema["items"] = False
+    return schema
 
 
 def _owns_native(method):
@@ -1025,17 +1113,20 @@ class GymnasiumBridge(Bridge):
     def observation_space(self) -> Any:
         return getattr(self._ensure_env(), "observation_space", None)
 
-    def _field_schema(self, space: Any, depth: int = 0) -> dict[str, Any]:
+    def _field_schema(self, space: Any, depth: int = 0, prefix: str = "") -> dict[str, Any]:
         kind = _space_kind(space)
         if kind == "dict":
             if depth >= _MAX_SPACE_DEPTH:
                 return {"not": {}}   # too deep to bound member by member: refuse, never pass unbounded
-            properties = self._dict_properties(space, depth + 1)
+            properties = self._dict_properties(space, depth + 1, prefix)
             return {"type": "object", "properties": properties, "required": sorted(properties),
                     "additionalProperties": False}
         if kind == "tuple":
-            count = len(space.spaces)
-            return {"type": "array", "minItems": count, "maxItems": count}
+            if depth >= _MAX_SPACE_DEPTH:
+                return {"not": {}}   # same depth limit as a Dict: refuse, never pass the element unbounded
+            elements = [self._field_schema(sub, depth + 1, f"{prefix}[{index}]")
+                        for index, sub in enumerate(space.spaces)]
+            return _tuple_array_schema(elements)
         if kind == "discrete":
             low, high = _discrete_range(space)
             return {"type": "integer", "minimum": low, "maximum": high}
@@ -1054,12 +1145,12 @@ class GymnasiumBridge(Bridge):
             count = int(_box_count(space) or space.n)
             return {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1},
                     "minItems": count, "maxItems": count}
-        return {}
+        return {"not": {}}
 
-    def _dict_properties(self, space: Any, depth: int = 0) -> dict[str, Any]:
+    def _dict_properties(self, space: Any, depth: int = 0, prefix: str = "action") -> dict[str, Any]:
         properties = {}
-        for alias, native_key, sub in _dict_items(space):
-            field = self._field_schema(sub, depth)
+        for alias, native_key, sub in _dict_items(space, prefix, depth):
+            field = self._field_schema(sub, depth, f"{prefix}.{alias}")
             if alias != native_key:
                 field = dict(field)
                 field["description"] = "Native action key: " + json.dumps(native_key, ensure_ascii=True) + "."
@@ -1084,8 +1175,10 @@ class GymnasiumBridge(Bridge):
             return {"type": "object", "properties": properties, "required": sorted(properties),
                     "additionalProperties": False}
         if kind == "tuple":
-            return {"type": "object", "properties": {"items": {"type": "array", "minItems": len(space.spaces),
-                                                               "maxItems": len(space.spaces)}},
+            # Top-level elements start at depth 0, the same slot a Dict member uses.
+            elements = [self._field_schema(sub, 0, f"action.items[{index}]")
+                        for index, sub in enumerate(space.spaces)]
+            return {"type": "object", "properties": {"items": _tuple_array_schema(elements)},
                     "required": ["items"], "additionalProperties": False}
         return {"type": "object", "properties": {}, "additionalProperties": True}
 
@@ -1108,8 +1201,13 @@ class GymnasiumBridge(Bridge):
         ``values`` is the flattened action, so a ``Box`` of any shape gets its
         bounds per element (row-major, as ``low``/``high`` flatten);
         ``MultiDiscrete`` elements are bounded by ``start .. start + nvec - 1``
-        and ``MultiBinary`` elements by ``0 .. 1``.  Every rule carries the
-        provenance of the space (module docstring).
+        and ``MultiBinary`` elements by ``0 .. 1``.  A ``Tuple`` element is
+        addressed like a member of a ``Dict`` field (``action.items[i]``,
+        ``action.<field>[i]``, and the same again inside a nested ``Tuple`` or
+        ``Dict``).  A ``Box`` or ``MultiDiscrete`` element is one vector rule
+        on that path.  ``MultiBinary`` is a scalar rule, ``0 .. 1``, broadcast
+        over the array.  A container at the depth limit emits no rule.  Every
+        rule carries the provenance of the space (module docstring).
         """
 
         space = self.action_space
@@ -1140,6 +1238,21 @@ class GymnasiumBridge(Bridge):
             return None
 
         out: dict[str, Any] = {}
+
+        def place(prefix: str, sub: Any, depth: int) -> None:
+            sub_kind = _space_kind(sub)
+            if sub_kind == "dict" and depth < _MAX_SPACE_DEPTH:
+                for alias, _native_key, child in _dict_items(sub, prefix, depth + 1):
+                    place(f"{prefix}.{alias}", child, depth + 1)
+                return
+            if sub_kind == "tuple" and depth < _MAX_SPACE_DEPTH:
+                for index, child in enumerate(sub.spaces):
+                    place(f"{prefix}[{index}]", child, depth + 1)
+                return
+            rule = rule_for(sub)
+            if rule:
+                out[prefix] = rule
+
         if kind == "discrete":
             rule = rule_for(space)
             if rule:
@@ -1149,17 +1262,11 @@ class GymnasiumBridge(Bridge):
             if rule:
                 out["action.values"] = rule
         elif kind == "dict":
-            def members(prefix: str, dict_space: Any, depth: int) -> None:
-                for alias, _native_key, sub in _dict_items(dict_space):
-                    path = f"{prefix}.{alias}"
-                    if _space_kind(sub) == "dict" and depth < _MAX_SPACE_DEPTH:
-                        members(path, sub, depth + 1)   # a nested Dict: bound its members
-                        continue
-                    rule = rule_for(sub)
-                    if rule:
-                        out[path] = rule
-
-            members("action", space, 0)
+            for alias, _native_key, sub in _dict_items(space):
+                place(f"action.{alias}", sub, 0)
+        elif kind == "tuple":
+            for index, sub in enumerate(space.spaces):
+                place(f"action.items[{index}]", sub, 0)
         return out
 
     @_owns_native
@@ -1185,6 +1292,10 @@ class GymnasiumBridge(Bridge):
             schema["properties"]["action"]["description"] = (
                 f"Action held for each opaque control call of {d} physics ticks; repeated ticks/{d} times.")
             schema["required"] = ["ticks", "action"]
+        elif _space_kind(self.action_space) is not None:
+            # A recognised action is not optional. The driver manifest already
+            # says so; a direct call has to refuse a missing action the same way.
+            schema["required"] = ["action"]
         return schema
 
     def _compiled_step_limits(self) -> _limits.EffectiveLimits:
@@ -1222,16 +1333,18 @@ class GymnasiumBridge(Bridge):
             return {}
         return self._observation_json(self._last_observation, self.observation_space)
 
-    def _native_field(self, value: Any, space: Any) -> Any:
+    def _native_field(self, value: Any, space: Any, prefix: str = "", depth: int = 0) -> Any:
         kind = _space_kind(space)
         if kind == "discrete":
             return int(value)
         if kind in ("box", "multidiscrete", "multibinary"):
             return self._native_array(value, space)
         if kind == "dict" and isinstance(value, Mapping):
-            return {key: self._native_field(value[alias], sub) for alias, key, sub in _dict_items(space)}
+            return {key: self._native_field(value[alias], sub, f"{prefix}.{alias}", depth + 1)
+                    for alias, key, sub in _dict_items(space, prefix, depth + 1)}
         if kind == "tuple" and isinstance(value, (list, tuple)):
-            return tuple(self._native_field(item, sub) for item, sub in zip(value, space.spaces))
+            return tuple(self._native_field(item, sub, f"{prefix}[{index}]", depth + 1)
+                         for index, (item, sub) in enumerate(zip(value, space.spaces)))
         return value
 
     @staticmethod
@@ -1252,9 +1365,11 @@ class GymnasiumBridge(Bridge):
         if kind in ("box", "multidiscrete", "multibinary"):
             return self._native_array(action["values"], space)
         if kind == "dict":
-            return {key: self._native_field(action[alias], sub) for alias, key, sub in _dict_items(space)}
+            return {key: self._native_field(action[alias], sub, f"action.{alias}", 0)
+                    for alias, key, sub in _dict_items(space, "action", 0)}
         if kind == "tuple":
-            return tuple(self._native_field(item, sub) for item, sub in zip(action["items"], space.spaces))
+            return tuple(self._native_field(item, sub, f"action.items[{index}]", 0)
+                         for index, (item, sub) in enumerate(zip(action["items"], space.spaces)))
         if isinstance(action, Mapping) and len(action) == 1:
             # no recognised action space: unwrap the standard wrappers anyway
             if isinstance(action.get("index"), int) and not isinstance(action.get("index"), bool):
@@ -1266,6 +1381,17 @@ class GymnasiumBridge(Bridge):
     def _check_step_input(self, args: Mapping[str, Any]) -> None:
         from mhs.schema import validate  # local: the schema validator is only needed here
 
+        # NaN and the infinities are not JSON numbers (RFC 8259, PROTO-001).
+        # CORE-183 maps a non-finite in-process param to PARSE_ERROR before a
+        # schema type check and before any comparison with a bound, so the code
+        # does not depend on the space or on whether the space publishes a limit.
+        bad = _non_finite_path(args)
+        if bad is not None:
+            raise make_mhs_error(
+                "MHS.PROTOCOL.PARSE_ERROR",
+                "NaN and Infinity are not valid JSON numbers",
+                {"retryable": False, "details": {"path": bad}},
+            )
         effective = self._compiled_step_limits()
         structure = _limits.strip_bound_keywords(effective, self.step_input_schema())
         problems = validate(dict(args), structure)

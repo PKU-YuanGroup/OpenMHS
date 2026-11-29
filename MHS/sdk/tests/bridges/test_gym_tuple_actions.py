@@ -1,0 +1,673 @@
+"""Typed, bounded elements of a Gymnasium ``Tuple`` action space.
+
+A ``Tuple`` used to be published as a fixed-length array with no element schema
+and no limit.  The conformance synthesizer then built ``[None]``, the schema
+accepted it, and ``int(None)`` failed inside the bridge after the check.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import json
+import unittest
+from pathlib import Path
+from typing import Any
+
+from tests.bridges import support
+
+from mhs import limits as _limits
+from mhs.bridge.gymnasium import GymnasiumBridge, _MAX_SPACE_DEPTH
+from mhs.conformance.inprocess import client_for
+from mhs.conformance.synth import bindings_for, envelope_probes, valid_input
+from mhs.driver.check import TOOL_LIMIT_BYTES, Gate, _g8_tool, _schema_numbers
+from mhs.mcp import MCPProjection, _describe_property, _schema_unit, projection_tool_name
+from mhs.reference_file import _field_entries
+from mhs.schema import validate
+from mhs.server import Capability, Device, Resource, SafetyEnvelope
+
+
+class Tuple:
+    """Duck-typed ``gymnasium.spaces.Tuple``."""
+
+    def __init__(self, spaces) -> None:
+        self.spaces = tuple(spaces)
+
+
+class MultiDiscrete:
+    """Duck-typed ``gymnasium.spaces.MultiDiscrete``."""
+
+    def __init__(self, nvec) -> None:
+        self.nvec = list(nvec)
+
+
+class MultiBinary:
+    """Duck-typed ``gymnasium.spaces.MultiBinary``."""
+
+    def __init__(self, n: int) -> None:
+        self.n = int(n)
+        self.shape = (self.n,)
+
+
+class Env:
+    def __init__(self, space) -> None:
+        self.action_space = space
+        self.observation_space = support.Box([-1.0], [1.0])
+        self.actions: list = []
+        self.resets = 0
+
+    def reset(self, seed=None, options=None):
+        self.resets += 1
+        return [0.0], {}
+
+    def step(self, action):
+        self.actions.append(action)
+        return [0.0], 0.0, False, False, {}
+
+
+def code_of(exc: BaseException | None) -> str | None:
+    return getattr(exc, "code", None)
+
+
+def chain(levels: int, leaf: Any) -> Any:
+    space = leaf
+    for _ in range(levels):
+        space = Tuple([space])
+    return space
+
+
+def deepest(schema: dict[str, Any]) -> Any:
+    node: Any = schema["properties"]["items"]
+    while isinstance(node, dict) and node.get("type") == "array":
+        if isinstance(node.get("items"), dict):
+            node = node["items"]
+        elif isinstance(node.get("prefixItems"), list) and node["prefixItems"]:
+            node = node["prefixItems"][0]
+        else:
+            break
+    return node
+
+
+ORIGIN = "the fake backend .fake:TupleEnv"
+# PROTO-001 and CORE-183: NaN and the infinities are not RFC 8259 JSON numbers.
+# In-process params are MHS.PROTOCOL.PARSE_ERROR, before a schema type check and
+# before any comparison with a bound, so CORE-044 (a non-finite value compared
+# with a bound is ENVELOPE_VIOLATION) does not apply. One code for every space.
+NON_FINITE = "MHS.PROTOCOL.PARSE_ERROR"
+
+
+class TupleActionTests(unittest.TestCase):
+    def bridge(self, space, **kwargs) -> tuple[GymnasiumBridge, Env]:
+        env = Env(space)
+        bridge = GymnasiumBridge(env=env, env_origin=ORIGIN, **kwargs)
+        self.addCleanup(bridge.close)
+        return bridge, env
+
+    def reject(self, bridge: GymnasiumBridge, env: Env, action: Any, code: str) -> None:
+        steps = len(env.actions)
+        resets = env.resets
+        with self.assertRaises(Exception) as caught:
+            bridge.call("cap.world.step.v1", {"ticks": 1, "action": action})
+        self.assertEqual(code_of(caught.exception), code)
+        self.assertEqual(len(env.actions), steps)
+        self.assertEqual(env.resets, resets)
+
+    def published_limits(self, bridge: GymnasiumBridge) -> dict[str, Any]:
+        schema = bridge.step_input_schema()
+        schema["properties"]["ticks"]["description"] = "Transitions to advance."
+        schema["properties"]["action"]["description"] = "Action for each tick."
+        step = Capability(
+            "cap.world.step.v1", "world",
+            input_schema=schema, output_schema={"type": "object"},
+            limits=bridge.action_limits(), verb="invoke",
+        )
+        fidelity = dict(support.FAKE_FIDELITY)
+        fidelity["determinism"] = {"kind": "seeded", "seed_control": "parameter"}
+        device = Device(
+            device_id="sim/tuple", mode="simulated",
+            resources=[Resource("world", kind="world.sim")],
+            capabilities=[step], safety=SafetyEnvelope(risk_class="R1"),
+            fidelity=fidelity, bridge=bridge,
+        )
+        harness = support.Harness(device)
+        manifest = harness.rpc("mhs.devices.get", {"device_id": harness.device_id})
+        entry = next(item for item in manifest["capabilities"] if item["capability_id"] == "cap.world.step.v1")
+        return entry["x-mhs-effective-limits"]["limits"]
+
+    def test_homogeneous_discrete_tuple_shares_one_items_schema(self) -> None:
+        bridge, env = self.bridge(Tuple([support.Discrete(5), support.Discrete(5)]))
+        items = bridge.action_schema()["properties"]["items"]
+        self.assertEqual(items["minItems"], 2)
+        self.assertEqual(items["maxItems"], 2)
+        self.assertNotIn("prefixItems", items)
+        self.assertEqual(items["items"], {"type": "integer", "minimum": 0, "maximum": 4})
+        limits = bridge.action_limits()
+        self.assertEqual(sorted(limits), ["action.items[0]", "action.items[1]"])
+        for path in limits:
+            self.assertEqual(limits[path]["min"], 0)
+            self.assertEqual(limits[path]["max"], 4)
+            self.assertNotIn("source", limits[path])
+            self.assertEqual(limits[path]["ref"], f"action_space of {ORIGIN}")
+        served = self.published_limits(bridge)
+        self.assertEqual(served["action.items[0]"]["min"], 0)
+        self.assertEqual(served["action.items[0]"]["max"], 4)
+        for action in (
+            {"items": [None, 0]},
+            {"items": ["no", 0]},
+            {"items": [1.5, 0]},
+            {"items": [0]},
+            {"items": [0, 0, 0]},
+        ):
+            self.reject(bridge, env, action, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": [5, 0]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.reject(bridge, env, {"items": [0, -1]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.assertEqual(env.actions, [])
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [1, 4]}})
+        self.assertEqual(env.actions, [(1, 4)])
+        self.assertIsInstance(env.actions[0][0], int)
+        self.assertIsInstance(env.actions[0][1], int)
+
+    def test_action_space_ref_marks_tuple_elements_upstream_code(self) -> None:
+        bridge, _env = self.bridge(Tuple([support.Discrete(5)]), action_space_ref="rware/warehouse.py:255")
+        rule = bridge.action_limits()["action.items[0]"]
+        self.assertEqual((rule["source"], rule["ref"], rule["min"], rule["max"]),
+                         ("upstream_code", "rware/warehouse.py:255", 0, 4))
+
+    def test_heterogeneous_tuple_uses_prefix_items(self) -> None:
+        box = support.Box([-1.0, -2.0], [1.0, 2.0])
+        bridge, env = self.bridge(Tuple([support.Discrete(3), box]))
+        items = bridge.action_schema()["properties"]["items"]
+        self.assertIs(items["items"], False)
+        self.assertEqual(items["prefixItems"], [
+            {"type": "integer", "minimum": 0, "maximum": 2},
+            {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        ])
+        limits = bridge.action_limits()
+        self.assertEqual(limits["action.items[0]"]["min"], 0)
+        self.assertEqual(limits["action.items[0]"]["max"], 2)
+        self.assertEqual(limits["action.items[1]"]["min"], [-1.0, -2.0])
+        self.assertEqual(limits["action.items[1]"]["max"], [1.0, 2.0])
+        served = self.published_limits(bridge)
+        self.assertEqual(served["action.items[1]"]["max"], [1.0, 2.0])
+        self.reject(bridge, env, {"items": [None, [0.0, 0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": ["x", [0.0, 0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": [1.5, [0.0, 0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": [0, [0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": [0]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": [3, [0.0, 0.0]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.reject(bridge, env, {"items": [1, [0.0, 3.0]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.assertEqual(env.actions, [])
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [2, [0.5, -2.0]]}})
+        native = env.actions[-1]
+        self.assertIsInstance(native, tuple)
+        self.assertIsInstance(native[0], int)
+        self.assertEqual(native[0], 2)
+        self.assertEqual(list(native[1]), [0.5, -2.0])
+
+    def test_a_tuple_inside_a_dict_is_bounded_element_by_element(self) -> None:
+        space = support.Dict({"move": Tuple([support.Discrete(3), support.Box([-1.0], [1.0])])})
+        bridge, env = self.bridge(space)
+        field = bridge.action_schema()["properties"]["move"]
+        self.assertIs(field["items"], False)
+        self.assertEqual(field["prefixItems"][0]["type"], "integer")
+        self.assertEqual(field["prefixItems"][1]["minItems"], 1)
+        limits = bridge.action_limits()
+        self.assertEqual(sorted(limits), ["action.move[0]", "action.move[1]"])
+        self.assertEqual(limits["action.move[0]"]["max"], 2)
+        self.assertEqual(limits["action.move[1]"]["min"], [-1.0])
+        served = self.published_limits(bridge)
+        self.assertEqual(served["action.move[0]"]["min"], 0)
+        self.reject(bridge, env, {"move": [None, [0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"move": ["go", [0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"move": [1.5, [0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"move": [1]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"move": [4, [0.0]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.reject(bridge, env, {"move": [1, [2.0]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.assertEqual(env.actions, [])
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"move": [1, [0.25]]}})
+        native = env.actions[-1]["move"]
+        self.assertIsInstance(native, tuple)
+        self.assertEqual(native[0], 1)
+        self.assertIsInstance(native[0], int)
+        self.assertEqual(list(native[1]), [0.25])
+
+    def test_a_nested_tuple_is_described_and_bounded_again(self) -> None:
+        inner = Tuple([support.Discrete(3), support.Box([-1.0, -1.0], [1.0, 1.0])])
+        bridge, env = self.bridge(Tuple([inner]))
+        items = bridge.action_schema()["properties"]["items"]
+        self.assertNotIn("prefixItems", items)
+        inner_schema = items["items"]
+        self.assertIs(inner_schema["items"], False)
+        self.assertEqual(inner_schema["prefixItems"][0]["maximum"], 2)
+        self.assertEqual(inner_schema["prefixItems"][1]["maxItems"], 2)
+        limits = bridge.action_limits()
+        self.assertEqual(sorted(limits), ["action.items[0][0]", "action.items[0][1]"])
+        self.assertEqual(limits["action.items[0][1]"]["max"], [1.0, 1.0])
+        served = self.published_limits(bridge)
+        self.assertIn("action.items[0][0]", served)
+        fields = {
+            item["name"]: item for item in _field_entries(
+                bridge.step_input_schema(),
+                _limits.compile_limits(bridge.step_input_schema(),
+                                       [_limits.LimitSource("bridge", bridge.action_limits())]),
+            )
+        }
+        self.assertEqual(fields["action.items[0]"]["type"], "array")
+        self.assertEqual(fields["action.items[0][0]"]["type"], "integer")
+        self.assertEqual(fields["action.items[0][1]"]["items_type"], "number")
+        self.reject(bridge, env, {"items": [[None, [0.0, 0.0]]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": [["z", [0.0, 0.0]]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": [[1.5, [0.0, 0.0]]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": [[1, [0.0]]]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": [[3, [0.0, 0.0]]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.reject(bridge, env, {"items": [[1, [0.0, 4.0]]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.assertEqual(env.actions, [])
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [[2, [-1.0, 1.0]]]}})
+        native = env.actions[-1]
+        self.assertIsInstance(native, tuple)
+        self.assertIsInstance(native[0], tuple)
+        self.assertEqual(native[0][0], 2)
+        self.assertIsInstance(native[0][0], int)
+        self.assertEqual(list(native[0][1]), [-1.0, 1.0])
+
+    def test_multidiscrete_and_multibinary_elements_keep_their_field_limits(self) -> None:
+        bridge, env = self.bridge(Tuple([MultiDiscrete([2, 4]), MultiBinary(3)]))
+        items = bridge.action_schema()["properties"]["items"]
+        self.assertIs(items["items"], False)
+        self.assertEqual(items["prefixItems"][0]["items"]["type"], "integer")
+        self.assertEqual(items["prefixItems"][0]["maxItems"], 2)
+        self.assertEqual(items["prefixItems"][1]["items"], {"type": "integer", "minimum": 0, "maximum": 1})
+        limits = bridge.action_limits()
+        self.assertEqual(limits["action.items[0]"]["min"], [0, 0])
+        self.assertEqual(limits["action.items[0]"]["max"], [1, 3])
+        self.assertEqual(limits["action.items[1]"]["min"], 0)
+        self.assertEqual(limits["action.items[1]"]["max"], 1)
+        self.reject(bridge, env, {"items": [[0, 4], [0, 0, 0]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.reject(bridge, env, {"items": [[0, 1], [0, 2, 0]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.assertEqual(env.actions, [])
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [[1, 3], [1, 0, 1]]}})
+        self.assertEqual(env.actions[-1], ([1, 3], [1, 0, 1]))
+
+    def test_a_tuple_past_the_depth_limit_is_refused(self) -> None:
+        # The top-level Tuple does not consume a depth slot.  ``chain(9)`` still
+        # describes the leaf; ``chain(10)`` reaches a Tuple at depth
+        # ``_MAX_SPACE_DEPTH`` and refuses it.
+        self.assertEqual(_MAX_SPACE_DEPTH, 8)
+        open_bridge, open_env = self.bridge(chain(9, support.Discrete(2)))
+        self.assertEqual(deepest(open_bridge.action_schema()), {"type": "integer", "minimum": 0, "maximum": 1})
+        self.assertTrue(open_bridge.action_limits())
+        closed, env = self.bridge(chain(10, support.Discrete(2)))
+        self.assertEqual(deepest(closed.action_schema()), {"not": {}})
+        self.assertEqual(closed.action_limits(), {})
+        value: Any = 0
+        for _ in range(10):
+            value = [value]
+        self.reject(closed, env, {"items": value}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.assertEqual(env.actions, [])
+        # A Dict at the same depth is still refused, so the Tuple walk did not shift it.
+        nested: Any = support.Discrete(2)
+        for _ in range(10):
+            nested = support.Dict({"k": nested})
+        dict_bridge, _dict_env = self.bridge(nested)
+        node: Any = dict_bridge.action_schema()["properties"]["k"]
+        for _ in range(8):
+            node = node["properties"]["k"]
+        self.assertEqual(node, {"not": {}})
+        self.assertEqual(dict_bridge.action_limits(), {})
+
+    def test_the_synthesizer_builds_a_valid_action_and_an_out_of_limit_one(self) -> None:
+        spaces = {
+            "discrete": Tuple([support.Discrete(5), support.Discrete(5)]),
+            "mixed": Tuple([support.Discrete(3), support.Box([-1.0, -1.0], [1.0, 1.0])]),
+            "in-dict": support.Dict({"move": Tuple([support.Discrete(3), support.Box([-1.0], [1.0])])}),
+            "nested": Tuple([Tuple([support.Discrete(3), support.Box([-1.0, -1.0], [1.0, 1.0])])]),
+        }
+        for name, space in spaces.items():
+            with self.subTest(space=name):
+                bridge, env = self.bridge(space)
+                schema = bridge.step_input_schema()
+                manifest = {
+                    "device_id": "sim/tuple",
+                    "mode": "simulated",
+                    "safety": {"risk_class": "R0", "envelope": {}},
+                    "resources": [{"resource_id": "world", "kind": "world.sim"}],
+                    "capabilities": [{
+                        "capability_id": "cap.world.step.v1",
+                        "resource": "world",
+                        "verb": "invoke",
+                        "input_schema": schema,
+                        "output_schema": {"type": "object"},
+                        "limits": bridge.action_limits(),
+                    }],
+                }
+                binding = next(item for item in bindings_for(manifest)
+                               if item.capability_id == "cap.world.step.v1")
+                payload, source = valid_input(binding)
+                self.assertEqual(source, "synthesized")
+                self.assertEqual(validate(payload, schema), [])
+                bridge.call("cap.world.step.v1", payload)
+                self.assertEqual(len(env.actions), 1)
+                probes = [item for item in envelope_probes(binding, payload) if str(item.path).startswith("action")]
+                self.assertTrue(probes, "no out-of-limit action was synthesized")
+                steps = len(env.actions)
+                probe = probes[0]
+                with self.assertRaises(Exception) as caught:
+                    bridge.call("cap.world.step.v1", probe.payload)
+                self.assertEqual(code_of(caught.exception), "MHS.SAFETY.ENVELOPE_VIOLATION")
+                self.assertEqual(len(env.actions), steps)
+
+    def test_mcp_input_schema_is_valid_and_within_the_g8_budget(self) -> None:
+        box = support.Box([-1.0, -1.0], [1.0, 1.0])
+        bridge, _env = self.bridge(Tuple([support.Discrete(3), box]))
+        schema = bridge.step_input_schema()
+        schema["properties"]["ticks"]["description"] = "Transitions to advance."
+        schema["properties"]["action"]["description"] = "Action for each tick."
+        step = Capability(
+            "cap.world.step.v1", "world",
+            title="Step",
+            input_schema=schema, output_schema={"type": "object"},
+            limits=bridge.action_limits(), verb="invoke",
+            semantics={"summary": "Advance the tuple environment."},
+        )
+        fidelity = dict(support.FAKE_FIDELITY)
+        fidelity["determinism"] = {"kind": "seeded", "seed_control": "parameter"}
+        device = Device(
+            device_id="sim/tuple", mode="simulated",
+            resources=[Resource("world", kind="world.sim")],
+            capabilities=[step], safety=SafetyEnvelope(risk_class="R1"),
+            fidelity=fidelity, bridge=bridge,
+        )
+        harness = support.Harness(device)
+        projection = MCPProjection(client_for(harness.server))
+        with contextlib.redirect_stderr(io.StringIO()):
+            projection.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        listed = projection.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        tool = next(item for item in listed["result"]["tools"] if str(item.get("name", "")).endswith("world_step"))
+        action = tool["inputSchema"]["properties"]["action"]
+        items = action["properties"]["items"]
+        self.assertIs(items["items"], False)
+        self.assertEqual(len(items["prefixItems"]), 2)
+        self.assertEqual(validate({"ticks": 1, "action": {"items": [1, [0.0, 0.0]]}}, tool["inputSchema"]), [])
+        gate = Gate("G8", "Protocol and surface")
+        _g8_tool(gate, tool, hardware=False)
+        self.assertFalse([item for item in gate.findings if item.severity == "error"],
+                         [item.to_json() for item in gate.findings])
+        self.assertLessEqual(len(json.dumps(tool["inputSchema"]).encode("utf-8")), TOOL_LIMIT_BYTES)
+        numbers = []
+        _schema_numbers(action, "action", numbers)
+        self.assertIn(("action.items[0]", "integer", False), numbers)
+        self.assertIn(("action.items[1][*]", "number", False), numbers)
+        # A Dict member inside a positional element gets a description; the element itself does not.
+        # The description is built from the action property, the same path the MCP tool uses, so a
+        # rule at ``action.items[0].flag`` contributes its bound. Removing that bound text fails this test.
+        move = Tuple([support.Dict({"flag": support.Discrete(2)}), support.Discrete(3)])
+        nested, _nested_env = self.bridge(move)
+        described = copy.deepcopy(nested.action_schema())
+        rules = {path: {"min": rule["min"], "max": rule["max"]} for path, rule in nested.action_limits().items()}
+        _describe_property("action", described, required=True, rules=rules, unset=set())
+        flag = described["properties"]["items"]["prefixItems"][0]["properties"]["flag"]
+        self.assertIn("0..1", flag["description"])
+        self.assertNotIn("description", described["properties"]["items"]["prefixItems"][0])
+        nested_limits = _limits.compile_limits(
+            nested.step_input_schema(), [_limits.LimitSource("bridge", nested.action_limits())])
+        self.assertIn("action.items[0]", {item["name"] for item in _field_entries(
+            nested.step_input_schema(), nested_limits)})
+
+    def _endpoint(self, bridge: GymnasiumBridge) -> support.Harness:
+        schema = bridge.step_input_schema()
+        step = Capability(
+            "cap.world.step.v1", "world",
+            input_schema=schema, output_schema={"type": "object"},
+            limits=bridge.action_limits(), verb="invoke",
+            semantics={"summary": "Advance the environment."},
+        )
+        fidelity = dict(support.FAKE_FIDELITY)
+        fidelity["determinism"] = {"kind": "seeded", "seed_control": "parameter"}
+        device = Device(
+            device_id="sim/tuple", mode="simulated",
+            resources=[Resource("world", kind="world.sim")],
+            capabilities=[step], safety=SafetyEnvelope(risk_class="R1"),
+            fidelity=fidelity, bridge=bridge,
+        )
+        return support.Harness(device)
+
+    def _projection(self, harness: support.Harness) -> tuple[MCPProjection, str]:
+        projection = MCPProjection(client_for(harness.server))
+        with contextlib.redirect_stderr(io.StringIO()):
+            projection.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        return projection, projection_tool_name(harness.device_id, "cap.world.step.v1")
+
+    @staticmethod
+    def _endpoint_code(harness: support.Harness, action: Any) -> str | None:
+        try:
+            receipt = harness.command("cap.world.step.v1", {"ticks": 1, "action": action})
+        except support.RpcError as exc:
+            return exc.mhs_code
+        error = receipt.get("error") if isinstance(receipt.get("error"), dict) else {}
+        return error.get("mhs_code")
+
+    @staticmethod
+    def _mcp_code(projection: MCPProjection, tool: str, action: Any, **extra: Any) -> str | None:
+        arguments = {"ticks": 1, "action": action}
+        arguments.update(extra)
+        response = projection.handle_message({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        })
+        if "error" in response:
+            data = response["error"].get("data") or {}
+            return data.get("mhs_code") if isinstance(data, dict) else None
+        structured = (response.get("result") or {}).get("structuredContent") or {}
+        error = structured.get("mhs_error") or {}
+        if error.get("mhs_code"):
+            return error["mhs_code"]
+        receipt = structured.get("receipt") or {}
+        return (receipt.get("error") or {}).get("mhs_code")
+
+    def test_non_finite_numbers_never_reach_the_environment(self) -> None:
+        # One code everywhere: a non-finite value is not a JSON number (PROTO-001,
+        # CORE-183), so it is MHS.PROTOCOL.PARSE_ERROR before the schema type check
+        # and before a bound comparison. CORE-044 does not apply. A finite value
+        # outside its bound stays ENVELOPE_VIOLATION.
+        samples = (float("nan"), float("inf"), float("-inf"))
+        unbounded = support.Box([float("-inf")], [float("inf")])
+        bounded = support.Box([-1.0], [1.0])
+        cases = (
+            ("discrete", support.Discrete(3), lambda value: {"index": value}, {"index": 1}, 1),
+            ("box-bounded", bounded, lambda value: {"values": [value]}, {"values": [0.0]}, [0.0]),
+            ("box-unbounded", unbounded, lambda value: {"values": [value]}, {"values": [0.25]}, [0.25]),
+            ("multidiscrete", MultiDiscrete([2, 3]), lambda value: {"values": [value, 0]},
+             {"values": [0, 1]}, [0, 1]),
+            ("multibinary", MultiBinary(2), lambda value: {"values": [value, 0]},
+             {"values": [0, 1]}, [0, 1]),
+            ("dict-bounded", support.Dict({"v": bounded}), lambda value: {"v": [value]},
+             {"v": [0.0]}, {"v": [0.0]}),
+            ("dict-unbounded", support.Dict({"v": unbounded}), lambda value: {"v": [value]},
+             {"v": [0.25]}, {"v": [0.25]}),
+            ("tuple-bounded-box", Tuple([bounded]), lambda value: {"items": [[value]]},
+             {"items": [[0.0]]}, ([0.0],)),
+            ("tuple-unbounded-box", Tuple([unbounded]), lambda value: {"items": [[value]]},
+             {"items": [[0.25]]}, ([0.25],)),
+            ("tuple-discrete", Tuple([support.Discrete(3)]), lambda value: {"items": [value]},
+             {"items": [1]}, (1,)),
+            ("nested-dict-box", support.Dict({"m": Tuple([bounded])}), lambda value: {"m": [[value]]},
+             {"m": [[0.0]]}, {"m": ([0.0],)}),
+            ("empty-dict-unbounded-box", Tuple([support.Dict({}), unbounded]),
+             lambda value: {"items": [{}, [value]]}, {"items": [{}, [0.25]]}, ({}, [0.25])),
+            ("empty-dict-bounded-box", Tuple([support.Dict({}), bounded]),
+             lambda value: {"items": [{}, [value]]}, {"items": [{}, [0.0]]}, ({}, [0.0])),
+        )
+        for name, space, action_of, finite_action, native in cases:
+            bridge, env = self.bridge(space)
+            harness = self._endpoint(bridge)
+            projection, tool = self._projection(harness)
+            for value in samples:
+                with self.subTest(space=name, value=value, channel="direct"):
+                    self.reject(bridge, env, action_of(value), NON_FINITE)
+                with self.subTest(space=name, value=value, channel="endpoint"):
+                    self.assertEqual(self._endpoint_code(harness, action_of(value)), NON_FINITE)
+                    self.assertEqual(env.actions, [])
+                    self.assertEqual(env.resets, 0)
+                with self.subTest(space=name, value=value, channel="mcp"):
+                    self.assertEqual(self._mcp_code(projection, tool, action_of(value)), NON_FINITE)
+                    self.assertEqual(env.actions, [])
+                    self.assertEqual(env.resets, 0)
+            bridge.call("cap.world.step.v1", {"ticks": 1, "action": finite_action})
+            self.assertEqual(env.actions, [native])
+        # A non-finite tick sits beside a finite action and is the same code.
+        bridge, env = self.bridge(bounded)
+        harness = self._endpoint(bridge)
+        projection, tool = self._projection(harness)
+        with self.assertRaises(Exception) as caught:
+            bridge.call("cap.world.step.v1", {"ticks": float("nan"), "action": {"values": [0.0]}})
+        self.assertEqual(code_of(caught.exception), NON_FINITE)
+        try:
+            harness.command("cap.world.step.v1", {"ticks": float("nan"), "action": {"values": [0.0]}})
+            self.fail("a non-finite tick reached the endpoint")
+        except support.RpcError as exc:
+            self.assertEqual(exc.mhs_code, NON_FINITE)
+        self.assertEqual(self._mcp_code(projection, tool, {"values": [0.0]}, ticks=float("nan")), NON_FINITE)
+        self.assertEqual(env.actions, [])
+        self.assertEqual(env.resets, 0)
+        # A finite value outside its bound is still a bound violation.
+        self.reject(bridge, env, {"values": [5.0]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        try:
+            import numpy as np
+        except ImportError:
+            np = None
+        if np is not None:
+            self.reject(bridge, env, {"values": [np.float64("nan")]}, NON_FINITE)
+
+    def test_a_step_without_action_is_input_invalid(self) -> None:
+        bridge, env = self.bridge(Tuple([support.Discrete(2)]))
+        with self.assertRaises(Exception) as caught:
+            bridge.call("cap.world.step.v1", {"ticks": 1})
+        self.assertEqual(code_of(caught.exception), "MHS.CAPABILITY.INPUT_INVALID")
+        self.assertEqual(env.resets, 0)
+        self.assertEqual(env.actions, [])
+        bridge.call("cap.world.step.v1", {"action": {"items": [1]}})
+        self.assertEqual(env.actions, [(1,)])
+        box, box_env = self.bridge(support.Box([-1.0], [1.0]))
+        with self.assertRaises(Exception) as caught:
+            box.call("cap.world.step.v1", {"ticks": 1})
+        self.assertEqual(code_of(caught.exception), "MHS.CAPABILITY.INPUT_INVALID")
+        self.assertEqual(box_env.resets, 0)
+        self.assertEqual(box_env.actions, [])
+
+    def test_a_dict_key_past_the_path_limit_is_aliased(self) -> None:
+        native = "a" * 248
+        bridge, env = self.bridge(support.Dict({native: Tuple([support.Discrete(2)])}))
+        properties = bridge.action_schema()["properties"]
+        self.assertEqual(set(properties), {"mhs_key_0"})
+        self.assertIn(json.dumps(native), properties["mhs_key_0"]["description"])
+        self.assertEqual(list(bridge.action_limits()), ["action.mhs_key_0[0]"])
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"mhs_key_0": [1]}})
+        self.assertEqual(env.actions, [{native: (1,)}])
+        self.assertIsInstance(env.actions[0][native][0], int)
+
+    def test_identical_dict_elements_are_printed_once(self) -> None:
+        bridge, env = self.bridge(Tuple([
+            support.Dict({"x": support.Discrete(2)}),
+            support.Dict({"x": support.Discrete(2)}),
+        ]))
+        compiled = _limits.compile_limits(
+            bridge.step_input_schema(), [_limits.LimitSource("bridge", bridge.action_limits())])
+        entries = _field_entries(bridge.step_input_schema(), compiled)
+        named = [item["name"] for item in entries]
+        self.assertEqual(named.count("action.items[0].x"), 1)
+        self.assertEqual(named.count("action.items[1].x"), 1)
+        self.assertNotIn("action.items[*].x", named)
+        fields = {item["name"]: item for item in entries}
+        self.assertIs(fields["action.items[0].x"]["required"], True)
+        self.assertIs(fields["action.items[1].x"]["required"], True)
+        self.assertEqual(fields["action.items[0].x"]["limit"]["min"], 0)
+        self.assertEqual(fields["action.items[0].x"]["limit"]["max"], 1)
+        self.assertEqual(fields["action.items[1].x"]["limit"]["max"], 1)
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [{"x": 1}, {"x": 0}]}})
+        self.assertEqual(env.actions, [({"x": 1}, {"x": 0})])
+
+    def test_an_unrecognized_tuple_element_is_refused(self) -> None:
+        class Text:
+            """A space the bridge does not know. It must not publish an empty schema."""
+
+        bridge, env = self.bridge(Tuple([Text(), support.Discrete(2)]))
+        items = bridge.action_schema()["properties"]["items"]
+        self.assertEqual(items["prefixItems"][0], {"not": {}})
+        self.reject(bridge, env, {"items": [None, 0]}, "MHS.CAPABILITY.INPUT_INVALID")
+        self.reject(bridge, env, {"items": ["a", 0]}, "MHS.CAPABILITY.INPUT_INVALID")
+        # A top-level space the bridge does not know stays an open object. Only elements are refused.
+        top, _top_env = self.bridge(Text())
+        self.assertEqual(top.action_schema(), {"type": "object", "properties": {}, "additionalProperties": True})
+
+    def test_multibinary_limits_are_described_as_a_scalar_rule(self) -> None:
+        text = GymnasiumBridge.action_limits.__doc__ or ""
+        self.assertIn("MultiBinary", text)
+        self.assertIn("scalar", text)
+        self.assertNotIn("``MultiBinary`` element is", text)
+
+
+class SchemaWalkerTests(unittest.TestCase):
+    def test_array_keywords_on_a_non_array_do_not_change_the_walk(self) -> None:
+        number = {"type": "number", "prefixItems": [{"type": "integer", "x-mhs-unit": "1"}], "items": False,
+                  "description": "A scalar."}
+        found: list[tuple[str, str, bool]] = []
+        _schema_numbers(number, "value", found)
+        self.assertEqual(found, [("value", "number", False)])
+        obj = {"type": "object", "prefixItems": [{"type": "integer", "x-mhs-unit": "1"}], "items": False,
+               "description": "An object.",
+               "properties": {"gain": {"type": "number", "description": "Gain."}}}
+        found = []
+        _schema_numbers(obj, "value", found)
+        self.assertEqual(found, [("value.gain", "number", False)])
+        gate = Gate("G8", "Protocol and surface")
+        tool = {"name": "t", "description": "Step.", "inputSchema": {
+            "type": "object", "properties": {"value": number}}}
+        _g8_tool(gate, tool, hardware=False)
+        self.assertIn("G8.NO_UNIT", [item.code for item in gate.findings])
+        self.assertIn("t.value", [item.path for item in gate.findings if item.code == "G8.NO_UNIT"])
+        # A real array still walks prefixItems and a shared numeric item.
+        array: list[tuple[str, str, bool]] = []
+        _schema_numbers({"type": "array", "prefixItems": [{"type": "integer"},
+                         {"type": "array", "items": {"type": "number"}}], "items": False}, "action.items", array)
+        self.assertIn(("action.items[0]", "integer", False), array)
+        self.assertIn(("action.items[1][*]", "number", False), array)
+
+
+class UnitFallbackTests(unittest.TestCase):
+    def test_a_truthy_non_string_unit_blocks_the_element_fallback(self) -> None:
+        self.assertIsNone(_schema_unit({"x-mhs-unit": True, "items": {"type": "number", "x-mhs-unit": "m"}}))
+        self.assertIsNone(_schema_unit({
+            "x-mhs-unit": 1, "type": "array",
+            "prefixItems": [{"type": "number", "x-mhs-unit": "m"}], "items": False,
+        }))
+        self.assertEqual(_schema_unit({"type": "array", "items": {"type": "number", "x-mhs-unit": "m"}}), "m")
+        self.assertEqual(_schema_unit({
+            "x-mhs-unit": "", "type": "array", "items": {"type": "number", "x-mhs-unit": "m"},
+        }), "m")
+        self.assertEqual(_schema_unit({
+            "type": "array", "prefixItems": [{"type": "number", "x-mhs-unit": "m"}], "items": False,
+        }), "m")
+        self.assertIsNone(_schema_unit({
+            "type": "array",
+            "prefixItems": [{"x-mhs-unit": "m"}, {"x-mhs-unit": "s"}],
+            "items": False,
+        }))
+
+
+class TupleBudgetDocTests(unittest.TestCase):
+    def test_the_authoring_guide_states_the_tuple_tool_budget(self) -> None:
+        docs = Path(__file__).resolve().parents[2] / "docs"
+        bridges = (docs / "bridges.md").read_text(encoding="utf-8")
+        guide = (docs / "driver-authoring.md").read_text(encoding="utf-8")
+        for text in (bridges, guide):
+            self.assertIn("2048", text)
+            self.assertIn("G8.TOOL_SIZE", text)
+            self.assertIn("G8.TOOL_DESCRIPTION", text)
+            self.assertIn("prefixItems", text)
+        self.assertIn("published once", bridges)
+        self.assertIn("published once", guide)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

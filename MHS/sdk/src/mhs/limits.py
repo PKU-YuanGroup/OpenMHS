@@ -509,6 +509,12 @@ class _Resolver:
             length = _fixed_length(node)
             if isinstance(token, int) and length is not None and token >= length:
                 continue
+            # maxItems alone makes a later index unreachable, even when the array
+            # has no fixed length (minItems is absent or smaller).
+            maximum = node.get("maxItems")
+            if (isinstance(token, int) and isinstance(maximum, int) and not isinstance(maximum, bool)
+                    and token >= maximum):
+                continue
             prefix = node.get("prefixItems")
             if isinstance(token, int) and isinstance(prefix, list) and token < len(prefix):
                 found.extend(self.expand(prefix[token], f"{pointer}/prefixItems/{token}"))
@@ -841,9 +847,14 @@ def _apply(resolver: _Resolver, builders: dict[str, _Builder], cumulative: dict[
         tokens = parse_path(raw_path)
     except LimitConfigError as exc:
         raise LimitConfigError(str(exc), rule=exc.rule, path=exc.path, source=label) from None
-    element_path = bool(tokens) and not isinstance(tokens[-1], str)
+    # ``[*]`` names each element of an array.  A vector bound on that form is a
+    # scalar/array mismatch, including when the wildcard is not canonicalized
+    # onto the parent (an ``allOf`` branch can still resolve it while the merged
+    # parent is an object).  An index ``[N]`` is kept: it may name an array,
+    # such as a ``Tuple`` element that is a ``Box``.
+    wildcard_elements = bool(tokens) and tokens[-1] is WILDCARD
     try:
-        if tokens[-1] is WILDCARD and resolver.field(tokens[:-1]).array:
+        if wildcard_elements and resolver.field(tokens[:-1]).array:
             tokens = tokens[:-1]
         field_ = resolver.field(tokens)
     except _Unresolved:
@@ -873,7 +884,7 @@ def _apply(resolver: _Resolver, builders: dict[str, _Builder], cumulative: dict[
     except LimitConfigError as exc:
         raise LimitConfigError(f"{raw_path}: {exc}", rule=exc.rule, path=raw_path, source=label,
                                member=exc.member) from None
-    _check_rule(rule, field_, raw_path, label, element_path)
+    _check_rule(rule, field_, raw_path, label, resolver, tokens, wildcard_elements=wildcard_elements)
     origin = Origin(label, rule.source or source.default_source, rule.ref, rule.reason)
     if rule.per is not None:
         _merge_cumulative(cumulative, key, rule, origin, source, raw_path, narrowed,
@@ -937,7 +948,33 @@ def _pairs(builder: "_Builder", value: Any, other: Any, kind: str) -> Iterator[t
             yield new, old
 
 
-def _check_rule(rule: LimitRule, field_: LimitField, raw_path: str, label: str, element_path: bool) -> None:
+def _numeric_scalar_position(resolver: _Resolver, tokens: tuple[Token, ...]) -> bool:
+    """True when ``tokens`` resolves to a number or integer that is not an array."""
+    try:
+        field_ = resolver.field(tokens)
+    except _Unresolved:
+        return False
+    return field_.numeric is True and not field_.array
+
+
+def _flat_numeric_vector(resolver: _Resolver, tokens: tuple[Token, ...], field_: LimitField) -> bool:
+    """True when every position a flat vector rule addresses is a numeric leaf.
+
+    Each index is resolved, so an item schema given through ``$ref`` or
+    ``allOf`` counts when that position is a number or an integer. A position
+    that resolves to an array or an object does not.
+    """
+    length = field_.length
+    if isinstance(length, int) and not isinstance(length, bool) and length > 0:
+        return all(_numeric_scalar_position(resolver, tokens + (index,)) for index in range(length))
+    # No fixed length yet. The declared item schema still decides the message;
+    # the caller then refuses the missing length.
+    return _numeric_scalar_position(resolver, tokens + (0,))
+
+
+def _check_rule(rule: LimitRule, field_: LimitField, raw_path: str, label: str,
+                resolver: _Resolver, tokens: tuple[Token, ...], *,
+                wildcard_elements: bool = False) -> None:
     def fail(message: str, rule_id: str, member: str | None = None) -> LimitConfigError:
         return LimitConfigError(f"{raw_path}: {message}", rule=rule_id, path=raw_path, source=label, member=member)
 
@@ -947,9 +984,12 @@ def _check_rule(rule: LimitRule, field_: LimitField, raw_path: str, label: str, 
             raise fail("names apply to an array field", "array-bound-length", key)
         if key == "names":
             continue
-        if element_path or not field_.array:
+        # A path may end in ``[N]`` and still name an array: a ``Tuple`` element
+        # that is a ``Box``.  A vector bound addresses that array.  A vector
+        # bound on a scalar element, or on ``[*]`` (each element), stays refused.
+        if wildcard_elements or not field_.array:
             raise fail(f"per-element {key} needs an array field (not a single value)", "array-bound-length", key)
-        if field_.nested:
+        if field_.nested or not _flat_numeric_vector(resolver, tokens, field_):
             raise fail(f"per-element {key} needs an array of numbers", "array-bound-length", key)
     for key in per_element:
         if field_.length is None:
@@ -1368,12 +1408,36 @@ def strip_bound_keywords(effective: EffectiveLimits, schema: Mapping[str, Any] |
 
 
 def numeric_leaf_paths(schema: Mapping[str, Any] | None) -> tuple[str, ...]:
-    """Limit paths of every numeric leaf of ``schema`` (a numeric array counts as one leaf)."""
+    """Limit paths of every numeric leaf of ``schema``.
+
+    A fixed-length array whose positions are all numeric scalars is one leaf,
+    as is a shared ``items`` schema of numbers, including a nested array of
+    numbers. Heterogeneous ``prefixItems`` are walked one position at a time,
+    so an empty object adds no leaf and the position after it keeps its own.
+    """
     out: list[str] = []
     if isinstance(schema, Mapping):
         resolver = _Resolver(schema)
         _numeric_walk(resolver, resolver.expand(schema, ""), (), out, 0)
     return tuple(out)
+
+
+def _uniform_numeric_positions(resolver: _Resolver, tokens: tuple[Token, ...], merged: Mapping[str, Any]) -> bool:
+    """True when every position of this fixed-length array is a numeric scalar."""
+    length = _fixed_length(merged)
+    if length is None or not (1 <= length <= _COVERAGE_INDEX_CAP):
+        return False
+    if not isinstance(merged.get("prefixItems"), list) and not isinstance(merged.get("items"), Mapping):
+        return False
+    return all(_numeric_scalar_position(resolver, tokens + (index,)) for index in range(length))
+
+
+def _split_prefix(merged: Mapping[str, Any]) -> bool:
+    """True when fixed ``prefixItems`` are walked one position at a time."""
+    if not isinstance(merged.get("prefixItems"), list):
+        return False
+    length = _fixed_length(merged)
+    return length is not None and 1 <= length <= _COVERAGE_INDEX_CAP
 
 
 def _numeric_walk(resolver: _Resolver, nodes: list[tuple[Mapping[str, Any], str]], prefix: tuple[Token, ...],
@@ -1382,8 +1446,22 @@ def _numeric_walk(resolver: _Resolver, nodes: list[tuple[Mapping[str, Any], str]
         return
     merged = _merged(nodes)
     if prefix and _is_array(merged):
-        field_ = resolver.field(prefix)
-        if field_.numeric:
+        # Uniform numeric positions stay one leaf. Heterogeneous prefixItems do
+        # not: merging them would let the first position hide a later Box, or
+        # turn a bounded Discrete into a leaf the member rules never cover.
+        if _uniform_numeric_positions(resolver, prefix, merged):
+            out.append(format_path(prefix))
+            return
+        if _split_prefix(merged):
+            length = _fixed_length(merged) or 0
+            for index in range(length):
+                _numeric_walk(resolver, resolver.step(nodes, index), prefix + (index,), out, depth + 1)
+            return
+        try:
+            numeric = resolver.field(prefix).numeric
+        except _Unresolved:
+            numeric = False
+        if numeric:
             out.append(format_path(prefix))
             return
         elements = resolver.step(nodes, WILDCARD)
@@ -1402,15 +1480,100 @@ def _numeric_walk(resolver: _Resolver, nodes: list[tuple[Mapping[str, Any], str]
             _numeric_walk(resolver, resolver.step(nodes, name), prefix + (name,), out, depth + 1)
 
 
+# Expanding coverage across a huge declared length would not be a bound. Past
+# this, a fixed-length array stays unlimited unless a rule names the array itself.
+_COVERAGE_INDEX_CAP = 4096
+
+
 def unlimited_numeric_leaves(effective: EffectiveLimits) -> tuple[str, ...]:
     """Numeric leaves of the schema with no bound and no ``operator_required`` declaration.
 
-    A leaf counts as limited when a rule on its own path, or on the whole array
-    it belongs to, has a ``min``, ``max`` or ``allowed`` bound (the runtime's
-    ``MHS.SAFETY.LIMITS_UNSET`` rule for hardware writes and invocations).
+    A position of an action is covered when every numeric leaf below it has an
+    effective rule (a ``min``, ``max`` or ``allowed`` bound, or
+    ``operator_required``). An object or array with no numeric leaf is covered:
+    there is nothing to bound. An array is covered when every position is. A
+    leaf is limited by a rule on its own path, on a wildcard that matches that
+    path, or on an array it belongs to. A fixed-length array of numeric scalars
+    is one leaf and is limited when every index is, including a wildcard leaf
+    whose every concrete index is limited. One uncovered position leaves that
+    leaf unlimited. A variable-length array is not covered by imagining indexes.
+    This is the runtime's ``MHS.SAFETY.LIMITS_UNSET`` rule for hardware writes
+    and invocations.
     """
     covered = {path for path, rule in effective.rules.items() if rule.has_bound or rule.operator_required}
-    return tuple(path for path in numeric_leaf_paths(effective.schema) if path not in covered)
+    leaves = numeric_leaf_paths(effective.schema)
+    if not covered or not isinstance(effective.schema, Mapping):
+        return tuple(path for path in leaves if path not in covered)
+    resolver = _Resolver(effective.schema)
+    return tuple(path for path in leaves if not _tokens_covered(resolver, parse_path(path), covered))
+
+
+def _rule_covers_tokens(tokens: tuple[Token, ...], covered: set[str]) -> bool:
+    """True when a rule names ``tokens``, or a wildcard rule matches that concrete path.
+
+    A wildcard leaf is not covered by one concrete index: the caller expands it
+    and requires every position.
+    """
+    if format_path(tokens) in covered:
+        return True
+    if WILDCARD in tokens:
+        return False
+    for path in covered:
+        try:
+            other = parse_path(path)
+        except LimitConfigError:
+            continue
+        if WILDCARD not in other:
+            continue
+        if _overlap(tokens, other):
+            return True
+    return False
+
+
+def _ancestor_array_covers(resolver: _Resolver, tokens: tuple[Token, ...], covered: set[str]) -> bool:
+    """True when a bound on an enclosing array covers the leaves under ``tokens``."""
+    for end in range(len(tokens) - 1, 0, -1):
+        ancestor = tokens[:end]
+        if format_path(ancestor) not in covered:
+            continue
+        try:
+            field_ = resolver.field(ancestor)
+        except _Unresolved:
+            continue
+        if field_.array:
+            return True
+    return False
+
+
+def _tokens_covered(resolver: _Resolver, tokens: tuple[Token, ...], covered: set[str], depth: int = 0) -> bool:
+    if depth > _MAX_DEPTH:
+        return False
+    if _rule_covers_tokens(tokens, covered):
+        return True
+    if _ancestor_array_covers(resolver, tokens, covered):
+        return True
+    if WILDCARD in tokens:
+        index = tokens.index(WILDCARD)
+        parent = tokens[:index]
+        try:
+            field_ = resolver.field(parent)
+        except _Unresolved:
+            return False
+        length = field_.length
+        if length is None or length < 1 or length > _COVERAGE_INDEX_CAP:
+            return False
+        return all(
+            _tokens_covered(resolver, parent + (position,) + tokens[index + 1:], covered, depth + 1)
+            for position in range(length)
+        )
+    try:
+        field_ = resolver.field(tokens)
+    except _Unresolved:
+        return False
+    length = field_.length
+    if field_.array and length is not None and 1 <= length <= _COVERAGE_INDEX_CAP:
+        return all(_tokens_covered(resolver, tokens + (position,), covered, depth + 1) for position in range(length))
+    return False
 
 
 # ---------------------------------------------------------------------------

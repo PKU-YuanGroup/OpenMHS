@@ -420,7 +420,7 @@ disabled, and never imports the package itself.
 | G5 | `reference.json` and `REFERENCE.md` equal a fresh `reference` run |
 | G6 | behaviour on fresh endpoints: reads; writes reach the fake; every bound, array element and nested leaf is refused `ENVELOPE_VIOLATION` with zero native calls; an e-stop cancels a running action and reaches the native stop; latched refusals; agent reset refused on hardware; native failure gives `failed`; `operator_required` gives `LIMITS_UNSET`; outputs validate |
 | G7 | attributes of the fake, and those the driver touched, exist on `native` in the clone's AST; serial/SCPI: the first token of every line the fake received (up to a space, `?`, `{` or `(`; `;` separates commands) occurs in the clone; a transport family's `native` (serial, SCPI, ROS, HTTP, SiLA 2, MCP client) exists in the clone |
-| G8 | in-process conformance `MHS-Sim` CL3; the MCP projection builds; inputs have a description (numbers a unit); tools are at most 2048 bytes |
+| G8 | in-process conformance `MHS-Sim` CL3; the MCP projection builds; inputs have a description (numbers a unit); tools are at most 2048 bytes (`G8.TOOL_DESCRIPTION`, `G8.TOOL_SIZE`). A Tuple whose elements differ repeats each schema (`prefixItems`) and can exceed that budget; equal element schemas are published once |
 | G9 | `test_driver.py` keeps the `check_driver` call and passes within 180 s without network |
 
 ## 8. Troubleshooting by gate id
@@ -482,7 +482,7 @@ the presence of a recorded nested stop does not establish that child's pinned so
 | `G7.PLR_REF`, `G7.PLR_SOURCE` | a `plr_profile` reference names no line of the clone, or the cited span does not show what it claims (the handler, a labware name, `set_tip_tracking(True)`, every PyLabRobot call of an operation); cite the line that does ([pylabrobot-helper.md](pylabrobot-helper.md)) |
 | `G8.CONFORMANCE`, `G8.TEST` | read the listed test ids; `SAFE-014` skipped on a `pattern`/`format` or allowed-set input needs a `fixtures/conformance.json` entry; `TCAP-003` wants an observable effect: a write must change a state field that a `@read` returns (declare the read of the same field), and an `x-cap` action must return an `output=` or change such a field |
 | `G8.NO_DESCRIPTION`, `G8.NO_UNIT` | `Field(description=..., unit=...)` on every input; `"1"` for a count |
-| `G8.TOOL_SIZE`, `G8.TOOL_DESCRIPTION` | shorten descriptions; each tool stays within 2048 bytes |
+| `G8.TOOL_SIZE`, `G8.TOOL_DESCRIPTION` | shorten descriptions; each tool stays within 2048 bytes. A Tuple of many different element schemas repeats every schema under `prefixItems`; equal element schemas are published once as a shared `items` schema |
 | `G8.MCP` | the projection cannot list tools; fix the manifest error in the message |
 | `G9.NO_HARNESS`, `G9.FAILED`, `G9.NO_RESULT`, `G9.TIMEOUT` | keep the `check_driver(HERE, backend="fake")` test; no exits, no network, under 180 s |
 
