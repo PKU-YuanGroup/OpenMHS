@@ -220,8 +220,9 @@ FAMILY = {
              "Discrete, Box, Dict, MultiDiscrete and Tuple spaces become the input schema; Box low/high become "
              "per-element limits"),
             ("`env.render()`", "cap.world.render.v1",
-             "bound when a descriptor-sized frame is in the observation or render_mode is rgb_array; "
-             "a lossless PNG through the artifact store, refused MHS.CAPABILITY.NOT_BOUND without one"),
+             "not served: a renderer may advance or mutate native state. The capability is bound only for a "
+             "publishable observation frame and reads that retained frame as a lossless PNG; refused "
+             "MHS.CAPABILITY.NOT_BOUND without an artifact store"),
             ("`env.close()`", "lifecycle: teardown", "never cap.world.restore.v1"),
             ("`get_state()` / `set_state()`", "mhs.snapshot / mhs.restore",
              "only when the environment restores its complete state"),
@@ -231,7 +232,7 @@ FAMILY = {
         fidelity=("Fidelity is defined by the engine behind the environment; declare action space, control frequency, "
                   "horizon and seeding in the fidelity contract."),
         pitfalls="Wrappers clip or normalise actions; reset may not reseed every RNG; vectorised environments are not "
-                 "one device; rendering may need a display or GPU.",
+                 "one device; env.render() is not served.",
     ),
     "mujoco": dict(
         title="MuJoCo models and simulators as MujocoDriver family-configs",

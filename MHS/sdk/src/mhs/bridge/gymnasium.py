@@ -62,36 +62,42 @@ profile configuration alone never establishes exact determinism.
 lower it; a larger value is ``MHS.ADAPTER.MANIFEST_INVALID`` at construction.
 A frame whose camera name is longer than 64 characters, or whose width or
 height is outside 1..8192, is not a camera and is not a descriptor: the
-observation carries ``{"unavailable": {reason, shape, dtype, caller}}`` and
-no pixels.  ``observation.items.<n>`` is the camera name of tuple item ``n``.
-``cap.world.render.v1`` is bound when a publishable frame is in the
-observation, or when ``render_mode`` is ``rgb_array`` and the environment is
-not on the process profile.  The process profile's world lane is step, reset
-and close, so it does not advertise the ``render`` camera; observation frames
-still travel as dtype, shape and bytes.  An asynchronous profile runs
-``env.render`` on the owned loop within ``close_timeout_s`` and refuses it
-``MHS.DEVICE.BUSY`` while a call is still owned.  It publishes a lossless PNG
-through the endpoint artifact store and does not resample.  The store is
-preflighted before ``env.render`` and again before the PNG is encoded.  With
-no store the capability stays advertised and the call is refused
+observation carries ``{"unavailable": {reason, shape, dtype, digest, caller}}``
+and no pixels.  The digest is still the SHA-256 of the C-order bytes, so the
+state hash commits to a picture the endpoint cannot publish.
+``observation.items.<n>`` is the camera name of tuple item ``n``.  Two fields
+that would share one camera name keep the first spelling; each later field
+gains a ``#2``, ``#3``, ... suffix so a render names one field.
+``cap.world.render.v1`` is bound only when a publishable frame is in the
+observation.  It reads the frame the bridge already retained for the last
+observation.  It does not call ``env.render()``.  A renderer may advance or
+mutate native state, and this bridge cannot prove that a particular
+``env.render`` does neither, so an environment whose observation has no
+descriptor-sized frame does not bind the capability.  The call publishes a
+lossless PNG through the endpoint artifact store and does not resample.  The
+store is required before any pixels are encoded.  With no store the
+capability stays advertised and the call is refused
 ``MHS.CAPABILITY.NOT_BOUND`` (``image capture needs an endpoint artifact
-store``), the same outcome as a ROS image capture.  Before the first reset
-every camera is refused ``MHS.DEVICE.PRECONDITION_UNMET``, and the endpoint
-records that refusal as a rejected receipt: a failed receipt of the same code
-is a gate error (``G6.NOT_COMPLETED``), while a rejected one is the warning
-``G6.NOT_EXERCISED``.  After a descriptor-only restore the observation camera
-stays that refusal (``pixels were not retained``).  The bridge e-stop latch
+store``), the same outcome as a ROS image capture.  Before the first reset,
+and after a restore (the snapshot keeps the descriptor and the pixels are
+gone), every camera is refused ``MHS.DEVICE.PRECONDITION_UNMET``.  The
+endpoint records the before-reset refusal as a rejected receipt: a failed
+receipt of the same code is a gate error (``G6.NOT_COMPLETED``), while a
+rejected one is the warning ``G6.NOT_EXERCISED``.  The bridge e-stop latch
 does not cover a render: it is not in ``_EFFECT_CALLS``, so a direct caller
-still receives the last observation frame, or ``env.render()`` for the
-``render`` camera, and neither tick nor state hash changes.  A renderer that
-changes a configured checkpoint is undone and the call fails.  The endpoint
-still refuses the call while its own latch is engaged, because the catalogue
-verb is ``invoke`` and a read is the only class the latch lets through.
-A frame-sized picture is never inline in a receipt, resource or snapshot.
-``info`` copies ``final_observation`` and ``final_obs`` (and the same keys
-nested under ``final_info``) use the descriptor or the omission; anything
-else in ``info`` stays ordinary JSON.  The native checkpoint is opaque setter
-data and keeps its own bytes, inside its size bound.
+still receives the retained observation frame, and neither tick nor state
+hash changes.  The endpoint still refuses the call while its own latch is
+engaged, because the catalogue verb is ``invoke`` and a read is the only
+class the latch lets through.
+A frame-sized picture is never inline in a receipt, resource, snapshot or
+evidence.  ``info`` copies ``final_observation``, ``final_obs`` and
+``terminal_observation`` (and the same keys nested under ``final_info``), and
+any other ``info`` value that matches the observation space, use the same
+encoder.  Any other ``info`` array of at least ``frame_min_samples`` numbers
+becomes a descriptor when it is a uint8 frame, and an ``unavailable`` note
+otherwise.  The native checkpoint is opaque setter data and keeps its own
+bytes, inside its size bound.  A restored observation is the recorded
+snapshot.  The world document has no separate field for that fact.
 
 The module is import-safe without gymnasium; pass a pre-built ``env=`` (tests
 use fakes) or ``env_id=`` for ``gym.make``.
@@ -115,7 +121,7 @@ from mhs import limits as _limits
 from mhs.artifacts import publisher_from_context
 from mhs.bridge.base import Bridge, BridgeBusy, BridgeContext, MappingError, jsonable, make_mhs_error, unsupported
 from mhs.errors import MHSError
-from mhs.pixels import encode_png_rows
+from mhs.pixels import encode_png_rows, frame_descriptor
 from mhs.bridge.base import main as _bridge_main
 from mhs.bridge.dm_env_adapter import is_timestep_like
 
@@ -260,11 +266,15 @@ _DEFAULT_FRAME_MIN_SAMPLES = 16384
 _MAX_FRAME_MIN_SAMPLES = 16384
 _MAX_CAMERA_NAME = 64
 _MAX_FRAME_AXIS = 8192
-_MAX_INFER_RANK = 3
+#: Frame classification walks a supported space to this depth.  Deeper than
+#: this, or a cycle, is a definition error when the bridge is built.  The
+#: derived action schema keeps its own shallower cap (``_MAX_SPACE_DEPTH``).
+_MAX_FRAME_DEPTH = 32
 #: Gymnasium observation copies. ``final_observation`` is the single-env key
-#: through 0.29; ``final_obs`` is the vector-env key. ``final_info`` is an info
-#: copy and is walked for those keys, not encoded as one observation.
-_INFO_OBSERVATION_KEYS = frozenset({"final_observation", "final_obs"})
+#: through 0.29; ``final_obs`` is the vector-env key. ``terminal_observation``
+#: is the copy Stable-Baselines3 and several fakes use. ``final_info`` is an
+#: info copy and is walked for those keys, not encoded as one observation.
+_INFO_OBSERVATION_KEYS = frozenset({"final_observation", "final_obs", "terminal_observation"})
 _INFO_NESTED_KEY = "final_info"
 #: ``mhs.driver.check.TOOL_LIMIT_BYTES``. Not imported: the driver package imports this bridge.
 _G8_TOOL_LIMIT_BYTES = 2048
@@ -312,6 +322,24 @@ def _frame_shape(shape: tuple[int, ...]) -> tuple[int, ...] | None:
     return None
 
 
+def _bound_is(values: list[float], expected: float, count: int) -> bool:
+    """True when every element is ``expected``, broadcasting a length-1 bound.
+
+    Gymnasium stores a scalar bound as one number and broadcasts it across the
+    box. Repeating that one number out to ``count`` would allocate a whole frame
+    of bounds on every check, including once per ``info`` value of every step.
+    """
+
+    if len(values) == 1:
+        return values[0] == expected
+    if len(values) != count:
+        return False
+    for value in values:
+        if value != expected:
+            return False
+    return True
+
+
 def _byte_bounds(space: Any) -> bool:
     """True when every element is bounded by 0 and 255, broadcasting a length-1 bound."""
 
@@ -322,13 +350,7 @@ def _byte_bounds(space: Any) -> bool:
         return False
     if count < 1 or not lows or not highs:
         return False
-    if len(lows) == 1:
-        lows = lows * count
-    if len(highs) == 1:
-        highs = highs * count
-    if len(lows) != count or len(highs) != count:
-        return False
-    return all(value == 0.0 for value in lows) and all(value == 255.0 for value in highs)
+    return _bound_is(lows, 0.0, count) and _bound_is(highs, 255.0, count)
 
 
 def _frame_space_shape(space: Any) -> tuple[int, ...] | None:
@@ -363,6 +385,9 @@ def _frame_bytes(value: Any, shape: tuple[int, ...]) -> bytes:
     expected = _element_count(shape)
     dtype_name = _dtype_name(getattr(value, "dtype", None))
     value_shape = getattr(value, "shape", None)
+    if (value_shape is not None and dtype_name and dtype_name != "uint8"
+            and callable(getattr(value, "tobytes", None))):
+        raise ValueError("frame dtype is not uint8")
     if dtype_name == "uint8" and value_shape is not None and callable(getattr(value, "tobytes", None)):
         try:
             got = tuple(int(item) for item in value_shape)
@@ -399,33 +424,8 @@ def _frame_bytes(value: Any, shape: tuple[int, ...]) -> bytes:
     return bytes(buffer)
 
 
-def _infer_rendered_frame(value: Any) -> tuple[bytes, tuple[int, ...]]:
-    """Bytes and shape of an ``env.render()`` result that is a uint8 frame."""
-
-    dtype_name = _dtype_name(getattr(value, "dtype", None))
-    value_shape = getattr(value, "shape", None)
-    if dtype_name == "uint8" and value_shape is not None:
-        try:
-            shape = tuple(int(item) for item in value_shape)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("rendered frame shape is not integral") from exc
-        frame = _frame_shape(shape)
-        if frame is None:
-            raise ValueError("rendered value is not a uint8 frame")
-        return _frame_bytes(value, frame), frame
-    axes: list[int] = []
-    current = value
-    seen: set[int] = set()
-    while isinstance(current, (list, tuple)) and len(axes) < _MAX_INFER_RANK and id(current) not in seen:
-        if not current:
-            raise ValueError("rendered value is not a uint8 frame")
-        seen.add(id(current))
-        axes.append(len(current))
-        current = current[0]
-    frame = _frame_shape(tuple(axes))
-    if frame is None:
-        raise ValueError("rendered value is not a uint8 frame")
-    return _frame_bytes(value, frame), frame
+class _SpaceDefinitionError(ValueError):
+    """The observation space cannot be classified (too deep, or a cycle)."""
 
 
 class _FrameField:
@@ -464,8 +464,12 @@ def _publishable_camera(name: str, shape: tuple[int, ...]) -> bool:
             and 1 <= height <= _MAX_FRAME_AXIS)
 
 
-def _unavailable_frame(shape: tuple[int, ...], name: str) -> dict[str, Any]:
-    """A picture that is not inlined and is not a descriptor the endpoint can publish."""
+def _unavailable_frame(shape: tuple[int, ...], name: str, digest: str | None = None) -> dict[str, Any]:
+    """A picture that is not inlined and is not a descriptor the endpoint can publish.
+
+    ``digest``, when the bytes were readable, is the same SHA-256 the descriptor
+    would have carried, so the state hash still commits to those pixels.
+    """
 
     reasons: list[str] = []
     if len(name) > _MAX_CAMERA_NAME:
@@ -473,19 +477,19 @@ def _unavailable_frame(shape: tuple[int, ...], name: str) -> dict[str, Any]:
     height, width = int(shape[0]), int(shape[1])
     if not 1 <= width <= _MAX_FRAME_AXIS or not 1 <= height <= _MAX_FRAME_AXIS:
         reasons.append("width or height is outside 1..8192")
-    return {
-        "unavailable": {
-            "reason": "; ".join(reasons) or "the frame cannot be published",
-            "shape": [int(axis) for axis in shape],
-            "dtype": "uint8",
-            "caller": _UNAVAILABLE_CALLER,
-        }
+    body: dict[str, Any] = {
+        "reason": "; ".join(reasons) or "the frame cannot be published",
+        "shape": [int(axis) for axis in shape],
+        "dtype": "uint8",
+        "caller": _UNAVAILABLE_CALLER,
     }
+    if digest:
+        body["digest"] = digest
+    return {"unavailable": body}
 
 
 def _frame_descriptor(data: bytes, shape: tuple[int, ...]) -> dict[str, Any]:
-    return {"frame": {"shape": [int(axis) for axis in shape], "dtype": "uint8",
-                      "digest": canonical.digest_bytes(data)}}
+    return frame_descriptor(data, shape)
 
 
 def _png_bound(nbytes: int, shape: tuple[int, ...]) -> int:
@@ -496,7 +500,7 @@ def _png_bound(nbytes: int, shape: tuple[int, ...]) -> int:
 
 
 def _info_mentions_observation(value: Any, depth: int = 0) -> bool:
-    if depth > _MAX_SPACE_DEPTH or not isinstance(value, Mapping):
+    if depth > _MAX_FRAME_DEPTH or not isinstance(value, Mapping):
         return False
     for key, item in value.items():
         if key in _INFO_OBSERVATION_KEYS:
@@ -506,17 +510,41 @@ def _info_mentions_observation(value: Any, depth: int = 0) -> bool:
     return False
 
 
+def _assign_unique_names(found: list[_FrameField]) -> None:
+    """The first field keeps its natural name.  A later collision gains ``#2``, ``#3``, ..."""
+
+    used: set[str] = set()
+    for field in found:
+        name = field.name
+        if name in used:
+            index = 2
+            while f"{name}#{index}" in used:
+                index += 1
+            name = f"{name}#{index}"
+            field.name = name
+        used.add(name)
+        field.publishable = _publishable_camera(field.name, field.shape)
+
+
 def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_FrameField]:
-    """Descriptor-sized frames.  A cycle stops that branch; bounds are the caller's memo."""
+    """Descriptor-sized frames, walked to ``_MAX_FRAME_DEPTH``.
+
+    A cycle, or a space deeper than that cap, is :class:`_SpaceDefinitionError`.
+    Bounds are the caller's memo.  The same walk is what decides that a frame
+    nine levels down is a descriptor.
+    """
 
     found: list[_FrameField] = []
 
     def walk(node: Any, aliases: tuple[str, ...], path: tuple, stack: set[int], depth: int) -> None:
-        if node is None or depth > _MAX_SPACE_DEPTH:
+        if node is None:
             return
+        if depth > _MAX_FRAME_DEPTH:
+            raise _SpaceDefinitionError(
+                "the observation space is nested deeper than %d" % _MAX_FRAME_DEPTH)
         ident = id(node)
         if ident in stack:
-            return
+            raise _SpaceDefinitionError("the observation space contains a cycle")
         stack.add(ident)
         try:
             shape: tuple[int, ...] | None = None
@@ -542,21 +570,31 @@ def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_Fram
 
     if space is not None:
         walk(space, (), (), set(), 0)
+    _assign_unique_names(found)
     return found
 
 
-def _largest_host_payload(space: Any) -> int:
-    """Bytes of the largest fixed-width numeric Box the host codec would compact."""
+def _host_reply_bytes(space: Any) -> int:
+    """Base64 size of every fixed-width numeric Box one step/reset reply would carry.
 
-    best = 0
+    The sum, plus a small JSON envelope per box, is what the isolated host must
+    fit in one line.  One leaf under the limit is not enough: two leaves can
+    exceed it together.  A space deeper than ``_MAX_FRAME_DEPTH``, or a cycle,
+    is :class:`_SpaceDefinitionError`.
+    """
+
+    total = 256
 
     def walk(node: Any, stack: set[int], depth: int) -> None:
-        nonlocal best
-        if node is None or depth > _MAX_SPACE_DEPTH:
+        nonlocal total
+        if node is None:
             return
+        if depth > _MAX_FRAME_DEPTH:
+            raise _SpaceDefinitionError(
+                "the observation space is nested deeper than %d" % _MAX_FRAME_DEPTH)
         ident = id(node)
         if ident in stack:
-            return
+            raise _SpaceDefinitionError("the observation space contains a cycle")
         stack.add(ident)
         try:
             if _space_kind(node) == "box":
@@ -566,7 +604,8 @@ def _largest_host_payload(space: Any) -> int:
                 size = _HOST_DTYPE_BYTES.get(dtype)
                 shape = _shape(node)
                 if size and shape:
-                    best = max(best, _element_count(tuple(shape)) * size)
+                    raw = _element_count(tuple(shape)) * size
+                    total += 4 * ((raw + 2) // 3) + 96
             kind = _space_kind(node)
             if kind == "dict":
                 for _alias, _key, sub in _observation_entries(node):
@@ -578,19 +617,45 @@ def _largest_host_payload(space: Any) -> int:
             stack.discard(ident)
 
     walk(space, set(), 0)
-    return best
+    return total
+
+
+def _positive_shape(shape: Any) -> list[int] | None:
+    if not isinstance(shape, list) or not shape:
+        return None
+    if any(type(item) is not int or isinstance(item, bool) or item < 1 for item in shape):
+        return None
+    return list(shape)
 
 
 def _legacy_frame_node(node: Any, field: _FrameField) -> Any:
-    """A restored frame node: an inline picture becomes a descriptor or an omission.
+    """A restored frame node, checked before any native setter runs.
 
-    A node that is already a descriptor or an omission is not re-encoded.  An
-    inline picture that is not the declared shape is :data:`_LEGACY_MISMATCH`.
+    A descriptor must have exactly ``shape``, ``dtype`` and ``digest``, the
+    field's shape, dtype ``uint8`` and a ``sha256:`` digest.  The digest is
+    the recorded value: it is not recomputed from pixels the snapshot does not
+    carry.  An inline picture becomes a descriptor or an omission.  A picture
+    that is not the declared shape is :data:`_LEGACY_MISMATCH`.
     """
 
-    if isinstance(node, dict) and "values" not in node and ("frame" in node or "unavailable" in node):
-        if "frame" in node and not field.publishable:
-            return _unavailable_frame(field.shape, field.name)
+    if isinstance(node, dict) and "values" not in node and "frame" in node and "unavailable" not in node:
+        frame = node.get("frame")
+        expected = [int(axis) for axis in field.shape]
+        if (not isinstance(frame, dict) or set(frame) != {"shape", "dtype", "digest"}
+                or frame.get("dtype") != "uint8" or _positive_shape(frame.get("shape")) != expected
+                or not canonical.is_digest(frame.get("digest"))):
+            raise ValueError("the frame descriptor does not match the declared space (shape, dtype or digest)")
+        if not field.publishable:
+            raise ValueError("a descriptor was submitted for a frame that is not a camera")
+        return {"frame": {"shape": expected, "dtype": "uint8", "digest": frame["digest"]}}
+    if isinstance(node, dict) and "values" not in node and "unavailable" in node and "frame" not in node:
+        if field.publishable:
+            raise ValueError("an unavailable frame was submitted for a publishable camera")
+        body = node.get("unavailable")
+        expected = [int(axis) for axis in field.shape]
+        if (not isinstance(body, dict) or body.get("dtype") != "uint8"
+                or _positive_shape(body.get("shape")) != expected):
+            raise ValueError("the frame omission does not match the declared space")
         return node
     if isinstance(node, dict) and set(node) == {"values"}:
         raw = node["values"]
@@ -604,11 +669,11 @@ def _legacy_frame_node(node: Any, field: _FrameField) -> Any:
         raise ValueError(_LEGACY_MISMATCH) from exc
     if field.publishable:
         return _frame_descriptor(data, field.shape)
-    return _unavailable_frame(field.shape, field.name)
+    return _unavailable_frame(field.shape, field.name, digest=canonical.digest_bytes(data))
 
 
 def _write_legacy_field(root: Any, field: _FrameField, *, observation: bool) -> Any:
-    """Replace one frame node.  An empty path replaces ``root`` itself."""
+    """Replace one frame node.  A missing key in a non-empty observation is a mismatch."""
 
     if not field.path:
         return _legacy_frame_node(root, field)
@@ -616,11 +681,9 @@ def _write_legacy_field(root: Any, field: _FrameField, *, observation: bool) -> 
     for index, (kind, key) in enumerate(field.path):
         last = index == len(field.path) - 1
         if kind == "key":
-            if not isinstance(current, dict):
+            if not isinstance(current, dict) or str(key) not in current:
                 raise ValueError(_LEGACY_MISMATCH)
             name = str(key)
-            if name not in current:
-                return root
             if last:
                 current[name] = _legacy_frame_node(current[name], field)
             else:
@@ -631,7 +694,7 @@ def _write_legacy_field(root: Any, field: _FrameField, *, observation: bool) -> 
         else:
             items = current if isinstance(current, list) else None
         if not isinstance(items, list) or type(key) is not int or key < 0 or key >= len(items):
-            return root
+            raise ValueError(_LEGACY_MISMATCH)
         if last:
             items[key] = _legacy_frame_node(items[key], field)
         else:
@@ -640,6 +703,10 @@ def _write_legacy_field(root: Any, field: _FrameField, *, observation: bool) -> 
 
 
 def _legacy_tree(root: Any, fields: list[_FrameField], *, observation: bool) -> Any:
+    # A snapshot taken before the first reset stores an empty observation.
+    # That document is not a frame, and it restores as it was recorded.
+    if observation and root == {}:
+        return root
     if not fields or root is None:
         return root
     if any(not field.path for field in fields):
@@ -649,19 +716,150 @@ def _legacy_tree(root: Any, fields: list[_FrameField], *, observation: bool) -> 
     return root
 
 
-def _legacy_info(info: Any, fields: list[_FrameField]) -> Any:
-    """Descriptor-encode observation copies.  Info without those keys is unchanged."""
+def _is_pure_numeric(value: Any, depth: int = 0) -> bool:
+    if depth > _MAX_FRAME_DEPTH:
+        return False
+    if isinstance(value, bool) or isinstance(value, str):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    if isinstance(value, (list, tuple)):
+        return bool(value) and all(_is_pure_numeric(item, depth + 1) for item in value)
+    return False
 
-    if not isinstance(info, dict) or not _info_mentions_observation(info):
-        return info
+
+def _value_has_frame_shape(value: Any, shape: tuple[int, ...]) -> bool:
+    """True when ``value`` has ``shape``, without reading every sample."""
+
+    value_shape = getattr(value, "shape", None)
+    if value_shape is not None:
+        try:
+            return tuple(int(axis) for axis in value_shape) == tuple(shape)
+        except (TypeError, ValueError):
+            return False
+    current = value
+    for axis in shape:
+        if isinstance(current, (str, bytes)) or not isinstance(current, (list, tuple)) or len(current) != axis:
+            return False
+        current = current[0] if current else None
+    return True
+
+
+def _as_uint8_frame(value: Any) -> tuple[bytes, tuple[int, ...]] | None:
+    """C-order bytes of a uint8 image, or None when ``value`` is not one."""
+
+    dtype_name = _dtype_name(getattr(value, "dtype", None))
+    value_shape = getattr(value, "shape", None)
+    if dtype_name == "uint8" and value_shape is not None:
+        try:
+            axes = tuple(int(item) for item in value_shape)
+        except (TypeError, ValueError):
+            return None
+        frame = _frame_shape(axes)
+        if frame is None:
+            return None
+        try:
+            return _frame_bytes(value, frame), frame
+        except ValueError:
+            return None
+    if not isinstance(value, (list, tuple)) or not value:
+        return None
+    axes: list[int] = []
+    current: Any = value
+    seen: set[int] = set()
+    while isinstance(current, (list, tuple)) and current and len(axes) < 3 and id(current) not in seen:
+        seen.add(id(current))
+        axes.append(len(current))
+        current = current[0]
+    frame = _frame_shape(tuple(axes))
+    if frame is None:
+        return None
+    try:
+        return _frame_bytes(value, frame), frame
+    except ValueError:
+        return None
+
+
+def _json_number_count(value: Any, depth: int = 0) -> int:
+    """How many JSON numbers ``value`` contains, arrays and objects included."""
+
+    if depth > _MAX_FRAME_DEPTH:
+        return 0
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return 0
+    if isinstance(value, (int, float)):
+        return 1
+    if isinstance(value, Mapping):
+        return sum(_json_number_count(item, depth + 1) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return sum(_json_number_count(item, depth + 1) for item in value)
+    size = getattr(value, "size", None)
+    if isinstance(size, int) and not isinstance(size, bool) and size >= 0 and callable(getattr(value, "tolist", None)):
+        return int(size)
+    return 0
+
+
+def _omitted_info_array(count: int) -> dict[str, Any]:
+    return {"unavailable": {
+        "reason": "an info array of at least %d elements is omitted" % count,
+        "caller": _UNAVAILABLE_CALLER,
+    }}
+
+
+def _scrub_json_arrays(value: Any, min_samples: int) -> Any:
+    """Drop a JSON array of at least ``min_samples`` numbers.  A descriptor stays."""
+
+    if isinstance(value, dict):
+        if "frame" in value and "values" not in value:
+            return value
+        return {str(key): _scrub_json_arrays(item, min_samples) for key, item in value.items()}
+    if isinstance(value, list):
+        if _json_number_count(value) >= min_samples:
+            return _omitted_info_array(min_samples)
+        return [_scrub_json_arrays(item, min_samples) for item in value]
+    return value
+
+
+def _require_descriptor_syntax(node: Any, seen: set[int] | None = None) -> None:
+    """Every ``frame`` object has shape, dtype ``uint8`` and a ``sha256:`` digest."""
+
+    if seen is None:
+        seen = set()
+    if isinstance(node, (dict, list)):
+        ident = id(node)
+        if ident in seen:
+            raise ValueError("the snapshot contains a cycle")
+        seen.add(ident)
+        try:
+            if isinstance(node, dict) and "frame" in node:
+                frame = node.get("frame")
+                if (not isinstance(frame, dict) or set(frame) != {"shape", "dtype", "digest"}
+                        or frame.get("dtype") != "uint8" or _positive_shape(frame.get("shape")) is None
+                        or not canonical.is_digest(frame.get("digest"))):
+                    raise ValueError(
+                        "the frame descriptor does not match the declared space (shape, dtype or digest)")
+            children = node.values() if isinstance(node, dict) else node
+            for item in children:
+                _require_descriptor_syntax(item, seen)
+        finally:
+            seen.discard(ident)
+
+
+def _legacy_info(info: Any, fields: list[_FrameField], min_samples: int) -> Any:
+    """Observation copies become descriptors.  Any other large array is omitted."""
+
+    if not isinstance(info, dict):
+        return _scrub_json_arrays(info, min_samples)
     out: dict[str, Any] = {}
     for key, item in info.items():
-        if key in _INFO_OBSERVATION_KEYS:
-            out[key] = _legacy_tree(item, fields, observation=False)
-        elif key == _INFO_NESTED_KEY and isinstance(item, dict):
-            out[key] = _legacy_info(item, fields)
+        name = str(key)
+        if name in _INFO_OBSERVATION_KEYS:
+            out[name] = _legacy_tree(item, fields, observation=False)
+        elif name == _INFO_NESTED_KEY and isinstance(item, dict):
+            out[name] = _legacy_info(item, fields, min_samples)
         else:
-            out[key] = item
+            out[name] = _scrub_json_arrays(item, min_samples)
+    _require_descriptor_syntax(out)
     return out
 
 
@@ -884,7 +1082,13 @@ class GymnasiumBridge(Bridge):
         #: Frame classification for ``(id(root space), threshold)``.  Two fields
         #: that share one Box are two entries; bounds are memoised inside one pass.
         self._frame_field_cache: dict[tuple[int, int], list[_FrameField]] = {}
-        self._enum_decision: dict[tuple[str, ...], bool] = {}
+        #: ``(kind, frame shape or None)`` for ``(id(space), threshold)``.  The
+        #: shape is the classified root frame, so a step does not re-read bounds.
+        self._match_cache: dict[tuple[int, int], tuple[str | None, tuple[int, ...] | None]] = {}
+        self._enum_decision: dict[tuple, bool] = {}
+        #: Fidelity the driver will publish, installed before ``capabilities`` so the
+        #: camera-enum budget uses the same gaps the MCP tool description will.
+        self._projection_fidelity: Mapping[str, Any] | None = None
         self._checkpoint = None
         self._checkpoint_fault: str | None = None
         self._restore_admission_epoch: int | None = None
@@ -1507,7 +1711,11 @@ class GymnasiumBridge(Bridge):
             try:
                 self._host.start()   # idempotent; bounded by the profile's start_timeout_s
             except HostError as exc:
-                raise make_mhs_error("MHS.DEVICE.NOT_READY", f"{exc}"[:300], {"retryable": False}) from exc
+                text = str(exc)
+                if ("exceeds the host message limit" in text or "too large for the isolated host" in text
+                        or "space description exceeds" in text):
+                    raise make_mhs_error("MHS.ADAPTER.MANIFEST_INVALID", text[:300], {"retryable": False}) from exc
+                raise make_mhs_error("MHS.DEVICE.NOT_READY", text[:300], {"retryable": False}) from exc
         if self._env is not None:
             return self._env
         if self._modules is not None:  # test injection
@@ -1800,7 +2008,10 @@ class GymnasiumBridge(Bridge):
                 memo[ident] = found
             return found
 
-        found_fields = _classify_frames(space, self._frame_min_samples, bounds_of)
+        try:
+            found_fields = _classify_frames(space, self._frame_min_samples, bounds_of)
+        except _SpaceDefinitionError as exc:
+            raise make_mhs_error("MHS.ADAPTER.MANIFEST_INVALID", str(exc), {"retryable": False}) from exc
         self._frame_field_cache[key] = found_fields
         return found_fields
 
@@ -1817,20 +2028,27 @@ class GymnasiumBridge(Bridge):
             if field.publishable:
                 frames[field.name] = (data, field.shape)
                 return _frame_descriptor(data, field.shape)
-            return _unavailable_frame(field.shape, field.name)
+            return _unavailable_frame(field.shape, field.name, digest=canonical.digest_bytes(data))
         kind = _space_kind(space)
         if kind == "discrete":
             return {"index": int(_plain_scalar(value))}
         if kind in ("box", "multidiscrete", "multibinary"):
             return {"values": jsonable(value)}
-        if kind == "dict" and isinstance(value, Mapping):
+        if kind == "dict":
+            if not isinstance(value, Mapping):
+                raise ValueError("observation container does not match its space")
             entries = {key: sub for _alias, key, sub in _observation_entries(space)}
-            return {str(key): self._encode_node(value[key], entries.get(key), path + (("key", key),), fields, frames)
-                    for key in value}
-        if kind == "tuple" and isinstance(value, (list, tuple)):
+            if set(value.keys()) != set(entries):
+                raise ValueError("observation container does not match its space")
+            return {str(key): self._encode_node(value[key], entries[key], path + (("key", key),), fields, frames)
+                    for key in entries}
+        if kind == "tuple":
+            spaces = tuple(getattr(space, "spaces", ()) or ())
+            if not isinstance(value, (list, tuple)) or len(value) != len(spaces):
+                raise ValueError("observation container does not match its space")
             return {"items": [
                 self._encode_node(item, sub, path + (("index", index),), fields, frames)
-                for index, (item, sub) in enumerate(zip(value, space.spaces))
+                for index, (item, sub) in enumerate(zip(value, spaces))
             ]}
         if space is not None and kind is None and isinstance(value, Mapping):
             return jsonable(dict(value))
@@ -1852,38 +2070,133 @@ class GymnasiumBridge(Bridge):
             data = _frame_bytes(value, field.shape)
             if field.publishable:
                 return _frame_descriptor(data, field.shape)
-            return _unavailable_frame(field.shape, field.name)
+            return _unavailable_frame(field.shape, field.name, digest=canonical.digest_bytes(data))
         kind = _space_kind(space)
-        if kind == "dict" and isinstance(value, Mapping):
+        if kind == "dict":
+            if not isinstance(value, Mapping):
+                raise ValueError("observation container does not match its space")
             entries = {key: sub for _alias, key, sub in _observation_entries(space)}
-            return {str(key): self._encode_copy(value[key], entries.get(key), path + (("key", key),), fields)
-                    for key in value}
-        if kind == "tuple" and isinstance(value, (list, tuple)):
+            if set(value.keys()) != set(entries):
+                raise ValueError("observation container does not match its space")
+            return {str(key): self._encode_copy(value[key], entries[key], path + (("key", key),), fields)
+                    for key in entries}
+        if kind == "tuple":
+            spaces = tuple(getattr(space, "spaces", ()) or ())
+            if not isinstance(value, (list, tuple)) or len(value) != len(spaces):
+                raise ValueError("observation container does not match its space")
             return [self._encode_copy(item, sub, path + (("index", index),), fields)
-                    for index, (item, sub) in enumerate(zip(value, space.spaces))]
+                    for index, (item, sub) in enumerate(zip(value, spaces))]
+        return jsonable(value)
+
+    def _space_match(self, space: Any) -> tuple[str | None, tuple[int, ...] | None]:
+        """``(kind, root frame shape)`` of ``space``, computed once per space identity.
+
+        A descriptor-sized root frame keeps the shape from classification.  The
+        per-step ``info`` walk then compares shapes and does not flatten bounds.
+        """
+
+        key = (id(space) if space is not None else 0, self._frame_min_samples)
+        cached = self._match_cache.get(key)
+        if cached is not None:
+            return cached
+        kind = _space_kind(space)
+        shape: tuple[int, ...] | None = None
+        if kind not in ("dict", "tuple"):
+            if space is self.observation_space:
+                root = next((field for field in self._frame_fields() if not field.path), None)
+                if root is not None:
+                    shape = root.shape
+            if shape is None:
+                shape = _frame_space_shape(space)
+        found = (kind, shape)
+        self._match_cache[key] = found
+        return found
+
+    def _could_be_observation(self, value: Any, space: Any) -> bool:
+        """True when ``value`` has the container or the frame shape of ``space``.
+
+        A frame box does not match every ``info`` leaf.  Treating it as a match
+        runs the frame encoder, and its mismatch, on each leaf of every step.
+        """
+
+        kind, shape = self._space_match(space)
+        if kind == "dict":
+            if not isinstance(value, Mapping):
+                return False
+            entries = {key for _alias, key, _sub in _observation_entries(space)}
+            return set(value.keys()) == entries
+        if kind == "tuple":
+            spaces = tuple(getattr(space, "spaces", ()) or ())
+            return isinstance(value, (list, tuple)) and len(value) == len(spaces)
+        return shape is not None and _value_has_frame_shape(value, shape)
+
+    def _observation_copy_or_none(self, value: Any, space: Any, fields: Mapping[tuple, _FrameField]) -> Any:
+        """The observation encoder when ``value`` matches ``space``, else None."""
+
+        if not self._could_be_observation(value, space):
+            return None
+        try:
+            encoded = self._encode_copy(value, space, (), fields)
+        except (ValueError, MappingError, TypeError):
+            return None
+        if _json_number_count(encoded) >= self._frame_min_samples:
+            return None
+        return encoded
+
+    def _scrub_info_value(self, value: Any) -> Any:
+        """A descriptor, an omission note, or ordinary JSON.  No large number array."""
+
+        frame = _as_uint8_frame(value)
+        if frame is not None and _element_count(frame[1]) >= self._frame_min_samples:
+            data, shape = frame
+            if _publishable_camera("info", shape):
+                return _frame_descriptor(data, shape)
+            return _unavailable_frame(shape, "info", digest=canonical.digest_bytes(data))
+        if isinstance(value, Mapping):
+            return {str(key): self._scrub_info_value(item) for key, item in value.items()}
+        count = _json_number_count(value)
+        shaped = getattr(value, "shape", None) is not None
+        if count >= self._frame_min_samples and (shaped or _is_pure_numeric(value)):
+            return _omitted_info_array(self._frame_min_samples)
+        if isinstance(value, (list, tuple)):
+            return [self._scrub_info_value(item) for item in value]
         return jsonable(value)
 
     def _rewrite_info(self, info: Mapping[str, Any], space: Any, fields: Mapping[tuple, _FrameField]) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for key, item in info.items():
-            if key in _INFO_OBSERVATION_KEYS:
-                out[str(key)] = self._encode_copy(item, space, (), fields)
-            elif key == _INFO_NESTED_KEY and isinstance(item, Mapping):
-                out[str(key)] = self._rewrite_info(item, space, fields)
+            name = str(key)
+            if name in _INFO_OBSERVATION_KEYS:
+                out[name] = self._encode_copy(item, space, (), fields)
+            elif name == _INFO_NESTED_KEY and isinstance(item, Mapping):
+                out[name] = self._rewrite_info(item, space, fields)
             else:
-                out[str(key)] = jsonable(item)
+                copied = self._observation_copy_or_none(item, space, fields)
+                out[name] = self._scrub_info_value(item) if copied is None else copied
         return out
 
+    def _info_needs_rewrite(self, info: Mapping[str, Any], space: Any) -> bool:
+        if _info_mentions_observation(info):
+            return True
+        if any(_json_number_count(item) >= self._frame_min_samples for item in info.values()):
+            return True
+        if not self._frame_fields():
+            return False
+        return any(self._could_be_observation(item, space) for item in info.values())
+
     def _encode_info(self, info: Any, space: Any) -> Any:
-        """Served ``info``.  Without an observation copy this is ``jsonable`` of the dict, byte for byte."""
+        """Served ``info``.  Without a frame copy or a large array this is ``jsonable``, byte for byte."""
 
         if not isinstance(info, Mapping):
             try:
-                return jsonable(info)
+                plain = jsonable(info)
             except MappingError:
                 return {}
+            if _json_number_count(plain) >= self._frame_min_samples:
+                return _omitted_info_array(self._frame_min_samples)
+            return plain
         raw = dict(info)
-        if not _info_mentions_observation(raw):
+        if not self._info_needs_rewrite(raw, space):
             try:
                 return jsonable(raw)
             except MappingError:
@@ -2089,7 +2402,7 @@ class GymnasiumBridge(Bridge):
             entries.append({
                 "capability_id": "cap.world.render.v1",
                 "resource": "world",
-                "native": "the last observation frame, or gym.Env.render() for the render camera",
+                "native": "the retained frame of the last observation",
                 "description": "Encode one camera frame as a lossless PNG. Does not advance the environment.",
                 "determinism": "exact",
                 "semantics": {"effects": ["measurement.capture"]},
@@ -2097,19 +2410,38 @@ class GymnasiumBridge(Bridge):
             })
         return entries
 
+    def set_projection_fidelity(self, fidelity: Mapping[str, Any] | None) -> None:
+        """The fidelity object the driver will publish, for the camera-enum budget."""
+
+        self._projection_fidelity = dict(fidelity) if isinstance(fidelity, Mapping) else None
+        self._enum_decision.clear()
+
+    def _published_gaps(self) -> list[str]:
+        fidelity = self._projection_fidelity
+        if isinstance(fidelity, Mapping):
+            raw = fidelity.get("gaps")
+            if isinstance(raw, (list, tuple)) and raw:
+                return [str(item) for item in raw]
+        return ["the environment is the system of record; no physical device is modelled"]
+
     def _refuse_oversized_host_frame(self) -> None:
-        """Refuse at definition when the largest numeric Box cannot ride the host reply."""
+        """Refuse at definition when the step/reset reply cannot fit in one host line.
+
+        The budget is the sum of every fixed-width box, not the single largest one.
+        """
 
         if self._process is None:
             return
         try:
             space = self.observation_space
+        except MHSError:
+            raise
         except Exception:  # noqa: BLE001 - a space that cannot be read must not hide step and reset
             return
-        payload = _largest_host_payload(space)
-        if payload < 1:
-            return
-        encoded = 4 * ((payload + 2) // 3)
+        try:
+            encoded = _host_reply_bytes(space)
+        except _SpaceDefinitionError as exc:
+            raise make_mhs_error("MHS.ADAPTER.MANIFEST_INVALID", str(exc), {"retryable": False}) from exc
         from mhs.bridge.sim_host import MAX_LINE
         if encoded + _HOST_LINE_SLACK > MAX_LINE:
             raise make_mhs_error(
@@ -2121,14 +2453,16 @@ class GymnasiumBridge(Bridge):
     def _enum_fits(self, names: list[str]) -> bool:
         """True when the camera enum keeps the driver-owned MCP tool within G8's 2048 bytes.
 
-        The stand-in uses the projection's own description and schema helpers, with the
-        gymnasium fidelity gap plus a second 80-character gap, so an enum that would fail
-        the real gate is dropped.  One camera always keeps the enum.
+        The measurement is the projection's own description and schema, with the
+        fidelity gaps the driver will publish (the first two, clipped the way the
+        tool description clips them).  One camera always keeps the enum.  With no
+        projection fidelity, the single derived English gap is the only gap.
         """
 
         if len(names) <= 1:
             return True
-        key = tuple(names)
+        gaps = tuple(self._published_gaps())
+        key = (tuple(names), gaps)
         cached = self._enum_decision.get(key)
         if cached is not None:
             return cached
@@ -2158,14 +2492,13 @@ class GymnasiumBridge(Bridge):
             "verb": "invoke",
         }]}
         _kind, ref_entry = _reference_entry(reference, "cap.world.render.v1", "world")
-        gap = "the environment is the system of record; no physical device is modelled"
         entry = {
             "capability": capability,
             "device": {
                 "device_id": device_id,
                 "mode": "simulated",
                 "safety": {"risk_class": "R0"},
-                "fidelity": {"determinism": {"kind": "exact"}, "gaps": [gap, "x" * 80]},
+                "fidelity": {"determinism": {"kind": "exact"}, "gaps": list(gaps)},
             },
             "reference": reference,
             "limits": {},
@@ -2188,34 +2521,17 @@ class GymnasiumBridge(Bridge):
     def _render_schema(self, names: list[str]) -> dict[str, Any]:
         return _render_input_schema(names, include_enum=self._enum_fits(names))
 
-    def _effective_render_mode(self) -> str | None:
-        """The live ``render_mode`` when it is a non-empty string, else the constructor value."""
-
-        env = self._env
-        live = getattr(env, "render_mode", None) if env is not None else None
-        if isinstance(live, str) and live:
-            return live
-        mode = self._render_mode
-        if isinstance(mode, str) and mode:
-            return mode
-        return None
-
     def _render_camera_names(self) -> list[str]:
-        """Cameras this environment can encode, in default order.
+        """Publishable observation cameras, in served order.
 
-        The default is the first name: a top-level ``observation``, otherwise
-        the first descriptor field in served order, otherwise ``render``.
+        The default is the first name.  ``env.render()`` is not a camera: a
+        renderer may advance or mutate native state, and this bridge cannot
+        prove that it does neither.  An environment with no descriptor-sized
+        observation frame does not bind ``cap.world.render.v1``.
         """
 
         self._ensure_env()
-        names = [field.name for field in self._frame_fields() if field.publishable]
-        # The host protocol's world lane is step, reset and close.  It has no
-        # render call, and a render would touch the environment while a step
-        # can be owned, so the process profile does not advertise this camera.
-        if (self._process is None and self._effective_render_mode() == "rgb_array"
-                and "render" not in names):
-            names.append("render")
-        return names
+        return [field.name for field in self._frame_fields() if field.publishable]
 
     def _published_camera_names(self) -> list[str]:
         """Cameras a call may name, including when the published schema has no enum."""
@@ -2247,48 +2563,16 @@ class GymnasiumBridge(Bridge):
                                  "width and height must be integers from 1 to 8192", {"retryable": False})
         return camera, width, height
 
-    def _reject_render_that_changes_checkpoint(self, prior: Any) -> None:
-        """A renderer that moves checkpointed state is undone, then the call fails.
-
-        The previous native state is restored before the fault.  A setter that
-        fails, or a restore that does not match, is ``MHS.OUTCOME.UNKNOWN``.
-        """
-
-        getter, setter = self._checkpoint_access()
-        after = self._checkpoint_json(getter())
-        if canonical.digest(after) == canonical.digest(prior):
-            return
-        try:
-            completion = setter(copy.deepcopy(prior))
-            if completion is not None:
-                raise RuntimeError("json_state_v1 setter must return None")
-            restored = self._checkpoint_json(getter())
-            if canonical.digest(restored) != canonical.digest(prior):
-                raise RuntimeError("restored checkpoint does not match")
-        except MHSError:
-            raise
-        except Exception as exc:
-            raise make_mhs_error(
-                "MHS.OUTCOME.UNKNOWN",
-                "render changed checkpointed state and the previous checkpoint could not be restored",
-                {"retryable": False, "details": {"may_have_effect": True}},
-            ) from exc
-        raise make_mhs_error(
-            "MHS.DEVICE.FAULTED",
-            "render changed checkpointed state and the previous checkpoint was restored",
-            {"retryable": False},
-        )
-
     def _render(self, args: Mapping[str, Any], context: BridgeContext) -> dict[str, Any]:
-        """Encode one camera as a lossless PNG.  Does not advance the world.
+        """Encode one retained observation frame as a lossless PNG.
 
-        The artifact publisher is required before any ``env.render()``.  A
+        This reads bytes the bridge already holds.  It does not call
+        ``env.render()`` and it does not advance or mutate the simulation.
+        The artifact publisher is required before those bytes are encoded.  A
         missing observation is refused before the store is touched, so a probe
         that has not reset yet is a state refusal rather than a capacity error.
-        The store is preflighted before ``env.render`` and again, for the PNG
-        bound, before the bytes are encoded.  On an asynchronous profile the
-        render runs on the owned loop within ``close_timeout_s`` and is refused
-        while another call is still owned.
+        The store is preflighted once the frame is known to exist, and again
+        for the PNG bound before the bytes are encoded.
         """
 
         publisher = publisher_from_context(context)
@@ -2304,41 +2588,17 @@ class GymnasiumBridge(Bridge):
         )
         with self._lock:
             self.ensure_open()
-            if camera == "render":
-                if self._episode == 0:
-                    raise no_observation
-                publisher.preflight(1)
-                prior = None
-                if self._checkpoint is not None:
-                    getter, _setter = self._checkpoint_access()
-                    prior = self._checkpoint_json(getter())
-                env = self._env
-                try:
-                    rendered = self._native_invoke("render", partial(env.render))
-                except Exception as exc:  # noqa: BLE001
-                    if getattr(exc, "mhs_bridge_outcome", False):
-                        raise
-                    raise make_mhs_error("MHS.DEVICE.FAULTED", f"env.render failed ({type(exc).__name__})",
-                                         {"retryable": False}) from exc
-                if prior is not None:
-                    self._reject_render_that_changes_checkpoint(prior)
-                try:
-                    data, shape = _infer_rendered_frame(rendered)
-                except ValueError as exc:
-                    raise make_mhs_error("MHS.DEVICE.FAULTED", "env.render() did not return a uint8 frame",
-                                         {"retryable": False}) from exc
-            else:
-                if self._restored_observation is not None:
-                    raise _ObservationRequired("pixels were not retained; reset before rendering")
-                if self._last_observation is None or self._episode == 0:
-                    raise no_observation
-                self._observation_document_locked()
-                cached = self._render_frames.get(camera)
-                if cached is None:
-                    raise make_mhs_error("MHS.CAPABILITY.INPUT_INVALID", f"camera must be one of {names}",
-                                         {"retryable": False})
-                data, shape = cached
-                publisher.preflight(1)
+            if self._restored_observation is not None:
+                raise _ObservationRequired("pixels were not retained; reset before rendering")
+            if self._last_observation is None or self._episode == 0:
+                raise no_observation
+            self._observation_document_locked()
+            cached = self._render_frames.get(camera)
+            if cached is None:
+                raise make_mhs_error("MHS.CAPABILITY.INPUT_INVALID", f"camera must be one of {names}",
+                                     {"retryable": False})
+            data, shape = cached
+            publisher.preflight(1)
         frame_height, frame_width = int(shape[0]), int(shape[1])
         if width != frame_width or height != frame_height:
             raise make_mhs_error(
@@ -2989,8 +3249,11 @@ class GymnasiumBridge(Bridge):
             # On the copied world, before restore compares digests and before the
             # setter runs.  An inline picture becomes a descriptor or an omission.
             # The native checkpoint is not rewritten.
-            world["observation"] = _legacy_tree(world["observation"], self._frame_fields(), observation=True)
-            world["info"] = _legacy_info(world["info"], self._frame_fields())
+            fields = self._frame_fields()
+            world["observation"] = _legacy_tree(world["observation"], fields, observation=True)
+            world["info"] = _legacy_info(world["info"], fields, self._frame_min_samples)
+            _require_descriptor_syntax(world["observation"])
+            _require_descriptor_syntax(world["info"])
         except ValueError as exc:
             raise make_mhs_error("MHS.CONFLICT.SNAPSHOT_MISMATCH", str(exc), {"retryable": False}) from exc
         return world

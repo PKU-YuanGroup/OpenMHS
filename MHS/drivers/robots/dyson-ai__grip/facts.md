@@ -45,12 +45,13 @@ as `template_env.py:59-61` configures. Numeric gripper open/close strings remain
 
 The sim observation's camera arrays are the upstream 512x512 rgb, depth and seg arrays (`camera.py:18-19,153-218`;
 `template_env.py:176-179,190-204`). A uint8 image of at least 16384 elements is a frame descriptor (shape, dtype
-and the SHA-256 of the C-order bytes), so a receipt does not carry those pixels. Other large camera arrays,
-including float32 depth and the segmentation mask, stay a lossless base64 envelope. The `cap.world.step.v1` class
-bound remains 5000 ms (`MHS/spec/capabilities.json:422`). The cached observation is updated after each completed
-tick, so an interruption keeps the last completed observation readable. The fake serves `shoulder_camera.rgb` at
-the upstream uint8 shape `(512, 512, 3)` (`camera.py:201`, registered for `camera_mode` `on_shoulder` at
-`template_env.py:51,127-128`) and omits depth and seg. No physics, rendering or reward value is changed.
+and the SHA-256 of the C-order bytes), so a receipt does not carry those pixels. Depth and segmentation are
+omitted, which is the schema the fake already serves. A smaller rgb array stays a lossless base64 envelope.
+The `cap.world.step.v1` class bound remains 5000 ms (`MHS/spec/capabilities.json:422`). The cached observation
+is updated after each completed tick, so an interruption keeps the last completed observation readable. The fake
+serves `shoulder_camera.rgb` at the upstream uint8 shape `(512, 512, 3)` (`camera.py:201`, registered for
+`camera_mode` `on_shoulder` at `template_env.py:51,127-128`) and omits depth and seg. No physics, rendering or
+reward value is changed.
 
 A software safe-state action fences new calls and fails while a native call is active. It only acknowledges idle once
 that call returns; safety reset cannot clear the fence while active. This is not a physical native emergency stop.

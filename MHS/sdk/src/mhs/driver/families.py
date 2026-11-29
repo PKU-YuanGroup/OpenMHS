@@ -1613,6 +1613,16 @@ class _SimDriver(_FamilyDriver):
         model.params = [_model.ParamModel(name, field) for name, field in cls._state_fields().items()]
         try:
             bridge = instance.inner
+            # The camera enum is sized from the fidelity gaps the projection will
+            # publish.  capabilities() runs before model.fidelity is assigned, so
+            # the gaps have to be installed on the bridge first.  A fidelity_for
+            # that raises is left for the assignment below.
+            announce = getattr(bridge, "set_projection_fidelity", None)
+            if callable(announce):
+                try:
+                    announce(instance.fidelity_for(None))
+                except Exception:  # noqa: BLE001 - the later assignment reports this
+                    pass
             listed = bridge.capabilities()
         except Exception as exc:  # noqa: BLE001 - the simulator cannot open: a definition problem here
             problems.append(f"the {cls.family} backend cannot be opened: {_message(exc)}")
@@ -1779,12 +1789,12 @@ class GymnasiumDriver(_SimDriver):
     A uint8 image ``Box`` (low 0, high 255, shape ``(H, W)`` or ``(H, W, C)``
     with ``C`` in 1, 3, 4) of at least ``frame_min_samples`` elements is served
     as a frame descriptor.  ``frame_min_samples`` defaults to 16384 and must be
-    a positive integer not above 16384.  ``cap.world.render.v1`` is bound when
-    a publishable frame is in the observation, or when ``render_mode`` is
-    ``rgb_array`` and the backend is not an isolated process.  The process
-    profile does not advertise the ``render`` camera.  A frame the schema
-    cannot name (camera longer than 64 characters, or a side outside 1..8192)
-    is omitted, not inlined.
+    a positive integer not above 16384.  ``cap.world.render.v1`` is bound only
+    when a publishable frame is in the observation.  It serves that retained
+    frame.  ``env.render()`` is not a camera: a renderer may advance or mutate
+    native state, and the bridge cannot prove that it does neither.  A frame
+    the schema cannot name (camera longer than 64 characters, or a side outside
+    1..8192) is omitted, not inlined.
 
     The limits derived from the space of a ``backends`` environment (the
     package's fake) carry no ``source``, only a ``ref`` naming that backend;

@@ -146,16 +146,16 @@ class GymnasiumTests(unittest.TestCase):
         finally:
             bridge.close()
 
-    def test_rgb_array_render_mode_binds_the_capability(self) -> None:
+    def test_rgb_array_render_mode_does_not_bind_a_render_camera(self) -> None:
+        # env.render() is not served. A renderer may advance or mutate native state,
+        # and the bridge cannot prove that it does not. CartPole has no frame observation.
         bridge = GymnasiumBridge(env=support.FakeCartPole(), render_mode="rgb_array")
         try:
             ids = [item["capability_id"] for item in bridge.capabilities()]
-            self.assertIn("cap.world.render.v1", ids)
-            schema = next(item for item in bridge.capabilities()
-                          if item["capability_id"] == "cap.world.render.v1")["input_schema"]
-            self.assertEqual(schema["properties"]["camera"]["enum"], ["render"])
+            self.assertNotIn("cap.world.render.v1", ids)
             with self.assertRaises(Exception) as caught:
                 bridge.call("cap.world.render.v1", {"width": 64, "height": 64})
+            self.assertEqual(getattr(caught.exception, "code", None), "MHS.CAPABILITY.NOT_BOUND")
             self.assertEqual(getattr(caught.exception, "message", ""),
                              "image capture needs an endpoint artifact store")
         finally:

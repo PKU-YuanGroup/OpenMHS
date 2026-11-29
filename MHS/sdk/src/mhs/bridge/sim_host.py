@@ -395,8 +395,8 @@ class Tuple:
 
 def space_from(doc: Any, depth: int = 0) -> Any:
     """The duck-typed space of a description the child sent (validated; anything else is refused)."""
-    if depth > 8 or not isinstance(doc, Mapping):
-        raise ValueError("invalid space description")
+    if depth > 32 or not isinstance(doc, Mapping):
+        raise ValueError("the space description exceeds the host message limit")
     kind = doc.get("kind")
 
     def ints(values: Any) -> list[int]:
@@ -597,7 +597,10 @@ class ProcessHost:
                     raise HostUnavailable("the simulator host answered with another protocol")
                 spaces = (space_from(result.get("action_space")), space_from(result.get("observation_space")))
             except BaseException as exc:
-                reason = (f"the environment could not be built in the simulator host ({exc})"
+                text = str(exc)
+                limited = "exceeds the host message limit" in text or "too large for the isolated host" in text
+                reason = (text if limited else
+                          f"the environment could not be built in the simulator host ({exc})"
                           if isinstance(exc, ChildCallError) else f"the simulator host did not start ({exc})")
                 with self._cond:
                     self._state, self._reason = "failed", reason[:500]
@@ -607,7 +610,7 @@ class ProcessHost:
                 if not self._wait_exit(min(self.profile.close_timeout_s, 30.0) if isinstance(exc, ChildCallError)
                                        else 0.0):
                     self._terminate("start failed", grace_s=min(self.profile.close_timeout_s, 30.0))
-                if isinstance(exc, HostError):
+                if limited or isinstance(exc, HostError):
                     raise HostUnavailable(reason[:500]) from exc
                 raise
             with self._cond:

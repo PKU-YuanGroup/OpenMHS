@@ -4,7 +4,6 @@ Add cases, never remove the check_driver call.  The cases run on the fake backen
 upstream clone are not imported or run where the gate runs, so nothing here compares the fake with upstream.
 """
 
-import array
 import base64
 import hashlib
 import unittest
@@ -59,13 +58,28 @@ class PlainProjectionCases(unittest.TestCase):
         self.assertEqual(base64.b64decode(envelope["data"]), payload)
         self.assertEqual(out["camera"]["pose"], [[0.0] * 3, [0.0] * 4])
 
-    def test_a_flat_camera_tuple_is_a_lossless_base64_envelope(self) -> None:
-        # PyBullet without its NumPy extension returns a flat tuple (camera.py:195-199).
-        out = self.module()._plain({"camera": {"seg": tuple(range(1024))}})
-        envelope = out["camera"]["seg"]
-        self.assertEqual(envelope["encoding"], "base64")
-        self.assertEqual(envelope["shape"], [1024])
-        self.assertEqual(base64.b64decode(envelope["data"]), array.array("q", range(1024)).tobytes())
+    def test_depth_and_segmentation_are_omitted(self) -> None:
+        # The fake omits depth and seg.  The real observation uses the same schema,
+        # including a flat seg tuple (camera.py:195-199) and a float depth array.
+        class Depth:
+            dtype = "<f4"
+            shape = (512, 512)
+            size = 512 * 512
+
+            def tobytes(self) -> bytes:
+                return b"\x00" * (512 * 512 * 4)
+
+            def tolist(self):
+                raise AssertionError("depth must not become a JSON number list")
+
+        out = self.module()._plain({"camera": {
+            "seg": tuple(range(1024)),
+            "depth": Depth(),
+            "pose": [0.0, 1.0],
+        }})
+        self.assertNotIn("seg", out["camera"])
+        self.assertNotIn("depth", out["camera"])
+        self.assertEqual(out["camera"]["pose"], [0.0, 1.0])
 
     def test_a_small_camera_value_stays_a_json_list(self) -> None:
         out = self.module()._plain({"camera": {"rgb": [1, 2, 3]}})

@@ -393,8 +393,10 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
   of at least `frame_min_samples` elements (default 16384; a positive integer not above 16384) is served as a frame descriptor, so the fake uses the
   upstream shape, dtype and bounds; shrinking it changes the served contract. A smaller symbolic grid stays inline.
   A frame whose camera name is longer than 64 characters, or whose width or height is outside 1..8192, is omitted
-  (`unavailable`) and is not a camera. Tuple item cameras are `observation.items.<n>`. An isolated-process backend
-  does not advertise the `render` camera.
+  (`unavailable`) and is not a camera. Tuple item cameras are `observation.items.<n>`. `cap.world.render.v1` is
+  bound only when that observation has a publishable frame. It reads the frame the bridge already retained.
+  `env.render()` is not served: a renderer may advance or mutate native state, and the bridge cannot prove that
+  it does not. An environment with no descriptor-sized observation frame does not bind the capability.
   A fake may still return a smaller array for data that is not a frame space (a scan, a float depth image) to keep
   receipts small and the gate under its time bound (a 480 x 640 x 3 number array cost 3.4 MB and 3.7 s per step); the real size
   goes into `RESULT.json` notes and, for a simulator, into the fidelity `gaps`. If the large data is what the device is for,

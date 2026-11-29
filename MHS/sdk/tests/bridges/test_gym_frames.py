@@ -380,8 +380,7 @@ class RenderTests(unittest.TestCase):
     def test_render_does_not_advance_the_world(self) -> None:
         shape = (6, 5, 3)
         screen = Screen(shape, fill=8)
-        painted = Screen(shape, fill=9)
-        env = FrameEnv(frame_box(shape), [screen], render_mode="rgb_array", rendered=painted)
+        env = FrameEnv(frame_box(shape), [screen], render_mode="rgb_array")
         driver, server, client, device = serve(env, samples=1)
         self.addCleanup(close_server, server)
         self.addCleanup(driver.close)
@@ -398,11 +397,11 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(env.renders, 0)
         observation = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
         self.assertTrue(png_matches(observation, screen.data, shape))
+        # env.render() is not a camera: a renderer may advance or mutate native state.
         rendered = client.invoke(RENDER, {"width": 5, "height": 6, "camera": "render"}, device_id=device)
-        self.assertEqual(rendered["status"], "completed", rendered)
-        self.assertEqual(env.renders, 1)
-        blob = client.read_artifact(rendered["output"]["image_ref"], session_id=client.session_id)["data"]
-        self.assertTrue(png_matches(blob, painted.data, shape))
+        self.assertEqual(rendered["status"], "rejected", rendered)
+        self.assertEqual(rendered["error"]["mhs_code"], "MHS.CAPABILITY.INPUT_INVALID")
+        self.assertEqual(env.renders, 0)
         again = client.read("world", device_id=device)
         self.assertEqual(again["state"]["tick"], before["state"]["tick"])
         self.assertEqual(again["state_hash"], before["state_hash"])
@@ -468,13 +467,11 @@ class RenderTests(unittest.TestCase):
         store = LocalArtifactStore()
         self.addCleanup(store.close)
         store.bind("mhs://localhost/frames")
-        for camera in ("observation", "render"):
-            with self.subTest(camera=camera):
-                with self.assertRaises(MHSError) as caught:
-                    bridge.call(RENDER, {"width": 1, "height": 1, "camera": camera},
-                                publisher_context(store, camera))
-                self.assertEqual(code(caught.exception), "MHS.DEVICE.PRECONDITION_UNMET")
-                self.assertIn("no observation yet", caught.exception.message)
+        with self.assertRaises(MHSError) as caught:
+            bridge.call(RENDER, {"width": 1, "height": 1, "camera": "observation"},
+                        publisher_context(store, "observation"))
+        self.assertEqual(code(caught.exception), "MHS.DEVICE.PRECONDITION_UNMET")
+        self.assertIn("no observation yet", caught.exception.message)
         self.assertEqual(env.renders, 0)
         driver, server, client, device = serve(env, samples=1)
         self.addCleanup(close_server, server)
@@ -496,9 +493,9 @@ class RenderTests(unittest.TestCase):
         step = bridge.call(STEP, {"action": {"index": 0}})
         self.assertTrue(step["terminated"])
         tick, digest = bridge._tick, bridge._state_hash()
-        out = bridge.call(RENDER, {"width": 4, "height": 4, "camera": "render"}, publisher_context(store, "ended"))
+        out = bridge.call(RENDER, {"width": 4, "height": 4}, publisher_context(store, "ended"))
         self.assertEqual(out["media_type"], "image/png")
-        self.assertEqual(env.renders, 1)
+        self.assertEqual(env.renders, 0)
         self.assertEqual(bridge._tick, tick)
         self.assertEqual(bridge._state_hash(), digest)
         bridge.estop("test")

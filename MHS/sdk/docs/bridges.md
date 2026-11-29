@@ -294,28 +294,38 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   `Tuple` item named `observation.items.<n>`). `digest` is `sha256:` plus the SHA-256 of the C-order bytes.
   The state hash, the world resource and a snapshot use the same descriptor. A smaller frame, including a
   symbolic grid such as MiniGrid's 7×7×3, stays `{"values": [...]}`. A picture is never inline in a receipt,
-  resource or snapshot. `info` copies `final_observation` and `final_obs` (including under `final_info`) use
-  the descriptor. A camera name longer than 64 characters, or a side outside 1..8192, is
-  `{"unavailable": ...}` and is not a camera. An isolated-process host sends a numeric array as dtype, shape
-  and C-order bytes. A declared frame that cannot fit the host reply (16 MiB) is refused at definition.
-- `cap.world.render.v1` is bound when a publishable frame is in the observation, or when `render_mode` is
-  `rgb_array` and the backend is not an isolated process. The process profile does not advertise `render`.
-  Cameras are `observation`, `observation.<field>` (the served alias), `observation.items.<n>` and `render`
-  (`env.render()`, only when `render_mode` is `rgb_array` and the profile is not the process profile). The
-  published input defaults to the first camera. One camera keeps an enum. When the enum would push the
-  driver-owned MCP tool past 2048 bytes, the schema has no enum and the call checks the name. An asynchronous
-  profile runs `env.render` on the owned loop within `close_timeout_s` and returns `MHS.DEVICE.BUSY` while a
-  call is owned. The call encodes the last observation, or `env.render()` for the `render` camera, as a
-  lossless PNG through the endpoint artifact store (`image_ref`, `width`, `height`, `media_type: image/png`).
-  The store is preflighted before `env.render` and again before encoding. `width` and `height` must be the
-  frame's own size; another `format` is `MHS.CAPABILITY.INPUT_INVALID`. The call does not advance the tick,
-  the revision or the state hash. A renderer that changes a configured checkpoint is restored and the call
-  fails. The binding effect is `measurement.capture`, determinism `exact`, MCP concurrency `shared`. With no
-  store the capability stays advertised and the call is refused `MHS.CAPABILITY.NOT_BOUND` (`image capture
-  needs an endpoint artifact store`), the same outcome as a ROS image capture. Before the first reset, and
-  after a descriptor-only restore, an observation camera is a rejected `MHS.DEVICE.PRECONDITION_UNMET`. The
-  bridge e-stop latch does not cover a render (it is not in the effectful calls). The endpoint still refuses
-  the call while its latch is engaged, because the catalogue verb is `invoke`.
+  resource or snapshot. `info` copies `final_observation`, `final_obs` and `terminal_observation` (including
+  under `final_info`), and any other `info` value that matches the observation space, use the same encoder.
+  Any other `info` array of at least `frame_min_samples` numbers is a descriptor when it is a uint8 frame and
+  an `unavailable` note otherwise. A non-frame leaf stays ordinary JSON. A camera name longer than 64
+  characters, or a side outside 1..8192, is `{"unavailable": {reason, shape, dtype, digest, caller}}` and is
+  not a camera. The digest is the SHA-256 of the C-order bytes, so the state hash still commits to a picture
+  the endpoint cannot publish. Two fields that would share a camera name keep the first spelling; each later
+  field gains `#2`, `#3`. An observation whose container does not match its space is `MHS.DEVICE.FAULTED`
+  before anything is published. The classifier walks a space to depth 32, so a frame nine levels down is a
+  descriptor; a deeper space or a cycle is `MHS.ADAPTER.MANIFEST_INVALID` when the bridge is built. An
+  isolated-process host sends a numeric array as dtype, shape and C-order bytes of a known fixed-width dtype
+  in native byte order. A declared frame, or a space description, that cannot fit one host reply (16 MiB) is
+  refused at definition (`MHS.ADAPTER.MANIFEST_INVALID`). A reply lost after the call ran is
+  `MHS.OUTCOME.UNKNOWN`.
+- `cap.world.render.v1` is bound only when a publishable frame is in the observation. It reads the frame the
+  bridge already retained for the last observation. It does not call `env.render()`. A renderer may advance
+  or mutate native state, and the bridge cannot prove that a particular `env.render` does neither, so an
+  environment with no descriptor-sized observation frame does not bind the capability. Cameras are
+  `observation`, `observation.<field>` (the served alias) and `observation.items.<n>`. The published input
+  defaults to the first camera. One camera keeps an enum. When the enum, measured with the driver's real
+  fidelity gaps, would push the driver-owned MCP tool past 2048 bytes, the schema has no enum and the call
+  checks the name. The call encodes the retained frame as a lossless PNG through the endpoint artifact store
+  (`image_ref`, `width`, `height`, `media_type: image/png`) and does not resample. The store is required
+  before any pixels are encoded. `width` and `height` must be the frame's own size; another `format` is
+  `MHS.CAPABILITY.INPUT_INVALID`. The call does not advance the tick, the revision or the state hash. The
+  binding effect is `measurement.capture`, determinism `exact`, MCP concurrency `shared`. With no store the
+  capability stays advertised and the call is refused `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an
+  endpoint artifact store`), the same outcome as a ROS image capture. Before the first reset, and after a
+  restore, an observation camera is a rejected `MHS.DEVICE.PRECONDITION_UNMET`: the snapshot keeps the
+  descriptor and the pixels are gone. The world document has no field that says the observation was recorded
+  rather than observed. The bridge e-stop latch does not cover a render (it is not in the effectful calls).
+  The endpoint still refuses the call while its latch is engaged, because the catalogue verb is `invoke`.
 - The derived limits say where the space came from. They are `upstream_code` (`ref` `<env_id>:action_space`) when
   the bridge built the environment itself (`gym.make(env_id)`, `env_spec`). A pre-built `env=` (a driver's fake
   backend) gives them no source, only a `ref` that names `env_origin`. `action_space_ref="path:LINE"` (the

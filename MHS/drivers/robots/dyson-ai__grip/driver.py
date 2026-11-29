@@ -30,9 +30,10 @@ defaults (camera.py:18-19), ``template_env.py:179`` calls ``obs()`` and
 uint8 image (shape ``(H, W)`` or ``(H, W, C)`` with ``C`` in 1, 3, 4) of at
 least 16384 elements is served as a frame descriptor (shape, dtype and the
 SHA-256 of the C-order bytes), so the receipt does not carry the pixel
-numbers or their base64.  Other large camera arrays, including float32 depth
-and the segmentation mask, stay a lossless base64 envelope.  The 5000 ms
-class bound of ``cap.world.step.v1`` remains unchanged
+numbers or their base64.  ``depth`` and ``seg`` are omitted, the same
+projection the fake serves, so the two backends have one observation schema.
+A smaller rgb array stays a lossless base64 envelope.  The 5000 ms class
+bound of ``cap.world.step.v1`` remains unchanged
 (MHS/spec/capabilities.json:422).  The fake serves ``shoulder_camera.rgb`` at
 the upstream 512 x 512 x 3 uint8 shape (camera.py:201) and omits depth and
 seg.
@@ -52,6 +53,7 @@ from types import MappingProxyType
 
 from mhs import canonical
 from mhs.driver import Driver, DriverFailed, Fact, Field, Limit, action, read, reset
+from mhs.pixels import frame_descriptor
 
 from .adapter import EnvironmentAdapter
 from .sim import configuration
@@ -176,8 +178,7 @@ def _frame_descriptor(value):
     if not isinstance(raw, bytes) or len(raw) != count:
         raise DriverFailed("MHS.ADAPTER.SHIM_FAILED",
                            "camera frame byte count does not match its shape")
-    return {"frame": {"shape": list(shape), "dtype": "uint8",
-                      "digest": canonical.digest_bytes(raw)}}
+    return frame_descriptor(raw, shape)
 
 
 def _array_envelope(value):
@@ -230,8 +231,9 @@ def _plain(value, *, field=None):
     """JSON-safe observation data; the upstream entity states embed a non-JSON ``entity`` pointer.
 
     A uint8 image of at least ``FRAME_MIN_SAMPLES`` elements is a frame
-    descriptor.  Other large camera arrays use :func:`_array_envelope`.  Every
-    other array keeps the existing JSON number-list projection.
+    descriptor.  ``depth`` and ``seg`` are omitted, matching the fake.
+    Other large rgb arrays use :func:`_array_envelope`.  Every other array
+    keeps the existing JSON number-list projection.
     """
     if field in CAMERA_FIELDS:
         descriptor = _frame_descriptor(value)
@@ -243,7 +245,12 @@ def _plain(value, *, field=None):
     if hasattr(value, "tolist"):
         value = value.tolist()
     if isinstance(value, Mapping):
-        return {str(key): _plain(item, field=str(key)) for key, item in value.items() if key != "entity"}
+        projected = {}
+        for key, item in value.items():
+            if key == "entity" or str(key) in ("depth", "seg"):
+                continue
+            projected[str(key)] = _plain(item, field=str(key))
+        return projected
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
     if isinstance(value, (str, bool, int, float)) or value is None:
@@ -401,8 +408,8 @@ class GripPickAndPlace(Driver):
                 "non-realtime world configured with default Panda gripper; no hardware",
                 "constructor seed is recorded; reset does not reseed or restore RNG state",
                 "one environment call per tick; physics receipt accounting remains unverified",
-                "a uint8 camera image of at least 16384 elements is a frame descriptor; depth and seg stay a "
-                "lossless base64 envelope; the fake serves shoulder_camera.rgb and omits depth and seg",
+                "a uint8 camera image of at least 16384 elements is a frame descriptor; depth and seg are "
+                "omitted, the same schema the fake serves for shoulder_camera.rgb",
                 "no portable snapshot/restore or hardware fidelity validation"]
         return model
 
@@ -423,8 +430,8 @@ class GripPickAndPlace(Driver):
     # ------------------------------------------------------------------ state
     @read("observation", type="object",
           description="Last environment observation (JSON projection; a uint8 camera image of at least "
-                      "16384 elements is a frame descriptor, and other large camera arrays are a lossless "
-                      "base64 envelope with dtype, shape and raw bytes)")
+                      "16384 elements is a frame descriptor, depth and seg are omitted, and a smaller large "
+                      "rgb array is a lossless base64 envelope with dtype, shape and raw bytes)")
     def observation(self) -> dict:
         return dict(getattr(self, "_last_observation", {}))
 
