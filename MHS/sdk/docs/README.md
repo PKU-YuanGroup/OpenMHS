@@ -10,7 +10,7 @@ schemas are in [`../../schema/`](../../schema/).
 | [driver-authoring.md](driver-authoring.md) | writing a per-repository driver package: layout, Driver API, return/error/cancellation contract, limits and provenance, fakes, the acceptance gate and troubleshooting by gate id |
 | [bridges.md](bridges.md) | the canonical grammar of the bridge families (`python-object`, `serial`, `scpi`, `gymnasium`, `mujoco`) behind the family drivers and `mhs-adapter.json` |
 | [gym-live-routes.md](gym-live-routes.md) | Gymnasium backends with asynchronous environments (owned event loop, remote stop, settled close) and dm_env environments; see also [simulation-timing.md](simulation-timing.md) and [gym-checkpoints.md](gym-checkpoints.md) |
-| [sim-host.md](sim-host.md) | Gymnasium backends built and driven in an isolated simulator host process (contained exits, bounded calls, a declared stop confirmed by a declared read-back, settled close) |
+| [sim-host.md](sim-host.md) | Gymnasium backends built and driven in an isolated simulator host process (contained exits, bounded calls, a declared stop such as an attribute path or the built-in halt, confirmed by read-back, settled close) |
 | [sim-environments.md](sim-environments.md) | `mhs sim`: rebuild the environment in `sim.lock.json` and serve the package on the real upstream it records |
 | [reference-endpoints.md](reference-endpoints.md) | the four reference endpoints: protocol fixtures (not driver templates), their verbs, reports and known drift |
 | [conformance.md](conformance.md) | the conformance suite: levels, test ids, report format and digest |

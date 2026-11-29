@@ -23,6 +23,21 @@ class PandaReach(GymnasiumDriver):
     }, "fake": {...}}
 ```
 
+A simulation that has no upstream stop names the reserved built-in on both sides. The spelling is not an attribute path:
+
+```python
+process_by_backend = {"sim": {
+    "mode": "isolated_process_v1",
+    "reset_kwargs": [],                           # only when the native reset takes neither seed nor options
+    "start_timeout_s": 600.0, "step_timeout_s": 60.0, "reset_timeout_s": 120.0, "close_timeout_s": 60.0,
+    "stop": {"builtin": "halt"},
+    "readback": {"builtin": "halt"},
+    "stop_timeout_s": 5.0, "settle_timeout_s": 60.0,
+}}
+```
+
+`halt` is the only built-in. `stop` and `readback` are both that declaration, or both attribute paths; a mix, an extra key or another name is refused where the profile is resolved (`ProcessProfile.resolve`, which `GymnasiumDriver` runs for every `process_by_backend` entry). The same rules as any process host apply: `fake` and `sim` only, and `hardware` is refused. The bounds above are one package's choices, not SDK limits.
+
 The declaration is a contract about a source-reviewed backend: the paths, bounds and citation strings configure the
 SDK; they prove nothing about the simulator. The bounds are package choices and must be labelled as such.
 The host is POSIX only (descriptor passing, process sessions and process-group signals).
@@ -30,8 +45,10 @@ The host is POSIX only (descriptor passing, process sessions and process-group s
 ## What the backend entry is
 
 The backend's `backends` entry must be a package-relative `.module:attribute`. The endpoint never imports it: the host
-process loads the driver directory as a private package, imports the module and calls the attribute on its main thread
-with the driver's options (JSON values), and the result is the environment. The host describes its action and
+process loads the driver directory as a private package, imports the module and calls the attribute with the driver's
+options (JSON values), and the result is the environment. An attribute-path profile does that on the child's main
+thread (ROS 1 must initialise its node there). A built-in halt profile does it on the world lane, the thread that
+later resets, steps and closes the environment. The host describes its action and
 observation spaces (`Box`, `Discrete`, `MultiDiscrete`, `MultiBinary`, `Dict`, `Tuple`) to the endpoint, which builds
 the contract from them as for any Gymnasium environment; an integer `Box` publishes integer items. Actions go to the
 host as JSON and are converted to the real space's arrays there; observations come back as JSON values. An `info`
@@ -63,7 +80,7 @@ absolute path) selects it; the default is the endpoint's interpreter.
   unreached safe state: `MHS.SAFETY.SAFE_STATE_UNREACHED`, the latch stays, the endpoint retries in the background
   (each retry stops afresh), and safety reset is refused until a stop is confirmed. A world call in flight that ends
   after the e-stop budget is confirmed by a later retry. The safety reset lifts the fence in the host; it changes
-  nothing in the simulator.
+  nothing in the simulator. For the built-in halt the same path applies: see below.
 - Close sends the stop and the read-back once more, waits for a world call in flight, calls `env.close()` in the host
   (an exit it raises is the environment's own close), closes the request pipe and waits for the host to exit, each
   bounded. A host that does not exit gets SIGTERM, which ends it with an ordinary interpreter exit, so `atexit`
@@ -78,6 +95,36 @@ name that acknowledges a request (`success`, `status`, `status_message`, `ok`, `
 definition. The profile does not combine with physics timing, JSON checkpoints, the asynchronous profile or the dm_env
 profile on one backend, and a manifest built on one backend is never projected onto another whose profile differs.
 
+## The built-in halt
+
+`{"builtin": "halt"}` is a declared stop that the child implements itself. The public label, and the native stop the
+manifest records, is `builtin:halt`. On the control lane, `halt` sets a flag and fences the host. It does not call the
+environment. From then on `step` and `reset` are refused with the same fenced-host error an attribute-path stop gives.
+`close` stays accepted. The read-back value is `True` only when the flag is set and no world call is running. The
+read-back does not wait: a step that was already running finishes (it cannot be interrupted), the bridge's existing
+settle wait bounds that, and the read-back confirms only after the step has returned. Past `settle_timeout_s` the
+e-stop is the same unreached safe state a declared stop reports when a world call does not settle (`MHS.OUTCOME.UNKNOWN`,
+`safe_state_achieved` false). A direct read-back during that step returns false and does not confirm.
+
+`mhs.safety.reset` is the release, the same `unfence` an attribute-path host uses. It clears the halt flag and the
+fence. World calls are accepted again and the read-back is no longer `True`. The simulation is not rewound. There is
+no separate simulator pause left engaged: the flag is the stop.
+
+Only a built-in halt profile changes how the child is threaded. The environment is constructed on the world lane.
+Automatic garbage collection is off in the child, and that lane runs `gc.collect()` after construction and after each
+world call (`step`, `reset`, `close`), so a finalizer of an object dropped on that lane runs there before the call's
+reply. Two limits are outside this confinement: a library thread that enables or runs collection itself, and an
+abnormal exit (SIGKILL) that skips finalizers. A factory that registers a signal handler fails construction, because
+the world lane is not the main thread; the same factory still runs on an attribute-path profile, which constructs on
+the main thread. An attribute-path profile keeps the main branch's construction thread, lanes, garbage collection and
+operating notes.
+
+The e-stop receipt is the declared-stop receipt. The stop was performed by the simulator's host and confirmed by
+read-back, so the receipt's `estop` field is `engaged` when the read-back confirms, with `safe_state_achieved` true
+and the device's `safe_state` text. The manifest's native stop name is `builtin:halt`. A stop that does not confirm
+stays `MHS.SAFETY.SAFE_STATE_UNREACHED`. The driver's `safe_state` text says that this stop is the SDK simulation host
+refusing to advance the simulation, not an upstream function.
+
 ## The gate
 
 The acceptance gate runs the package's fake in a real host process, so every G6 and G8 check goes through the host:
@@ -89,12 +136,16 @@ path of every backend against the clone at the pin: the first name must be an at
 for the fake's members), and every further name and every name of the read-back field must occur in the clone. That
 shows that the names exist upstream, not what they do: the reviewer traces the stop and the read-back to the state the
 simulator's step loop reads (REVIEW.md item 5). The host's own members (`stop`, `readback` and the like) are not
-looked up upstream. The gate's network and device guard reaches the host: under the gate it applies the same guard
+looked up upstream. A built-in declaration is not a string path, so `HOST_PATH` does not look it up in the clone.
+The gate's network and device guard reaches the host: under the gate it applies the same guard
 before it imports package code, or refuses to start.
 
 ## Not proven
 
 That the declared stop stops the simulator, that the read-back reads its state, that another client or a GUI does not
-resume it, that the bounds suit the deployment, and anything about the processes the environment launches. A
+resume it, that the bounds suit the deployment, and anything about the processes the environment launches. For the
+built-in halt, the stop is the host refusing further world calls; it is not a claim that an in-flight step can be
+interrupted, that a library which collects on its own thread will finalize on the world lane, or that an abnormal
+exit runs finalizers. A
 `GymnasiumDriver` whose `native` is a factory (`native_factory`) is not supported with a hosted backend: G7 does not
 resolve its paths and reports the host's members. Evidence on a fake stays `contract_checked`.

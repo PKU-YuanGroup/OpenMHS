@@ -13,6 +13,23 @@ import sys
 import time
 
 
+class _Cycle:
+    """A cyclic object whose ``__del__`` runs only when a collector finds it, and records that thread."""
+
+    def __init__(self, path, label):
+        self.cycle = self
+        self.path = path
+        self.label = label
+
+    def __del__(self):
+        try:
+            import threading
+            with open(self.path, "a") as handle:
+                handle.write("finalizer %s %s\n" % (self.label, threading.current_thread().name))
+        except Exception:
+            pass
+
+
 class Box:
     def __init__(self, low, high):
         self.low, self.high, self.shape, self.dtype = list(low), list(high), (len(low),), "float64"
@@ -70,7 +87,23 @@ class Env:
             time.sleep(60)
         if construct == "network":
             socket.create_connection(("192.0.2.1", 80), timeout=0.5)
+        if construct == "signal":
+            import signal
+            signal.signal(signal.SIGUSR1, lambda _signum, _frame: None)
+            self.log("signal-registered")
+        self._note_thread("construct")
         self.log("constructed")
+
+    def _note_thread(self, label):
+        if not self.options.get("record_threads"):
+            return
+        import gc
+        import threading
+        self.log("%s %s" % (label, threading.current_thread().name))
+        self.log("gc %s" % ("on" if gc.isenabled() else "off"))
+        path = self.options.get("log")
+        if path:
+            _Cycle(path, label)
 
     def log(self, event):
         path = self.options.get("log")
@@ -91,8 +124,17 @@ class Env:
 
     def step(self, action):
         self.log("step")
+        self._note_thread("step")
         what = self.options.get("step")
         self.conn.paused = False          # the world runs while a step runs
+        hold = self.options.get("hold")
+        if hold:
+            # The step blocks until the test writes hold/release. The test waits on the host's ping, not on a sleep.
+            with open(os.path.join(hold, "entered"), "w") as handle:
+                handle.write("in\n")
+            release = os.path.join(hold, "release")
+            while not os.path.exists(release):
+                time.sleep(0.01)
         if self.options.get("loud"):
             sys.stdout.write("x" * 200000 + "\n")
             sys.stderr.write("y" * 200000 + "\n")
@@ -119,6 +161,7 @@ class Env:
 
     def close(self):
         self.log("close")
+        self._note_thread("close")
         if self.options.get("close") == "hang":
             time.sleep(60)
         if self.options.get("close") == "exit":

@@ -6,17 +6,23 @@ on ``/dev/null``: whatever the environment prints can never reach the endpoint's
 speaks one JSON document per line.
 
 The first request (``init``) names the driver package directory, a package-relative ``.module:attribute`` entry, its
-keyword arguments and the declared stop and read-back.  The entry is imported and called on the main thread (ROS 1
-must initialise its node there) and must return the environment; the reply describes its action and observation
-spaces.  After that the main thread only reads requests, and two worker threads run them, one at a time each:
+keyword arguments and the declared stop and read-back.  An attribute-path stop is imported and called on the main
+thread (ROS 1 must initialise its node there).  A built-in halt (``{"builtin": "halt"}`` for both the stop and the
+read-back) is imported and called on the world lane, the thread that later steps, resets and closes the environment;
+automatic garbage collection is off in that process and that lane runs ``gc.collect()`` after construction and after
+each world call.  The entry must return the environment; the reply describes its action and observation spaces.  After
+that the main thread only reads requests, and two worker threads run them, one at a time each:
 
 * the world lane: ``step``, ``reset`` and ``close`` of the environment;
 * the control lane: the declared stop and the declared read-back.
 
 A stop first fences the host, atomically with reading whether a world call is running: after that no world call
 starts here (``step`` and ``reset`` are refused, ``close`` is not), and the reply says whether one was running when
-the fence was set.  Only the endpoint's safety reset (``unfence``) lifts the fence.  The stop and read-back paths
-are resolved on ``env.unwrapped`` when the environment has one (a Gymnasium wrapper chain), else on the environment.
+the fence was set.  An attribute-path stop then calls that path.  The built-in halt sets a flag in the same locked
+section and calls nothing on the environment; the read-back is true only when the flag is set and no world call is
+running (it does not wait).  Only the endpoint's safety reset (``unfence``) lifts the fence, and for the built-in it
+clears the halt flag too.  The stop and read-back paths are resolved on ``env.unwrapped`` when the environment has
+one (a Gymnasium wrapper chain), else on the environment.
 
 Every call into package or upstream code is made inside ``try/except BaseException``: a ``SystemExit`` (for example
 ``sys.exit`` after a global ``rospy.signal_shutdown``) or ``KeyboardInterrupt`` is reported as the outcome of that
@@ -42,6 +48,7 @@ if __name__ == "__main__":
     if sys.path and os.path.realpath(sys.path[0] or os.curdir) == _HERE:
         del sys.path[0]
 
+import gc  # noqa: E402
 import importlib  # noqa: E402
 import importlib.util  # noqa: E402
 import json  # noqa: E402
@@ -225,6 +232,16 @@ def to_native(value, space):
     return value
 
 
+def _names_builtin(value):
+    """True when ``value`` is a mapping that tries to name a built-in (validation is separate)."""
+    return isinstance(value, dict) and "builtin" in value
+
+
+def _exact_halt(value):
+    """True only for exactly ``{"builtin": "halt"}``."""
+    return isinstance(value, dict) and set(value) == {"builtin"} and value.get("builtin") == "halt"
+
+
 def valid_path(path):
     """A public attribute path: dot-separated identifiers that start with a letter."""
     parts = path.split(".") if isinstance(path, str) and len(path) <= 200 else []
@@ -329,11 +346,15 @@ class Host(object):
         self.env = None
         self.config = None
         self.fenced = False
+        self.halted = False
+        self.builtin = False
         self.world_active = False
         self.exit_requested = None
         self.closed = False
         self.world = None
         self.control = None
+        self._construct_done = None
+        self._construct_box = None
 
     # -- start --------------------------------------------------------------------------------------------------
     def init(self, request):
@@ -351,6 +372,41 @@ class Host(object):
             raise Refused("invalid", "the stop and read-back must be public attribute paths")
         if not isinstance(kwargs, dict):
             raise Refused("invalid", "kwargs must be an object")
+        env = self._build_env(package_dir, entry, kwargs)
+        self.env = env
+        self.config = {"stop": stop, "readback": readback}
+        return self._described(env)
+
+    def init_builtin(self, request):
+        """Construct on the world lane and arm the built-in halt.  The caller is the main thread."""
+        package_dir, entry = request.get("package_dir"), request.get("entry")
+        kwargs = request.get("kwargs") or {}
+        if request.get("protocol") != PROTOCOL:
+            raise Refused("invalid", "protocol %r is not %r" % (request.get("protocol"), PROTOCOL))
+        if not isinstance(package_dir, str) or not os.path.isdir(package_dir):
+            raise Refused("invalid", "the package directory does not exist")
+        if not isinstance(entry, str) or not entry.startswith(".") or ":" not in entry:
+            raise Refused("invalid", "the entry must be a package-relative '.module:attribute'")
+        if not isinstance(kwargs, dict):
+            raise Refused("invalid", "kwargs must be an object")
+        if not _exact_halt(request.get("stop")) or not _exact_halt(request.get("readback")):
+            raise Refused("invalid", "stop and readback must both be exactly {'builtin': 'halt'}")
+        gc.disable()
+        self.builtin = True
+        self.config = {"stop": {"builtin": "halt"}, "readback": {"builtin": "halt"}}
+        self._construct_done = threading.Event()
+        self._construct_box = {}
+        self.world = Lane("world", self.world_call, self.channel)
+        self.world.submit(None, "__construct__", {"package_dir": package_dir, "entry": entry, "kwargs": kwargs})
+        self._construct_done.wait()
+        self.world.idle.wait()
+        error = self._construct_box.get("error")
+        if error is not None:
+            raise error
+        return self._construct_box["result"]
+
+    def _build_env(self, package_dir, entry, kwargs):
+        """Import and call the entry.  The caller chooses the thread."""
         self.apply_guard()
         sys.dont_write_bytecode = True
         package = types.ModuleType(PACKAGE)
@@ -367,11 +423,17 @@ class Host(object):
         env = target(**kwargs)
         if env is None:
             raise Refused("invalid", "the entry returned None, not an environment")
-        self.env = env
-        self.config = {"stop": stop, "readback": readback}
+        return env
+
+    def _described(self, env):
         return {"protocol": PROTOCOL, "pid": os.getpid(), "python": list(sys.version_info[:3]),
                 "action_space": describe_space(env.action_space),
                 "observation_space": describe_space(env.observation_space)}
+
+    def _construct(self, request):
+        env = self._build_env(request["package_dir"], request["entry"], request["kwargs"])
+        self.env = env
+        return self._described(env)
 
     @staticmethod
     def apply_guard():
@@ -402,6 +464,15 @@ class Host(object):
         return value
 
     def world_call(self, op, request):
+        if op == "__construct__":
+            try:
+                self._construct_box["result"] = self._construct(request)
+            except BaseException as exc:  # noqa: BLE001 - construction failure is delivered to the main thread
+                self._construct_box["error"] = exc
+            finally:
+                gc.collect()
+                self._construct_done.set()
+            return None
         with self.lock:
             if self.exit_requested is not None and op != "close":
                 raise Refused("exited", "the environment requested interpreter exit earlier (%s); only close is "
@@ -447,18 +518,27 @@ class Host(object):
         finally:
             with self.lock:
                 self.world_active = False
+            if self.builtin:
+                gc.collect()
 
     def stop(self):
         with self.lock:
             self.fenced = True
+            if self.builtin:
+                self.halted = True
             active = self.world_active
-        self.resolve(self.config["stop"])()
+        if not self.builtin:
+            self.resolve(self.config["stop"])()
         return active
 
     def control_call(self, op, request):
         if op == "stop":
             return {"world_active": self.stop()}
         if op == "readback":
+            if self.builtin:
+                with self.lock:
+                    confirmed = self.halted and not self.world_active
+                return {"value": True if confirmed else False}
             readback = self.config["readback"]
             value = self.resolve(readback["path"])()
             field = readback.get("field")
@@ -478,13 +558,18 @@ class Host(object):
             self.channel.send({"id": rid, "ok": False, "error": describe_error(Refused("invalid", "init first"))})
             return
         try:
-            result = self.init(first)
+            if _names_builtin(first.get("stop")) or _names_builtin(first.get("readback")):
+                result = self.init_builtin(first)
+            else:
+                result = self.init(first)
         except BaseException as exc:  # noqa: BLE001 - a failed construction (SystemExit included) is an outcome
             self.channel.send({"id": rid, "ok": False, "error": describe_error(exc)})
             return
         self.channel.send({"id": rid, "ok": True, "result": result})
-        self.world = Lane("world", self.world_call, self.channel)
-        self.control = Lane("control", self.control_call, self.channel)
+        if self.world is None:
+            self.world = Lane("world", self.world_call, self.channel)
+        if self.control is None:
+            self.control = Lane("control", self.control_call, self.channel)
         while True:
             request = self.channel.receive()
             if request is None:
@@ -504,6 +589,8 @@ class Host(object):
         elif op == "unfence":
             with self.lock:
                 self.fenced = False
+                if self.builtin:
+                    self.halted = False
                 active = self.world_active
             self.channel.send({"id": rid, "ok": True, "result": {"fenced": False, "world_active": active}})
             return
@@ -511,6 +598,8 @@ class Host(object):
             with self.lock:
                 state = {"fenced": self.fenced, "world_active": self.world_active,
                          "exit_requested": self.exit_requested, "closed": self.closed}
+                if self.builtin:
+                    state["halted"] = self.halted
             self.channel.send({"id": rid, "ok": True, "result": state})
             return
         else:
