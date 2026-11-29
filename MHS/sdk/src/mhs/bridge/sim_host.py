@@ -18,6 +18,12 @@ driven in a child process this endpoint starts and owns (:class:`ProcessHost`; t
         "source_refs": ["src/.../gazebo_connection.py:143", ...],
     }}
 
+A simulation with no upstream stop names the reserved built-in instead of an attribute path.  Both sides use the same
+spelling, which cannot be an attribute path (``{"builtin": "halt"}``).  ``halt`` sets a flag in the child; from then
+on the child refuses ``step`` and ``reset`` until a safety reset, and the read-back is true only when that flag is set
+and no world call is running.  Only this profile constructs the environment on the world lane and confines garbage
+collection to that lane.  An attribute-path profile is unchanged.
+
 The backend's ``backends`` entry (a package-relative ``.module:attribute``) is imported and called in the child, never
 in the endpoint.  The declaration is a contract about the backend: the paths, bounds and citation strings configure
 the SDK; they prove nothing about the simulator.  What the SDK guarantees:
@@ -88,6 +94,9 @@ _RESET_KWARGS = ("seed", "options")
 #: A read-back must read a state, never an acknowledgement of the request: these field names are refused.
 ACKNOWLEDGEMENT_FIELDS = frozenset({"success", "status_message", "ok", "ack", "acknowledged", "accepted", "result",
                                     "response", "message", "status"})
+#: The only reserved built-in stop.  The wire spelling is ``{"builtin": "halt"}``; the public label is ``builtin:halt``.
+BUILTIN_HALT = "halt"
+BUILTIN_LABEL = "builtin:halt"
 
 
 class ProcessProfileError(ValueError):
@@ -171,6 +180,22 @@ def _path(value: Any, name: str) -> str:
     return value
 
 
+def _builtin_decl(value: Any, name: str) -> str | None:
+    """``halt`` when ``value`` is the reserved built-in, ``None`` when it is not a built-in declaration.
+
+    A mapping that contains ``builtin`` must be exactly ``{"builtin": "halt"}``.  Anything else (an unknown name,
+    an extra key, a mix with an attribute path) is refused here, where profiles are validated.
+    """
+    if not isinstance(value, Mapping) or "builtin" not in value:
+        return None
+    if set(value) != {"builtin"}:
+        raise ProcessProfileError(f"{name} built-in must be exactly {{'builtin': 'halt'}}")
+    builtin = value.get("builtin")
+    if builtin != BUILTIN_HALT:
+        raise ProcessProfileError(f"{name} names unknown built-in {builtin!r}; the only built-in stop is 'halt'")
+    return BUILTIN_HALT
+
+
 @dataclass(frozen=True)
 class ProcessProfile:
     """A resolved ``isolated_process_v1`` declaration (see the module docstring)."""
@@ -187,6 +212,8 @@ class ProcessProfile:
     stop_timeout_s: float
     settle_timeout_s: float
     source_refs: tuple[str, ...] = ()
+    #: ``halt`` when stop and read-back are the reserved built-in; ``None`` for an attribute-path profile.
+    stop_builtin: str | None = None
 
     @classmethod
     def resolve(cls, config: Mapping[str, Any]) -> "ProcessProfile":
@@ -204,26 +231,35 @@ class ProcessProfile:
                 or any(name not in _RESET_KWARGS for name in kwargs)):
             raise ProcessProfileError("reset_kwargs must list the distinct native reset keywords (a subset of "
                                       "['seed', 'options'])")
-        stop = _path(config.get("stop"), "stop")
-        readback = config.get("readback")
-        if not isinstance(readback, Mapping) or set(readback) - {"path", "field", "equals"} \
-                or "path" not in readback or "equals" not in readback:
-            raise ProcessProfileError("readback must be {'path': ..., 'field': ... (optional), 'equals': ...}: the "
-                                      "simulator state that confirms the stop")
-        path = _path(readback.get("path"), "readback.path")
-        field = readback.get("field")
-        if field is not None:
-            field = _path(field, "readback.field")
-        if path == stop:
-            raise ProcessProfileError("readback.path must differ from stop: what a stop call returns acknowledges "
-                                      "the request, it does not read the simulator's state")
-        last = (field or path).rsplit(".", 1)[-1]
-        if last.lower() in ACKNOWLEDGEMENT_FIELDS:
-            raise ProcessProfileError(f"readback reads {last!r}, an acknowledgement of the request; it must read a "
-                                      "state the simulator's stepping depends on")
-        equals = readback.get("equals")
-        if isinstance(equals, float) or not isinstance(equals, (bool, int, str)):
-            raise ProcessProfileError("readback.equals must be a boolean, an integer or a string (compared exactly)")
+        stop_builtin = _builtin_decl(config.get("stop"), "stop")
+        readback_builtin = _builtin_decl(config.get("readback"), "readback")
+        if stop_builtin is not None or readback_builtin is not None:
+            if stop_builtin != BUILTIN_HALT or readback_builtin != BUILTIN_HALT:
+                raise ProcessProfileError("stop and readback must both be exactly {'builtin': 'halt'}, or both be "
+                                          "attribute paths")
+            stop, path, field, equals = BUILTIN_LABEL, BUILTIN_LABEL, None, True
+        else:
+            stop = _path(config.get("stop"), "stop")
+            readback = config.get("readback")
+            if not isinstance(readback, Mapping) or set(readback) - {"path", "field", "equals"} \
+                    or "path" not in readback or "equals" not in readback:
+                raise ProcessProfileError("readback must be {'path': ..., 'field': ... (optional), 'equals': ...}: the "
+                                          "simulator state that confirms the stop")
+            path = _path(readback.get("path"), "readback.path")
+            field = readback.get("field")
+            if field is not None:
+                field = _path(field, "readback.field")
+            if path == stop:
+                raise ProcessProfileError("readback.path must differ from stop: what a stop call returns acknowledges "
+                                          "the request, it does not read the simulator's state")
+            last = (field or path).rsplit(".", 1)[-1]
+            if last.lower() in ACKNOWLEDGEMENT_FIELDS:
+                raise ProcessProfileError(f"readback reads {last!r}, an acknowledgement of the request; it must read a "
+                                          "state the simulator's stepping depends on")
+            equals = readback.get("equals")
+            if isinstance(equals, float) or not isinstance(equals, (bool, int, str)):
+                raise ProcessProfileError("readback.equals must be a boolean, an integer or a string (compared exactly)")
+            stop_builtin = None
         refs = config.get("source_refs", ())
         if not isinstance(refs, (list, tuple)) or len(refs) > 20 or any(
                 not isinstance(ref, str) or not ref or len(ref) > 500 for ref in refs):
@@ -237,7 +273,7 @@ class ProcessProfile:
             stop=stop, readback_path=path, readback_field=field, readback_equals=equals,
             stop_timeout_s=_bound(config, "stop_timeout_s", 0.001, 60.0),
             settle_timeout_s=_bound(config, "settle_timeout_s", 0.0, 600.0),
-            source_refs=tuple(refs),
+            source_refs=tuple(refs), stop_builtin=stop_builtin,
         )
 
     def confirms(self, value: Any) -> bool:
@@ -247,14 +283,21 @@ class ProcessProfile:
 
     @property
     def readback_label(self) -> str:
+        if self.stop_builtin:
+            return f"builtin:{self.stop_builtin}"
         return f"{self.readback_path}(){'.' + self.readback_field if self.readback_field else ''}"
 
     def descriptor(self) -> dict[str, Any]:
+        if self.stop_builtin:
+            stop: Any = {"builtin": self.stop_builtin}
+            readback: Any = {"builtin": self.stop_builtin}
+        else:
+            stop = self.stop
+            readback = {"path": self.readback_path, "field": self.readback_field, "equals": self.readback_equals}
         return {"mode": PROCESS_MODE, "reset_kwargs": list(self.reset_kwargs),
                 "start_timeout_s": self.start_timeout_s, "step_timeout_s": self.step_timeout_s,
                 "reset_timeout_s": self.reset_timeout_s, "close_timeout_s": self.close_timeout_s,
-                "stop": self.stop, "readback": {"path": self.readback_path, "field": self.readback_field,
-                                                "equals": self.readback_equals},
+                "stop": stop, "readback": readback,
                 "stop_timeout_s": self.stop_timeout_s, "settle_timeout_s": self.settle_timeout_s,
                 "source_refs": list(self.source_refs)}
 
@@ -277,6 +320,19 @@ class ProcessProfile:
         if "seed" not in self.reset_kwargs:
             out.append("The native reset accepts no seed: no seed capability is served and no seeded determinism is "
                        "claimed.")
+        if self.stop_builtin:
+            out.append("The stop builtin:halt is the SDK simulation host refusing to advance the simulation; it is "
+                       "not an upstream function. The host sets a halt flag on its control lane and then refuses "
+                       "step and reset until a safety reset. The read-back is True only when that flag is set and no "
+                       "world call is running. A step that was already running is not interrupted; it must end within "
+                       "the settle bound or the stop stays unconfirmed.")
+            out.append("A safety reset clears the halt flag and the fence. It does not rewind the simulation. Close "
+                       "is still accepted while the flag is set, as on any declared-stop host.")
+            out.append("The environment is constructed, stepped, reset and closed on the host's world lane. Automatic "
+                       "garbage collection is off in the host process, and the world lane runs an explicit collection "
+                       "after each world call. A library thread that enables or runs collection itself, and an "
+                       "abnormal exit that skips finalizers, are outside this confinement. A factory that registers a "
+                       "signal handler fails construction, because the world lane is not the main thread.")
         return out
 
 
@@ -510,11 +566,17 @@ class ProcessHost:
                 self._state = "starting"
             try:
                 self._spawn()
+                profile = self.profile
+                if profile.stop_builtin:
+                    stop_doc: Any = {"builtin": profile.stop_builtin}
+                    readback_doc: Any = {"builtin": profile.stop_builtin}
+                else:
+                    stop_doc = profile.stop
+                    readback_doc = {"path": profile.readback_path, "field": profile.readback_field}
                 result = self._roundtrip("init", {
                     "protocol": PROTOCOL, "package_dir": self.package_dir, "entry": self.entry,
-                    "kwargs": self.options, "stop": self.profile.stop,
-                    "readback": {"path": self.profile.readback_path, "field": self.profile.readback_field}},
-                    lane="world", timeout_s=self.profile.start_timeout_s, starting=True)
+                    "kwargs": self.options, "stop": stop_doc, "readback": readback_doc},
+                    lane="world", timeout_s=profile.start_timeout_s, starting=True)
                 if not isinstance(result, Mapping) or result.get("protocol") != PROTOCOL:
                     raise HostUnavailable("the simulator host answered with another protocol")
                 spaces = (space_from(result.get("action_space")), space_from(result.get("observation_space")))
