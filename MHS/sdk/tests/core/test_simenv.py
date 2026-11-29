@@ -590,6 +590,47 @@ class BuildTests(_Case):
             self.assertEqual((dest / "pkg" / "assets" / "sub" / "model.xml").read_text(encoding="utf-8"),
                              "<mujoco/>\n")
 
+    def test_the_export_does_not_run_the_lfs_smudge_filter(self) -> None:
+        # git-lfs configures a smudge filter that `git archive` runs. With it the export held object contents on a
+        # host that had git-lfs and the objects (2026-11-28, seven recorded packages) and pointer files anywhere
+        # else, and a missing object made the filter download into the clone. The export must hold the committed
+        # blob on every host; fetch_lfs replaces it afterwards, digest by digest. Runs git itself: a stub cannot
+        # tell whether a filter ran.
+        import shutil as _shutil
+
+        if _shutil.which("git") is None:
+            self.skipTest("git is not installed")
+
+        def git(cwd: Path, *args: str) -> str:
+            env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+            done = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True)
+            return done.stdout.strip()
+
+        pointer = ("version https://git-lfs.github.com/spec/v1\n"
+                   "oid sha256:" + "ab" * 32 + "\nsize 4\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            git(repo, "init", "-q")
+            (repo / ".gitattributes").write_text("*.bin filter=lfs -text\n", encoding="utf-8")
+            (repo / "mesh.bin").write_text(pointer, encoding="utf-8")
+            git(repo, "add", ".gitattributes", "mesh.bin")
+            git(repo, "commit", "-q", "-m", "pointer")
+            commit = git(repo, "rev-parse", "HEAD")
+            # a required smudge filter in the clone's own config, as `git lfs install --local` writes it; this one
+            # rewrites every filtered file, so a filtered export is visible
+            git(repo, "config", "filter.lfs.smudge", "sh -c 'cat >/dev/null; printf SMUDGED'")
+            git(repo, "config", "filter.lfs.required", "true")
+            plain = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit], capture_output=True,
+                                   check=True, env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
+                                                        GIT_CONFIG_SYSTEM=os.devnull))
+            self.assertIn(b"SMUDGED", plain.stdout)   # the hazard is real with this git: a plain archive is filtered
+            dest = Path(tmp) / "export"
+            self.assertEqual(export_source(repo, commit, dest), [])
+            self.assertEqual((dest / "mesh.bin").read_text(encoding="utf-8"), pointer)
+
     def test_a_link_that_points_outside_the_tree_is_left_out_of_the_export(self) -> None:
         # hanshangzhu/collab_qrc has jetson_ws/src/CMakeLists.txt -> /opt/ros/...: the export stopped with a
         # traceback (tarfile.AbsoluteLinkError). Such a link is not created and is reported.

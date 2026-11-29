@@ -651,12 +651,15 @@ def _lfs_batch_url(repo_url: str) -> str:
     return base + ".git/info/lfs/objects/batch"
 
 
-def fetch_lfs(source_dir: str | Path, repo_url: str, cache_dir: str | Path, *, max_bytes: int) -> dict[str, int]:
+def fetch_lfs(source_dir: str | Path, repo_url: str, cache_dir: str | Path, *, max_bytes: int,
+              local_stores: Sequence[str | Path] = ()) -> dict[str, int]:
     """Replace git-lfs pointers in an exported tree with copies of their objects.
 
-    Pointers are regular files of at most 1024 bytes in the git-lfs pointer format. Objects are resolved through
-    the batch API of ``repo_url`` (at most 100 per request), downloaded to ``<cache_dir>/<oid[:2]>/<oid>`` unless
-    that file already has the pointer's size and SHA-256, and copied over the pointer. The copy is not a link:
+    Pointers are regular files of at most 1024 bytes in the git-lfs pointer format. An object is taken from
+    ``<cache_dir>/<oid[:2]>/<oid>`` when that file has the pointer's size and SHA-256, else copied there from one
+    of ``local_stores`` (git-lfs object stores, ``<store>/<oid[:2]>/<oid[2:4]>/<oid>``, read only, same check),
+    else resolved through the batch API of ``repo_url`` (at most 100 per request) and downloaded. The server is
+    contacted only for objects that neither the cache nor a local store has. The object is copied over the pointer. The copy is not a link:
     the tree is mounted into a container. A digest or size mismatch raises and leaves that pointer file as it was.
     ``max_bytes`` refuses a larger total of pointer sizes before any download. The result is ``objects`` and
     ``bytes``; the build compares them with the record.
@@ -677,7 +680,27 @@ def fetch_lfs(source_dir: str | Path, repo_url: str, cache_dir: str | Path, *, m
         if previous is not None and previous != size:
             raise SimError(f"git-lfs oid {oid} is listed with two sizes ({previous} and {size})")
         by_oid[oid] = size
-    items = [{"oid": oid, "size": size} for oid, size in by_oid.items()]
+    cache = Path(cache_dir)
+    wanted: dict[str, int] = {}
+    for oid, size in by_oid.items():
+        dest = cache / oid[:2] / oid
+        if _cached_ok(dest, oid, size):
+            continue
+        for store in local_stores:
+            local = Path(store) / oid[:2] / oid[2:4] / oid
+            if _cached_ok(local, oid, size):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                temporary = dest.with_name(dest.name + f".{os.getpid()}.tmp")
+                try:
+                    shutil.copyfile(local, temporary)
+                    os.replace(temporary, dest)
+                finally:
+                    if temporary.exists():
+                        temporary.unlink()
+                break
+        else:
+            wanted[oid] = size
+    items = [{"oid": oid, "size": size} for oid, size in wanted.items()]
     downloads: dict[str, tuple[str, dict[str, str]]] = {}
     batch_url = _lfs_batch_url(repo_url)
     for start in range(0, len(items), _LFS_BATCH):
@@ -708,11 +731,10 @@ def fetch_lfs(source_dir: str | Path, repo_url: str, cache_dir: str | Path, *, m
                                                        for key, value in header.items()):
                 raise SimError(f"LFS batch headers for {obj['oid']} are not strings")
             downloads[obj["oid"]] = (href, {str(key): str(value) for key, value in header.items()})
-    missing = [oid for oid in by_oid if oid not in downloads]
+    missing = [oid for oid in wanted if oid not in downloads]
     if missing:
         raise SimError(f"LFS batch omitted {missing[0]}")
-    cache = Path(cache_dir)
-    for oid, size in by_oid.items():
+    for oid, size in wanted.items():
         dest = cache / oid[:2] / oid
         if not _cached_ok(dest, oid, size):
             href, header = downloads[oid]
@@ -1215,6 +1237,63 @@ def _git(clone: Path, *args: str, text: bool = True) -> subprocess.CompletedProc
     )
 
 
+#: git-lfs installs a smudge filter that `git archive` runs: with it the export holds object contents on a host that
+#: has git-lfs and the objects, and pointer files elsewhere, and a missing object makes the filter download into the
+#: clone. The export switches the filter off, so every host exports the pointer files of the commit; `fetch_lfs`
+#: then replaces them, digest by digest.
+_NO_LFS_FILTER = ("-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false")
+
+
+def _git_archive(clone: Path, treeish: str) -> subprocess.CompletedProcess[Any]:
+    env = _git_env()
+    env["GIT_LFS_SKIP_SMUDGE"] = "1"
+    return start_process(
+        ["git", "--no-optional-locks", *_NO_LFS_FILTER, "-C", str(clone), "archive", "--format=tar", treeish],
+        capture_output=True, text=False, stdin=subprocess.DEVNULL, env=env,
+    )
+
+
+def lfs_stores(clone: str | Path) -> list[Path]:
+    """The git-lfs object stores of a clone and of its checked-out submodules (``<git dir>/lfs/objects``).
+
+    They are read, never written: an object found there with the pointer's size and SHA-256 needs no download.
+    """
+    found: list[Path] = []
+
+    def git_dir(checkout: Path) -> Path | None:
+        dot = checkout / ".git"
+        if dot.is_dir():
+            return dot
+        if dot.is_file():
+            try:
+                first = dot.read_text(encoding="utf-8", errors="replace").splitlines()[0]
+            except (OSError, IndexError):
+                return None
+            if first.startswith("gitdir:"):
+                target = Path(first[len("gitdir:"):].strip())
+                return target if target.is_absolute() else (checkout / target).resolve()
+        return None
+
+    top = git_dir(Path(clone))
+    if top is None:
+        return found
+    pending, seen = [top], set()
+    while pending and len(seen) < 256:
+        current = pending.pop()
+        if current in seen or not current.is_dir():
+            continue
+        seen.add(current)
+        store = current / "lfs" / "objects"
+        if store.is_dir():
+            found.append(store)
+        modules = current / "modules"
+        if modules.is_dir():
+            for config in sorted(modules.glob("**/config")):   # each submodule's git dir holds a config file
+                if (config.parent / "HEAD").is_file():
+                    pending.append(config.parent)
+    return found
+
+
 def _git_ok(result: subprocess.CompletedProcess[Any], what: str) -> None:
     if result.returncode == 0:
         return
@@ -1306,7 +1385,7 @@ def _export_submodules(clone: Path, commit: str, dest: Path, depth: int) -> list
         elif target.exists():
             shutil.rmtree(target)
         target.mkdir(parents=True)
-        archive = _git(checkout, "archive", "--format=tar", gitlink, text=False)
+        archive = _git_archive(checkout, gitlink)
         _git_ok(archive, f"git archive of submodule {path}")
         left_out += [f"{path}/{item}" for item in _extract(archive.stdout or b"", target)]
         left_out += [f"{path}/{item}" for item in _export_submodules(checkout, gitlink, target, depth + 1)]
@@ -1323,7 +1402,7 @@ def export_source(clone: Path, commit: str, dest: Path) -> list[str]:
     elif dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
-    archive = _git(clone, "archive", "--format=tar", commit, text=False)
+    archive = _git_archive(clone, commit)
     _git_ok(archive, f"git archive {commit[:12]} in {clone}")
     left_out = _extract(archive.stdout or b"", dest)
     return left_out + _export_submodules(clone, commit, dest, 1)
@@ -1535,7 +1614,8 @@ def _fetch_declared(planned: Mapping[str, Any], src: Path, warnings: list[str], 
         if not isinstance(repo, str) or not repo:
             _failure(planned, "lfs", "environment.lfs needs upstream.repo_url")
         try:
-            fetched = fetch_lfs(src, repo, Path(planned["paths"]["cache_lfs"]), max_bytes=max_lfs_bytes)
+            fetched = fetch_lfs(src, repo, Path(planned["paths"]["cache_lfs"]), max_bytes=max_lfs_bytes,
+                                local_stores=lfs_stores(planned["clone"]))
         except SimError as exc:
             _failure(planned, "lfs", str(exc))
         if fetched["objects"] != declared_objects or fetched["bytes"] != declared_bytes:

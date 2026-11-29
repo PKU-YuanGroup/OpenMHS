@@ -30,10 +30,12 @@ Exit codes are the CLI table. 2 is usage: a bad flag, an unknown package, or a r
 
 | Step | Network | Command |
 |---|---|---|
-| host fetch | the build host, only when the record has `lfs` or `assets` | download the named git-lfs objects and asset files; the bytes are data and nothing is executed |
+| host fetch | the build host, only when the record has `lfs` or `assets` | download the named git-lfs objects and asset files; the bytes are data and nothing is executed. A git-lfs object that the clone's own object store (`.git/lfs/objects`, read only) or the cache already holds with the pointer's size and SHA-256 is not downloaded |
 | install | the container's default network | `uv venv --python <minor> /env`, then each command of `environment.install`, then `uv pip freeze` |
 | gate | `--network none`, read-only | `/env/bin/python -m mhs.driver check <package> --root <tree> --backend sim --json --no-report` |
 | serve | `--network none`, read-only, and `-i` | `/env/bin/python -m mhs serve <package> --backend sim --stdio --state-dir /state` |
+
+The export never runs git-lfs's smudge filter: `git archive` is called with the filter switched off, so every host exports the pointer files of the commit, and only a record with `lfs` gets them replaced. Without that the export held object contents on a host with git-lfs and the objects, pointer files on any other, and a missing object made the filter download into the clone.
 
 `serve --mcp` passes `--mcp` in place of `--stdio`. Nothing listens on a network port. The serve command never includes `--allow-hardware`, `--arm`, `-p` or `--publish`.
 
