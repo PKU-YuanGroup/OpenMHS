@@ -232,11 +232,47 @@ class McpLifecycleTests(unittest.TestCase):
             self.assertTrue(bridge.estop()['safe_state_achieved']);self.assertTrue(bridge.reset()['reset'])
         finally:release.set();self.wait_retired(bridge)
 
-    def test_a_status_read_in_flight_does_not_unprove_a_finished_stop(self):
+    def test_a_status_read_released_within_the_budget_delays_the_proof(self):
         # The server reads state while it retires a command the e-stop cancelled.
-        # That read is an ordinary get_status. It must not turn a stop whose
-        # protective observation already matched into SAFE_STATE_UNREACHED.
-        bridge,peer=self.make();entered,release=threading.Event(),threading.Event();errors=[]
+        # That read is an ordinary get_status. The proof waits for it, inside the
+        # stop budget, and samples again. While it is pending the safe state is
+        # not achieved.
+        bridge,peer=self.make();entered,release=threading.Event(),threading.Event()
+        observed,errors,during=[],[],[]
+        def before(message,lane):
+            if lane=='normal' and message['params'].get('name')=='get_status':entered.set();release.wait(2)
+        def after(message,response,lane):
+            if lane=='protective' and message['params'].get('name')=='get_status' and not observed:
+                observed.append(bridge.safety_status()['safe_state']['achieved'])
+                self.assertGreaterEqual(bridge.safety_status()['pending_mcp'],1)
+            return response
+        peer.before=before;peer.after=after
+        def read():
+            try:bridge.read('main')
+            except Exception as exc:errors.append(exc)
+        worker=threading.Thread(target=read);worker.start();self.assertTrue(entered.wait(1))
+        def stop():
+            during.append(bridge.estop())
+        stopper=threading.Thread(target=stop);stopper.start()
+        try:
+            until=time.monotonic()+1
+            while not observed and time.monotonic()<until:time.sleep(.001)
+            self.assertTrue(observed);self.assertEqual(observed,[False])
+            release.set();stopper.join(1);worker.join(1)
+            self.assertFalse(stopper.is_alive());self.assertTrue(during[0]['safe_state_achieved'],during)
+            self.assertEqual(peer.trigger_status,'STOP')
+            self.assertTrue(bridge.safety_status()['safe_state']['achieved'])
+            self.assertFalse(bridge.safety_status()['pending_mcp'])
+            self.assertTrue(bridge.reset()['reset'])
+        finally:
+            release.set();stopper.join(2);worker.join(2)
+        self.assertEqual(errors,[])
+
+    def test_a_status_read_held_past_the_budget_withholds_the_proof(self):
+        # The read's own deadline stays past the 300 ms stop, so the failure is
+        # the withheld proof and not the read timing out on its own.
+        bridge,peer=self.make();bridge._config['request_timeout_ms']=2000
+        entered,release=threading.Event(),threading.Event();errors=[]
         def before(message,lane):
             if lane=='normal' and message['params'].get('name')=='get_status':entered.set();release.wait(2)
         peer.before=before
@@ -245,16 +281,52 @@ class McpLifecycleTests(unittest.TestCase):
             except Exception as exc:errors.append(exc)
         worker=threading.Thread(target=read);worker.start();self.assertTrue(entered.wait(1))
         try:
-            self.assertTrue(bridge.estop()['safe_state_achieved'])
-            status=bridge.safety_status()
-            self.assertEqual(status['pending_mcp'],1)
-            self.assertTrue(status['safe_state']['achieved'])
+            stopped=bridge.estop()
+            self.assertTrue(stopped['performed']);self.assertFalse(stopped['safe_state_achieved'])
+            self.assertTrue(bridge._latched)
+            self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
+            self.assertGreaterEqual(bridge.safety_status()['pending_mcp'],1)
         finally:
             release.set();worker.join(2)
         self.assertEqual(errors,[])
-        self.assertFalse(bridge.safety_status()['pending_mcp'])
+        self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
+        peer.before=None
+        self.assertTrue(bridge.estop()['safe_state_achieved']);self.assertTrue(bridge.reset()['reset'])
+
+    def test_a_declared_read_that_changes_the_peer_cannot_commit_a_stale_stop(self):
+        # Review reproduction: the protective get_status samples STOP, then a
+        # normal resource read (declared non-effectful) flips the peer to RUN
+        # before that sample could be committed.
+        bridge,peer=self.make();seen=[]
+        def after(message,response,lane):
+            name=(message.get('params') or {}).get('name')
+            if name=='get_status' and lane=='protective':
+                seen.append(json.loads(response['result']['content'][0]['text'])['trigger_status'])
+                if len(seen)==1:
+                    peer.trigger_status='RUN'
+                    bridge.read('main')
+            return response
+        peer.after=after
+        stopped=bridge.estop()
+        self.assertTrue(stopped['safe_state_achieved'],stopped)
+        self.assertEqual(peer.trigger_status,'STOP')
+        self.assertEqual(seen[0],'STOP');self.assertIn('RUN',seen);self.assertEqual(seen[-1],'STOP')
+        stops=[c for c in peer.calls if c['lane']=='protective' and c['message']['params']['name']=='run_control']
+        observations=[c for c in peer.calls if c['lane']=='protective' and c['message']['params']['name']=='get_status']
+        self.assertGreaterEqual(len(stops),2)
+        self.assertGreaterEqual(len(observations),2)
+        self.assertFalse(bridge._config['tools']['get_status']['effectful'])
         self.assertTrue(bridge.safety_status()['safe_state']['achieved'])
-        self.assertTrue(bridge.reset()['reset'])
+        self.assertFalse(bridge.safety_status()['remote_uncertain'])
+
+    def test_a_stop_whose_budget_cannot_fund_dispatch_reports_not_performed(self):
+        bridge,peer=self.make();before=len(peer.calls)
+        stopped=bridge.estop('late',{'extra':{'deadline_at':time.monotonic()}})
+        self.assertFalse(stopped['performed']);self.assertFalse(stopped['safe_state_achieved'])
+        self.assertNotIn('estop',stopped);self.assertTrue(bridge._latched)
+        self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
+        self.assertEqual(len(peer.calls),before)
+        with self.assertRaises(Exception):bridge.reset()
 
     def test_an_effectful_call_in_flight_still_blocks_the_stop_proof(self):
         bridge,peer=self.make();entered,release=threading.Event(),threading.Event()

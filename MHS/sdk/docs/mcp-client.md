@@ -92,13 +92,25 @@ reset revalidates the exact current proof. A later contrary observation revokes
 it. A successful-looking response, RPC cancellation, local flag, transport
 disconnect, or closing a worker is not physical-stop evidence.
 
-The generation counts effectful ordinary requests only, at admission and when
-the request retires. A non-effectful read, including the state read the server
-starts while it retires a cancelled command, does not supersede a stop whose
-protective observation already matched, and it does not make `safety_status`
-report the safe state unreached while that read is still in flight. An effectful
-request still does, and so does a protective exchange that has not retired.
-`pending_mcp` still counts every owner, reads included.
+The generation counts every ordinary request, at admission and when the request
+retires. A tool declared non-effectful counts the same as an effectful one.
+Before the committed observation, the transaction waits for pending ordinary
+exchanges to retire. The wait ends at the stop deadline. A short read therefore
+delays the proof by the time that read takes. When the deadline arrives first,
+the proof is withheld, the latch stays engaged, and the server retries. When an
+ordinary exchange retires across a sample and nothing ordinary remains pending,
+that sample is not the proof: the transaction takes one fresh observation, and
+one fresh stop when the peer was not in the declared state. `safety_status`
+reports the safe state reached only when no exchange is pending. `pending_mcp`
+counts every owner.
+
+The server and the bridge share the deadline the bridge stamps when it enters
+the stop. The server's wait ends at that instant, so a delay before entry leaves
+the declared stop intact. A transaction whose remaining budget cannot fund
+dispatch of its protective command reports `performed` false: the software latch
+is engaged and the safe state is not achieved. A definition whose
+`stop_timeout_ms` leaves that command no initial slice is refused when the
+driver is compiled.
 
 Set `MHS_ESTOP_TRACE` to a file path before the process imports `mhs` to record
 e-stop timing. The variable is read once. Events are buffered and appended to

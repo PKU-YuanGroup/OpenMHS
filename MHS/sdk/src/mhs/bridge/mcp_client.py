@@ -91,9 +91,19 @@ class _Exchange:
     abandoned: bool = False
 
 
+def _no_dispatch_budget(exc):
+    """True when an exchange refused to start because its deadline had arrived."""
+    if not isinstance(exc, signals.Busy):
+        return False
+    text = str(getattr(exc, 'message', '') or exc)
+    return 'no dispatch budget' in text
+
+
 class McpClientBridge(Bridge):
     bridge_kind = 'mcp-client'
     bridge_id = 'mhs.bridge.mcp_client'
+    #: The server waits until the deadline this bridge stamps on entry.
+    shares_estop_deadline = True
 
     def __init__(self, config, *, transport=None, device_id=None, resource_id='main', validation=False):
         super().__init__(device_id=device_id)
@@ -108,10 +118,9 @@ class McpClientBridge(Bridge):
         self._safety_lane = threading.Lock()
         self._ordinary_lane = threading.Lock()
         self._pending = {}
-        # Effectful ordinary requests only, counted at admission and retirement.
-        # A non-effectful read cannot change the controlled peer, so it does not
-        # supersede a stop proof. The server reads state while it retires a
-        # command the e-stop cancelled; that read is one of these.
+        # Every ordinary request, counted at admission and retirement. A tool
+        # declared non-effectful is not evidence that its body leaves the peer
+        # alone, so it supersedes a stop proof the same way an effect does.
         self._normal_generation = 0
         self._observation_revision = 0
         self._discovered = False
@@ -319,7 +328,7 @@ class McpClientBridge(Bridge):
             encoded(message, self._config['max_message_bytes'])
             exchange = _Exchange(ident, tool, lane, effectful)
             self._pending[ident] = exchange
-            if lane == 'normal' and effectful:
+            if lane == 'normal':
                 self._normal_generation += 1
             if effectful:
                 self._safe = False
@@ -358,7 +367,7 @@ class McpClientBridge(Bridge):
                 finally:
                     with self._condition:
                         self._pending.pop(ident, None)
-                        if lane == 'normal' and effectful:
+                        if lane == 'normal':
                             self._normal_generation += 1
                         exchange.event.set()
                         self._condition.notify_all()
@@ -372,7 +381,7 @@ class McpClientBridge(Bridge):
             except BaseException as exc:
                 if worker.ident is None:
                     self._pending.pop(ident, None)
-                    if lane == 'normal' and effectful:
+                    if lane == 'normal':
                         self._normal_generation += 1
                     exchange.error = exc
                     exchange.event.set()
@@ -540,6 +549,82 @@ class McpClientBridge(Bridge):
         return {name: copy.deepcopy(get_path(results[self._config['reads'][name]['tool']],
                                           self._config['reads'][name]['path'])) for name in names}
 
+    def _normal_pending_locked(self):
+        """True when any ordinary exchange is still owned. The caller holds the condition."""
+        return any(item.lane == 'normal' for item in self._pending.values())
+
+    def _await_normal_retirement(self, context, epoch):
+        """Wait until no ordinary exchange is pending, or the stop deadline wins.
+
+        Returns false when one is still pending at the deadline, or the bridge
+        has closed, or a newer stop advanced the epoch. The proof is withheld
+        then: the latch stays, and the server retries.
+        """
+        deadline = context.extra['deadline_at']
+        with self._condition:
+            while self._normal_pending_locked():
+                if self.closed or epoch != self.estop_epoch or time.monotonic() >= deadline:
+                    return False
+                self._condition.wait(min(0.01, max(0.0, deadline - time.monotonic())))
+            return not self.closed and epoch == self.estop_epoch
+
+    def _observe_after_retirement(self, context, epoch, safety):
+        """Commit a fresh observation taken after ordinary exchanges have retired.
+
+        Returns ``(achieved, retry)``. A sample taken while a normal exchange
+        was pending, or crossed by one, is not the proof: this waits out the
+        retirement inside the transaction deadline and samples again. One such
+        resample stays inside this attempt, so a short read delays the proof
+        instead of spending the fresh stop. ``retry`` asks for that one fresh
+        stop when the peer was not in the declared state, or a normal exchange
+        retired across the sample and nothing is left pending. A budget that
+        ends first returns ``(False, False)``.
+        """
+        for sample in range(2):
+            context.extra['protective_later'] = 0
+            if time.monotonic() >= self._exchange_deadline(context, protective=True):
+                return False, False
+            with self._condition:
+                generation = self._normal_generation
+                pending_before = self._normal_pending_locked()
+            value, _ident = self._exchange(safety['observe'], {}, context, epoch, protective=True)
+            # The retirement wait must not run while this thread holds the
+            # condition or the owner guard: the exchange being waited on
+            # retires under the condition, and an owned transport finishes
+            # under its own lock.
+            wait = False
+            with self._condition, self._owner_guard() as owner:
+                pending = bool(self._pending)
+                same = generation == self._normal_generation
+                matched = get_path(value, safety['path']) == safety['equals']
+                clean = (not pending_before) and same and not pending
+                achieved = ((self._owned_peer is None or owner is not None)
+                            and clean and not self.closed and epoch == self.estop_epoch and matched)
+                if achieved:
+                    self._debt = False
+                    self._safe = True
+                    self._safe_epoch = epoch
+                    self._proof = self._proof_value(epoch, generation, owner)
+                    return True, False
+                if self.closed or epoch != self.estop_epoch:
+                    return False, False
+                if pending or pending_before or not same:
+                    if sample == 0:
+                        wait = True
+                    elif not self._pending and epoch == self.estop_epoch:
+                        return False, True
+                    else:
+                        return False, False
+                else:
+                    return False, True
+            if wait and self._await_normal_retirement(context, epoch):
+                continue
+            with self._condition:
+                if not self._pending and not self.closed and epoch == self.estop_epoch:
+                    return False, True
+            return False, False
+        return False, False
+
     def _stop(self, context, *, engage):
         with self._condition:
             if engage:
@@ -556,35 +641,29 @@ class McpClientBridge(Bridge):
             # No automatic retry of ordinary effects. One protective retry is
             # allowed only after all requests that invalidated a proof retire.
             for _attempt in range(2):
-                with self._condition:
-                    normal_pending = self._effect_pending_locked()
-                    generation = self._normal_generation
-                result['performed'] = True
                 # One command, then one observation. Do not reserve a share for
                 # the single protective retry: that retry is a new attempt.
                 context.extra['protective_later'] = 1
-                self._exchange(safety['command'], safety['arguments'], context, epoch, protective=True)
-                context.extra['protective_later'] = 0
-                value, _ident = self._exchange(safety['observe'], {}, context, epoch, protective=True)
-                with self._condition, self._owner_guard() as owner:
-                    # A non-effectful read still in flight, including the state
-                    # read of a command this stop just cancelled, does not undo
-                    # an observation that already matched. An effectful owner,
-                    # or a protective exchange that has not retired, does.
-                    blocked = self._stop_blocked_locked()
-                    achieved = ((self._owned_peer is None or owner is not None)
-                                and not normal_pending and generation == self._normal_generation
-                                and not blocked and not self.closed and epoch == self.estop_epoch
-                                and get_path(value, safety['path']) == safety['equals'])
-                    if achieved:
-                        self._debt = False
-                        self._safe = True
-                        self._safe_epoch = epoch
-                        self._proof = self._proof_value(epoch,generation,owner)
-                        result['safe_state_achieved'] = True
-                        result['_proof'] = self._proof
-                    if achieved or self.closed or blocked or epoch != self.estop_epoch:
+                if time.monotonic() >= self._exchange_deadline(context, protective=True):
+                    break
+                result['performed'] = True
+                try:
+                    self._exchange(safety['command'], safety['arguments'], context, epoch, protective=True)
+                except Exception as exc:
+                    if _no_dispatch_budget(exc):
+                        with self._condition:
+                            sent = any(item.lane == 'protective' for item in self._pending.values())
+                        if _attempt == 0 and not sent:
+                            result['performed'] = False
                         break
+                    raise
+                achieved, retry = self._observe_after_retirement(context, epoch, safety)
+                if achieved:
+                    result['safe_state_achieved'] = True
+                    result['_proof'] = self._proof
+                    break
+                if not retry:
+                    break
         except Exception:
             with self._condition:
                 self._debt = True
@@ -595,11 +674,28 @@ class McpClientBridge(Bridge):
         return result
 
     def estop(self, reason='', ctx=None):
+        # The stop's clock starts here, when the protective transaction is
+        # entered, not when the server began waiting to call us. A caller
+        # deadline already on the context still caps it. The same instant is
+        # published for the server, so the two waits end together.
+        context = BridgeContext.coerce(ctx)
+        deadline = time.monotonic() + self._config['stop_timeout_ms'] / 1000.0
+        caller = context.extra.get('deadline_at')
+        if isinstance(caller, (int, float)) and not isinstance(caller, bool):
+            deadline = min(deadline, float(caller))
+        clock = context.extra.get('estop_bridge_clock')
+        if isinstance(clock, dict):
+            clock['deadline_at'] = deadline
+        entered = context.extra.get('estop_bridge_entered')
+        signal = getattr(entered, 'set', None)
+        if callable(signal):
+            signal()
         if _estop_trace.on:
             _estop_trace.event('bridge_enter', transport=type(self._transport).__name__,
                                stop_ms=self._config['stop_timeout_ms'],
                                request_ms=self._config['request_timeout_ms'])
-        result = self._stop(_context(ctx, self._config['stop_timeout_ms']), engage=True)
+        stamped = {**context.__dict__, 'extra': {**context.extra, 'deadline_at': deadline}}
+        result = self._stop(_context(stamped, self._config['stop_timeout_ms']), engage=True)
         if _estop_trace.on:
             _estop_trace.event('bridge_leave', achieved=bool(result.get('safe_state_achieved')),
                                performed=bool(result.get('performed')))
@@ -628,21 +724,10 @@ class McpClientBridge(Bridge):
             self._latched = False
         return {'reset': True}
 
-    def _effect_pending_locked(self):
-        """True when an effectful ordinary request is still owned. The caller holds the condition."""
-        return any(item.lane == 'normal' and item.effectful for item in self._pending.values())
-
-    def _stop_blocked_locked(self):
-        """True when a pending owner can still change the peer or is itself a stop.
-
-        The caller holds the condition. A non-effectful read is not such an owner.
-        """
-        return any(item.effectful or item.lane == 'protective' for item in self._pending.values())
-
     def safety_status(self):
         with self._condition, self._owner_guard() as owner:
             achieved = ((self._owned_peer is None or owner is not None) and self._safe and not self._debt
-                        and not self._stop_blocked_locked() and not self.closed
+                        and not self._pending and not self.closed
                         and self._safe_epoch == self.estop_epoch)
             return {'estop': {'native': self.estop_native}, 'safe_state': {'achieved': achieved},
                     'pending_mcp': len(self._pending), 'remote_uncertain': self._debt}

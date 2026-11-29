@@ -27,6 +27,23 @@ def fail(message):
     raise DriverDefinitionError('MCP client: ' + message)
 
 
+def _stop_command_allowance_ms(request_ms, stop_ms):
+    """Initial protective-command slice, in milliseconds, with the whole stop still ahead.
+
+    Same split as ``McpClientBridge._exchange_deadline`` when one observation
+    follows the command. The pre-dispatch check refuses a slice that is not
+    still in the future, so an allowance of 0 cannot send the command. A
+    positive fraction of a millisecond can: that check is
+    ``monotonic() >= deadline``, and the worker's 1 ms floor applies only
+    after the command has been admitted.
+    """
+    if stop_ms >= 2 * request_ms:
+        return float(request_ms)
+    if request_ms <= stop_ms:
+        return stop_ms / 2.0
+    return float(stop_ms - 1)
+
+
 def integer(value, label, maximum, minimum=1):
     if type(value) is not int or not minimum <= value <= maximum:
         fail(f'{label} must be an integer in {minimum}..{maximum}')
@@ -340,6 +357,9 @@ def compile_mcp_client(raw, commands=None, reads=None, writes=None):
     result = copy.deepcopy(raw)
     result['request_timeout_ms'] = integer(raw.get('request_timeout_ms', 1000), 'request timeout', 60000)
     result['stop_timeout_ms'] = integer(raw.get('stop_timeout_ms', 1000), 'stop timeout', 10000)
+    if (safety is not None and _stop_command_allowance_ms(
+            result['request_timeout_ms'], result['stop_timeout_ms']) <= 0):
+        fail('stop timeout cannot fund dispatch of its protective command')
     result['max_message_bytes'] = integer(raw.get('max_message_bytes', MAX_BYTES), 'message budget', MAX_BYTES)
     if type(raw.get('owned_transport', True)) is not bool:
         fail('owned_transport must be boolean')

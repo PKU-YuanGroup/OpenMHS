@@ -66,6 +66,8 @@ class McpClientDriver(_FamilyDriver):
     implemented; every hardware construction refuses before import or I/O.
     """
     family = 'mcp-client'
+    #: Server waits from this driver's bridge entry until the bridge's own deadline.
+    shares_estop_deadline = True
     mcp_config = {}
 
     @classmethod

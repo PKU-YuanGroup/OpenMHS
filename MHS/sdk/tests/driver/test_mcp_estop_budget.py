@@ -1,21 +1,17 @@
-"""The MCP e-stop's two clocks, and what G6 counts while the latch is held.
+"""The MCP e-stop's shared clock, and what G6 counts while the latch is held.
 
 The protective transaction is one command exchange plus a fresh observation
 (``McpClientBridge._stop``). Each exchange is capped at ``request_timeout_ms``
-and the whole transaction at ``stop_timeout_ms`` (``McpClientBridge.estop`` /
-``_context``). The server waits a different budget: ``safety.estop.latency_ms``,
-or 1000 ms when that is absent (``MHSServer._estop_budget_ms`` /
-``attempt.done.wait``). Whichever clock is shorter abandons the confirmation.
+and the whole transaction at ``stop_timeout_ms``. The bridge stamps that
+deadline when it enters the stop. A driver with ``shares_estop_deadline`` makes
+the server wait until that same instant, so a delay before entry leaves the
+declared stop intact. ``safety.estop.latency_ms`` is still what a device
+without that flag waits, and a class that declares this transaction publishes
+a latency at least as long as ``stop_timeout_ms``.
 
-On the Rigol exemplar those budgets are equal and only one request long, so a
-command that uses the dispatch budget it was given leaves the observation with
-no budget. The bridge returns ``estop='engaged'`` and ``safe_state_achieved``
-false; the server reports ``bridge_reports_unsafe`` and retries. On the SDK
-fixture the stop is 1500 ms and the server still waits the default 1000 ms, so
-a confirmation that is inside the declared stop is reported as a timeout.
-
-G6 then counts that retry's native exchanges (phase ``estop``, no bridge
-``call``) as commands that got past the latch.
+G6 counts a command that reaches the native or the bridge after the latch.
+The server's own protective retries (phase ``estop``) are not commands that
+got past the latch.
 """
 from __future__ import annotations
 
@@ -192,6 +188,72 @@ class ProtectiveBudgetTests(unittest.TestCase):
         self.assertLessEqual(protective[0]["timeout_ms"], 250)
         self.assertTrue(stopped["safe_state_achieved"], stopped)
         self.assertEqual(protective[1]["message"]["params"]["name"], "get_status")
+
+    def test_a_delay_before_entry_does_not_shorten_the_shared_deadline(self):
+        """Both budgets are 400 ms, and the bridge is entered 200 ms late.
+
+        The protective command then takes 242 ms. The bridge's own clock still
+        has the full 400 ms from entry. The server used to start its 400 ms at
+        the call and report a timeout while the bridge confirmed.
+        """
+        peer, client, server, device, session = _open(FIXTURE)
+        self.addCleanup(close_server, server)
+        self.addCleanup(client.close)
+        live = server.devices[device]
+        live.safety.estop["latency_ms"] = 400
+        live.bridge.inner._config["stop_timeout_ms"] = 400
+        burned = {"done": False}
+
+        def before(message, lane):
+            params = message.get("params") or {}
+            if burned["done"] or lane != "protective" or params.get("name") != "run_control":
+                return
+            burned["done"] = True
+            time.sleep(0.242)
+
+        peer.before = before
+        original = McpClientBridge.estop
+
+        def delayed(self, reason="", ctx=None):
+            time.sleep(0.200)
+            return original(self, reason, ctx)
+
+        McpClientBridge.estop = delayed
+        self.addCleanup(setattr, McpClientBridge, "estop", original)
+        stopped = client.estop("budget", device_id=device, session_id=session)
+        self.assertTrue(burned["done"])
+        self.assertEqual(stopped["status"], "completed", stopped)
+        self.assertTrue(stopped["output"]["safe_state_achieved"], stopped)
+
+    def test_a_stop_that_cannot_fund_its_command_is_refused_at_compile(self):
+        """The initial command slice is 0 only when the stop is 1 ms and shorter than the request.
+
+        ``monotonic() >= deadline`` is the pre-dispatch check, so a positive
+        fraction of a millisecond can still send. ``stop_timeout_ms`` 1 with
+        ``request_timeout_ms`` 1 leaves a 0.5 ms slice and is accepted. The
+        worker's 1 ms floor applies only after admission.
+        """
+        import importlib
+
+        from mhs.driver.mcp_client_config import compile_mcp_client
+        from mhs.driver.mcp_client_driver import _command_maps
+        from mhs.driver.spec import DriverDefinitionError
+
+        module = import_driver_module(FIXTURE)
+        raw = dict(module.CONFIG)
+        raw["request_timeout_ms"] = 500
+        raw["stop_timeout_ms"] = 1
+        with self.assertRaises(DriverDefinitionError) as caught:
+            compile_mcp_client(raw, _command_maps(module.Driver), module.Driver.reads)
+        self.assertIn("cannot fund dispatch", str(caught.exception))
+        raw["request_timeout_ms"] = 1
+        raw["stop_timeout_ms"] = 1
+        compiled = compile_mcp_client(raw, _command_maps(module.Driver), module.Driver.reads)
+        self.assertEqual(compiled["stop_timeout_ms"], 1)
+        self.assertEqual(compiled["request_timeout_ms"], 1)
+        peer = importlib.import_module(".fake", module.__package__).ControlledPeer()
+        bridge = McpClientBridge(compiled, transport=peer)
+        self.addCleanup(bridge.close)
 
 
 class LatchCountTests(unittest.TestCase):
