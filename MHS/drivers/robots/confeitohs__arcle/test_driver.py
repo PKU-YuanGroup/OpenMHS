@@ -160,7 +160,7 @@ class RawARCCases(unittest.TestCase):
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["safety"]["risk_class"], "R0")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium:ARCLE/RawARCEnv-v0", "F0"))
+                         ("custom:RawARCEnv pure-Python fake (no physics)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),

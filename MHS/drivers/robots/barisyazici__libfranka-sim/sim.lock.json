@@ -1,0 +1,81 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install ."
+  ],
+  "constraints": [],
+  "resolved": [
+   "absl-py==2.5.1",
+   "etils==1.13.0",
+   "fsspec==2026.9.0",
+   "gitdb==4.0.12",
+   "gitpython==3.2.1",
+   "glfw==2.11.0",
+   "importlib-resources==7.1.0",
+   "mujoco==3.2.7",
+   "numpy==1.26.4",
+   "pyopengl==3.1.10",
+   "robot-descriptions==3.3.0",
+   "smmap==5.0.3",
+   "tqdm==4.70.1",
+   "trimesh==5.2.2",
+   "typing-extensions==4.16.0",
+   "zipp==4.1.2"
+  ],
+  "build_env": {
+   "SETUPTOOLS_SCM_PRETEND_VERSION": "0.0.0+gd893e17dc"
+  },
+  "assets": [
+   {
+    "url": "https://github.com/google-deepmind/mujoco_menagerie/archive/feadf76d42f8a2162426f7d226a3b539556b3bf5.tar.gz",
+    "sha256": "3a7a116f4eecf511966c173f5a14bf394c77712f0a5538a2c46f5b1836906c78",
+    "bytes": 466906232,
+    "path": "mujoco_menagerie",
+    "unpack": "tar"
+   }
+  ],
+  "run_env": {
+   "FR3_MJCF": "/assets/mujoco_menagerie/mujoco_menagerie-feadf76d42f8a2162426f7d226a3b539556b3bf5/franka_fr3_v2/fr3v2.xml",
+   "FRANKA_HAND_MJCF": "/assets/mujoco_menagerie/mujoco_menagerie-feadf76d42f8a2162426f7d226a3b539556b3bf5/franka_emika_panda/hand.xml"
+  }
+ },
+ "upstream": {
+  "commit": "d893e17dc77a338a92a1673a8e616c8b251cc5a9"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:d1b36d2968bf9905dfa074c8f4934d21abc9610c51b53ad59271f519db6fe8cf",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.FIDELITY_UNREAD"
+  ]
+ },
+ "fake_gate_digest": "sha256:ebd116084c598bb9669a8eb461d06bc67dc134e5a5c5d7a7c3c12ab3f20b84e4",
+ "checked_at": "2026-11-29",
+ "notes": "the version 0.0.0+gd893e17dc was given to the build (SETUPTOOLS_SCM_PRETEND_VERSION) because the tree is exported without git metadata (`git describe` of the pinned commit: no tag)"
+}

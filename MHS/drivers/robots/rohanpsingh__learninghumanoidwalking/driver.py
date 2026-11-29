@@ -16,17 +16,18 @@ sets a control is refused with ``MHS.SAFETY.LIMITS_UNSET`` before the native ste
 ``site-limits.json`` supplies a bound, and ``site-limits.example.json`` is operator example data, not a model
 value.
 
-The device is simulated (R0): there is no hardware backend, no physical stop and no hardware run.  MuJoCo is not
-installed where the gate runs and package code never imports the clone, so ``backends["fake"]`` is this package's
-stand-in ``mujoco`` module (``fake.py``).  It reads the same MJCF for the joint layout, the actuator targets and the
-option timestep, but its integration is a placeholder motor-driven acceleration, not MuJoCo's physics; the fidelity
-``gaps`` say so.  A backend name that ``backends`` does not list (``sim``) imports the real ``mujoco`` module and
-loads the same file; that path was not run here.
+The device is simulated (R0): there is no hardware backend, no physical stop and no hardware run.  ``backends["fake"]``
+is this package's stand-in ``mujoco`` module (``fake.py``): it reads the same MJCF for the joint layout, the actuator
+targets and the option timestep, but its integration is a placeholder motor-driven acceleration, not MuJoCo's physics,
+and the class-level fidelity contract describes that F0 fake.  A backend name that ``backends`` does not list
+(``sim``) imports the real ``mujoco`` module and loads the same file; ``fidelity_by_backend["sim"]`` then publishes
+the real engine's F1 contract instead of the fake's.
 
 The environment task layer of ``JvrcWalkEnv`` (action smoothing, PD control, clock and mode observations, rewards,
 termination and the reduced generated XML) is NOT COVERED by this world driver; the notes and fidelity gaps say so.
 Every Fact cites a text file of the clone at commit cd8c6557beadb9d25045624fb50eeb487b0e8fdd.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+model-authored and unreviewed: the fake backend is checked in this workspace and the sim backend is the
+orchestrator's execution.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -100,18 +101,16 @@ class Jvrc1Scene(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the time step and the lockstep clock; the values below are this package's.
+    #: The fidelity contract of the F0 fake this package deploys (spec 05-fidelity section 2, FID-002).  The real
+    #: engine the sim backend opens is F1 and is published separately in ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "mujoco:jvrc1 scene",
-        "fidelity_level": "F1",
+        "engine": "analytic:jvrc1-motor-fake",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state; the bridge takes no "
-                     "seed input and cap.world.reset.v1 restores the model defaults, so a run repeats exactly on the "
-                     "same engine but no seed selects a different state.  The stand-in fake is deterministic in the "
-                     "same sense but is not MuJoCo.",
+            "notes": "the fake uses fixed model defaults and deterministic placeholder updates; no RNG or "
+                     "MuJoCo trajectory comparison is involved",
         },
         "timestep_ms": 1.0,
         "realtime_factor": 0,
@@ -142,6 +141,15 @@ class Jvrc1Scene(MujocoDriver):
             "hardware",
         ],
     }
+    #: The real engine's contract (spec 05-fidelity section 2.1, FID-002), selected only on the sim backend so the
+    #: real endpoint does not inherit the fake's F0 contract.  The project declares the mujoco engine
+    #: (pyproject.toml:12), the served scene includes jvrc1.xml
+    #: (models/jvrc_mj_description/xml/scene.xml:3), whose option sets timestep 0.001 s
+    #: (models/jvrc_mj_description/xml/jvrc1.xml:8), and resolves its meshes from ../meshes
+    #: (models/jvrc_mj_description/xml/jvrc1.xml:4); the bridge's reset is
+    #: mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529), whereas the upstream MujocoEnv.reset
+    #: starts from mj_resetData (envs/common/mujoco_env.py:113-116) and its reset_model sets the nominal pose
+    #: (envs/common/base_humanoid_env.py:247-269).
     fidelity_by_backend = {
         "fake": {
             "engine": "analytic:jvrc1-motor-fake",
@@ -152,5 +160,68 @@ class Jvrc1Scene(MujocoDriver):
                 "notes": "the fake uses fixed model defaults and deterministic placeholder updates; no RNG or "
                          "MuJoCo trajectory comparison is involved",
             },
+        },
+        "sim": {
+            "engine": "mujoco:jvrc1 scene",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "kind none and seed_control none. cap.world.reset.v1 accepts a seed for the class contract "
+                         "and does not use it, and the bridge is configured with seed 0 "
+                         "(MHS/sdk/src/mhs/driver/families.py:2175-2184). The reset ignores that argument, restores "
+                         "the model defaults with mj_resetData and mj_forward, and returns the configured seed "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529). The endpoint serves no cap.world.seed.v1 "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:439-462). The upstream MujocoEnv.reset starts from "
+                         "mj_resetData (envs/common/mujoco_env.py:113-116) and its reset_model sets the nominal pose "
+                         "(envs/common/base_humanoid_env.py:247-269), which this raw bridge does not. A fresh-endpoint "
+                         "comparison on 2026-11-29 (reset seed 20261129, eight steps) matched as one trajectory "
+                         "(equal state hashes and equal observations). That match does not support a seeded or exact "
+                         "claim, because the reset argument selects no state",
+            },
+            "timestep_ms": 1.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            # pyproject.toml:12 pins mujoco==3.4.0. The bridge selects and executes the integration checkpoint
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:608-653,785-812).
+            "snapshot_restore": True,
+            "gaps": [
+                "F1: rigid-body dynamics with contacts, but no actuator dynamics or sensor noise; "
+                "the floor plane (models/jvrc_mj_description/xml/scene.xml:22) and the collision geoms with their "
+                "condim defaults (xml/jvrc1.xml:11,14-15,164) are the model's own, the model states no friction "
+                "coefficients (xml/jvrc1.xml:10-19) so MuJoCo's defaults apply, and the 34 direct torque motors "
+                "(xml/jvrc1.xml:451-492) inherit ctrllimited=false and forcelimited=false (xml/jvrc1.xml:13); "
+                "none of it was validated against a physical JVRC1. The native model defines ideal force, torque, "
+                "gyro and accelerometer channels (models/jvrc_mj_description/xml/jvrc1.xml:494-511). The served "
+                "endpoint does not publish those channels (MHS/sdk/src/mhs/bridge/mujoco.py:467-478,488-506)",
+                "the upstream environment layer is NOT COVERED: JvrcWalkEnv's reduced XML (built by "
+                "envs/jvrc/gen_xml.py from this scene, envs/jvrc/gen_xml.py:8, :76-89), its action smoothing and "
+                "rewards (envs/common/base_humanoid_env.py:199-227), its PD control (robots/robot_base.py:41-62, "
+                "envs/common/robot_interface.py:493-511), its clock and mode observations "
+                "(envs/jvrc/jvrc_walk.py:65-67), and its reset nominal pose "
+                "(envs/common/base_humanoid_env.py:247-269) are not modelled; this driver serves the raw MJCF control "
+                "vector of the card's models[0], not the environment's policy action, and its reset restores the "
+                "MJCF qpos0 instead of the nominal_pose BaseHumanoidEnv.reset_model sets",
+                "the upstream control period is 25 ms (envs/jvrc/configs/base.yaml:2), so one environment step is "
+                "25 physics ticks (envs/common/mujoco_env.py:32-33 and robots/robot_base.py:37-39,56,88); "
+                "cap.world.step.v1's ticks are the model's 1 ms physics steps and the bridge serves no "
+                "PD/action-smoothing layer",
+                "No wall-clock pacing. Each command tick advances one 1 ms MuJoCo physics step "
+                "(models/jvrc_mj_description/xml/jvrc1.xml:8; the mj_step loop has no wall-clock scheduling, "
+                "MHS/sdk/src/mhs/bridge/mujoco.py:546-570)",
+                "snapshot_restore is true: pyproject.toml:12 pins mujoco==3.4.0, whose state API provides "
+                "mj_getState, mj_setState and mj_stateSize, and the bridge selects and executes the integration "
+                "checkpoint (MHS/sdk/src/mhs/bridge/mujoco.py:608-653,785-812)",
+                "no motor declares a ctrlrange (xml/jvrc1.xml:451-492), so the bridge publishes action.ctrl as "
+                "operator_required: a step that sets it is refused until the site's site-limits.json bounds it, and "
+                "site-limits.example.json is operator example data, not a model bound",
+                "the bridge exposes no camera or rgb_array rendering; the scene's skybox and groundplane materials "
+                "(models/jvrc_mj_description/xml/scene.xml:11-17) are compiled but nothing renders them, and no "
+                "physical JVRC1 robot is modelled or validated against hardware",
+                "the pinned source states no comparison of the served raw scene with the upstream JvrcWalkEnv, and no "
+                "trajectory of this package was compared with that environment or a physical JVRC1; the F1 claim "
+                "rests on the model's rigid-body contacts, not on a measured match",
+            ],
         },
     }

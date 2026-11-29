@@ -12,14 +12,15 @@ and 15 degrees of freedom (seven arm hinges, two finger slides and the box's fre
 position actuators for joint1 to joint7 and one general actuator for finger_joint1.  The two finger joints are coupled
 by an equality constraint.  The integration step is 0.005 s with the implicitfast integrator.
 
-The device is simulated (R0): there is no hardware backend and no physical robot is driven.  MuJoCo is not installed
-where the acceptance gate runs, so ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py), which
-reads the model shape and actuator control ranges from the same MJCF text but integrates a placeholder motion instead
-of the engine's physics; the fidelity ``gaps`` below state every difference.
+The device is simulated (R0): there is no hardware backend and no physical robot is driven.  The ``sim`` backend is
+the official MuJoCo engine loading the same MJCF through the MHS ``MujocoBridge``; the ``fake`` backend is this
+package's stand-in ``mujoco`` module (fake.py), which reads the model shape and actuator control ranges from the same
+MJCF text but integrates a placeholder motion instead of the engine's physics.  The class-level ``fidelity`` below
+describes the fake (F0); ``fidelity_by_backend["sim"]`` describes the real engine (F1), and each contract's ``gaps``
+state its differences.
 
 Every Fact cites a line of the clone at commit 40a35e7e481b358cd7f9d939c7ff4e0c23826098.  This package is
-model-authored and unreviewed: it is checked on the fake backend only, and nothing here ran the MuJoCo engine or a
-robot.
+model-authored and unreviewed: the fake gate is its evidence, and nothing here was validated against a physical robot.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -90,21 +91,29 @@ class SemanticDigitalTwin(MujocoDriver):
              ref=f"{MJCF_ADAPTER}:61"),
         Fact("The upstream MJCF adapter iterates the spec's actuators when building its world", source="upstream_code",
              ref=f"{MJCF_ADAPTER}:82"),
+        Fact("The upstream MJCF adapter reads each actuator's ctrlrange into its world model", source="upstream_code",
+             ref=f"{MJCF_ADAPTER}:415"),
+        Fact("The upstream requirements list embreex for trimesh raycasting", source="upstream_code",
+             ref="requirements.txt:15"),
+        Fact("The upstream requirements list random_events", source="upstream_code", ref="requirements.txt:17"),
+        Fact("The upstream pins mujoco 3.3.5", source="upstream_code", ref="requirements.txt:34"),
+        Fact("The upstream simulation adapter imports the Multiverse mujoco connector", source="upstream_code",
+             ref="src/semantic_digital_twin/adapters/multi_sim.py:11"),
         Fact("The package requires Python 3.10 or newer", source="upstream_code", ref="pyproject.toml:17"),
     ]
     safe_state = ("the simulation stops advancing: after an e-stop no step or reset is accepted until "
                   "mhs.safety.reset clears the latch, and the world state stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity FID-002).  The bridge derives the engine,
-    #: the determinism kind, the timestep and the lockstep clock; the gaps below are this package's.
+    #: The contract of the analytic stand-in this package deploys (spec 05-fidelity F0), not of the MuJoCo engine.
+    #: fake.py reads the 5 ms step and the eight actuator ranges from resources/mjcf/mjx_single_cube_no_mesh.xml:101-118
+    #: but integrates a placeholder update, so this contract claims no dynamics.
     fidelity = {
-        "engine": "mujoco:mjx_single_cube_no_mesh",
-        "fidelity_level": "F1",
+        "engine": "analytic:MuJoCo API stand-in (no MuJoCo engine)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates the MJCF deterministically from mj_resetData and the model has no random "
-                     "element, so a fixed ctrl sequence and tick count repeat the trajectory.  The package's fake "
-                     "backend is deterministic too, but its placeholder motion is not the engine's physics.",
+            "notes": "The stand-in applies one fixed placeholder update per tick from mj_resetData, so a fixed ctrl "
+                     "sequence and tick count repeat it.  That is a stand-in trajectory, not a MuJoCo result.",
         },
         "timestep_ms": 5.0,
         "realtime_factor": 0,
@@ -112,23 +121,73 @@ class SemanticDigitalTwin(MujocoDriver):
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the model's integration "
-            "step, joint dimensions and actuator control ranges and moves each actuated joint toward its control "
-            "target; it computes no inertias, contacts, equality constraints or actuator dynamics, so no trajectory "
-            "here is an engine result",
+            "F0: the fake is a kinematic analytic state update, not a physics simulation: it parses the model's "
+            "integration step, joint dimensions and actuator control ranges and moves each actuated joint toward "
+            "its control target; it computes no inertias, contacts, equality constraints or actuator dynamics",
             "the box's free joint and the finger equality constraint are not simulated: the box qpos values stay "
             "at zero, and only finger_joint1 is actuated, so finger_joint2 stays at zero instead of following it",
-            "the bridge reset calls mj_resetData and starts from the model defaults (zero qpos in the stand-in), "
-            "not from the home, pickup or pickup1 keyframes of the model",
+            "reset calls mj_resetData and starts from the model defaults (zero qpos in the stand-in), not from the "
+            "home, pickup or pickup1 keyframes of the model",
             "the upstream simulation adapter uses the external Multiverse connector (mujoco_connector) in "
-            "src/semantic_digital_twin/adapters/multi_sim.py, which this package neither installs nor runs; the "
+            "src/semantic_digital_twin/adapters/multi_sim.py:11, which this package neither installs nor runs; the "
             "package serves the MJCF model directly through the MujocoBridge",
             "no rendering, cameras or sensor publication: only the bridge's time, qpos, qvel and ctrl state is "
             "exposed",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the model's 5 ms step only",
             "the model is a simulation asset: no physical robot is modelled or controlled and nothing here was "
             "validated against hardware",
-            "MuJoCo is not installed where the acceptance gate runs, so the stand-in was not compared with an "
-            "engine load of this model",
         ],
+    }
+    #: The real engine's contract (spec 05-fidelity FID-002).  The official MuJoCo engine (the clone pins 3.3.5 at
+    #: requirements.txt:34) loads the same MJCF (resources/mjcf/mjx_single_cube_no_mesh.xml:1) through the MHS
+    #: MujocoBridge; the model states the 5 ms step and implicitfast integrator at :118, the eight actuators at
+    #: :101-115, and the floor and box contact scene at :141-153.  The bridge reads model.opt.timestep
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:180-181), resets with mj_resetData plus mj_forward (:522-529) and steps with
+    #: mj_step (:546-570).  It was not validated against a physical robot.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco:mjx_single_cube_no_mesh",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "The MuJoCo bridge publishes determinism none: cap.world.reset.v1 restores the model "
+                         "defaults with mj_resetData plus mj_forward and applies no reset seed "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529), the bridge capability declares none because a "
+                         "state API does not establish callback, plugin or RNG determinism "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:444-445), and reset has no seed control "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:690-691). Two fresh-endpoint trajectories matched in the "
+                         "recorded eight-step check on 2026-11-29; that match is limited to that run and is not a "
+                         "replay guarantee.",
+            },
+            "timestep_ms": 5.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": True,
+            "gaps": [
+                "Contact is modelled between the box and floor. The Panda links and fingers have no collision geoms "
+                "in this scene, so it cannot simulate finger-box grasp contact. The model includes position "
+                "actuators and a finger equality constraint, with no sensor or noise model "
+                "(resources/mjcf/mjx_single_cube_no_mesh.xml:72-84,96-115,143-152)",
+                "the bridge resets with mj_resetData plus mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529), "
+                "starting from the model's reference configuration qpos0 (zero arm and finger coordinates and the "
+                "box at its body pose 0.5 0 0.03, resources/mjcf/mjx_single_cube_no_mesh.xml:149-150), not from the "
+                "home, pickup or pickup1 keyframes of the model (resources/mjcf/mjx_single_cube_no_mesh.xml:156-165)",
+                "the package serves the MJCF directly through the MHS MujocoBridge; the upstream's own Multiverse "
+                "connector (src/semantic_digital_twin/adapters/multi_sim.py:11) and its semantic world layer are not "
+                "run",
+                "no rendering, cameras or sensor publication: the bridge exposes only its world state (time, qpos, "
+                "qvel, ctrl, tick, timestep and seed) and a native checkpoint "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:488-508), not camera images or sensor arrays",
+                "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the model's 5 ms step only",
+                "The scene models a simplified Panda arm and gripper "
+                "(resources/mjcf/mjx_single_cube_no_mesh.xml:1,39-84). The endpoint controls only the simulation, "
+                "and the model has no hardware validation.",
+                "the pinned MJCF states no determinism property and the bridge publishes determinism none "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:444-445); reset ignores the seed (MHS/sdk/src/mhs/bridge/"
+                "mujoco.py:690-691). The two fresh-endpoint trajectories matched in the recorded eight-step check. "
+                "No replay guarantee is declared.",
+            ],
+        },
     }
