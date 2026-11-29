@@ -9864,35 +9864,10 @@ def _new_session_id() -> str:
     return "mhs_s_" + canonical.ulid() + secrets.token_hex(8)
 
 
-def _numpy_scalar_non_finite(value: Any) -> bool | None:
-    """None when ``value`` is not a NumPy 0-d scalar; otherwise whether it is NaN or infinite.
-
-    ``np.float64`` is a Python ``float`` and is handled by the float branch.
-    ``np.float32`` is not. Booleans and integers, including NumPy integers that
-    subclass ``int``, are finite and are not reported here.
-    """
-    if isinstance(value, (bool, int)):
-        return None
-    if getattr(value, "shape", None) != ():
-        return None
-    if type(value).__module__.split(".", 1)[0] != "numpy":
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return not math.isfinite(number)
-
-
 def _has_non_finite(value: Any, _depth: int = 0) -> bool:
     """True when ``value`` contains NaN or an infinity anywhere (not JSON)."""
-    if isinstance(value, bool) or isinstance(value, int):
-        return False
     if isinstance(value, float):
         return not math.isfinite(value)
-    scalar = _numpy_scalar_non_finite(value)
-    if scalar is not None:
-        return scalar
     if _depth > 64:
         return False
     if isinstance(value, Mapping):
@@ -9908,16 +9883,9 @@ def _without_non_finite(value: Any, _depth: int = 0) -> Any:
     Used only for an e-stop (never refused, plan 3.6), so that its receipt and
     digests stay canonical JSON; a subtree nested deeper than
     :func:`_has_non_finite` looks is dropped (None) for the same reason.
-    A finite NumPy scalar is left unchanged. A non-finite one becomes None,
-    the same as a non-finite Python float.
     """
-    if isinstance(value, bool) or isinstance(value, int):
-        return value
     if isinstance(value, float):
         return value if math.isfinite(value) else None
-    scalar = _numpy_scalar_non_finite(value)
-    if scalar is not None:
-        return None if scalar else value
     if _depth > 64:
         return None if isinstance(value, (Mapping, list, tuple)) else value
     if isinstance(value, Mapping):

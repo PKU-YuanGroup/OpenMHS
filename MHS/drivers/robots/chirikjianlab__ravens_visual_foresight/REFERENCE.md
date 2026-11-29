@@ -38,11 +38,7 @@ Inputs:
 | `ticks` | integer |  |  |  | Transitions to advance; the action is applied at every tick |
 | `action` | object |  | yes |  | The action applied at each tick, shaped by the environment's action space |
 | `action.pose0` | array |  | yes |  |  |
-| `action.pose0[0]` | array |  |  |  |  |
-| `action.pose0[1]` | array |  |  |  |  |
 | `action.pose1` | array |  | yes |  |  |
-| `action.pose1[0]` | array |  |  |  |  |
-| `action.pose1[1]` | array |  |  |  |  |
 | `action.pose0[0][0]` | number |  |  | 0.25 .. 0.75; (upstream_code: ravens/environments/environment.py:89-102) |  |
 | `action.pose0[0][1]` | number |  |  | -0.5 .. 0.5; (upstream_code: ravens/environments/environment.py:89-102) |  |
 | `action.pose0[0][2]` | number |  |  | 0.0 .. 0.28; (upstream_code: ravens/environments/environment.py:89-102) |  |

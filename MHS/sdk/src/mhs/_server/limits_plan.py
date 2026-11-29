@@ -351,47 +351,15 @@ def _values(payload: Any, probe: _Probe) -> list[Any]:
     return out
 
 
-def _contains_number(value: Any, depth: int = 0) -> bool:
-    """True when ``value`` sets a number, or a container that holds one.
-
-    An empty object or array does not. A position with no numeric leaf is
-    covered, so it does not count as a value at an unlimited numeric leaf.
-    """
-    if isinstance(value, bool) or value is None:
-        return False
-    if isinstance(value, (int, float)):
-        return True
-    if depth > 64:
-        return False
-    if isinstance(value, Mapping):
-        return any(_contains_number(item, depth + 1) for item in value.values())
-    if isinstance(value, (list, tuple)):
-        return any(_contains_number(item, depth + 1) for item in value)
-    return False
-
-
 def present_paths(plan: BindingPlan, payload: Any, paths: Sequence[str]) -> list[str]:
-    """The ``paths`` for which ``payload`` sets a value.
-
-    An empty array or object carries none. For a numeric leaf no limit covers
-    (a path in ``plan.unlimited``), the same rule as
-    :func:`mhs.limits.unlimited_numeric_leaves` decides what counts: a position
-    is covered when every numeric leaf below it has an effective rule, an
-    object or array with no numeric leaf is covered, and an array is covered
-    when every position is. A value at such a leaf counts only when it sets a
-    number. An ``operator_required`` path keeps the non-empty-container check.
-    """
-    unlimited = set(plan.unlimited)
+    """The ``paths`` for which ``payload`` carries a value (an empty array or object carries none)."""
     found: list[str] = []
     for path in paths:
         probe = plan.probes.get(path)
         if probe is None:
             continue
         for value in _values(payload, probe):
-            if path in unlimited:
-                if not _contains_number(value):
-                    continue
-            elif value is None or (isinstance(value, (list, tuple, Mapping)) and not value):
+            if value is None or (isinstance(value, (list, tuple, Mapping)) and not value):
                 continue
             found.append(path)
             break

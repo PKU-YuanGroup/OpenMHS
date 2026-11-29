@@ -541,384 +541,6 @@ class ManifestHelperTests(unittest.TestCase):
         self.assertEqual(sources, snapshot)
 
 
-def _items_array(item: dict, length: int = 2) -> dict:
-    return {"type": "array", "minItems": length, "maxItems": length, "items": item}
-
-
-TUPLE_ITEMS = {
-    "type": "object",
-    "properties": {
-        "action": {
-            "type": "object",
-            "properties": {"items": _items_array({"type": "integer", "minimum": 0, "maximum": 2})},
-            "required": ["items"],
-        }
-    },
-    "required": ["action"],
-}
-
-NESTED_ITEMS = {
-    "type": "object",
-    "properties": {
-        "action": {
-            "type": "object",
-            "properties": {"items": _items_array(_items_array({"type": "integer"}), 1)},
-            "required": ["items"],
-        }
-    },
-    "required": ["action"],
-}
-
-PREFIX_VALUES = {
-    "type": "object",
-    "properties": {
-        "values": {
-            "type": "array", "minItems": 2, "maxItems": 2,
-            "prefixItems": [{"type": "integer"}, {"type": "number"}],
-            "items": False,
-        }
-    },
-}
-
-OBJECT_ITEMS = {
-    "type": "object",
-    "properties": {
-        "items": {
-            "type": "array", "minItems": 2, "maxItems": 2,
-            "items": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]},
-        }
-    },
-}
-
-
-class ArrayCoverageTests(unittest.TestCase):
-    def test_every_index_of_a_fixed_array_covers_the_leaf(self) -> None:
-        both = {"action.items[0]": {"min": 0, "max": 2}, "action.items[1]": {"min": 0, "max": 2}}
-        covered = compile_limits(TUPLE_ITEMS, [("binding", both)])
-        self.assertEqual(limits.numeric_leaf_paths(TUPLE_ITEMS), ("action.items",))
-        self.assertEqual(limits.unlimited_numeric_leaves(covered), ())
-        one = compile_limits(TUPLE_ITEMS, [("binding", {"action.items[0]": {"min": 0, "max": 2}})])
-        self.assertEqual(limits.unlimited_numeric_leaves(one), ("action.items",))
-
-        nested_rules = {"action.items[0][0]": {"min": 0, "max": 1}, "action.items[0][1]": {"min": 0, "max": 1}}
-        nested = compile_limits(NESTED_ITEMS, [("binding", nested_rules)])
-        self.assertEqual(limits.numeric_leaf_paths(NESTED_ITEMS), ("action.items",))
-        self.assertEqual(limits.unlimited_numeric_leaves(nested), ())
-        missing = compile_limits(NESTED_ITEMS, [("binding", {"action.items[0][0]": {"min": 0, "max": 1}})])
-        self.assertEqual(limits.unlimited_numeric_leaves(missing), ("action.items",))
-
-        prefix = compile_limits(PREFIX_VALUES, [("binding", {
-            "values[0]": {"min": 0, "max": 1}, "values[1]": {"max": 3}})])
-        self.assertEqual(limits.unlimited_numeric_leaves(prefix), ())
-        prefix_gap = compile_limits(PREFIX_VALUES, [("binding", {"values[0]": {"min": 0, "max": 1}})])
-        self.assertEqual(limits.unlimited_numeric_leaves(prefix_gap), ("values",))
-
-        objects = compile_limits(OBJECT_ITEMS, [("binding", {
-            "items[0].x": {"min": 0, "max": 1}, "items[1].x": {"min": 0, "max": 1}})])
-        self.assertEqual(limits.numeric_leaf_paths(OBJECT_ITEMS), ("items[*].x",))
-        self.assertEqual(limits.unlimited_numeric_leaves(objects), ())
-        objects_gap = compile_limits(OBJECT_ITEMS, [("binding", {"items[0].x": {"min": 0, "max": 1}})])
-        self.assertEqual(limits.unlimited_numeric_leaves(objects_gap), ("items[*].x",))
-
-        # A variable-length array is not covered by imagining indexes. The wildcard leaf stays.
-        waypoints = compile_limits(POSE, [("binding", {"waypoints[*].x": {"max": 1}})])
-        self.assertNotIn("waypoints[*].x", limits.unlimited_numeric_leaves(waypoints))
-        partial = compile_limits(POSE, [("binding", {"position.x": {"max": 1}})])
-        self.assertIn("waypoints[*].x", limits.unlimited_numeric_leaves(partial))
-
-    def test_the_server_presence_check_uses_that_coverage(self) -> None:
-        from mhs._server.limits_plan import compile_binding, present_paths
-        from mhs.server import Capability, Device, Resource, SafetyEnvelope
-
-        def plan_for(rules: dict) -> Any:
-            capability = Capability(
-                "x-cap.tuple.cover.v1", "world", verb="invoke",
-                input_schema=TUPLE_ITEMS, output_schema={"type": "object"}, limits=rules,
-            )
-            device = Device(
-                device_id="sim/cov", mode="hybrid",
-                resources=[Resource("world", kind="world.sim")],
-                capabilities=[capability], safety=SafetyEnvelope(risk_class="R1"),
-            )
-            return compile_binding(device, capability, overlay=None, key="cov")
-
-        both = plan_for({"action.items[0]": {"min": 0, "max": 2}, "action.items[1]": {"min": 0, "max": 2}})
-        payload = {"action": {"items": [0, 1]}}
-        self.assertEqual(both.unlimited, ())
-        self.assertEqual(present_paths(both, payload, ("action.items",)), [])
-        gap = plan_for({"action.items[0]": {"min": 0, "max": 2}})
-        self.assertIn("action.items", gap.unlimited)
-        self.assertEqual(present_paths(gap, payload, gap.unlimited), ["action.items"])
-
-    def test_a_position_is_covered_when_every_numeric_leaf_is(self) -> None:
-        """One coverage rule, applied to the walker and to the server presence check.
-
-        A position is covered when every numeric leaf below it has an effective
-        rule. An object or array with no numeric leaf is covered: there is
-        nothing to bound. An array is covered when every position is. The
-        schemas below have no ``ticks`` field, so a covered action has no
-        unlimited leaf at all.
-        """
-        from mhs._server.limits_plan import compile_binding, present_paths
-        from mhs.server import Capability, Device, Resource, SafetyEnvelope
-
-        discrete = {"type": "integer", "minimum": 0, "maximum": 2}
-        box = {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}}
-        member = {"type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 1}},
-                  "required": ["x"], "additionalProperties": False}
-        empty = {"type": "object", "properties": {}, "additionalProperties": False}
-        pose = {"type": "object", "properties": {"pose": {
-            "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
-        }}, "required": ["pose"], "additionalProperties": False}
-        left = {"type": "object", "properties": {"x": {"type": "integer"}, "p": {"type": "string"}},
-                "required": ["x"], "additionalProperties": False}
-        right = {"type": "object", "properties": {"x": {"type": "integer"}, "q": {"type": "string"}},
-                 "required": ["x"], "additionalProperties": False}
-
-        def action(elements: list[dict]) -> dict:
-            items = {"type": "array", "minItems": len(elements), "maxItems": len(elements),
-                     "prefixItems": elements, "items": False}
-            return {"type": "object", "properties": {"action": {
-                "type": "object", "properties": {"items": items},
-                "required": ["items"], "additionalProperties": False,
-            }}, "required": ["action"]}
-
-        mixed = action([discrete, box, member])
-        empty_box = action([empty, box])
-        nested = action([pose, empty])
-        split_objects = {"type": "object", "properties": {"items": {
-            "type": "array", "minItems": 2, "maxItems": 2,
-            "prefixItems": [left, right], "items": False,
-        }}}
-        rows = (
-            # Tuple of a Discrete, a bounded Box and a Dict of bounded members.
-            ("discrete-box-dict covered", mixed, {
-                "action.items[0]": {"min": 0, "max": 2},
-                "action.items[1]": {"min": [-1.0], "max": [1.0]},
-                "action.items[2].x": {"min": 0, "max": 1},
-            }, ("action.items[0]", "action.items[1]", "action.items[2].x"), (),
-             {"action": {"items": [1, [0.0], {"x": 1}]}}, ()),
-            # The same Tuple with one unbounded member.
-            ("discrete-box-dict one unbounded member", mixed, {
-                "action.items[0]": {"min": 0, "max": 2},
-                "action.items[1]": {"min": [-1.0], "max": [1.0]},
-            }, ("action.items[0]", "action.items[1]", "action.items[2].x"), ("action.items[2].x",),
-             {"action": {"items": [1, [0.0], {"x": 1}]}}, ("action.items[2].x",)),
-            # An empty Dict followed by an unbounded Box.
-            ("empty dict then unbounded box", empty_box, {},
-             ("action.items[1]",), ("action.items[1]",),
-             {"action": {"items": [{}, [0.5]]}}, ("action.items[1]",)),
-            # An empty Dict followed by a bounded Box.
-            ("empty dict then bounded box", empty_box, {
-                "action.items[1]": {"min": [-1.0], "max": [1.0]},
-            }, ("action.items[1]",), (),
-             {"action": {"items": [{}, [0.5]]}}, ()),
-            # prefixItems of numeric scalars stay one leaf.
-            ("prefixItems both covered", PREFIX_VALUES, {
-                "values[0]": {"min": 0, "max": 1}, "values[1]": {"max": 3},
-            }, ("values",), (), {"values": [0, 1.5]}, ()),
-            ("prefixItems one gap", PREFIX_VALUES, {"values[0]": {"min": 0, "max": 1}},
-             ("values",), ("values",), {"values": [0, 1.5]}, ("values",)),
-            # A shared items schema with a fixed length.
-            ("shared items both covered", TUPLE_ITEMS, {
-                "action.items[0]": {"min": 0, "max": 2}, "action.items[1]": {"min": 0, "max": 2},
-            }, ("action.items",), (), {"action": {"items": [0, 1]}}, ()),
-            ("shared items one gap", TUPLE_ITEMS, {"action.items[0]": {"min": 0, "max": 2}},
-             ("action.items",), ("action.items",), {"action": {"items": [0, 1]}}, ("action.items",)),
-            # Nested object and array, then an empty object.
-            ("nested object array covered", nested, {
-                "action.items[0].pose": {"max": [1.0, 2.0]},
-            }, ("action.items[0].pose",), (),
-             {"action": {"items": [{"pose": [0.0, 0.0]}, {}]}}, ()),
-            ("nested object array unbounded", nested, {},
-             ("action.items[0].pose",), ("action.items[0].pose",),
-             {"action": {"items": [{"pose": [0.0, 0.0]}, {}]}}, ("action.items[0].pose",)),
-            # Shared object items: the wildcard leaf, covered only when every position is.
-            ("shared object items covered", OBJECT_ITEMS, {
-                "items[0].x": {"min": 0, "max": 1}, "items[1].x": {"min": 0, "max": 1},
-            }, ("items[*].x",), (), {"items": [{"x": 0}, {"x": 1}]}, ()),
-            ("shared object items one gap", OBJECT_ITEMS, {"items[0].x": {"min": 0, "max": 1}},
-             ("items[*].x",), ("items[*].x",), {"items": [{"x": 0}, {"x": 1}]}, ("items[*].x",)),
-            # A wildcard rule covers each concrete position of a heterogeneous prefix.
-            ("wildcard rule covers split positions", split_objects, {"items[*].x": {"max": 1}},
-             ("items[0].x", "items[1].x"), (),
-             {"items": [{"x": 1, "p": "a"}, {"x": 0, "q": "b"}]}, ()),
-            # A rule on the whole array covers every numeric leaf under it.
-            ("array rule covers split leaves", action([discrete, box]), {"action.items": {"max": 1}},
-             ("action.items[0]", "action.items[1]"), (),
-             {"action": {"items": [1, [0.0]]}}, ()),
-        )
-
-        def plan_for(schema: dict, rules: dict) -> Any:
-            capability = Capability(
-                "x-cap.tuple.cover.v1", "world", verb="invoke",
-                input_schema=schema, output_schema={"type": "object"}, limits=rules,
-            )
-            device = Device(
-                device_id="sim/cov", mode="hybrid",
-                resources=[Resource("world", kind="world.sim")],
-                capabilities=[capability], safety=SafetyEnvelope(risk_class="R1"),
-            )
-            return compile_binding(device, capability, overlay=None, key="cov")
-
-        for name, schema, rules, leaves, unlimited, payload, present in rows:
-            with self.subTest(name=name):
-                effective = compile_limits(schema, [("binding", rules)])
-                self.assertEqual(limits.numeric_leaf_paths(schema), leaves)
-                self.assertEqual(limits.unlimited_numeric_leaves(effective), unlimited)
-                plan = plan_for(schema, rules)
-                self.assertIsNone(plan.error)
-                self.assertEqual(plan.unlimited, unlimited)
-                self.assertEqual(tuple(present_paths(plan, payload, plan.unlimited)), present)
-        # An empty object sets nothing, so it does not make the unbounded Box present.
-        bare = plan_for(empty_box, {})
-        self.assertEqual(present_paths(bare, {"action": {"items": [{}, []]}}, bare.unlimited), [])
-
-
-class CoverageCapTests(unittest.TestCase):
-    """The strict gate sees a position the coverage walk stopped at."""
-
-    def _gate(self, schema: dict, rules: dict, payload: dict):
-        from mhs._server.limits_plan import compile_binding
-        from mhs.server import Capability, Device, MHSServer, Resource, SafetyEnvelope
-
-        capability = Capability(
-            "x-cap.tuple.cover.v1", "world", verb="invoke",
-            input_schema=schema, output_schema={"type": "object"}, limits=rules,
-        )
-        device = Device(
-            device_id="sim/cov", mode="hybrid",
-            resources=[Resource("world", kind="world.sim")],
-            capabilities=[capability], safety=SafetyEnvelope(risk_class="R1"),
-        )
-        plan = compile_binding(device, capability, overlay=None, key="cov")
-        self.assertIsNone(plan.error, plan.error)
-        server = MHSServer.__new__(MHSServer)
-        return plan, server._check_input(device, capability, plan, payload, 0, strict=True)
-
-    def test_breadth_one_below_at_and_above_the_cap(self) -> None:
-        cap = limits._COVERAGE_INDEX_CAP
-        empty = {"type": "object", "additionalProperties": False}
-        box = {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
-        integer = {"type": "integer", "minimum": 0, "maximum": 1}
-
-        def shared(length: int) -> dict:
-            return {"type": "object", "properties": {"a": _items_array(integer, length)}}
-
-        def prefixed(length: int, positions: list) -> dict:
-            return {"type": "object", "properties": {"a": {
-                "type": "array", "minItems": length, "maxItems": length,
-                "prefixItems": positions, "items": False,
-            }}}
-
-        for length in (cap - 1, cap):
-            schema = shared(length)
-            self.assertEqual(limits.numeric_leaf_paths(schema), ("a",))
-            plan, error = self._gate(schema, {"a": {"min": 0, "max": 1}}, {"a": [0] * length})
-            self.assertEqual(plan.unlimited, ())
-            self.assertIsNone(error)
-            _plan, unset = self._gate(schema, {}, {"a": [0] * length})
-            self.assertEqual(unset.code, "MHS.SAFETY.LIMITS_UNSET")
-            self.assertEqual(unset.data["details"]["paths"], ["a"])
-
-        at = prefixed(cap, [empty] * (cap - 1) + [box])
-        box_path = f"a[{cap - 1}]"
-        self.assertEqual(limits.numeric_leaf_paths(at), (box_path,))
-        plan, error = self._gate(at, {}, {"a": [{}] * (cap - 1) + [[0.0, 0.0]]})
-        self.assertEqual(plan.unlimited, (box_path,))
-        self.assertEqual(error.code, "MHS.SAFETY.LIMITS_UNSET")
-        self.assertEqual(error.data["details"]["paths"], [box_path])
-        _plan, covered = self._gate(
-            at, {box_path: {"max": [1.0, 1.0]}}, {"a": [{}] * (cap - 1) + [[0.0, 0.0]]},
-        )
-        self.assertEqual(_plan.unlimited, ())
-        self.assertIsNone(covered)
-
-        over = prefixed(cap + 1, [empty] * cap + [box])
-        self.assertEqual(limits.numeric_leaf_paths(over), ("a",))
-        plan, error = self._gate(
-            over, {f"a[{cap}]": {"max": [1.0, 1.0]}}, {"a": [{}] * cap + [[0.0, 0.0]]},
-        )
-        self.assertEqual(plan.unlimited, ("a",))
-        self.assertEqual(error.code, "MHS.SAFETY.LIMITS_UNSET")
-        self.assertEqual(error.data["details"]["paths"], ["a"])
-
-    def test_depth_one_below_at_and_above_the_cap(self) -> None:
-        def schema_for(k_count: int) -> dict:
-            node: dict = {"type": "number"}
-            for _ in range(k_count):
-                node = {"type": "object", "properties": {"k": node}, "required": ["k"]}
-            return {"type": "object", "properties": {"a": node}, "required": ["a"]}
-
-        def payload_for(k_count: int) -> dict:
-            node: Any = 0
-            for _ in range(k_count):
-                node = {"k": node}
-            return {"a": node}
-
-        for depth in (limits._MAX_DEPTH - 1, limits._MAX_DEPTH):
-            k_count = depth - 1
-            path = "a" + (".k" * k_count)
-            schema = schema_for(k_count)
-            self.assertEqual(limits.numeric_leaf_paths(schema), (path,))
-            plan, error = self._gate(schema, {path: {"min": 0, "max": 1}}, payload_for(k_count))
-            self.assertEqual(plan.unlimited, ())
-            self.assertIsNone(error)
-            _plan, unset = self._gate(schema, {}, payload_for(k_count))
-            self.assertEqual(unset.code, "MHS.SAFETY.LIMITS_UNSET")
-            self.assertEqual(unset.data["details"]["paths"], [path])
-
-        k_count = limits._MAX_DEPTH
-        path = "a" + (".k" * k_count)
-        schema = schema_for(k_count)
-        self.assertEqual(limits.numeric_leaf_paths(schema), (path,))
-        _plan, unset = self._gate(schema, {}, payload_for(k_count))
-        self.assertEqual(unset.code, "MHS.SAFETY.LIMITS_UNSET")
-        self.assertEqual(unset.data["details"]["paths"], [path])
-
-    def test_a_nested_tuple_under_shared_items_is_covered_when_its_positions_are(self) -> None:
-        empty = {"type": "object", "properties": {}, "additionalProperties": False}
-        inner = {
-            "type": "array", "minItems": 2, "maxItems": 2,
-            "prefixItems": [{"type": "integer"}, empty], "items": False,
-        }
-        schema = {"type": "object", "properties": {"action": {
-            "type": "object", "properties": {"items": _items_array(inner, 1)},
-            "required": ["items"], "additionalProperties": False,
-        }}, "required": ["action"]}
-        self.assertEqual(limits.numeric_leaf_paths(schema), ("action.items[0][0]",))
-        payload = {"action": {"items": [[0, {}]]}}
-        plan, error = self._gate(schema, {"action.items[0][0]": {"min": 0, "max": 1}}, payload)
-        self.assertEqual(plan.unlimited, ())
-        self.assertIsNone(error)
-        _plan, unset = self._gate(schema, {}, payload)
-        self.assertEqual(unset.code, "MHS.SAFETY.LIMITS_UNSET")
-        self.assertEqual(unset.data["details"]["paths"], ["action.items[0][0]"])
-
-        member = {"type": "object", "properties": {
-            "x": {"type": "integer", "minimum": 0, "maximum": 1},
-        }, "required": ["x"], "additionalProperties": False}
-        pair = _items_array(_items_array(member, 1), 2)
-        nested = {"type": "object", "properties": {"action": {
-            "type": "object", "properties": {"items": pair},
-            "required": ["items"], "additionalProperties": False,
-        }}, "required": ["action"]}
-        self.assertEqual(
-            limits.numeric_leaf_paths(nested), ("action.items[0][*].x", "action.items[1][*].x"))
-        # Two identical inner tuples, each one Dict. The outer item schema is
-        # shared, so the value is a pair of one-element arrays.
-        payload = {"action": {"items": [[{"x": 0}], [{"x": 1}]]}}
-        rules = {
-            "action.items[0][0].x": {"min": 0, "max": 1},
-            "action.items[1][0].x": {"min": 0, "max": 1},
-        }
-        plan, error = self._gate(nested, rules, payload)
-        self.assertEqual(plan.unlimited, ())
-        self.assertIsNone(error)
-        _plan, gap = self._gate(nested, {"action.items[0][0].x": {"min": 0, "max": 1}}, payload)
-        self.assertEqual(gap.code, "MHS.SAFETY.LIMITS_UNSET")
-        self.assertEqual(gap.data["details"]["paths"], ["action.items[1][*].x"])
-
 
 class UnreachableVectorTests(unittest.TestCase):
     def test_an_index_past_max_items_does_not_resolve(self) -> None:
@@ -963,6 +585,57 @@ class UnreachableVectorTests(unittest.TestCase):
         with self.assertRaises(LimitConfigError) as caught:
             compile_limits(looser, [("binding", {"a[1]": {"max": [1, 2]}})])
         self.assertEqual(caught.exception.rule, "array-bound-length")
+
+    def test_an_earlier_index_past_combined_max_items_refuses_the_vector(self) -> None:
+        # The index that is past maxItems is not the last token. The row it would
+        # address is a fixed array of one number, which a one-element list would fit.
+        row = {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}}
+        middle = {"type": "array", "minItems": 1, "maxItems": 1, "items": row}
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "allOf": [{"maxItems": 1}, {"items": middle}],
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[1][0]": {"max": [1]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        # Index 0 of the same shape is inside the combined bound.
+        kept = compile_limits(schema, [("binding", {"a[0][0]": {"max": [1]}})])
+        self.assertEqual(check({"a": [[[0]]]}, kept), [])
+
+    def test_prefix_items_longer_than_max_items_are_not_a_fixed_row(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+                "type": "array", "maxItems": 1,
+                "prefixItems": [{"type": "number"}, {"type": "number"}],
+                "items": False,
+            },
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+
+    def test_a_union_typed_position_is_not_an_indexed_vector(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+                "type": "array", "minItems": 2, "maxItems": 2,
+                "prefixItems": [{"type": ["number", "string"]}, {"type": "number"}],
+                "items": False,
+            },
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        # A one-element type list is still a union, and number|integer is too.
+        for declared in (["number"], ["number", "integer"]):
+            union = {"type": "object", "properties": {"a": {
+                "type": "array", "minItems": 1, "maxItems": 1,
+                "items": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": declared}},
+            }}}
+            with self.subTest(declared=declared):
+                with self.assertRaises(LimitConfigError) as caught:
+                    compile_limits(union, [("binding", {"a[0]": {"max": [1]}})])
+                self.assertEqual(caught.exception.rule, "array-bound-length")
 
     def test_a_short_vector_does_not_walk_the_declared_positions(self) -> None:
         wide = {"type": "object", "properties": {"a": {

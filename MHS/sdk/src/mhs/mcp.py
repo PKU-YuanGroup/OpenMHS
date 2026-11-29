@@ -95,7 +95,6 @@ import base64
 import copy
 import hashlib
 import json
-import math
 import os
 import queue
 import re
@@ -399,33 +398,6 @@ def _error_payload(exc: BaseException) -> dict[str, Any]:
     if isinstance(data, Mapping):
         payload.update({str(key): value for key, value in data.items() if key != "message"})
     return payload
-
-
-def _argument_has_non_finite(value: Any, _depth: int = 0) -> bool:
-    """True when a capability argument contains NaN or an infinity.
-
-    Those values are not JSON numbers (RFC 8259, PROTO-001). CORE-183 maps a
-    non-finite in-process param to ``MHS.PROTOCOL.PARSE_ERROR`` before the
-    schema check, so an integer field and a number field answer with one code.
-    """
-    if isinstance(value, bool) or isinstance(value, int):
-        return False
-    if isinstance(value, float):
-        return not math.isfinite(value)
-    if _depth > 64:
-        return False
-    if isinstance(value, Mapping):
-        return any(_argument_has_non_finite(item, _depth + 1) for item in value.values())
-    if isinstance(value, (list, tuple)):
-        return any(_argument_has_non_finite(item, _depth + 1) for item in value)
-    shape = getattr(value, "shape", None)
-    if shape == () and type(value).__module__.split(".", 1)[0] == "numpy":
-        try:
-            number = float(value)
-        except (TypeError, ValueError, OverflowError):
-            return False
-        return not math.isfinite(number)
-    return False
 
 
 def _tool_error(code: str, message: str, **details: Any) -> dict[str, Any]:
@@ -1313,13 +1285,6 @@ class MCPProjection:
         session_arg = arguments.get("session_id")
         if session_arg is not None and not isinstance(session_arg, str):
             raise _ProjectionError(-32602, "session_id must be a string")
-        if _argument_has_non_finite(payload):
-            return _tool_error(
-                "MHS.PROTOCOL.PARSE_ERROR",
-                "NaN and Infinity are not valid JSON numbers",
-                tool=name,
-                capability_id=entry["capability_id"],
-            )
         errors = _validate_input(entry.get("validation_schema"), payload)
         if errors:
             return _tool_error(
@@ -2157,53 +2122,25 @@ def _schema_types(schema: Mapping[str, Any]) -> list[str]:
     return [kinds] if isinstance(kinds, str) else [str(kind) for kind in kinds or [] if isinstance(kind, str)]
 
 
-def _element_schemas(schema: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """Item schemas of an array: a shared ``items`` schema, or each ``prefixItems`` entry."""
-
-    items = schema.get("items")
-    if isinstance(items, Mapping):
-        return [items]
-    prefix = schema.get("prefixItems")
-    if isinstance(prefix, list):
-        return [item for item in prefix if isinstance(item, Mapping)]
-    return []
-
-
 def _type_text(schema: Mapping[str, Any]) -> str:
     kinds = [kind for kind in _schema_types(schema) if kind != "null"]
-    if "array" in kinds:
-        elements = _element_schemas(schema)
-        if elements:
-            inner: list[str] = []
-            for element in elements:
-                for kind in _schema_types(element):
-                    if kind != "null" and kind not in inner:
-                        inner.append(kind)
-            return "array of " + ("/".join(inner) or "values")
+    if "array" in kinds and isinstance(schema.get("items"), Mapping):
+        inner = [kind for kind in _schema_types(schema["items"]) if kind != "null"]
+        return "array of " + ("/".join(inner) or "values")
     return "/".join(kinds) or "value"
 
 
 def _is_numeric(schema: Mapping[str, Any]) -> bool:
     kinds = _schema_types(schema)
-    if "array" in kinds:
-        elements = _element_schemas(schema)
-        if elements:
-            return all(_is_numeric(element) for element in elements)
+    if "array" in kinds and isinstance(schema.get("items"), Mapping):
+        return _is_numeric(schema["items"])
     return any(kind in ("number", "integer") for kind in kinds)
 
 
 def _schema_unit(schema: Mapping[str, Any]) -> str | None:
     unit = schema.get("x-mhs-unit")
-    # Absent or falsy: one shared element unit may stand in, including a single
-    # prefixItems unit. A truthy non-string is present and is not a unit, so it
-    # does not fall through to an element unit.
-    if not unit:
-        units: list[str] = []
-        for element in _element_schemas(schema):
-            value = element.get("x-mhs-unit")
-            if isinstance(value, str) and value and value not in units:
-                units.append(value)
-        unit = units[0] if len(units) == 1 else None
+    if not unit and isinstance(schema.get("items"), Mapping):
+        unit = schema["items"].get("x-mhs-unit")
     return str(unit) if isinstance(unit, str) and unit else None
 
 
@@ -2253,39 +2190,6 @@ def _describe_property(path: str, schema: dict[str, Any], *, required: bool, rul
             if isinstance(sub, dict):
                 _describe_property(f"{prefix}.{key}", sub, required=key in required_set, rules=rules,
                                    unset=unset, depth=depth + 1)
-    # Positional elements keep their schemas. Descriptions are added only on
-    # nested object members: a description on every prefix item is part of the
-    # tool and can exceed G8's size budget.
-    positional = schema.get("prefixItems")
-    if isinstance(positional, list):
-        for index, item in enumerate(positional):
-            if isinstance(item, dict):
-                _describe_contained(item, f"{path}[{index}]", rules, unset, depth + 1)
-
-
-def _describe_contained(schema: dict[str, Any], path: str, rules: Mapping[str, Any], unset: set[str],
-                        depth: int) -> None:
-    """Describe object members under a positional array element, not the element itself."""
-
-    if depth >= 3 or not isinstance(schema, dict):
-        return
-    target: dict[str, Any] = schema
-    prefix = path
-    if "array" in _schema_types(schema) and isinstance(schema.get("items"), Mapping):
-        target = schema["items"]
-        prefix = f"{path}[*]"
-    properties = target.get("properties") if isinstance(target.get("properties"), dict) else None
-    if properties:
-        required_set = set(target.get("required") or [])
-        for key, sub in properties.items():
-            if isinstance(sub, dict):
-                _describe_property(f"{prefix}.{key}", sub, required=key in required_set, rules=rules,
-                                   unset=unset, depth=depth + 1)
-    positional = target.get("prefixItems")
-    if isinstance(positional, list):
-        for index, item in enumerate(positional):
-            if isinstance(item, dict):
-                _describe_contained(item, f"{prefix}[{index}]", rules, unset, depth + 1)
 
 
 def _tool_input_schema(capability: Mapping[str, Any], *, describe: bool = False,

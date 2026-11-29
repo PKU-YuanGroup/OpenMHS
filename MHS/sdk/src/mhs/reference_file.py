@@ -246,86 +246,10 @@ def _walk_fields(schema: Any, prefix: tuple[Any, ...], parent_required: bool, li
         rule = limits.rules.get(path) if limits is not None else None
         out.append(_descriptor(path, sub, parent_required and name in required, rule))
         seen.add(path)
-        element_required = parent_required and name in required
-        _walk_fields(sub, tokens, element_required, limits, out, seen, depth + 1)
-        _walk_object_items(sub, tokens, element_required, limits, out, seen, depth)
-        _walk_positional(sub, tokens, element_required, limits, out, seen, depth)
-
-
-def _every_index_ruled(limits: EffectiveLimits | None, head: str, length: int) -> bool:
-    """True when every index ``0 .. length-1`` has a concrete rule under ``head``."""
-    if limits is None or length < 1:
-        return False
-    ruled: set[int] = set()
-    for path, rule in limits.rules.items():
-        if not (rule.has_bound or rule.operator_required):
-            continue
-        for index in range(length):
-            prefix = f"{head}[{index}]"
-            if path == prefix or path.startswith(prefix + ".") or path.startswith(prefix + "["):
-                ruled.add(index)
-                if len(ruled) == length:
-                    return True
-    return False
-
-
-def _walk_object_items(schema: Any, tokens: tuple[Any, ...], parent_required: bool,
-                       limits: EffectiveLimits | None, out: list[dict[str, Any]], seen: set[str],
-                       depth: int) -> None:
-    """Walk an array of objects. Fixed indexes replace ``[*]`` only when every index is ruled."""
-    items = _items(schema) if isinstance(schema, Mapping) else None
-    if items is None or not isinstance(items.get("properties"), Mapping):
-        return
-    length = _length(schema)
-    if length is not None and _every_index_ruled(limits, format_path(tokens), length):
-        for index in range(length):
-            _walk_fields(items, tokens + (index,), parent_required, limits, out, seen, depth + 1)
-        return
-    _walk_fields(items, tokens + (WILDCARD,), False, limits, out, seen, depth + 1)
-
-
-def _walk_positional(schema: Any, tokens: tuple[Any, ...], parent_required: bool,
-                     limits: EffectiveLimits | None, out: list[dict[str, Any]], seen: set[str],
-                     depth: int) -> None:
-    """Record ``prefixItems`` elements (``action.items[0]``) the object walk does not see.
-
-    A shared ``items`` schema is left to the existing walk and to the limit-path
-    fallback.  Only positional elements are added here, so a schema that does
-    not use ``prefixItems`` keeps the same field list.
-    """
-
-    if not isinstance(schema, Mapping) or depth > _MAX_FIELD_DEPTH:
-        return
-    prefix_items = schema.get("prefixItems")
-    if isinstance(prefix_items, list):
-        for index, item in enumerate(prefix_items):
-            if not isinstance(item, Mapping):
-                continue
-            _record_positional(item, tokens + (index,), parent_required, limits, out, seen, depth)
-        return
-    # A fixed-length array whose elements share one schema still carries
-    # positional schemas when that schema is itself a ``prefixItems`` array
-    # (a homogeneous ``Tuple`` of heterogeneous tuples).
-    shared = _items(schema)
-    if shared is None or not isinstance(shared.get("prefixItems"), list):
-        return
-    length = _length(schema)
-    indexes: tuple[Any, ...] = tuple(range(length)) if length is not None else (WILDCARD,)
-    for index in indexes:
-        _record_positional(shared, tokens + (index,), parent_required, limits, out, seen, depth)
-
-
-def _record_positional(item: Mapping[str, Any], item_tokens: tuple[Any, ...], parent_required: bool,
-                       limits: EffectiveLimits | None, out: list[dict[str, Any]], seen: set[str],
-                       depth: int) -> None:
-    path = format_path(item_tokens)
-    if path not in seen:
-        rule = limits.rules.get(path) if limits is not None else None
-        out.append(_descriptor(path, item, None, rule))
-        seen.add(path)
-    _walk_fields(item, item_tokens, parent_required, limits, out, seen, depth + 1)
-    _walk_object_items(item, item_tokens, parent_required, limits, out, seen, depth)
-    _walk_positional(item, item_tokens, parent_required, limits, out, seen, depth + 1)
+        _walk_fields(sub, tokens, parent_required and name in required, limits, out, seen, depth + 1)
+        items = _items(sub)
+        if items is not None and isinstance(items.get("properties"), Mapping):
+            _walk_fields(items, tokens + (WILDCARD,), False, limits, out, seen, depth + 1)
 
 
 def _descriptor(path: str, schema: Mapping[str, Any], required: bool | None, rule: EffectiveRule | None) -> dict[str, Any]:

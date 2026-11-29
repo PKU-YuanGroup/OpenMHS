@@ -2,18 +2,23 @@
 
 Outside one new acceptance, the working tree matches commit
 ``ac0cb375da3fe1906e3e3c8fced5a46f749fbd27`` (never ``HEAD``). The acceptance
-is a list-valued bound on a path that ends in an index and resolves to a
-fixed-length array of numeric scalars. The parent modules are executed from
+is a list-valued bound on a path that ends in an index, every index on that
+path lies inside the combined ``minItems``/``maxItems`` of its array, and the
+addressed row is a fixed-length array of schemas whose type is exactly
+``number`` or exactly ``integer``. The parent modules are executed from
 ``git show`` in memory. The test skips when that commit is not in the object
 store, and it does not write into the worktree.
 
-A call that omits ``action``, and a non-finite number, are not part of this
-comparison: those two differences were accepted in earlier rounds.
+The coverage walker and the G8 unit walk must match the parent exactly.
+A Tuple-free bridge may differ only by ``required: ["action"]`` on the step
+input schema and by refusing a non-finite Python float with
+``MHS.PROTOCOL.PARSE_ERROR``.
 """
 
 from __future__ import annotations
 
 import ast
+import math
 import random
 import subprocess
 import sys
@@ -28,6 +33,7 @@ from tests.bridges import support
 
 PARENT_COMMIT = "ac0cb375da3fe1906e3e3c8fced5a46f749fbd27"
 SEED = 20261128
+SEED_RICH = 98137
 _LIMITS_PATH = "MHS/sdk/src/mhs/limits.py"
 _GYM_PATH = "MHS/sdk/src/mhs/bridge/gymnasium.py"
 _CHECK_PATH = "MHS/sdk/src/mhs/driver/check.py"
@@ -155,37 +161,121 @@ def limit_view(module: Any, case: LimitCase) -> tuple:
     return ("compile", tuple(checks))
 
 
-def _index_inside_combined_max(schema: Mapping[str, Any], tokens: tuple[Any, ...]) -> bool:
-    """True when the last token is an index below the array's combined ``maxItems``.
+def _expand(root: Mapping[str, Any], node: Any, depth: int = 0) -> list[dict[str, Any]]:
+    """``node`` plus the ``$ref`` and ``allOf`` schemas it points at. Independent of the compiler."""
+    if not isinstance(node, dict) or depth > 32:
+        return []
+    out = [node]
+    ref = node.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/"):
+        target: Any = root
+        for raw in [part for part in ref[1:].split("/") if part]:
+            key = raw.replace("~1", "/").replace("~0", "~")
+            target = target.get(key) if isinstance(target, dict) else None
+        out.extend(_expand(root, target, depth + 1))
+    branches = node.get("allOf")
+    if isinstance(branches, list):
+        for branch in branches:
+            out.extend(_expand(root, branch, depth + 1))
+    return out
 
-    The bound is read by the working tree, not by the module under test. A
-    commit that compiles an index past that bound is a regression, not the
-    new acceptance.
-    """
-    from mhs import limits as spec
 
-    index = tokens[-1]
-    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
-        return False
-    resolver = spec._Resolver(schema)
-    nodes = spec._nodes_at(resolver, tokens[:-1])
-    if not nodes:
-        return False
-    bound = spec._combined_max_items(nodes)
-    return bound is None or index < bound
+def _schema_types(node: Mapping[str, Any]) -> set[str]:
+    declared = node.get("type")
+    if isinstance(declared, str):
+        return {declared}
+    if isinstance(declared, list):
+        return {item for item in declared if isinstance(item, str)}
+    return set()
+
+
+def _is_array_schema(node: Mapping[str, Any]) -> bool:
+    types = _schema_types(node)
+    return "array" in types or (not types and ("items" in node or "prefixItems" in node))
+
+
+def _fixed_length(node: Mapping[str, Any]) -> int | None:
+    prefix = node.get("prefixItems")
+    if isinstance(prefix, list) and node.get("items") is False:
+        return len(prefix)
+    low, high = node.get("minItems"), node.get("maxItems")
+    if isinstance(low, int) and not isinstance(low, bool) and low == high:
+        return low
+    return None
+
+
+def _keyword_int(node: Mapping[str, Any], key: str) -> int | None:
+    value = node.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _tight(nodes: list[dict[str, Any]], key: str) -> int | None:
+    values = [item for node in nodes if (item := _keyword_int(node, key)) is not None]
+    if not values:
+        return None
+    return max(values) if key == "minItems" else min(values)
+
+
+def _step(root: Mapping[str, Any], nodes: list[dict[str, Any]], token: Any) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    for node in nodes:
+        if isinstance(token, str):
+            properties = node.get("properties")
+            if isinstance(properties, dict) and isinstance(properties.get(token), dict):
+                found.extend(_expand(root, properties[token]))
+            continue
+        if not _is_array_schema(node):
+            continue
+        length = _fixed_length(node)
+        if isinstance(token, int) and not isinstance(token, bool) and length is not None and token >= length:
+            continue
+        prefix = node.get("prefixItems")
+        if (isinstance(token, int) and not isinstance(token, bool) and isinstance(prefix, list)
+                and token < len(prefix) and isinstance(prefix[token], dict)):
+            found.extend(_expand(root, prefix[token]))
+        elif isinstance(node.get("items"), dict):
+            found.extend(_expand(root, node["items"]))
+    return found
+
+
+def _at(schema: Mapping[str, Any], tokens: tuple[Any, ...]) -> list[dict[str, Any]]:
+    nodes = _expand(schema, schema)
+    for token in tokens:
+        nodes = _step(schema, nodes, token)
+        if not nodes:
+            return []
+    return nodes
+
+
+def _exact_numeric(nodes: list[dict[str, Any]]) -> bool:
+    declared: list[str] = []
+    for node in nodes:
+        if _is_array_schema(node):
+            return False
+        raw = node.get("type")
+        if raw is None:
+            continue
+        if raw not in ("number", "integer"):
+            return False
+        declared.append(raw)
+    return bool(declared) and all(item == declared[0] for item in declared)
 
 
 def _indexed_numeric_acceptance(module: Any, case: LimitCase) -> bool:
-    """True when ``case`` is the one new acceptance on ``module``.
+    """True when ``case`` is the one new acceptance.
 
-    The acceptance is one list-valued bound on a path that ends in an index
-    and resolves to a fixed-length array of numeric scalars, and that index
-    is inside the combined ``maxItems``. A vector past that bound is not it.
+    The walk below is not the compiler's helper. A shared bug cannot mark one
+    of the three counterexample families as this acceptance.
     """
     if len(case.rules) != 1:
         return False
     path, rule = next(iter(case.rules.items()))
-    if not isinstance(rule, dict) or not any(isinstance(rule.get(key), list) for key in ("min", "max")):
+    if not isinstance(rule, dict):
+        return False
+    lists = [rule[key] for key in ("min", "max") if isinstance(rule.get(key), list)]
+    if not lists or any(len(item) != len(lists[0]) for item in lists):
         return False
     try:
         tokens = module.parse_path(path)
@@ -193,17 +283,37 @@ def _indexed_numeric_acceptance(module: Any, case: LimitCase) -> bool:
         return False
     if not tokens or isinstance(tokens[-1], bool) or not isinstance(tokens[-1], int):
         return False
-    if not _index_inside_combined_max(case.schema, tokens):
+    if any(token is module.WILDCARD for token in tokens):
         return False
-    effective = module.compile_limits(case.schema, [("binding", case.rules)])
-    compiled = effective.rules.get(module.format_path(tokens))
-    if compiled is None:
+    size = len(lists[0])
+    for index, token in enumerate(tokens):
+        if isinstance(token, bool) or not isinstance(token, int):
+            continue
+        nodes = _at(case.schema, tokens[:index])
+        if not nodes:
+            return False
+        high = _tight(nodes, "maxItems")
+        low = _tight(nodes, "minItems")
+        if high is None or token < 0 or token >= high:
+            return False
+        if low is not None and low > high:
+            return False
+    row = _at(case.schema, tokens)
+    if not row:
         return False
-    field = compiled.field
-    if not (field.array and not field.nested and field.length and field.numeric):
+    merged: dict[str, Any] = {}
+    for node in reversed(row):
+        merged.update(node)
+    length = _fixed_length(merged)
+    if length is None or length != size:
         return False
-    declared = next(len(rule[key]) for key in ("min", "max") if isinstance(rule.get(key), list))
-    return declared == field.length
+    row_max = _tight(row, "maxItems")
+    row_min = _tight(row, "minItems")
+    if row_max is not None and row_max != length:
+        return False
+    if row_min is not None and row_min != length:
+        return False
+    return all(_exact_numeric(_step(case.schema, row, position)) for position in range(length))
 
 
 def classify_limit(parent: Any, current: Any, case: LimitCase) -> str:
@@ -216,6 +326,33 @@ def classify_limit(parent: Any, current: Any, case: LimitCase) -> str:
             and current_view[0] == "compile" and _indexed_numeric_acceptance(current, case)):
         return "allowed"
     return f"parent={parent_view[0]}:{parent_view[1] if parent_view[0] == 'refuse' else 'compile'} current={current_view}"
+
+
+def _compiled(module: Any, case: LimitCase) -> Any | None:
+    try:
+        return module.compile_limits(case.schema, [("binding", case.rules)])
+    except module.LimitConfigError:
+        return None
+
+
+def classify_coverage(parent: Any, current: Any, case: LimitCase) -> str:
+    """Identical leaf sets. Unlimited leaves are compared only when both sides compile.
+
+    An accepted indexed vector changes the rule set, so its unlimited set can
+    differ without the walker differing. The walker itself is the parent walker.
+    """
+    parent_leaves = parent.numeric_leaf_paths(case.schema)
+    current_leaves = current.numeric_leaf_paths(case.schema)
+    if parent_leaves != current_leaves:
+        return f"leaves differ parent={parent_leaves!r} current={current_leaves!r}"
+    parent_rules = _compiled(parent, case)
+    current_rules = _compiled(current, case)
+    if parent_rules is not None and current_rules is not None:
+        parent_open = parent.unlimited_numeric_leaves(parent_rules)
+        current_open = current.unlimited_numeric_leaves(current_rules)
+        if parent_open != current_open:
+            return f"unlimited differ parent={parent_open!r} current={current_open!r}"
+    return "same"
 
 
 def _payloads(*samples: Any) -> tuple[Any, ...]:
@@ -296,6 +433,33 @@ def _explicit_limit_cases() -> list[LimitCase]:
                   {"a": {"min": 0, "max": 1}}, _payloads({"a": 0}, {"a": 1}, {"a": 5}, {"a": "x"}, {"a": [0]})),
         LimitCase("wrong-length-whole", {"type": "object", "properties": {"a": vector}},
                   {"a": {"max": [1]}}, samples),
+        # Round 4's three families. The parent refuses each. A compiler that
+        # accepts one is a regression, not the new acceptance.
+        LimitCase("earlier-index-past-allof-maxitems", {"type": "object", "properties": {"a": {
+            "type": "array",
+            "allOf": [{"maxItems": 1}, {"items": {
+                "type": "array", "minItems": 1, "maxItems": 1, "items": {
+                    "type": "array", "minItems": 1, "maxItems": 1, "items": number,
+                },
+            }}],
+        }}}, {"a[1][0]": {"max": [1]}}, _payloads({"a": [[[0]]]}, {"a": [[[3]]]})),
+        LimitCase("prefix-longer-than-maxitems", {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+                "type": "array", "maxItems": 1,
+                "prefixItems": [number, number], "items": False,
+            },
+        }}}, {"a[0]": {"max": [1, 2]}}, index_samples),
+        LimitCase("union-position-vector", {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1, "items": {
+                "type": "array", "minItems": 2, "maxItems": 2,
+                "prefixItems": [{"type": ["number", "string"]}, number], "items": False,
+            },
+        }}}, {"a[0]": {"max": [1, 2]}}, index_samples),
+        LimitCase("union-list-of-one", {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": ["number"]}},
+        }}}, {"a[0]": {"max": [1]}}, index_samples),
     ]
 
 
@@ -354,8 +518,80 @@ def _random_limit_cases(count: int) -> list[LimitCase]:
     return cases
 
 
+def _rich_schema(rng: random.Random, depth: int) -> dict[str, Any]:
+    """A second grammar: combinators the first generator never emits."""
+    atoms = (
+        {"type": "number"},
+        {"type": "integer"},
+        {"type": ["number", "string"]},
+        {"type": ["number", "integer"]},
+        {"type": ["number"]},
+        {"const": 1},
+        {"enum": [0, 1, "x"]},
+        {"exclusiveMinimum": 0},
+        {"type": "number", "exclusiveMinimum": 0},
+        {},
+        {"$ref": "#/$defs/n"},
+        {"$ref": "#/$defs/m"},
+        {"anyOf": [{"type": "number"}, {"type": "string"}]},
+        {"oneOf": [{"type": "integer"}, {"const": 0}]},
+        {"allOf": [{"type": "number"}, {"exclusiveMinimum": 0}]},
+        {"type": "string"},
+    )
+    if depth >= 3 or rng.randrange(10) < 4:
+        return rng.choice(atoms)
+    roll = rng.randrange(5)
+    if roll == 0:
+        length = rng.randint(1, 3)
+        inner = _rich_schema(rng, depth + 1)
+        if rng.randrange(3) == 0:
+            inner = {"type": "array", "minItems": length, "maxItems": length, "items": inner}
+        style = rng.randrange(3)
+        if style == 0:
+            return {"type": "array", "minItems": length, "maxItems": length, "items": inner}
+        if style == 1:
+            return {
+                "type": "array", "minItems": length, "maxItems": length,
+                "prefixItems": [_rich_schema(rng, depth + 1) for _ in range(length)],
+                "items": False,
+            }
+        return {"type": "array", "maxItems": 1, "items": inner,
+                "allOf": [{"maxItems": rng.choice((1, length))}]}
+    if roll == 1:
+        props = {name: _rich_schema(rng, depth + 1) for name in ("p", "q")[: rng.randint(1, 2)]}
+        node: dict[str, Any] = {"properties": props, "additionalProperties": rng.choice((False, {"type": "number"}))}
+        if rng.randrange(2):
+            node["type"] = "object"
+        return node
+    if roll == 2:
+        return {"anyOf": [_rich_schema(rng, depth + 1), _rich_schema(rng, depth + 1)]}
+    if roll == 3:
+        return {"oneOf": [_rich_schema(rng, depth + 1), {"const": rng.choice((0, 1, "x"))}]}
+    return {"allOf": [_rich_schema(rng, depth + 1), _rich_schema(rng, depth + 1)]}
+
+
+def _rich_limit_cases(count: int) -> list[LimitCase]:
+    rng = random.Random(SEED_RICH)
+    payloads = _payloads(
+        {"a": 0}, {"a": 1}, {"a": 5}, {"a": "x"}, {"a": [0, 1]}, {"a": [5, 0]}, {"a": [0]},
+        {"a": [[0, 1]]}, {"a": [[5, 0]]}, {"a": {"p": 0, "extra": 1}}, {"a": None}, {"a": [1, "x"]},
+    )
+    paths = ("a", "a[0]", "a[1]", "a[*]", "a.p", "a[0][0]", "a[1][0]", "a[0].p")
+    bounds = (1, 0, [1, 2], [1], [0, 0], [1, 2, 3])
+    cases = []
+    for index in range(count):
+        schema = {
+            "$defs": {"n": {"type": "number"}, "i": {"type": "integer"}, "m": {"$ref": "#/$defs/n"}},
+            "type": "object", "properties": {"a": _rich_schema(rng, 0)},
+        }
+        path = rng.choice(paths)
+        key = "max" if rng.randrange(2) else "min"
+        cases.append(LimitCase(f"rich-{index}", schema, {path: {key: rng.choice(bounds)}}, payloads))
+    return cases
+
+
 def limit_cases() -> list[LimitCase]:
-    return _explicit_limit_cases() + _random_limit_cases(80)
+    return _explicit_limit_cases() + _random_limit_cases(80) + _rich_limit_cases(80)
 
 
 class _Tuple:
@@ -486,6 +722,12 @@ def gym_cases() -> list[GymCase]:
         {"label": "abc", "gain": [0.0]},
         ({"label": "abc", "gain": [5.0]},),
     ))
+    cases.append(GymCase(
+        "box-nonfinite",
+        lambda: support.Box([-1.0], [1.0]),
+        {"values": [0.0]},
+        ({"values": [float("nan")]}, {"values": [float("inf")]}, {"values": [float("-inf")]}),
+    ))
     rng = random.Random(SEED)
     for index in range(8):
         left = rng.choice(kinds)
@@ -501,13 +743,38 @@ def gym_cases() -> list[GymCase]:
     return cases
 
 
-def _publish(bridge_cls: Any, space: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+def _publish(bridge_cls: Any, space: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     env = _Env(space)
     bridge = bridge_cls(env=env, env_origin="parent-diff")
     try:
-        return bridge.action_schema(), bridge.action_limits()
+        return bridge.action_schema(), bridge.action_limits(), bridge.step_input_schema()
     finally:
         bridge.close()
+
+
+def _step_schema_delta(parent: Mapping[str, Any], current: Mapping[str, Any]) -> str | None:
+    """None when equal. ``required`` when the only difference is ``required: ["action"]``."""
+    if parent == current:
+        return None
+    parent_rest = {key: value for key, value in parent.items() if key != "required"}
+    current_rest = {key: value for key, value in current.items() if key != "required"}
+    if parent_rest != current_rest:
+        return "schema"
+    parent_required = parent.get("required")
+    current_required = current.get("required")
+    if current_required == ["action"] and not parent_required:
+        return "required"
+    return "schema"
+
+
+def _has_plain_non_finite(value: Any) -> bool:
+    if type(value) is float:
+        return not math.isfinite(value)
+    if type(value) is dict:
+        return any(_has_plain_non_finite(item) for item in value.values())
+    if type(value) is list or type(value) is tuple:
+        return any(_has_plain_non_finite(item) for item in value)
+    return False
 
 
 def _outcome(bridge_cls: Any, space: Any, action: Any) -> tuple[str, Any]:
@@ -524,17 +791,23 @@ def _outcome(bridge_cls: Any, space: Any, action: Any) -> tuple[str, Any]:
 
 
 def classify_gym(parent_cls: Any, current_cls: Any, case: GymCase) -> str:
-    parent_schema, parent_limits = _publish(parent_cls, case.build())
-    current_schema, current_limits = _publish(current_cls, case.build())
+    parent_schema, parent_limits, parent_step = _publish(parent_cls, case.build())
+    current_schema, current_limits, current_step = _publish(current_cls, case.build())
     if parent_schema != current_schema:
         return f"action schema differs parent={parent_schema!r} current={current_schema!r}"
     if parent_limits != current_limits:
         return f"limits differ parent={parent_limits!r} current={current_limits!r}"
+    step_delta = _step_schema_delta(parent_step, current_step)
+    if step_delta == "schema":
+        return f"step schema differs parent={parent_step!r} current={current_step!r}"
     for action in (case.valid, *case.invalid):
         parent_result = _outcome(parent_cls, case.build(), action)
         current_result = _outcome(current_cls, case.build(), action)
-        if parent_result != current_result:
-            return f"call {action!r} parent={parent_result!r} current={current_result!r}"
+        if parent_result == current_result:
+            continue
+        if _has_plain_non_finite(action) and current_result == ("error", "MHS.PROTOCOL.PARSE_ERROR"):
+            continue
+        return f"call {action!r} parent={parent_result!r} current={current_result!r}"
     return "same"
 
 
@@ -588,11 +861,8 @@ def classify_g8(parent_fn: Callable[..., None], current_fn: Callable[..., None],
     current: list[tuple[str, str, bool]] = []
     parent_fn(schema, "root", parent)
     current_fn(schema, "root", current)
-    parent_missing = {path for path, _kind, has_unit in parent if not has_unit}
-    current_missing = {path for path, _kind, has_unit in current if not has_unit}
-    gap = parent_missing - current_missing
-    if gap:
-        return f"parent no-unit leaves missing from the working tree: {sorted(gap)}"
+    if sorted(parent) != sorted(current):
+        return f"unit walk differs parent={sorted(parent)!r} current={sorted(current)!r}"
     return "same"
 
 
@@ -605,11 +875,14 @@ class ParentLimitsDifferentialTests(unittest.TestCase):
 
     def test_the_corpus_is_large_enough_and_names_the_recorded_shapes(self) -> None:
         names = [case.name for case in limit_cases()]
-        self.assertGreaterEqual(len(names), 90)
+        self.assertGreaterEqual(len(names), 170)
+        self.assertGreaterEqual(sum(1 for name in names if name.startswith("rich-")), 80)
         for required in (
             "untyped-items-vector", "untyped-second-prefix", "scalar-past-maxitems",
             "vector-past-maxitems", "allof-vector-past-combined-maxitems",
             "items-ref-vector", "items-allof-vector", "index-ref-vector", "mixed-whole-array",
+            "earlier-index-past-allof-maxitems", "prefix-longer-than-maxitems",
+            "union-position-vector", "union-list-of-one",
         ):
             self.assertIn(required, names)
 
@@ -618,22 +891,34 @@ class ParentLimitsDifferentialTests(unittest.TestCase):
 
         failures = []
         allowed = []
-        for case in limit_cases():
+        coverage = []
+        cases = limit_cases()
+        for case in cases:
             kind = classify_limit(self.parent, current, case)
             if kind == "allowed":
                 allowed.append(case.name)
             elif kind != "same":
                 failures.append(f"{case.name}: {kind}")
+            walked = classify_coverage(self.parent, current, case)
+            if walked != "same":
+                coverage.append(f"{case.name}: {walked}")
         self.assertEqual(failures, [])
+        self.assertEqual(coverage, [])
         self.assertIn("index-ref-vector", allowed)
         self.assertIn("allof-vector-within-bound", allowed)
-        for name in (
+        refused = (
             "untyped-items-vector", "untyped-second-prefix", "number-then-array",
             "scalar-past-maxitems", "vector-past-maxitems", "allof-vector-past-combined-maxitems",
             "items-ref-vector", "mixed-whole-array", "wildcard-vector",
-        ):
-            case = next(item for item in limit_cases() if item.name == name)
-            self.assertEqual(classify_limit(self.parent, current, case), "same", name)
+            "earlier-index-past-allof-maxitems", "prefix-longer-than-maxitems",
+            "union-position-vector", "union-list-of-one",
+        )
+        by_name = {item.name: item for item in cases}
+        for name in refused:
+            self.assertEqual(classify_limit(self.parent, current, by_name[name]), "same", name)
+            self.assertFalse(_indexed_numeric_acceptance(current, by_name[name]), name)
+        for name in allowed:
+            self.assertTrue(_indexed_numeric_acceptance(current, by_name[name]), name)
 
 
 class ParentGymnasiumDifferentialTests(unittest.TestCase):
@@ -654,12 +939,20 @@ class ParentGymnasiumDifferentialTests(unittest.TestCase):
         names = [case.name for case in cases]
         self.assertIn("dict-label-text", names)
         self.assertIn("long-unbounded-box-key", names)
+        self.assertIn("box-nonfinite", names)
         failures = []
         for case in cases:
             kind = classify_gym(self.parent.GymnasiumBridge, GymnasiumBridge, case)
             if kind != "same":
                 failures.append(f"{case.name}: {kind}")
         self.assertEqual(failures, [])
+        nonfinite = next(case for case in cases if case.name == "box-nonfinite")
+        self.assertEqual(
+            _outcome(GymnasiumBridge, nonfinite.build(), nonfinite.invalid[0]),
+            ("error", "MHS.PROTOCOL.PARSE_ERROR"),
+        )
+        _schema, _limits_doc, step = _publish(GymnasiumBridge, nonfinite.build())
+        self.assertEqual(step.get("required"), ["action"])
 
 
 class ParentUnitWalkDifferentialTests(unittest.TestCase):
@@ -671,7 +964,7 @@ class ParentUnitWalkDifferentialTests(unittest.TestCase):
         # A function stored on the class would bind as a method and gain a self argument.
         cls.walk = staticmethod(walk)
 
-    def test_no_unit_leaves_are_a_superset_of_the_parents(self) -> None:
+    def test_the_unit_walk_matches_the_parent(self) -> None:
         from mhs.driver.check import _schema_numbers
 
         cases = g8_cases()

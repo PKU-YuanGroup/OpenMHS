@@ -24,15 +24,17 @@ inside one, is described from its subspace to the same depth as a nested
 in its range, a ``Box`` a number array of its length, and ``MultiDiscrete``
 and ``MultiBinary`` integer arrays.  A nested ``Dict`` is an object bounded
 member by member.  Past the depth limit the element is refused
-(``{"not": {}}``).  A ``Tuple`` of more than 4096 elements is a definition
-error (``MHS.ADAPTER.MANIFEST_INVALID``): the bridge does not publish an
-action whose positions the coverage walk cannot visit.  A limit is emitted for every bounded element
+(``{"not": {}}``).  A limit is emitted for every bounded element
 (``action.items[i]``, or ``action.<field>[i]`` inside a ``Dict``), with the
-same provenance as the other derived limits.  :meth:`GymnasiumBridge.capabilities`
-publishes the derived input schema and limits; :meth:`call` enforces them
-itself too (a non-finite number is ``MHS.PROTOCOL.PARSE_ERROR``, then
+same provenance as the other derived limits.  A uniform vector on an indexed
+path is a scalar bound; a non-uniform one is a list.  A Dict key under a
+Tuple whose limit path would exceed the compiler's path length is aliased,
+counting the indexed prefix.  :meth:`GymnasiumBridge.capabilities` publishes
+the derived input schema and limits; :meth:`call` enforces them itself too
+(a non-finite Python ``float`` is ``MHS.PROTOCOL.PARSE_ERROR``, then
 structure, then limits -> ``MHS.SAFETY.ENVELOPE_VIOLATION``, then the rest of
-the schema) before any ``env.step``.
+the schema) before any ``env.step``.  Strict coverage still sees a Tuple
+action as one uncovered numeric array.
 
 The derived limits say where the space came from.  A space of an environment
 the bridge built itself (``gym.make(env_id)``, the ``env_spec`` factory) is
@@ -144,10 +146,10 @@ def _dict_items(space: Any, prefix: str = "action", member_depth: int = 0) -> li
             char.isalnum() or char == "_" for char in key)
 
     def fits(key: str, sub: Any) -> bool:
-        # A Tuple-free subspace keeps an identifier verbatim, however long the
-        # path is. Aliasing a key only because a Tuple under it would overflow
-        # the path limit is what the length check is for.
-        if not _contains_tuple(sub):
+        # A Tuple-free Dict keeps an identifier verbatim, however long the path
+        # is. Under a Tuple the indexed prefix already consumes part of the
+        # compiler's path limit, and a Tuple inside this subspace does too.
+        if "[" not in prefix and not _contains_tuple(sub):
             return True
         extra = _trailing_len(sub, member_depth, f"{prefix}.{key}")
         return len(prefix) + 1 + len(key) + extra <= _limits._PATH_MAX
@@ -177,60 +179,27 @@ def _contains_tuple(space: Any, depth: int = 0) -> bool:
     return False
 
 
-def _refuse_uncovered_tuple(space: Any, depth: int = 0) -> None:
-    """Refuse a Tuple the coverage walk would stop inside of.
-
-    The walk reports a fixed array longer than ``_COVERAGE_INDEX_CAP`` as one
-    unlimited position. Publishing that Tuple would leave the tail unchecked.
-    """
-    if depth > _limits._MAX_DEPTH:
-        return
-    kind = _space_kind(space)
-    if kind == "tuple":
-        count = len(space.spaces)
-        if count > _limits._COVERAGE_INDEX_CAP:
-            raise make_mhs_error(
-                "MHS.ADAPTER.MANIFEST_INVALID",
-                f"a Tuple of {count} elements exceeds the coverage limit "
-                f"{_limits._COVERAGE_INDEX_CAP}; the bridge will not publish an action it cannot cover",
-                {"retryable": False, "details": {
-                    "limit": _limits._COVERAGE_INDEX_CAP, "length": count,
-                }},
-            )
-        for child in space.spaces:
-            _refuse_uncovered_tuple(child, depth + 1)
-        return
-    if kind == "dict":
-        for child in space.spaces.values():
-            _refuse_uncovered_tuple(child, depth + 1)
-
-
 def _non_finite_path(value: Any, prefix: str = "") -> str | None:
-    """The first numeric position of ``value`` that is NaN or an infinity."""
-    if isinstance(value, bool) or isinstance(value, int):
-        return None
-    if isinstance(value, float):
+    """The first plain Python ``float`` in ``value`` that is NaN or an infinity.
+
+    The walk uses exact ``dict``, ``list`` and ``tuple`` only. It never reads
+    an attribute of the input, so a mapping whose attributes raise cannot
+    abort the check.
+    """
+    if type(value) is float:
         return (prefix or "$") if not math.isfinite(value) else None
-    if isinstance(value, Mapping):
+    if type(value) is dict:
         for key, item in value.items():
             found = _non_finite_path(item, f"{prefix}.{key}" if prefix else str(key))
             if found is not None:
                 return found
         return None
-    if isinstance(value, (list, tuple)):
+    if type(value) is list or type(value) is tuple:
         for index, item in enumerate(value):
             found = _non_finite_path(item, f"{prefix}[{index}]")
             if found is not None:
                 return found
         return None
-    shape = getattr(value, "shape", None)
-    if shape == () and type(value).__module__.split(".", 1)[0] == "numpy":
-        try:
-            number = float(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if not math.isfinite(number):
-            return prefix or "$"
     return None
 
 
@@ -1213,7 +1182,6 @@ class GymnasiumBridge(Bridge):
         """The JSON schema of the ``action`` object derived from the action space."""
 
         space = self.action_space
-        _refuse_uncovered_tuple(space)
         kind = _space_kind(space)
         if kind == "discrete":
             low, high = _discrete_range(space)
@@ -1256,18 +1224,20 @@ class GymnasiumBridge(Bridge):
         and ``MultiBinary`` elements by ``0 .. 1``.  A ``Tuple`` element is
         addressed like a member of a ``Dict`` field (``action.items[i]``,
         ``action.<field>[i]``, and the same again inside a nested ``Tuple`` or
-        ``Dict``).  A ``Box`` or ``MultiDiscrete`` element is one vector rule
-        on that path.  ``MultiBinary`` is a scalar rule, ``0 .. 1``, broadcast
-        over the array.  A container at the depth limit emits no rule.  Every
-        rule carries the provenance of the space (module docstring).
+        ``Dict``).  On an indexed path a uniform ``Box`` or ``MultiDiscrete``
+        is a scalar rule (the parent compiler broadcasts it).  A non-uniform
+        one is a list of the same length as the row.  A ``Box`` whose path
+        ends in a name keeps the list, uniform or not.  ``MultiBinary`` is a
+        scalar rule, ``0 .. 1``, broadcast over the array.  A container at the
+        depth limit emits no rule.  Every rule carries the provenance of the
+        space (module docstring).
         """
 
         space = self.action_space
-        _refuse_uncovered_tuple(space)
         kind = _space_kind(space)
         provenance = self._space_provenance()
 
-        def rule_for(sub: Any) -> dict[str, Any] | None:
+        def rule_for(sub: Any, *, indexed: bool = False) -> dict[str, Any] | None:
             sub_kind = _space_kind(sub)
             if sub_kind == "discrete":
                 low, high = _discrete_range(sub)
@@ -1280,11 +1250,16 @@ class GymnasiumBridge(Bridge):
                     # low/high do not flatten to one bound per element: bound every
                     # element by the tightest pair (never leave the action unbounded)
                     return {"min": max(lows), "max": min(highs), **provenance}
+                if indexed and lows and all(value == lows[0] for value in lows) and all(
+                        value == highs[0] for value in highs):
+                    return {"min": lows[0], "max": highs[0], **provenance}
                 return {"min": lows, "max": highs, **provenance}
             if sub_kind == "multidiscrete":
                 lows, highs = _multidiscrete_range(sub)
                 if not lows:
                     return None
+                if indexed and all(value == lows[0] for value in lows) and all(value == highs[0] for value in highs):
+                    return {"min": lows[0], "max": highs[0], **provenance}
                 return {"min": lows, "max": highs, **provenance}
             if sub_kind == "multibinary":
                 return {"min": 0, "max": 1, **provenance}
@@ -1302,7 +1277,7 @@ class GymnasiumBridge(Bridge):
                 for index, child in enumerate(sub.spaces):
                     place(f"{prefix}[{index}]", child, depth + 1)
                 return
-            rule = rule_for(sub)
+            rule = rule_for(sub, indexed=prefix.endswith("]"))
             if rule:
                 out[prefix] = rule
 
