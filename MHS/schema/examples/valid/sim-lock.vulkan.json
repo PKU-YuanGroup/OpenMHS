@@ -1,0 +1,40 @@
+{
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/amd64",
+    "base_image": "python:3.11-slim-trixie",
+    "system_packages": ["git"],
+    "python": "3.11",
+    "install": ["pip install ."],
+    "constraints": ["numpy<2"],
+    "resolved": ["gymnasium==1.0.0"],
+    "display": "xvfb",
+    "graphics": "vulkan",
+    "lfs": {"objects": 2, "bytes": 4096},
+    "assets": [
+      {
+        "url": "https://example.com/models/robot.zip",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 100,
+        "path": "models/robot",
+        "unpack": "zip"
+      }
+    ],
+    "asset_mount": "/assets/robot",
+    "run_env": {"ASSET_ROOT": "/assets/robot"}
+  },
+  "upstream": {
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "repo_url": "https://github.com/example/robot"
+  },
+  "gate": {
+    "sdk_version": "0.9.0.dev0",
+    "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "evidence_state": "contract_checked",
+    "warnings": []
+  },
+  "fake_gate_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "checked_at": "2026-11-28",
+  "notes": "Worked example. graphics vulkan selects the trixie image and Mesa's software Vulkan driver. lfs names the git-lfs objects the build fetches from upstream.repo_url. assets is downloaded on the host, checked, and mounted read-only at asset_mount. run_env is set only in the gate and serve containers."
+}

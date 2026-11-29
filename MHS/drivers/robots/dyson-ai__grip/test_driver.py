@@ -15,6 +15,10 @@ from mhs.testing import check_driver, client_for
 HERE = Path(__file__).resolve().parent
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
+LIMITS_UNSET = "MHS.SAFETY.LIMITS_UNSET"
+ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
+#: Example overlay only. These bounds are not device facts.
+EXAMPLE_OVERLAY = str(HERE / "site-limits.example.json")
 ZERO_JOINTS = [0.0] * 7
 
 
@@ -68,8 +72,8 @@ class PlainProjectionCases(unittest.TestCase):
 
 
 class GripCases(unittest.TestCase):
-    def serve(self):
-        server = load(HERE, backend="fake")
+    def serve(self, *, site_limits=True):
+        server = load(HERE, backend="fake", site_limits=EXAMPLE_OVERLAY if site_limits else None)
         self.addCleanup(close_server, server)
         client = client_for(server)
         device_id = client.hello()["devices"][0]["device_id"]
@@ -123,6 +127,25 @@ class GripCases(unittest.TestCase):
         self.assertEqual(receipt["status"], "completed", receipt)
         self.assertEqual(receipt["output"]["observation"]["robot"]["positions"], ZERO_JOINTS)
         self.assertEqual(receipt["output"]["tick"], 1)
+
+    def test_a_command_without_an_overlay_is_limits_unset(self) -> None:
+        client = self.serve(site_limits=False)
+        refused = self.step(client, {"joint_position_cmd": [0.2] * 7, "gripper_cmd": -0.01})
+        self.assertEqual(refused["status"], "rejected", refused)
+        self.assertEqual(refused["error"]["mhs_code"], LIMITS_UNSET)
+        self.assertEqual(self.state(client)["tick"], 0)
+
+    def test_a_command_outside_the_example_overlay_is_refused(self) -> None:
+        client = self.serve()
+        for action, path in (
+            ({"joint_position_cmd": [2.0] + [0.0] * 6}, "action.joint_position_cmd[0]"),
+            ({"gripper_cmd": 0.2}, "action.gripper_cmd"),
+        ):
+            refused = self.step(client, action)
+            self.assertEqual(refused["status"], "rejected", refused)
+            self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
+            self.assertEqual(refused["error"]["details"]["path"], path, refused)
+        self.assertEqual(self.state(client)["tick"], 0)
 
     def test_a_joint_command_must_have_seven_values(self) -> None:
         client = self.serve()
@@ -191,13 +214,13 @@ class RawGrip:
 
 
 class RawNativeCases(unittest.TestCase):
-    def serve_raw(self, native, *, backend="fake"):
+    def serve_raw(self, native, *, backend="fake", site_limits=True):
         from mhs.adapter import load_driver
         from mhs.driver import build_server
         driver = load_driver(HERE, backend=backend, native=native,
                              options={"seed": native.seed, "sim_steps": native.sim_steps, "time_step": native.time_step})
         driver.setup()  # explicit native injection skips setup by SDK contract
-        server = build_server(driver)
+        server = build_server(driver, site_limits=EXAMPLE_OVERLAY if site_limits else None)
         self.addCleanup(close_server, server)
         client = client_for(server)
         did = client.hello()["devices"][0]["device_id"]

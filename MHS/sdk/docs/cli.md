@@ -128,7 +128,7 @@ to stderr for `--stdio`. SIGTERM and Ctrl-C close the endpoint cleanly.
 
 ## Serving a recorded simulator
 
-`mhs sim` rebuilds the environment in a package's `sim.lock.json` and serves that package on the real upstream. `plan` only prints the container arguments. `build` installs with a network and runs the gate with none. `serve` is the endpoint, on stdio or as an MCP server, and it publishes no port. The full account of images, mounts and run settings is [sim-environments.md](sim-environments.md).
+`mhs sim` rebuilds the environment in a package's `sim.lock.json` and serves that package on the real upstream. `plan` only prints the container arguments. `build` installs with a network and runs the gate with none. `serve` is the endpoint, on stdio or as an MCP server, and it publishes no port. The full account of images, mounts and run settings is [sim-environments.md](sim-environments.md). A record may also name software Vulkan (`graphics`), git-lfs objects (`lfs`) and remote files (`assets`); `build` downloads those on the host, and `build --max-lfs-bytes` / `build --max-asset-bytes` cap the totals before any download.
 
 ```bash
 python3 -m mhs sim build robots/huggingface__gym-pusht
