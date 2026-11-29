@@ -2876,6 +2876,80 @@ class RoundTwentySevenReviewTests(unittest.TestCase):
         self.assertEqual([field.shape for field in bridge._frozen_fields()], [(4, 4)])
 
 
+class RoundTwentyEightReviewTests(unittest.TestCase):
+    """Overlapping openings: a decision is only stored for, and only used with, the environment the bridge holds."""
+
+    def test_a_classifier_that_finishes_late_does_not_store_its_decision_over_the_held_environment(self) -> None:
+        first = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        second = FrameEnv(Dict({"cam": frame_box((2, 8))}), [{"cam": Screen((2, 8), fill=2)}])
+        bridge = bridge_for(self, first, frame_min_samples=1)
+        bridge._frames = None                               # as before the first opening has classified
+        original = bridge._classify_space
+
+        def interrupted(space: Any) -> Any:
+            fields = original(space)                        # the first opener classifies its environment ...
+            bridge._env = second                            # ... while a second opening installs another one
+            bridge._decide_frame_world()                    # ... and decides for it
+            bridge._classify_space = original
+            return fields
+
+        bridge._classify_space = interrupted
+        bridge._decide_frame_world()                        # the first opener finishes last
+        self.assertIs(bridge._frames.env, second)           # the held environment keeps its own decision
+        self.assertEqual([field.shape for field in bridge._frozen_fields()], [(2, 8)])
+        bridge._env = first                                 # (so that cleanup closes the environment it opened)
+        bridge._frames = None
+
+    def test_a_publication_is_made_from_one_moment_of_the_bridge(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import mhs.bridge.gymnasium as module
+
+        camera_space = Dict({"cam": frame_box((4, 4))})
+        plain_space = Dict({"cam": Box(low=0, high=200, shape=(4, 4), dtype="uint8")})
+        first_pixels = numpy.full((4, 4), 1, "uint8")
+        second_pixels = numpy.full((4, 4), 2, "uint8")
+        second = FrameEnv(plain_space, [{"cam": second_pixels}])
+        swapped = {"armed": False, "done": False}
+
+        class Interrupted(GymnasiumBridge):
+            def _observation_json(self, value: Any, space: Any, direct: Any = None, where: Any = None) -> Any:
+                if direct is not None and swapped["armed"] and not swapped["done"]:
+                    # While this read encodes with the first environment's plan, another opening
+                    # finishes: a second environment that is no camera, its decision and its reset.
+                    swapped["done"] = True
+                    self._env = second
+                    self._decide_frame_world()
+                    self._last_observation = {"cam": second_pixels}
+                return super()._observation_json(value, space, direct, where)
+
+        bridge = Interrupted(env=FrameEnv(camera_space, [{"cam": first_pixels}]), frame_min_samples=1)
+        self.addCleanup(bridge.close)
+        bridge.call(RESET, {})
+        self.assertIsNotNone(bridge._plan())                # a camera world so far
+        swapped["armed"] = True
+        published = bridge.observation_json()
+        self.assertTrue(swapped["done"])
+        self.assertIsNone(bridge._plan())                   # the held environment is no frame world
+        self.assertEqual(published, {"cam": {"values": second_pixels.tolist()}})    # ... and gets main's document
+
+    def test_closing_releases_the_environment(self) -> None:
+        import gc
+        import weakref
+
+        env = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        alive = weakref.ref(env)
+        bridge = GymnasiumBridge(env=env, frame_min_samples=1)
+        self.assertTrue(bridge.serves_frames())
+        del env
+        bridge.close()
+        gc.collect()
+        self.assertIsNone(alive())                          # the closed bridge holds no environment
+        self.assertTrue(bridge.serves_frames())             # the answer it gave stays the answer
+
+
 class MultiBinary:
     """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
 
