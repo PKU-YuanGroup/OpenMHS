@@ -130,7 +130,7 @@ import importlib
 import json
 import math
 import sys
-from itertools import islice
+from itertools import islice, starmap
 import time
 from typing import Any, Mapping, Sequence
 
@@ -2470,17 +2470,25 @@ class GymnasiumBridge(Bridge):
                 out = {str(key): self._observation_json(value[key], space.spaces.get(key)) for key in value}
         elif kind == "tuple" and isinstance(value, (list, tuple)):
             if indexes:
-                # Main's expression over the same pairs, in the same order, in runs: the items
-                # whose index can lead to a frame field get the shortcut, the runs between them do not.
+                # Main's calls over the same pairs in the same order, into one list. The items
+                # whose index can lead to a frame field get the shortcut; the runs between them
+                # are main's two-argument call. The pairs are read once: a run that ends early
+                # means they are exhausted, and they are not asked again.
                 pairs = zip(value, space.spaces)
                 items: list[Any] = []
                 position = 0
                 for index in indexes:
-                    items += [self._observation_json(item, sub) for item, sub in islice(pairs, index - position)]
-                    items += [self._observation_json(item, sub, direct, place + (index,))
-                              for item, sub in islice(pairs, 1)]
+                    run = index - position
+                    items.extend(starmap(self._observation_json, islice(pairs, run)))
+                    if len(items) < index:
+                        break
+                    for item, sub in islice(pairs, 1):
+                        items.append(self._observation_json(item, sub, direct, place + (index,)))
+                    if len(items) <= index:
+                        break
                     position = index + 1
-                items += [self._observation_json(item, sub) for item, sub in pairs]
+                else:
+                    items.extend(starmap(self._observation_json, pairs))
                 out = {"items": items}
             else:
                 out = {"items": [self._observation_json(item, sub) for item, sub in zip(value, space.spaces)]}

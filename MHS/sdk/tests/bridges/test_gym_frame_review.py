@@ -2439,6 +2439,86 @@ class RoundTwentyOneReviewTests(unittest.TestCase):
                          digest_of(bytes(value for row in rows["values"] for value in row)))
 
 
+class RoundTwentyTwoReviewTests(unittest.TestCase):
+    """A Tuple that holds a camera is read once and built as one list, like main's."""
+
+    def test_the_items_of_a_tuple_are_asked_for_exhaustion_once(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        polls = {"n": 0}
+
+        class _Items(list):
+            """A list whose iterator counts how often it is asked after its last item."""
+
+            def __iter__(self) -> Any:
+                inner = list.__iter__(self)
+
+                class _Iterator:
+                    def __iter__(self) -> Any:
+                        return self
+
+                    def __next__(self) -> Any:
+                        try:
+                            return next(inner)
+                        except StopIteration:
+                            polls["n"] += 1
+                            raise
+
+                return _Iterator()
+
+        camera = numpy.full((4, 4), 9, "uint8")
+        space = Tuple((Discrete(2), frame_box((4, 4)), frame_box((4, 4))))
+        for label, items in (("one item of three", [0]), ("two items of three", [0, camera]),
+                             ("all three", [0, camera, camera])):
+            with self.subTest(value=label):
+                parent = _parent_bridge_class()(env=FrameEnv(space, [_Items(items)]))
+                self.addCleanup(parent.close)
+                parent.call(RESET, {})
+                polls["n"] = 0
+                expected = parent.observation_json()
+                on_main = polls["n"]
+                bridge = bridge_for(self, FrameEnv(space, [_Items(items)]), frame_min_samples=1)
+                bridge.call(RESET, {})
+                polls["n"] = 0
+                published = bridge.observation_json()
+                self.assertEqual(polls["n"], on_main)
+                self.assertEqual(len(published["items"]), len(expected["items"]))
+                self.assertEqual(published["items"][0], expected["items"][0])
+                for index in range(1, len(items)):
+                    self.assertEqual(published["items"][index]["frame"]["digest"], digest_of(camera.tobytes()))
+
+    def test_a_wide_tuple_with_a_camera_is_built_as_one_list(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import tracemalloc
+
+        wide = 40000
+        camera = numpy.full((4, 4), 9, "uint8")
+        zeros = tuple(0 for _ in range(wide))
+        discretes = tuple(Discrete(2) for _ in range(wide))
+        for label, space, value in (
+                ("camera last", Tuple(discretes + (frame_box((4, 4)),)), zeros + (camera,)),
+                ("camera first", Tuple((frame_box((4, 4)),) + discretes), (camera,) + zeros)):
+            with self.subTest(world=label):
+                peaks = []
+                for bridge in (_parent_bridge_class()(env=FrameEnv(space, [value])),
+                               GymnasiumBridge(env=FrameEnv(space, [value]), frame_min_samples=1)):
+                    self.addCleanup(bridge.close)
+                    bridge.call(RESET, {})
+                    tracemalloc.start()
+                    try:
+                        bridge.observation_json()
+                        peaks.append(tracemalloc.get_traced_memory()[1])
+                    finally:
+                        tracemalloc.stop()
+                # A second list of the run would be eight bytes for each of the 40000 entries.
+                self.assertLess(peaks[1], peaks[0] + 64 * 1024)
+
+
 class MultiBinary:
     """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
 
