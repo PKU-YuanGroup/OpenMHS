@@ -139,7 +139,7 @@ class BathRuntimeTests(unittest.TestCase):
         self.assertEqual(started["status"], "running", started)
         self.assertTrue(driver.native.ramp_started.wait(seconds()))
         client.estop()
-        self.assertTrue(driver.native.ramp_cancelled.wait(seconds()), "the running ramp was not cancelled")
+        self.assertTrue(driver.native.ramp_cancelled.wait(3), "the running ramp was not cancelled")
         self.assertIn(("stop",), driver.native.actuations)
         deadline = time.monotonic() + 3
         state = None

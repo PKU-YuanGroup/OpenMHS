@@ -267,7 +267,7 @@ class ConfirmationLifecycleTests(unittest.TestCase):
             server.close()
             self.assertEqual(bridge.count("estop"), 2)
         bridge.reset_release.set()
-        self.assertTrue(bridge.reassert_enter.wait(seconds()))
+        self.assertTrue(bridge.reassert_enter.wait(1))
         with server._lock:
             state = server._estop_state[device.device_id]
             self.assertFalse(state["confirmed"])

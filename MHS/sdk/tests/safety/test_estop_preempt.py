@@ -215,7 +215,7 @@ class EstopPrecheckRaceTests(unittest.TestCase):
             deadline_ms=1000, held_lock=None, cancel_event=cancel_event,
         )
         self.assertIsNotNone(operation)
-        self.assertTrue(wait_until(lambda: operation.final_receipt is not None, timeout=seconds()))
+        self.assertTrue(wait_until(lambda: operation.final_receipt is not None, timeout=2.0))
         self.assertEqual(operation.final_receipt["status"], "cancelled", operation.final_receipt)
         self.assertEqual(bridge.count(LONG), 0, "a cancelled operation was dispatched to the bridge")
 

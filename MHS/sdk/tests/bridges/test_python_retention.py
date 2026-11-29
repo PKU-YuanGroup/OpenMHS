@@ -407,7 +407,7 @@ class AsyncAndStatusTests(FixtureHelpers, unittest.TestCase):
         _, bridge, client = self.attach(raw)
         try:
             self.assertEqual(client.command(CAP, {"value": 5.})["status"], "unknown")
-            self.assertTrue(cancelled.wait(seconds()))
+            self.assertTrue(cancelled.wait(1))
             self.assertFalse(client.estop()["output"]["safe_state_achieved"])
             self.assertNotEqual(self.reset_result(client).get("status"), "completed")
             release.set()
@@ -429,7 +429,7 @@ class AsyncAndStatusTests(FixtureHelpers, unittest.TestCase):
         _, bridge, client = self.attach(raw)
         try:
             self.assertEqual(client.command(CAP, {"value": 1.})["status"], "unknown")
-            self.assertTrue(status.cancelled.wait(seconds()))
+            self.assertTrue(status.cancelled.wait(1))
             self.assertFalse(client.estop()["output"]["safe_state_achieved"])
             self.assertFalse(status.done)
             status.release.set(); self.settled(bridge)
@@ -463,7 +463,7 @@ class AsyncAndStatusTests(FixtureHelpers, unittest.TestCase):
         _, bridge, client = self.attach(raw)
         try:
             self.assertEqual(client.command(CAP, {"value": 1.})["status"], "unknown")
-            self.assertTrue(status.entered.wait(seconds()))
+            self.assertTrue(status.entered.wait(1))
             self.assertFalse(client.estop()["output"]["safe_state_achieved"])
             status.release.set(); self.settled(bridge)
         finally: status.release.set()
@@ -495,7 +495,7 @@ class CompletionChainTests(FixtureHelpers, unittest.TestCase):
                 _, bridge, client = self.attach(raw)
                 try:
                     self.assertEqual(client.command(CAP, {"value": 5.})["status"], "unknown")
-                    self.assertTrue(returned.wait(seconds()))
+                    self.assertTrue(returned.wait(1))
                     self.assertTrue(bridge._executions)
                     self.assertFalse(client.estop()["output"]["safe_state_achieved"])
                     self.assertNotEqual(self.reset_result(client).get("status"), "completed")

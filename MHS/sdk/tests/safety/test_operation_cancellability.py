@@ -146,7 +146,7 @@ class OperationCancellabilityTests(unittest.TestCase):
         self.assertEqual(response["status"], "running")
         self.assertIs(response["cancellation"]["safe_state_achieved"], False)
         self.assertIsNone(operation.final_receipt)
-        self.assertTrue(bridge.cancel_seen.wait(seconds()))
+        self.assertTrue(bridge.cancel_seen.wait(1))
         self.assertIs(server._operations[operation.operation_id], operation)
 
     def test_same_capability_on_other_resource_does_not_grant_cancellation(self):

@@ -207,7 +207,7 @@ class ExpiryRaceTests(unittest.TestCase):
                 "mhs.command", session_id=session, capability_id=BASE, input={}, deadline_ms=20000))
             self.assertTrue(wait_until(lambda: bridge.started is not None, timeout=seconds()))
             self.assertTrue(wait_until(
-                lambda: any("failed" in line and STOP in line for line in logs.output), timeout=seconds()),
+                lambda: any("failed" in line and STOP in line for line in logs.output), timeout=4.0),
                 logs.output)
         thread.join(5.0)
         self.assertTrue(bridge.stops)

@@ -429,7 +429,7 @@ class AsyncCloseTests(unittest.TestCase):
         bridge.close()
         self.assertEqual(env.closes, 0)                       # never raced with the owned step
         self.assertTrue(bridge.async_status()["close"].startswith("deferred"))
-        self.assertTrue(bridge._cleanup_done.wait(seconds()))
+        self.assertTrue(bridge._cleanup_done.wait(3))
         time.sleep(0.05)
         self.assertEqual(env.closes, 1)
         self.assertEqual(bridge.async_status()["close"], "settled")

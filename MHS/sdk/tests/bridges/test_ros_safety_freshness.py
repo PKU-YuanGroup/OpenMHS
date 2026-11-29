@@ -40,7 +40,7 @@ class SafetyFreshnessTests(unittest.TestCase):
                 # A running receipt does not prove that its worker has sent the goal.
                 self.assertTrue(started.wait(seconds()))
                 stop=client.estop()
-                self.assertTrue(cancelled.wait(seconds()))
+                self.assertTrue(cancelled.wait(1))
                 self.assertFalse(stop['output']['safe_state_achieved'],stop)
                 self.assertFalse(driver.inner.safety_status()['safe_state']['achieved'])
                 self.assertNotEqual(client.reset().get('result',{}).get('status'),'completed')

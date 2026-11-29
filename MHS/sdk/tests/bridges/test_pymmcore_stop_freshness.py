@@ -88,7 +88,7 @@ class CameraStopFreshnessTests(unittest.TestCase):
         scenario.hooks.update(roi_after_running=hold_observation, stop=swallow_final_stop)
         caller, result = self.worker(lambda: self.capture(bridge, store, deadline_ms=30))
         self.assertTrue(started.wait(seconds()))
-        self.assertTrue(observed.wait(seconds()))
+        self.assertTrue(observed.wait(1))
         self.joined(caller)
         self.assertIn("error", result)
         with bridge._activity:

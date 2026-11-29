@@ -397,7 +397,7 @@ class RosBridgeTests(unittest.TestCase):
         try:
             self.assertTrue(preparing.wait(seconds()))
             transport.feed({"op": "publish", "topic": "/state", "msg": {"value": 999}})
-            self.assertTrue(consumed_old.wait(seconds()))
+            self.assertTrue(consumed_old.wait(1))
         finally:
             release.set()
             worker.join(1)

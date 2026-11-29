@@ -440,7 +440,7 @@ class ReassertPendingAttemptTests(unittest.TestCase):
         refused = holder["result"]
         self.assertEqual((refused["error"]["details"] or {}).get("reason"), "estop_during_reset", refused)
         self.assertEqual(refused["status"], "failed", refused)  # bridge.reset() ran
-        self.assertTrue(wait_until(lambda: bridge.count("estop") >= 3, timeout=seconds()), bridge.calls)
+        self.assertTrue(wait_until(lambda: bridge.count("estop") >= 3, timeout=2.0), bridge.calls)
         # The second native e-stop is still in flight: no reset may pass.
         receipt = rpc("mhs.safety.reset", session_id=session, deadline_ms=1000)
         self.assertEqual(receipt["status"], "rejected", receipt)
@@ -745,7 +745,7 @@ class LatchScopeTests(unittest.TestCase):
         thread.join(3.0)
         self.assertFalse(thread.is_alive())
         self.assertTrue(wait_until(lambda: "restore_exit" in events and
-                                   "estop" in events[events.index("restore_exit") + 1:], timeout=seconds()), events)
+                                   "estop" in events[events.index("restore_exit") + 1:], timeout=2.0), events)
         exit_at = events.index("restore_exit")
         self.assertIn("estop", events[:exit_at], events)
         self.assertIn("estop", events[exit_at + 1:], f"no stop path after the restore: {events}")

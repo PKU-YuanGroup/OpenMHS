@@ -162,7 +162,7 @@ class SimulationTimingReceiptTests(unittest.TestCase):
             receipt=client.cancel(receipt["operation_id"], deadline_ms=1000)))
         thread.start()
         operation = server._operations[receipt["operation_id"]]
-        self.assertTrue(operation.cancel_event.wait(seconds()))
+        self.assertTrue(operation.cancel_event.wait(1))
         release.set()
         thread.join(2)
         self.assertFalse(thread.is_alive())

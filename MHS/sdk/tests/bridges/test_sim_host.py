@@ -295,7 +295,7 @@ class HostTests(unittest.TestCase):
         created = host(self, log=str(log / "events"))
         created.reset()
         created._close_write_end()                    # the endpoint is gone: no close was sent
-        self.assertTrue(wait_for(lambda: created._proc.poll() is not None, seconds()))
+        self.assertTrue(wait_for(lambda: created._proc.poll() is not None, 10.0))
         events = (log / "events").read_text().split()
         self.assertEqual(events[-2:], ["pause", "close"])
 

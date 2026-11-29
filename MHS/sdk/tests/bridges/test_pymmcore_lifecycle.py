@@ -69,7 +69,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
                     raise TimeoutError("labelled stop barrier")
         scenario.hooks["stop"] = hold_labelled_stop
         owner, result = self.worker(lambda: self.capture(bridge, store, deadline_ms=40))
-        self.assertTrue(entered.wait(seconds()))
+        self.assertTrue(entered.wait(1))
         self.joined(owner)
         self.assertIn("error", result)
         retained = bridge._jobs["stop"]

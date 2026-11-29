@@ -83,7 +83,7 @@ class AsyncRunnerTests(unittest.TestCase):
 
             with self.assertRaises(signals.OutcomeUnknown):
                 runner.run(forever(), timeout_ms=50)
-            self.assertTrue(cancelled.wait(seconds()))
+            self.assertTrue(cancelled.wait(1.0))
         finally:
             runner.close()
 
@@ -104,7 +104,7 @@ class AsyncRunnerTests(unittest.TestCase):
             with self.assertRaises(signals.Cancelled):
                 runner.run(forever(), timeout_ms=5000, cancel_event=event)
             self.assertLess(time.monotonic() - started, 1.0)
-            self.assertTrue(cancelled.wait(seconds()))
+            self.assertTrue(cancelled.wait(1.0))
         finally:
             runner.close()
 
@@ -145,14 +145,14 @@ class AsyncNativeTests(unittest.TestCase):
         threading.Timer(0.05, context.cancel_event.set).start()
         with self.assertRaises(signals.Cancelled):
             self.bridge.call("x-cap.test.ramp.v1", {"target": 80, "seconds": 5}, context)
-        self.assertTrue(self.native.ramp_cancelled.wait(seconds()))
+        self.assertTrue(self.native.ramp_cancelled.wait(1.0))
         self.assertFalse(self.native.ramp_done)
 
     def test_deadline_bounds_the_await(self) -> None:
         context = BridgeContext(deadline_ms=100)
         with self.assertRaises(signals.OutcomeUnknown):
             self.bridge.call("x-cap.test.ramp.v1", {"target": 80, "seconds": 5}, context)
-        self.assertTrue(self.native.ramp_cancelled.wait(seconds()))
+        self.assertTrue(self.native.ramp_cancelled.wait(1.0))
 
     def test_close_awaits_the_async_close_hook(self) -> None:
         self.bridge.close()

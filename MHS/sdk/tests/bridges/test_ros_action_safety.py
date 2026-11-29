@@ -329,7 +329,7 @@ class RosActionSafetyTests(unittest.TestCase):
                 self.assertFalse(operation.done.is_set())
                 with peer.condition:
                     self.assertTrue(peer.condition.wait_for(
-                        lambda: any(action_name(msg, "cancel") == MOVE_NAME for msg in peer.cancels), timeout=seconds()))
+                        lambda: any(action_name(msg, "cancel") == MOVE_NAME for msg in peer.cancels), timeout=1))
                 # Stop acknowledgement does not finish the outstanding Move callback.
                 # Franka returns its own terminal separately; cancel itself has no effect.
                 peer.complete(goal, success=False, status=4 if profile == PROFILES[0] else 6)
