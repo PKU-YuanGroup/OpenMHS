@@ -3197,6 +3197,56 @@ class RoundThirtyTwoReviewTests(unittest.TestCase):
         self.assertEqual(held, [False])                 # one decision, constructed outside the lock
 
 
+class RoundThirtyThreeReviewTests(unittest.TestCase):
+    def test_the_environment_is_never_read_while_the_decision_s_lock_is_held(self) -> None:
+        owned_reads: list[bool] = []
+
+        class Watching(GymnasiumBridge):
+            """A bridge whose environment attribute is an accessor, as an application's subclass may make it."""
+
+            @property
+            def _env(self) -> Any:
+                lock = self.__dict__.get("_frames_lock")
+                owns = getattr(lock, "_is_owned", None)
+                if owns is not None:
+                    owned_reads.append(bool(owns()))
+                return self.__dict__.get("_held_env")
+
+            @_env.setter
+            def _env(self, value: Any) -> None:
+                self.__dict__["_held_env"] = value
+
+        bridge = Watching(env=FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}]),
+                          frame_min_samples=1)
+        self.addCleanup(bridge.close)
+        self.assertTrue(bridge.serves_frames())
+        bridge.call(RESET, {})
+        self.assertEqual(list(bridge.observation_json()["cam"]), ["frame"])
+        bridge._decide_frame_world()
+        self.assertTrue(owned_reads)
+        self.assertNotIn(True, owned_reads)                 # never with the decision's lock held
+
+    def test_a_call_that_re_enters_a_guarded_step_only_reads(self) -> None:
+        import mhs.bridge.gymnasium as module
+
+        first = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        bridge = bridge_for(self, first, frame_min_samples=1)
+        decided = bridge._frames
+        # As a finaliser does when collection runs inside the guarded step of this thread:
+        with bridge._frames_lock:
+            bridge._frames_busy = True
+            try:
+                bridge._env = FrameEnv(Dict({"cam": frame_box((2, 8))}), [{"cam": Screen((2, 8), fill=2)}])
+                self.assertFalse(bridge._decide_frame_world())      # it answers for what it finds ...
+                self.assertIs(bridge._frames, decided)              # ... and changes nothing
+            finally:
+                bridge._env = first
+                bridge._frames_busy = False
+        self.assertIs(bridge._frames, decided)
+        self.assertIsNot(bridge._frames, module._REPLACED)
+        self.assertTrue(bridge.serves_frames())
+
+
 class MultiBinary:
     """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
 

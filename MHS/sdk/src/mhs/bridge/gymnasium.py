@@ -1467,12 +1467,14 @@ class GymnasiumBridge(Bridge):
         #: The frame decision (``_Frames``), made by :meth:`_decide_frame_world` for the environment it
         #: names. None until an environment has been classified, and again once it is closed.
         self._frames: _Frames | None = None
-        #: Held only around a few readings and assignments of the decision (never around the opening
-        #: of an environment, native work, an allocation or anything that calls out): a check and the
-        #: store that follows it are one step, and nothing is stored once the bridge has released its
-        #: environment. It is re-entrant, so a finaliser that runs on the holding thread and touches
-        #: the bridge cannot block on it.
+        #: Held only around a few readings and assignments of the decision's own attributes (never
+        #: around the opening of an environment, native work, an allocation, a reading of the
+        #: environment or anything that calls out): a check and the store that follows it are one
+        #: step, and nothing is stored once the bridge has released its environment. It is
+        #: re-entrant, so a finaliser that runs on the holding thread and touches the bridge cannot
+        #: block on it; such a call finds the step busy and only reads.
         self._frames_lock = threading.RLock()
+        self._frames_busy = False       # True inside a guarded step: a call re-entering it only reads
         self._frames_released = False
         #: What :meth:`serves_frames` answers after close: the decision in force when the bridge closed.
         self._served_frames = False
@@ -2537,10 +2539,11 @@ class GymnasiumBridge(Bridge):
     def _release_frames(self) -> None:
         """Closing: keep the answer in force, drop the decision, and let no later writer store one."""
 
+        env = self._env
         with self._frames_lock:
             frames = self._frames
-            self._served_frames = (frames is not None and frames.env is self._env
-                                   and frames.plan is not None)
+            self._served_frames = (frames is not None and frames is not _REPLACED
+                                   and frames.env is env and frames.plan is not None)
             self._frames = None
             self._frames_released = True
 
@@ -2562,27 +2565,53 @@ class GymnasiumBridge(Bridge):
         is only ever used with its own environment, and once a decision for
         another object is found here, this bridge publishes the main branch's
         documents from then on: it does not classify a second environment.
-        The few assignments of the decision are made under ``_frames_lock``,
-        so that mark stays once it is set, a classifier that finishes late
-        stores nothing over an existing decision, and nothing is stored after
-        the bridge has released its environment.
+        The decision's own attributes are read and assigned under
+        ``_frames_lock``, so that mark stays once it is set, a classifier that
+        finishes late stores nothing over an existing decision, and nothing
+        is stored after the bridge has released its environment. The
+        environment itself is always read outside the lock.
         """
 
-        with self._frames_lock:
-            if self._frames_released:
-                return False
-            frames = self._frames
-            env = self._env                             # the environment held now, read with the decision
-            if frames is not None:
-                if frames is not _REPLACED and frames.env is env:
-                    return frames.plan is not None
-                self._frames = _REPLACED                # replaced, or a process host: main's documents
-                return False
-            if self._process is not None:
-                self._frames = _REPLACED
-                return False
-            if env is None:
-                return False
+        env = self._env
+        reentered = False
+        for attempt in (0, 1):
+            other = None
+            with self._frames_lock:
+                if self._frames_busy:
+                    reentered = True                    # called from inside a guarded step: read only
+                    break
+                self._frames_busy = True
+                try:
+                    if self._frames_released:
+                        return False
+                    frames = self._frames
+                    if frames is _REPLACED:
+                        return False
+                    if frames is not None:
+                        if frames.env is env:
+                            return frames.plan is not None
+                        other = frames                  # a decision for another object than the sample
+                    elif self._process is not None:
+                        self._frames = _REPLACED        # a process host: main's documents
+                        return False
+                finally:
+                    self._frames_busy = False
+            if other is None:
+                break
+            held = self._env
+            if attempt == 0 and held is not env:
+                env = held                              # the sample was stale: look again with what is held
+                continue
+            with self._frames_lock:
+                if not self._frames_busy and not self._frames_released and self._frames is other:
+                    self._frames = _REPLACED            # the environment was replaced: main's documents
+            return False
+        else:
+            return False
+        if reentered:
+            return bool(self._frame_world)
+        if env is None:
+            return False
         try:
             fields = self._classify_space(getattr(env, "observation_space", None))
         except Exception:  # noqa: BLE001 - frame discovery never decides whether a world opens
@@ -2592,10 +2621,13 @@ class GymnasiumBridge(Bridge):
             fields = []
         plan = _Plan(fields) if fields else None
         decision = _Frames(env, plan)                   # made before the lock: nothing is allocated under it
+        held = self._env
         with self._frames_lock:
-            if self._frames_released or self._frames is not None or self._env is not env:
-                # The bridge released its environment, another opening got ahead, or the
-                # environment was replaced while this one classified: this decision is not stored.
+            if (self._frames_busy or self._frames_released or self._frames is not None
+                    or held is not env):
+                # A guarded step is in progress on this thread, the bridge released its environment,
+                # another opening got ahead, or the environment was replaced while this one
+                # classified: this decision is not stored.
                 return plan is not None
             self._frames = decision
         if plan is not None:
