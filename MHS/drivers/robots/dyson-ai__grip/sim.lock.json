@@ -120,9 +120,10 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:868e090a642da4f38024f6fc972fef4579a4d414885f508095ba270acf127f53",
+  "digest": "sha256:ff160c370e7645c6a3565973844f62cfff7744a3bf5362d81542d0f23f801712",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.FIDELITY_UNREAD",
    "G6.NO_NATIVE_CALL"
   ]
  },
