@@ -165,7 +165,7 @@ class McpLifecycleTests(unittest.TestCase):
             with self.assertRaises(signals.OutcomeUnknown):self.call(bridge)
             bridge.close();self.assertEqual(peer.close_calls,0);self.assertEqual(len(bridge._pending),1)
             with self.assertRaises(Exception):self.call(bridge)
-            release.set();self.assertTrue(bridge._close_done.wait(seconds()));self.assertEqual(peer.close_calls,1)
+            release.set();self.assertTrue(bridge._close_done.wait(1));self.assertEqual(peer.close_calls,1)
             self.assertEqual(peer.trigger_status,'RUN');self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
             bridge.close();self.assertEqual(peer.close_calls,1)
         finally:release.set();self.wait_retired(bridge)
@@ -183,12 +183,12 @@ class McpLifecycleTests(unittest.TestCase):
             with patch.object(threading.Thread,'start',partial):
                 with self.assertRaises(signals.OutcomeUnknown):self.call(bridge)
             self.assertTrue(entered.wait(seconds()));bridge.close();self.assertEqual(peer.close_calls,0)
-            release.set();self.assertTrue(bridge._close_done.wait(seconds()));self.assertEqual(peer.close_calls,1)
+            release.set();self.assertTrue(bridge._close_done.wait(1));self.assertEqual(peer.close_calls,1)
         finally:release.set();self.wait_retired(bridge)
         bridge,peer=self.make()
         with patch.object(threading.Thread,'start',side_effect=RuntimeError('cleanup before start')):bridge.close()
         self.assertFalse(bridge._close_started);self.assertFalse(bridge._close_done.is_set())
-        bridge.close();self.assertTrue(bridge._close_done.wait(seconds()));self.assertEqual(peer.close_calls,1)
+        bridge.close();self.assertTrue(bridge._close_done.wait(1));self.assertEqual(peer.close_calls,1)
 
     def test_success_looking_stop_text_or_local_flag_does_not_prove_stopped(self):
         bridge,peer=self.make();self.call(bridge)

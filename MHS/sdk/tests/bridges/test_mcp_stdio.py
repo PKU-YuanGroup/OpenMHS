@@ -449,7 +449,7 @@ class StdioOwnershipTests(OwnedPeerCase):
                         with self.assertRaises(Exception):self.call(bridge)
                 bridge.close()
                 self.assertTrue(peer.wait_retired(3),peer.status())
-                self.assertTrue(bridge._close_done.wait(seconds()))
+                self.assertTrue(bridge._close_done.wait(3))
                 self.assertEqual(bridge._pending,{})
                 self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
 

@@ -136,7 +136,7 @@ class SilaUnknownResourceTests(unittest.TestCase):
         self.assertTrue(owner.resource_debts)
         self.assertFalse(driver.safe_state()['achieved'])
         release.set()
-        self.assertTrue(owner.event.wait(seconds()))
+        self.assertTrue(owner.event.wait(1))
         self.assertEqual(owner.resource_debts, {})
         self.assertTrue(owner.streams)
         self.assertTrue(driver.safe_state()['achieved'])

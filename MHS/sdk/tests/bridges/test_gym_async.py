@@ -13,7 +13,6 @@ from mhs.bridge.base import BridgeContext
 from mhs.bridge.gym_async import AsyncProfile, AsyncProfileError, OwnedLoop
 from mhs.bridge.gymnasium import GymnasiumBridge
 from tests.bridges.support import Box
-from tests.timing import seconds
 
 STEP, RESET, SEED = "cap.world.step.v1", "cap.world.reset.v1", "cap.world.seed.v1"
 ACTION = {"values": [0.5, 0.0, -0.5]}
@@ -411,7 +410,7 @@ class AsyncCloseTests(unittest.TestCase):
         bridge.call(STEP, {"ticks": 1, "action": ACTION})
         loop = bridge._owned_loop
         bridge.close()
-        self.assertTrue(bridge._cleanup_done.wait(seconds()))
+        self.assertTrue(bridge._cleanup_done.wait(2))
         self.assertEqual((env.closes, env.world.pauses), (1, 1))
         kinds = [kind for kind, _name in env.threads]
         self.assertLess(kinds.index("pause"), kinds.index("close"))

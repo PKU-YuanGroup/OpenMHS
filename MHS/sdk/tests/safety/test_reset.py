@@ -298,7 +298,7 @@ class ResetRaceTests(unittest.TestCase):
         self.assertEqual(error_code(response), "MHS.OUTCOME.TIMEOUT", response)
         self.assertTrue(entered.wait(seconds()))
         rpc("mhs.safety.estop", session_id=session, reason="second press", deadline_ms=1000)
-        self.assertTrue(wait_until(lambda: self._reset_receipts(server), timeout=seconds()),
+        self.assertTrue(wait_until(lambda: self._reset_receipts(server), timeout=3.0),
                         "the timed-out reset never finished")
         late = self._reset_receipts(server)[-1]
         self.assertEqual(late["status"], "failed", late)
@@ -323,7 +323,7 @@ class ResetRaceTests(unittest.TestCase):
         rpc("mhs.safety.estop", session_id=session, reason="x", deadline_ms=1000)
         response = rpc.raw("mhs.safety.reset", session_id=session, deadline_ms=50)
         self.assertEqual(error_code(response), "MHS.OUTCOME.TIMEOUT", response)
-        self.assertTrue(wait_until(lambda: self._reset_receipts(server), timeout=seconds()))
+        self.assertTrue(wait_until(lambda: self._reset_receipts(server), timeout=3.0))
         receipt = self._reset_receipts(server)[-1]
         self.assertEqual(receipt["status"], "failed", receipt)
         self.assertEqual(receipt["error"]["details"]["reason"], "deadline_exceeded")
@@ -371,7 +371,7 @@ class ResetWhileStopPathRunsTests(unittest.TestCase):
         self.assertEqual(bridge.count(MOVE), 0)
         release.set()
         self.assertTrue(wait_until(
-            lambda: server._estop_state[device.device_id]["confirmed"] is True, timeout=seconds()))
+            lambda: server._estop_state[device.device_id]["confirmed"] is True, timeout=3.0))
         receipt = rpc("mhs.safety.reset", session_id=session, deadline_ms=1000)
         self.assertEqual(receipt["status"], "completed", receipt)
         marker = len(bridge.calls)
@@ -438,7 +438,7 @@ class ResetWhileStopPathRunsTests(unittest.TestCase):
                         f"the retry stayed held back past the reset's deadline: {bridge.calls}")
         self.assertEqual(bridge.count("reset_done"), 0, "bridge.reset() returned too early for the test")
         self.assertTrue(wait_until(lambda: bridge.count("reset_done") == 1, timeout=seconds()))
-        self.assertTrue(wait_until(lambda: ResetRaceTests._reset_receipts(server), timeout=seconds()))
+        self.assertTrue(wait_until(lambda: ResetRaceTests._reset_receipts(server), timeout=2.0))
         late = ResetRaceTests._reset_receipts(server)[-1]
         self.assertEqual(late["status"], "failed", late)  # bridge.reset() ran
         self.assertEqual(late["error"]["details"]["reason"], "stop_path_pending", late)

@@ -238,7 +238,7 @@ class RosImageArtifactTests(unittest.TestCase):
             self.assertNotIn("artifacts", second)
             release.set()
             for receipt in (first, second):
-                self.assertTrue(server._operations[receipt["operation_id"]].done.wait(seconds()))
+                self.assertTrue(server._operations[receipt["operation_id"]].done.wait(2))
         finals = []
         for early in (first, second):
             response = self.request(projection, "tools/call", {"name": "mhs__operations", "arguments": {
@@ -273,7 +273,7 @@ class RosImageArtifactTests(unittest.TestCase):
                     if cancel:
                         operation.cancel_event.set()
                     release.set()
-                    self.assertTrue(operation.done.wait(seconds()))
+                    self.assertTrue(operation.done.wait(2))
                 self.assertIn(operation.final_receipt["status"], ("failed", "cancelled"))
                 self.assertEqual(store._grants, {})
                 self.assertNotIn("artifacts", operation.final_receipt)
@@ -315,7 +315,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 client.read_artifact(staged[0]["uri"], session_id=client.session_id)
             release.set()
             operation = server._operations[early["operation_id"]]
-            self.assertTrue(operation.done.wait(seconds()))
+            self.assertTrue(operation.done.wait(2))
         final = client.get_operation(early["operation_id"])
         self.assertEqual(final["status"], "completed", final)
         self.assertEqual(final["x-vendor"]["reconciles"]["receipt_id"], early["receipt_id"])
@@ -367,7 +367,7 @@ class RosImageArtifactTests(unittest.TestCase):
             operation = server._operations[early["operation_id"]]
             self.assertFalse(operation.done.is_set())
             release.set()
-            self.assertTrue(operation.done.wait(seconds()))
+            self.assertTrue(operation.done.wait(2))
         self.assertEqual(operation.final_receipt["status"], "failed")
         self.assertNotIn("artifacts", operation.final_receipt)
 

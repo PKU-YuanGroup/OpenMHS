@@ -95,17 +95,17 @@ class HttpLifecycleTests(unittest.TestCase):
         self.addCleanup(list_release.set)
         self.assertTrue(play_entered.wait(seconds()))
         stop, stop_done = self.background(bridge.estop)
-        self.assertTrue(list_entered.wait(seconds()))
+        self.assertTrue(list_entered.wait(1))
         self.assertEqual(peer.runs['run-1']['status'], 'stopped')
         play_release.set()
         with bridge._condition:
             self.assertTrue(bridge._condition.wait_for(
-                lambda: not any(item.lane == 'normal' for item in bridge._pending.values()), timeout=seconds()))
+                lambda: not any(item.lane == 'normal' for item in bridge._pending.values()), timeout=1))
         self.assertEqual(peer.runs['run-1']['status'], 'running')
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
         list_release.set()
-        self.assertTrue(stop_done.wait(seconds()), stop)
-        self.assertTrue(run_done.wait(seconds()), run)
+        self.assertTrue(stop_done.wait(1), stop)
+        self.assertTrue(run_done.wait(1), run)
         self.assertTrue(stop['value']['safe_state_achieved'], stop)
         self.assertEqual(peer.runs['run-1']['status'], 'stopped')
         self.assertTrue(bridge.safety_status()['safe_state']['achieved'])
@@ -156,7 +156,7 @@ class HttpLifecycleTests(unittest.TestCase):
         self.assertIn('stop', [peer.role(item) for item in peer.requests])
         release.set()
         with bridge._condition:
-            self.assertTrue(bridge._condition.wait_for(lambda: not bridge._pending, timeout=seconds()))
+            self.assertTrue(bridge._condition.wait_for(lambda: not bridge._pending, timeout=1))
         self.assertEqual(peer.runs['run-1']['status'], 'running')
         self.assertTrue(bridge.estop()['safe_state_achieved'])
         self.assertEqual(peer.runs['run-1']['status'], 'stopped')
@@ -177,7 +177,7 @@ class HttpLifecycleTests(unittest.TestCase):
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
         release.set()
         with bridge._condition:
-            self.assertTrue(bridge._condition.wait_for(lambda: not bridge._pending, timeout=seconds()))
+            self.assertTrue(bridge._condition.wait_for(lambda: not bridge._pending, timeout=1))
         self.assertIsNotNone(bridge._job['protocol_id'])
         self.assertIsNone(bridge._job['run_id'])
         with self.assertRaises(MHSError):
@@ -206,7 +206,7 @@ class HttpLifecycleTests(unittest.TestCase):
                 self.assertEqual(peer.requests, [])
             finally:
                 bridge.close()
-                self.assertTrue(bridge._close_done.wait(seconds()))
+                self.assertTrue(bridge._close_done.wait(1))
 
     def test_thread_failure_before_start_releases_request_and_owned_cleanup(self):
         peer = FakeOT2()
@@ -224,7 +224,7 @@ class HttpLifecycleTests(unittest.TestCase):
         self.assertEqual(peer.requests, [])
         self.assertEqual(bridge.safety_status()['pending_http'], 0)
         bridge.close()
-        self.assertTrue(bridge._close_done.wait(seconds()))
+        self.assertTrue(bridge._close_done.wait(1))
         self.assertEqual(peer.close_calls, 1)
 
     def test_thread_failure_after_real_start_retains_request_until_return(self):
@@ -249,7 +249,7 @@ class HttpLifecycleTests(unittest.TestCase):
         self.assertFalse(bridge._close_done.is_set())
         self.assertEqual(peer.close_calls, 0)
         release.set()
-        self.assertTrue(bridge._close_done.wait(seconds()))
+        self.assertTrue(bridge._close_done.wait(1))
         self.assertEqual(bridge.safety_status()['pending_http'], 0)
         self.assertEqual(peer.close_calls, 1)
         self.assertEqual(bridge._job['protocol_id'], 'protocol-1')
@@ -272,7 +272,7 @@ class HttpLifecycleTests(unittest.TestCase):
         self.assertFalse(bridge._close_done.is_set())
         self.assertEqual(peer.close_calls, 0)
         bridge.close()
-        self.assertTrue(bridge._close_done.wait(seconds()))
+        self.assertTrue(bridge._close_done.wait(1))
         bridge.close()
         self.assertEqual(peer.close_calls, 1)
 
@@ -291,14 +291,14 @@ class HttpLifecycleTests(unittest.TestCase):
 
         with patch.object(threading.Thread, 'start', fail):
             bridge.close()
-        self.assertTrue(peer.close_entered.wait(seconds()))
+        self.assertTrue(peer.close_entered.wait(1))
         self.assertTrue(bridge._close_started)
         self.assertEqual(bridge._close_start_error, 'RuntimeError')
         self.assertFalse(bridge._close_done.is_set())
         bridge.close()
         self.assertEqual(peer.close_calls, 0)
         peer.close_release.set()
-        self.assertTrue(bridge._close_done.wait(seconds()))
+        self.assertTrue(bridge._close_done.wait(1))
         bridge.close()
         self.assertEqual(peer.close_calls, 1)
 
@@ -317,7 +317,7 @@ class HttpLifecycleTests(unittest.TestCase):
         self.assertEqual(bridge.read('main', ['status']), {'status': 'running'})
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
         boundary.release.set()
-        self.assertTrue(done.wait(seconds()), result)
+        self.assertTrue(done.wait(1), result)
         self.assertNotIn('error', result)
         # The stop receipt describes its earlier successful commit. The newer
         # observation must remain authoritative in current safety/ownership.
@@ -350,7 +350,7 @@ class HttpLifecycleTests(unittest.TestCase):
             peer.runs['run-1']['status'] = 'running'
         self.assertEqual(bridge.read('main', ['status']), {'status': 'running'})
         release.set()
-        self.assertTrue(done.wait(seconds()), result)
+        self.assertTrue(done.wait(1), result)
         self.assertIsInstance(result.get('error'), MHSError)
         self.assertTrue(bridge._latched)
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
@@ -396,7 +396,7 @@ class HttpLifecycleTests(unittest.TestCase):
         self.assertTrue(bridge.closed)
         self.assertTrue(bridge._latched)
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
-        self.assertTrue(bridge._close_done.wait(seconds()))
+        self.assertTrue(bridge._close_done.wait(1))
         self.assertEqual(peer.close_calls, 1)
 
 

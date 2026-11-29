@@ -124,7 +124,7 @@ class SimulationTimingReceiptTests(unittest.TestCase):
         self.assertEqual(env.calls, 1)
         release.set()
         first_op = server._operations[unknown["operation_id"]]
-        self.assertTrue(first_op.done.wait(seconds()))
+        self.assertTrue(first_op.done.wait(2))
         second_thread.join(2)
         self.assertFalse(second_thread.is_alive())
         final = self.invoke(client, device, 15, command_id=first_id)
@@ -166,7 +166,7 @@ class SimulationTimingReceiptTests(unittest.TestCase):
         release.set()
         thread.join(2)
         self.assertFalse(thread.is_alive())
-        self.assertTrue(operation.done.wait(seconds()))
+        self.assertTrue(operation.done.wait(1))
         final = operation.final_receipt
         self.assertEqual(final["status"], "cancelled", final)
         self.assertEqual(final["x-vendor"][NS]["completed_ticks"], 5)
@@ -262,7 +262,7 @@ class SimulationTimingReceiptTests(unittest.TestCase):
         self.assertEqual((note["control_calls_started"], note["reset_calls_started"]), (0, 1))
         frozen = copy.deepcopy(dict(unknown))
         release.set()
-        self.assertTrue(server._operations[unknown["operation_id"]].done.wait(seconds()))
+        self.assertTrue(server._operations[unknown["operation_id"]].done.wait(2))
         final = self.invoke(client, device, 5, command_id=command_id)
         self.assertEqual(final["status"], "failed", final)
         self.assertIsNone(final["x-vendor"][NS]["completed_ticks"])

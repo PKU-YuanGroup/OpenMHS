@@ -189,8 +189,8 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
             self.assertFalse(raw.closed.is_set())
             self.assertIs(bridge._target, raw)
             raw.parameter.release.set()
-            self.assertTrue(raw.closed.wait(seconds()))
-            self.assertTrue(bridge._cleanup_done.wait(seconds()))
+            self.assertTrue(raw.closed.wait(1))
+            self.assertTrue(bridge._cleanup_done.wait(1))
             self.assertIsNone(bridge._target)
         finally:
             raw.parameter.release.set(); bridge.close()
@@ -308,7 +308,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
         worker = threading.Thread(target=stop)
         worker.start()
         try:
-            self.assertTrue(raw.off_entered.wait(seconds()))
+            self.assertTrue(raw.off_entered.wait(1))
             raw.parameter.release.set()
             self.assertTrue(raw.parameter.finished.wait(seconds()))
             raw.off_release.set()
@@ -327,8 +327,8 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
         with self.assertRaises(Exception): bridge.reset()
         with self.assertRaises(Exception): bridge.call(CAP, {"value": 7.})
         raw.parameter.release.set()
-        self.assertTrue(raw.closed.wait(seconds()))
-        self.assertTrue(bridge._cleanup_done.wait(seconds()))
+        self.assertTrue(raw.closed.wait(1))
+        self.assertTrue(bridge._cleanup_done.wait(1))
         bridge.close()
         self.assertEqual(raw.events.count("close"), 1)
 

@@ -134,10 +134,10 @@ class RaisingEstopTests(unittest.TestCase):
         session = open_session(rpc, device)
         receipt = rpc("mhs.safety.estop", session_id=session, reason="test", deadline_ms=1000)
         self.assertEqual(receipt["status"], "failed")
-        self.assertTrue(wait_until(lambda: bridge.count("estop") >= 3, timeout=seconds()),
+        self.assertTrue(wait_until(lambda: bridge.count("estop") >= 3, timeout=5.0),
                         f"native e-stop was not retried: {bridge.calls}")
         self.assertTrue(wait_until(
-            lambda: server._estop_state[device.device_id].get("confirmed") is True, timeout=seconds()))
+            lambda: server._estop_state[device.device_id].get("confirmed") is True, timeout=3.0))
         self.assertTrue(server._latched[device.device_id], "a background retry must keep the latch")
         confirmations = [
             record for record in server.export_evidence().get("receipts", [])
@@ -177,7 +177,7 @@ class BackgroundRetryGenerationTests(unittest.TestCase):
                 first = rpc("mhs.safety.estop", session_id=session, reason="first", deadline_ms=1000)
                 self.assertEqual(first["status"], "failed", first)
                 # The first retry runs after 0.25 s; the next one waits 0.5 s.
-                self.assertTrue(wait_until(lambda: bridge.count("estop") >= 2, timeout=seconds()), bridge.calls)
+                self.assertTrue(wait_until(lambda: bridge.count("estop") >= 2, timeout=2.0), bridge.calls)
                 time.sleep(0.05)
                 reset = rpc("mhs.safety.reset", session_id=session, deadline_ms=1000)
                 self.assertEqual(reset["status"], "completed", reset)
@@ -187,7 +187,7 @@ class BackgroundRetryGenerationTests(unittest.TestCase):
                 self.assertTrue(second["error"]["details"]["retrying"], second)
                 calls = bridge.count("estop")
                 self.assertTrue(
-                    wait_until(lambda: bridge.count("estop") >= calls + 2, timeout=seconds()),
+                    wait_until(lambda: bridge.count("estop") >= calls + 2, timeout=2.0),
                     f"the second e-stop was not retried: {bridge.count('estop')} native calls, "
                     f"{calls} when it was answered",
                 )
@@ -249,14 +249,14 @@ class ConfirmationRaceTests(unittest.TestCase):
         server._confirm_estop = gated
         first = rpc("mhs.safety.estop", session_id=session, reason="first", deadline_ms=1000)
         self.assertEqual(first["status"], "failed", first)
-        self.assertTrue(entered.wait(seconds()), f"the background retry never succeeded: {bridge.calls}")
+        self.assertTrue(entered.wait(3.0), f"the background retry never succeeded: {bridge.calls}")
         second = rpc("mhs.safety.estop", session_id=session, reason="second", deadline_ms=1000)
         self.assertEqual(second["status"], "failed", second)
         self.assertEqual(error_code(second), "MHS.SAFETY.SAFE_STATE_UNREACHED")
         self.assertTrue(second["error"]["details"]["retrying"], second)
         calls = bridge.count("estop")
         gate.set()
-        self.assertTrue(wait_until(lambda: bridge.count("estop") >= calls + 1, timeout=seconds()),
+        self.assertTrue(wait_until(lambda: bridge.count("estop") >= calls + 1, timeout=3.0),
                         f"the second e-stop was never retried: {bridge.calls}")
         state = server._estop_state[device.device_id]
         self.assertIsNot(state.get("confirmed"), True)
@@ -280,12 +280,12 @@ class ConfirmationRaceTests(unittest.TestCase):
         server, rpc, device, session = self._server(bridge)
         first = rpc("mhs.safety.estop", session_id=session, reason="first", deadline_ms=1000)
         self.assertEqual(first["status"], "failed", first)
-        self.assertTrue(wait_until(lambda: bridge.count("slow_read") >= 1, timeout=seconds()), bridge.calls)
+        self.assertTrue(wait_until(lambda: bridge.count("slow_read") >= 1, timeout=3.0), bridge.calls)
         second = rpc("mhs.safety.estop", session_id=session, reason="second", deadline_ms=1000)
         self.assertEqual(second["status"], "failed", second)
         self.assertTrue(second["error"]["details"]["retrying"], second)
         calls = bridge.count("estop")
-        self.assertTrue(wait_until(lambda: bridge.count("estop") >= calls + 1, timeout=seconds()),
+        self.assertTrue(wait_until(lambda: bridge.count("estop") >= calls + 1, timeout=3.0),
                         f"the second e-stop was never retried: {bridge.calls}")
         self.assertIs(rpc("mhs.safety.status", deadline_ms=1000)["estop"]["confirmed"], False)
         self.assertTrue(server._estop_state[device.device_id]["supervisor"].is_alive())
@@ -310,7 +310,7 @@ class ConfirmationRaceTests(unittest.TestCase):
         bridge = HungConfirmRead()
         server, rpc, device, session = self._server(bridge)
         rpc("mhs.safety.estop", session_id=session, reason="first", deadline_ms=1000)
-        self.assertTrue(wait_until(lambda: bridge.count("hung_read") >= 1, timeout=seconds()), bridge.calls)
+        self.assertTrue(wait_until(lambda: bridge.count("hung_read") >= 1, timeout=3.0), bridge.calls)
         started = time.monotonic()
         self.assertTrue(wait_until(
             lambda: server._estop_state[device.device_id].get("confirmed") is True, timeout=1.0),
@@ -341,11 +341,11 @@ class ConfirmationRaceTests(unittest.TestCase):
                         attempt = state.get("attempt")
                         return bridge.count("estop") >= 2 and attempt is not None and attempt.done.is_set()
 
-                self.assertTrue(wait_until(retry_done, timeout=seconds(), step=0.0005))
+                self.assertTrue(wait_until(retry_done, timeout=3.0, step=0.0005))
                 second = rpc("mhs.safety.estop", session_id=session, reason="second", deadline_ms=1000)
                 self.assertEqual(second["status"], "failed", second)
                 calls = bridge.count("estop")
-                self.assertTrue(wait_until(lambda: bridge.count("estop") >= calls + 1, timeout=seconds()),
+                self.assertTrue(wait_until(lambda: bridge.count("estop") >= calls + 1, timeout=3.0),
                                 f"lost retry: {bridge.calls}")
                 self.assertIs(rpc("mhs.safety.status", deadline_ms=1000)["estop"]["confirmed"], False)
 
@@ -448,7 +448,7 @@ class ReassertPendingAttemptTests(unittest.TestCase):
         self.assertTrue(server._latched[device.device_id])
         hang.set()
         self.assertTrue(wait_until(lambda: rpc("mhs.safety.reset", session_id=session,
-                                               deadline_ms=1000)["status"] == "completed", timeout=seconds()))
+                                               deadline_ms=1000)["status"] == "completed", timeout=3.0))
 
 
 class SafeStateWhileNativeHangsTests(unittest.TestCase):
@@ -482,7 +482,7 @@ class SafeStateWhileNativeHangsTests(unittest.TestCase):
         self.assertFalse(server._estop_state[device.device_id]["confirmed"])
         release.set()
         self.assertTrue(wait_until(
-            lambda: server._estop_state[device.device_id]["confirmed"] is True, timeout=seconds()))
+            lambda: server._estop_state[device.device_id]["confirmed"] is True, timeout=3.0))
         self.assertEqual(bridge.count(STOP), 1, bridge.calls)
         self.assertTrue(server._latched[device.device_id])
 

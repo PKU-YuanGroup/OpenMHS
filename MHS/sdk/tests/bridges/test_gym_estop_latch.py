@@ -300,7 +300,7 @@ class PendingStopResetTests(unittest.TestCase):
         env.world = DelayedWorld()
         original.pause_error = RuntimeError("native stop refused")
         worker, outcome = _run(lambda: bridge.estop("pending failed stop"))
-        self.assertTrue(entered.wait(seconds()), "the stop did not reach path resolution")
+        self.assertTrue(entered.wait(2), "the stop did not reach path resolution")
         self.assertTrue(bridge._effects_latched())
         with self.assertRaises(Exception) as refused:
             bridge.reset()
@@ -334,7 +334,7 @@ class PendingStopResetTests(unittest.TestCase):
 
         created.readback = delayed_readback
         worker, outcome = _run(lambda: made.estop("between stop and read-back"))
-        self.assertTrue(entered.wait(seconds()), "the stop did not reach read-back")
+        self.assertTrue(entered.wait(3), "the stop did not reach read-back")
         self.assertTrue(created.state()["fenced"])
         self.assertTrue(made._effects_latched())
         self.assertIsNone(made._stop_unconfirmed)
@@ -382,7 +382,7 @@ class PendingStopResetTests(unittest.TestCase):
 
         bridge.safe_state = delayed
         worker, outcome = _run(lambda: bridge.estop("during safe_state"))
-        self.assertTrue(entered.wait(seconds()), "estop did not enter safe_state")
+        self.assertTrue(entered.wait(2), "estop did not enter safe_state")
         self.assertTrue(bridge._effects_latched())
         with self.assertRaises(Exception) as refused:
             bridge.reset()

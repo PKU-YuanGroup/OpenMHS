@@ -317,7 +317,7 @@ class RosMultiImageArtifactTests(unittest.TestCase):
                     if interrupt == "deadline":
                         time.sleep(0.15)
                     release.set()
-                    self.assertTrue(operation.done.wait(seconds()))
+                    self.assertTrue(operation.done.wait(2))
                 self.assertIn(operation.final_receipt["status"], ("failed", "cancelled"), operation.final_receipt)
                 self.assertNotIn("artifacts", operation.final_receipt)
                 self.assertEqual(store._grants, {})

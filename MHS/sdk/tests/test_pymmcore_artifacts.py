@@ -218,7 +218,7 @@ class PymmcoreEndpointTests(unittest.TestCase):
             self.assertGreater(scenario.counts("stop"), before)
         finally:
             release.set()
-            self.assertTrue(operation.done.wait(seconds()))
+            self.assertTrue(operation.done.wait(1))
         self.assertNotEqual(operation.final_receipt["status"], "completed")
         self.assertEqual(store._grants, {})
         self.assertEqual(scenario.counts("start"), 1)
@@ -242,7 +242,7 @@ class PymmcoreEndpointTests(unittest.TestCase):
             client.estop("staged camera image", device_id=device)
             release.set()
             operation = server._operations[early["operation_id"]]
-            self.assertTrue(operation.done.wait(seconds()))
+            self.assertTrue(operation.done.wait(1))
         self.assertNotEqual(operation.final_receipt["status"], "completed")
         self.assertNotIn("artifacts", operation.final_receipt)
         self.assertEqual(store._grants, {})

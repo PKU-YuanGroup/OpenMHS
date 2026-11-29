@@ -28,7 +28,6 @@ from mhs.errors import MHSError
 from mhs.evidence import verify_bundle
 from mhs.mcp import MAX_ARTIFACT_RESPONSE_BYTES, MAX_FRAME_BYTES, MCPPolicy, MCPProjection, serve_stdio
 from mhs.schema.store import default_store
-from tests.timing import seconds
 
 CAP = "cap.sensing.point_cloud.v1"
 
@@ -323,7 +322,7 @@ class RosPointCloudArtifactTests(unittest.TestCase):
                     elif interrupt == "close":
                         close_server(server)
                     release.set()
-                    self.assertTrue(operation.done.wait(seconds()))
+                    self.assertTrue(operation.done.wait(2))
                 if operation.final_receipt is not None:
                     self.assertNotIn(operation.final_receipt["status"], ("completed", "running"))
                     self.assertNotIn("artifacts", operation.final_receipt)

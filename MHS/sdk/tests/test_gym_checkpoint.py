@@ -299,7 +299,7 @@ class CheckpointTests(unittest.TestCase):
             self.assertEqual(native.native_steps,1)
         finally:release.set();thread.join(2)
         # Deterministic barrier: the native worker owns this lock through publication.
-        self.assertTrue(server._device_locks[device].acquire(timeout=seconds()));server._device_locks[device].release()
+        self.assertTrue(server._device_locks[device].acquire(timeout=2));server._device_locks[device].release()
         replay=client.restore(snapshot,device,command_id=command_id)
         self.assertEqual(replay["status"],"completed",replay)
         self.assertTrue(replay["replayed"])
@@ -601,7 +601,7 @@ class CheckpointTests(unittest.TestCase):
                 finally:
                     release.set();thread.join(3)
                 self.assertFalse(thread.is_alive())
-                self.assertTrue(driver.inner._cleanup_done.wait(seconds()))
+                self.assertTrue(driver.inner._cleanup_done.wait(2))
                 self.assertEqual(native.close_count,1)
                 self.assertFalse(native.close_overlap)
                 driver.inner.close();close_server(server)
@@ -634,7 +634,7 @@ class CheckpointTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertIn("error",result)
         self.assertEqual(native.native_steps,0)
-        self.assertTrue(driver.inner._cleanup_done.wait(seconds()))
+        self.assertTrue(driver.inner._cleanup_done.wait(2))
 
     def test_close_does_not_infer_unsupported_setter_completion_or_cleanup(self):
         import concurrent.futures
@@ -680,7 +680,7 @@ class CheckpointTests(unittest.TestCase):
         native,driver,server,client,device=self.make(SlowClose())
         thread=threading.Thread(target=driver.inner.close);thread.start()
         try:
-            self.assertTrue(entered.wait(seconds()))
+            self.assertTrue(entered.wait(1))
             self.assertTrue(driver.inner.closed)
             self.assertFalse(driver.inner.safety_status()["safe_state"]["achieved"])
             with self.assertRaises(Exception):driver.inner.call(STEP,{"ticks":1,"action":{"index":1}})
@@ -688,7 +688,7 @@ class CheckpointTests(unittest.TestCase):
             self.assertEqual(native.close_count,1)
             self.assertEqual(native.native_steps,0)
         finally:release.set();thread.join(2)
-        self.assertTrue(driver.inner._cleanup_done.wait(seconds()))
+        self.assertTrue(driver.inner._cleanup_done.wait(1))
         self.assertEqual(native.close_count,1)
 
 

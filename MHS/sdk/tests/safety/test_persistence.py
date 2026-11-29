@@ -444,11 +444,11 @@ class LatchPersistenceTests(_StateDirCase):
         session2 = open_session(rpc2, device2)
         self.addCleanup(release_retry, restarted, rpc2, device2, session2)
         rpc2("mhs.safety.estop", session_id=session2, reason="operator", command_id=estop_id, deadline_ms=1000)
-        self.assertTrue(wait_until(lambda: bridge2.count("estop") >= 2, timeout=seconds()),
+        self.assertTrue(wait_until(lambda: bridge2.count("estop") >= 2, timeout=3.0),
                         "a failed stop path of a restored latch is retried in the background")
         self.assertTrue(wait_until(
             lambda: rpc2("mhs.safety.status", device_id=DEVICE_ID, deadline_ms=1000)["estop"]["confirmed"],
-            timeout=seconds()))
+            timeout=3.0))
 
 
 class IdempotencyPersistenceTests(_StateDirCase):
@@ -622,7 +622,7 @@ class IdempotencyPersistenceTests(_StateDirCase):
         self.assertEqual(answered["status"], "unknown", answered)
         self.assertTrue(wait_until(
             lambda: rpc("mhs.command", session_id=session, capability_id=LONG, input={"ms": 300},
-                        command_id=command_id, deadline_ms=1000)["status"] == "completed", timeout=seconds()))
+                        command_id=command_id, deadline_ms=1000)["status"] == "completed", timeout=3.0))
         server.close()
 
         restarted, rpc2, device2, bridge2 = self.serve()

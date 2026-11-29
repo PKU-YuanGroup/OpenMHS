@@ -62,7 +62,7 @@ class ConfirmationLifecycleTests(unittest.TestCase):
         with self.assertLogs("mhs.server", level="ERROR"):
             first = rpc("mhs.safety.estop", session_id=session, reason="recording test", deadline_ms=1000)
             self.assertEqual(first["status"], "failed", first)
-            self.assertTrue(failed_attempt.wait(seconds()))
+            self.assertTrue(failed_attempt.wait(2))
             state = server._estop_state[device.device_id]
             self.assertFalse(rpc("mhs.safety.status", deadline_ms=1000)["estop"]["confirmed"])
             self.assertIn(first["command_id"], state["unconfirmed"])
@@ -70,7 +70,7 @@ class ConfirmationLifecycleTests(unittest.TestCase):
             self.assertEqual([r for r in server.export_evidence()["receipts"]
                               if (r.get("output") or {}).get("confirms") == first["command_id"]], [])
             allow_write.set()
-            self.assertTrue(wait_until(lambda: state.get("confirmed") is True, timeout=seconds()))
+            self.assertTrue(wait_until(lambda: state.get("confirmed") is True, timeout=3))
         self.assertEqual(self.uncaught, [])
         confirmations = [r for r in server.export_evidence()["receipts"]
                          if (r.get("output") or {}).get("confirms") == first["command_id"]]
@@ -95,7 +95,7 @@ class ConfirmationLifecycleTests(unittest.TestCase):
         server._evidence.append_receipt = blocked_append
         first = rpc("mhs.safety.estop", session_id=session, reason="close while recording", deadline_ms=1000)
         self.assertEqual(first["status"], "failed", first)
-        self.assertTrue(entered.wait(seconds()))
+        self.assertTrue(entered.wait(2))
         supervisor = server._estop_state[device.device_id]["supervisor"]
         server.close()
         release.set()
@@ -144,7 +144,7 @@ class ConfirmationLifecycleTests(unittest.TestCase):
         supervisor, attempt = state["supervisor"], state["attempt"]
         server.close()
         release.set()
-        self.assertTrue(attempt.done.wait(seconds()))
+        self.assertTrue(attempt.done.wait(1))
         supervisor.join(1)
         self.assertFalse(supervisor.is_alive())
         self.assertFalse(state["confirmed"])
@@ -167,7 +167,7 @@ class ConfirmationLifecycleTests(unittest.TestCase):
                            command_id=command_id, reason="initial recording failed", deadline_ms=1000)
         self.assertEqual(response["error"]["data"]["mhs_code"], "MHS.INTERNAL.ERROR")
         state = server._estop_state[device.device_id]
-        self.assertTrue(wait_until(lambda: state.get("confirmed") is True, timeout=seconds()))
+        self.assertTrue(wait_until(lambda: state.get("confirmed") is True, timeout=3))
         self.assertGreaterEqual(bridge.count("estop"), 2)
         self.assertNotIn(command_id, state["unconfirmed"])
         receipts = server.export_evidence()["receipts"]
