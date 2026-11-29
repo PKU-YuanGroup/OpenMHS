@@ -1,7 +1,9 @@
 """Fake backend of the OceanScale driver: a pure Python stand-in for ``oceanscale.rov_env:ROVEnv``.
 
-Why a fake: the acceptance gate runs without the upstream stack (the clone needs an NVIDIA GPU with CUDA 12.8+ and
-pulls CUDA-enabled wheels, README.md:10-11 and :20; pyproject.toml:27-43), and package code never imports the clone.
+Why a fake: the acceptance gate does not import the clone.  The README says an install needs an NVIDIA GPU with
+CUDA 12.8+ and pulls CUDA-enabled wheels (README.md:10-11 and :20; pyproject.toml:27-43).  That is the vendor's
+stated support matrix.  ``oceanscale/devices.py:37-40`` returns cpu when Warp reports no CUDA device, and
+``sim.lock.json`` records a 2026-11-28 CPU run of the sim backend.  Package code never imports the clone.
 This module re-implements only the parts of ``ROVEnv`` the Gymnasium bridge uses: the flat 26-element observation,
 the 6-element action mapping, the reset noise, the exponential station-keeping reward, the 5 m out-of-bounds
 termination and the ``max_episode_steps`` truncation.  Every constant taken from the clone cites its line at the

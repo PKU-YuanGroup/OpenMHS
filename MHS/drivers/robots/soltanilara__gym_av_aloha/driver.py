@@ -11,10 +11,12 @@ clips a gripper command to 0..1.  Those clips are declared as per-element limits
 
 The package configures ``env_kwargs = {"cameras": {}}``: the registered default renders six 480x640 cameras, and
 that pixel array is NOT COVERED by this package (fake.py returns no pixels).  The driver therefore publishes the
-scalar observation only.  The ``fake`` backend is a pure-Python kinematic stand-in for ``CubeTransferEnv``.  The
-``sim`` backend imports ``env_module`` (``gym_av_aloha``), which runs the module-level ``register(...)`` for
+scalar observation only.  The ``fake`` backend is a pure-Python kinematic stand-in for ``CubeTransferEnv`` and
+publishes fidelity F0: it stores the accepted action and does not integrate dynamics.  The ``sim`` backend
+imports ``env_module`` (``gym_av_aloha``), which runs the module-level ``register(...)`` for
 ``gym_av_aloha/cube-transfer-v1``, then calls ``gymnasium.make("gym_av_aloha/cube-transfer-v1", cameras={})``.
-That upstream package was not run here.
+That path is the MuJoCo environment, and its contract is ``fidelity_by_backend["sim"]`` (F1).  That upstream
+package was not run here.
 
 Every Fact cites a line of the clone at the pinned commit 3e8edfdf5e2ff9cfc6e330ab9f970417e0e2a77d.  The package is
 model-authored and unreviewed: it is checked on the fake backend only, and its evidence is ``contract_checked``.
@@ -109,6 +111,10 @@ class AVAlohaCubeTransfer(GymnasiumDriver):
         Fact("step applies the action as control over n_ctrl_steps, each advancing SIM_PHYSICS_ENV_STEP_RATIO "
              "physics steps, and returns observation, reward, terminated, truncated and info", source="upstream_code",
              ref=f"{SIM_ENV}:269-288"),
+        Fact("step interpolates the previous control to the action with np.linspace over n_ctrl_steps+1 points, "
+             "drops the first point, and at each substep calls set_ctrl, which clips, then "
+             "self.physics.step(nstep=SIM_PHYSICS_ENV_STEP_RATIO)", source="upstream_code",
+             ref=f"{SIM_ENV}:269-277"),
         Fact("terminated is reward == max_reward and info is_success is the same comparison", source="upstream_code",
              ref=f"{SIM_ENV}:282-286"),
         Fact("SIM_PHYSICS_DT is 0.002 s and SIM_DT is 0.04 s from 20 physics steps", source="upstream_code",
@@ -130,11 +136,11 @@ class AVAlohaCubeTransfer(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity FID-002).  The bridge supplies the engine
-    #: and the lockstep clock; the members below state the simulated interval and what the fake does not model.
+    #: Fidelity of the model as deployed (spec 05-fidelity FID-002, FID-005).  This object is the fake: it stores
+    #: the accepted action, so the level is F0.  The MuJoCo environment is ``fidelity_by_backend["sim"]``.
     fidelity = {
-        "engine": "mujoco",
-        "fidelity_level": "F1",
+        "engine": "analytic:cube-transfer kinematic fake",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
@@ -151,9 +157,15 @@ class AVAlohaCubeTransfer(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the fake backend is kinematic: it stores the 21-value action as the agent_pos observation and a "
-            "7-value cube pose as environment_state; it has no MuJoCo rigid-body dynamics, contacts, actuators, "
-            "sensors or noise, while the upstream environment integrates 20 physics steps of 2 ms per step",
+            "the fake backend is kinematic (F0) and has no dynamics: it stores the accepted 21-value action as "
+            "agent_pos and a 7-value cube pose as environment_state, with no contacts, actuators, sensors or "
+            "noise. The upstream environment integrates rigid-body dynamics with "
+            "self.physics.step(nstep=SIM_PHYSICS_ENV_STEP_RATIO) (sim_env.py:277): 20 steps of SIM_PHYSICS_DT "
+            "0.002 s per SIM_DT 0.04 s environment step (sim_config.py:19-22). timestep_ms 40 is that "
+            "environment step; the fake does not integrate it",
+            "the fake cannot show the upstream substep response: step interpolates the previous control to the "
+            "commanded action with np.linspace, then set_ctrl clips each sample, before physics.step "
+            "(sim_env.py:269-277). The fake stores the accepted action and does not interpolate or substep",
             "pixel observations are NOT COVERED: the registered default renders six 480x640 RGB cameras "
             "(480x640x3 per camera); this driver configures cameras={} and the fake returns no pixels, so vision "
             "and the lighting model are not modelled",
@@ -171,12 +183,49 @@ class AVAlohaCubeTransfer(GymnasiumDriver):
             "installed where the gate runs, and no physical device is modelled",
         ],
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems):
-        super()._fill_model(model, instance, problems)
-        binding = model.binding("cap.world.step.v1")
-        if binding is None or not isinstance(binding.input_schema, dict):
-            return
-        # Declaring the step action supplies the clip limits and makes the family skip its input descriptions.
-        cls._describe_world_inputs(binding)
+    #: The real simulator.  Each claim cites the pinned line that states it.  ``self.physics.step`` is the
+    #: rigid-body step (F1); the class contract above stays the fake's.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) passes the seed to gym.Env.reset (sim_env.py:308), which seeds np_random, "
+                         "but CubeTransferEnv.reset draws the cube position from the global np.random generator "
+                         "(cube_transfer_env.py:103), so the seed does not reproduce that draw. The registration "
+                         "sets nondeterministic=True because rendered observations differ after seeding "
+                         "(__init__.py:22-24); this driver sets cameras={} and adds pixels only when "
+                         "len(cameras) > 0 (sim_env.py:151-152), and makes no claim about rendered frames.",
+            },
+            "timestep_ms": 40.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "rigid-body dynamics (F1): AVAlohaEnv builds a dm_control Physics from the MJCF (sim_env.py:86) "
+                "and step calls self.physics.step(nstep=SIM_PHYSICS_ENV_STEP_RATIO) (sim_env.py:277). One "
+                "environment step is SIM_DT 0.04 s, which is SIM_PHYSICS_ENV_STEP_RATIO steps of SIM_PHYSICS_DT "
+                "0.002 s (sim_config.py:19-22); timestep_ms 40 is that environment step. The MJCF option "
+                "timestep is SIM_PHYSICS_DT (sim_env.py:72)",
+                "before each physics substep, step interpolates the previous control to the action with "
+                "np.linspace and set_ctrl clips the sample (sim_env.py:269-277): joints to the actuator "
+                "ctrlrange (robot.py:93) and grippers to 0..1 (robot.py:104). The reward reads MuJoCo contacts "
+                "(cube_transfer_env.py:63-80). Contact parameters and actuator gains are those of the MJCF and "
+                "were not validated against a physical ALOHA",
+                "pixels are not served on this deployment: env_kwargs sets cameras={}, and AVAlohaEnv adds a "
+                "pixels observation only when len(cameras) > 0 (sim_env.py:151-152). The registered default is "
+                "six 480x640 cameras (sim_config.py:7-14)",
+                "seed control does not cover the cube pose: CubeTransferEnv.reset draws it with np.random.uniform "
+                "(cube_transfer_env.py:103) after super().reset(seed) (sim_env.py:308)",
+                "reset replaces the physics state (sim_env.py:313) and restores the fixed arm poses "
+                "(sim_env.py:324-337); it is a full reset of the simulated world",
+                "no wall-clock pacing: realtime_factor 0, and step returns after the physics substeps "
+                "(sim_env.py:275-277) without sleeping; ticks advance simulated time by timestep_ms only",
+                "snapshot and restore are not offered: set_state writes joint positions (sim_env.py:223-230) and "
+                "the class has no get_state",
+            ],
+        },
+    }

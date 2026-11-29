@@ -1,13 +1,16 @@
 """Acceptance run of the OpenArm unscrew package: the gate, plus cases for what is specific to this driver.
 
 Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): MuJoCo itself is not
-installed where the gate runs, so nothing here compares the stand-in with the real engine.
+installed where the gate runs, so nothing here compares the stand-in with the real engine.  The published fidelity
+of that backend is F0.  The real engine's F1 contract is the class's ``fidelity_by_backend["sim"]`` and is not opened
+here.
 """
 
 import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.driver.loader import driver_class
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -100,10 +103,19 @@ class OpenArmUnscrewCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:openarm_v20_unscrew", "F1"))
+        # The opened backend is the stand-in, so the published level is F0 (no dynamics).
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:stand-in mujoco module (no physics)", "F0"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"]), (2.0, 0))
         self.assertEqual((fidelity["clock"], fidelity["reset"]), ("lockstep", "full"))
+        self.assertTrue(any("no dynamics" in gap for gap in fidelity["gaps"]))
         self.assertGreaterEqual(len(fidelity["gaps"]), 8)
+        # The real simulator's contract is separate and is not the one this fake endpoint serves.
+        sim = driver_class(HERE).fidelity_by_backend["sim"]
+        self.assertEqual((sim["engine"], sim["fidelity_level"], sim["timestep_ms"]),
+                         ("mujoco:openarm_v20_unscrew", "F1", 2.0))
+        self.assertEqual(sim["determinism"]["kind"], "exact")
+        self.assertTrue(any("contact" in gap for gap in sim["gaps"]))
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

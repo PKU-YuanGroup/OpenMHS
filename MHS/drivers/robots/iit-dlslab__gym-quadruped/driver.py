@@ -25,13 +25,12 @@ files from its own package directory and writes the composed scene to
 upstream instance; nothing on it is wrapped, patched or replaced.
 
 The device is simulated (R0): there is no hardware backend and no physical stop.  The fake was not compared with
-the upstream simulator.  Every fact cites a line of the clone at the pinned commit
-(097a8d649ae2232d3c0ed5eb83dc0e4f77483019).  This package is model-authored and unreviewed.
+the upstream simulator.  Its published fidelity is F0: the stand-in integrates torque with one scalar step and
+never calls ``mujoco.mj_step``.  The sim backend's own contract is ``fidelity_by_backend["sim"]`` (F1), because
+the real step is ``mujoco.mj_step`` (quadruped_env.py:281).  Every fact cites a line of the clone at the pinned
+commit (097a8d649ae2232d3c0ed5eb83dc0e4f77483019).  This package is model-authored and unreviewed.
 """
 
-import copy
-
-from mhs.bridge.gymnasium import GymnasiumBridge
 from mhs.driver import Action, Fact, GymnasiumDriver, Limit
 
 ENV = "gym_quadruped/quadruped_env.py"
@@ -72,27 +71,6 @@ def _build_sim_env(**_options):
     from gym_quadruped.quadruped_env import QuadrupedEnv
 
     return QuadrupedEnv(**_SIM_ENV_KWARGS)
-
-
-class _Go2StepBridge(GymnasiumBridge):
-    """Restore step-input descriptions skipped when ``cap.world.step.v1`` is declared.
-
-    The family writes those descriptions, and requires ``action``, only for a step binding it did not declare.
-    This package declares the go2 motor ``ctrlrange`` on that binding.  The hook keeps the same contract text.
-    Reset and step behaviour are unchanged.
-    """
-
-    def step_input_schema(self):
-        schema = super().step_input_schema()
-        properties = schema["properties"]
-        properties["ticks"].setdefault(
-            "description", "Transitions to advance; the action is applied at every tick")
-        properties["action"].setdefault(
-            "description",
-            "Twelve joint-space torques in go2 actuator order (FL, FR, RL, RR; each hip, thigh, calf), "
-            "applied at every tick and bounded by the model motor ctrlrange")
-        schema["required"] = sorted(set(schema.get("required") or []) | {"action"})
-        return schema
 
 
 class GymQuadruped(GymnasiumDriver):
@@ -172,57 +150,105 @@ class GymQuadruped(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's contract (the gate serves this backend).  F0: the stand-in has no rigid-body dynamics.
+    #: The real simulator's contract is ``fidelity_by_backend["sim"]`` and does not inherit these gaps.
     fidelity = {
-        "engine": "mujoco:gym_quadruped.QuadrupedEnv(go2, flat)",
-        "fidelity_level": "F1",
+        # Not MuJoCo.  The real engine path is mujoco.mj_step (quadruped_env.py:281).
+        "engine": "analytic:FakeQuadrupedEnv (placeholder torque integration, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
+            # Upstream reset(seed) calls np.random.seed (quadruped_env.py:348-349).  The fake reseeds
+            # Python's random.Random instead, so seed_control stays parameter and the trajectories differ.
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) seeds numpy's global generator at quadruped_env.py:348-349, so one MuJoCo build "
-                     "repeats a trajectory for the same seed and actions; the package's fake draws the initial "
-                     "perturbation with Python's random.Random, so a seed gives different trajectories on the two",
+            "notes": "The fake's reset(seed) reseeds Python's random.Random. Upstream reset(seed) calls "
+                     "np.random.seed (quadruped_env.py:348-349) and then draws the joint noise "
+                     "(quadruped_env.py:352-360), so the same seed does not replay both. cap.world.seed.v1 "
+                     "stores the seed for the next reset, so seed_control is parameter.",
         },
+        # 2.0 ms copies the upstream sim_dt default 0.002 s (quadruped_env.py:90).  The fake does not assign
+        # mjModel.opt.timestep (quadruped_env.py:183); the duration is a placeholder step.
         "timestep_ms": 2.0,
+        # Step does not sleep.  Upstream sleeps only while is_paused (quadruped_env.py:275-277).
         "realtime_factor": 0,
+        # Time advances only inside step, as mjData.time advances only inside step (quadruped_env.py:281, :298).
         "clock": "lockstep",
+        # Upstream reset clears time and ctrl and calls mj_resetDataKeyframe (quadruped_env.py:341-353).
         "reset": "full",
+        # QuadrupedEnv defines reset (quadruped_env.py:319) and close (quadruped_env.py:880), not get_state/set_state.
         "snapshot_restore": False,
         "gaps": [
-            "rigid-body MuJoCo dynamics with contacts and a terrain generated from the scene, but no actuator, "
-            "sensor or noise model beyond a direct torque command: F2 is not claimed",
-            "the fake backend is a pure Python stand-in: it has no contacts, friction, actuator model, sensors or "
-            "terrain, and its one scalar integration step does not reproduce MuJoCo's equations of motion",
-            "the fake never terminates or truncates: the upstream invalid-contact and out-of-terrain checks are not "
-            "modelled",
-            "the fake's initial state is perturbed with Python's random.Random while upstream uses numpy's global "
-            "generator, so the same seed does not replay the same trajectory on both",
-            "no physical quadruped is modelled and the environment was never validated against one: F3 is not "
-            "claimed",
-            "the fake is a separate pure Python implementation of the upstream interface and was not compared with "
-            "the upstream simulator where this package was authored; the sim backend builds the real environment, "
-            "but its contract is derived from the environment's spaces rather than from a recorded trajectory",
+            "absence of dynamics: the fake never calls mujoco.mj_step (the real step is quadruped_env.py:281); "
+            "one scalar torque step is not rigid-body dynamics, and there are no contacts, friction, actuator "
+            "model, sensors or terrain",
+            "timestep_ms 2.0 copies the sim_dt default 0.002 s (quadruped_env.py:90) as a placeholder; the fake "
+            "does not assign mjModel.opt.timestep (quadruped_env.py:183)",
+            "no wall-clock pacing (realtime_factor 0); clock is lockstep because time advances only inside step, "
+            "as upstream mjData.time advances only inside step via mj_step (quadruped_env.py:281 and :298). "
+            "Upstream sleeps only while is_paused (quadruped_env.py:275-277)",
+            "reset is full for the stand-in's own state. Upstream reset sets time and ctrl to 0 and calls "
+            "mj_resetDataKeyframe (quadruped_env.py:341-353)",
+            "snapshot_restore is false: QuadrupedEnv defines reset (quadruped_env.py:319) and close "
+            "(quadruped_env.py:880) and no get_state or set_state",
+            "the fake never terminates or truncates. Upstream terminates on an invalid contact or on leaving the "
+            "terrain bounds and never truncates (quadruped_env.py:292-296)",
+            "the fake seeds Python's random.Random. Upstream reset(seed) calls np.random.seed "
+            "(quadruped_env.py:348-349), so one seed does not replay both",
+            "no physical quadruped is modelled or validated: F3 is not claimed",
+            "the fake was not compared with the upstream simulator",
         ],
     }
-
-    def make_bridge(self, native):
-        """Build the Gymnasium bridge with the step descriptions a declared Action would skip."""
-        cls = type(self)
-        spec = {"kwargs": dict(cls.env_kwargs)} if cls.env_kwargs else None
-        if isinstance(cls.env_module, str) and native is None:
-            spec = {**(spec or {}), "env_module": cls.env_module}
-        origin = None
-        if native is not None:
-            target = dict(cls.backends or {}).get(self.backend)
-            name = target if isinstance(target, str) else getattr(target, "__qualname__", type(target).__name__)
-            origin = f"the {self.backend} backend {name}"
-        ref = cls.action_space_ref if isinstance(cls.action_space_ref, str) else None
-        return _Go2StepBridge(
-            env=native, env_id=cls.env_id, env_spec=spec, seed=cls.seed, device_id=self.device_id,
-            autoreset=cls.autoreset, max_ticks=cls.max_ticks, env_origin=origin, action_space_ref=ref,
-            timing=copy.deepcopy(cls._timing_configs().get(self.backend)),
-            checkpoint=copy.deepcopy(cls._checkpoint_configs().get(self.backend)),
-            asynchronous=copy.deepcopy(cls._async_configs().get(self.backend)),
-            dm_env=copy.deepcopy(cls._dm_env_configs().get(self.backend)),
-            **self._process_bridge_options(native))
+    #: The sim backend builds QuadrupedEnv(robot='go2', scene='flat') and steps it with mujoco.mj_step
+    #: (quadruped_env.py:281).  This entry replaces the fake contract for that backend (shallow merge).
+    fidelity_by_backend = {
+        "sim": {
+            # Class QuadrupedEnv (quadruped_env.py:71); robot and scene (quadruped_env.py:87-89);
+            # MjModel.from_xml_path (quadruped_env.py:170); the step is mujoco.mj_step (quadruped_env.py:281).
+            "engine": "mujoco:gym_quadruped.QuadrupedEnv(go2, flat)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset accepts seed (quadruped_env.py:323) and calls np.random.seed "
+                         "(quadruped_env.py:348-349) before the keyframe reset and the joint noise "
+                         "(quadruped_env.py:352-360). cap.world.seed.v1 stores that seed for the next reset, "
+                         "so seed_control is parameter. One MuJoCo build repeats a trajectory for the same seed "
+                         "and actions. The fake backend uses Python's random.Random and is a different contract.",
+            },
+            # sim_dt default 0.002 s (quadruped_env.py:90) assigned to mjModel.opt.timestep (quadruped_env.py:183).
+            "timestep_ms": 2.0,
+            # mj_step is not wall-clock paced; the only sleep is the pause loop (quadruped_env.py:275-277).
+            "realtime_factor": 0,
+            # mjData.time is reported from the step that called mj_step (quadruped_env.py:281 and :298).
+            "clock": "lockstep",
+            # reset sets time and ctrl to 0, calls mj_resetDataKeyframe, then mj_step
+            # (quadruped_env.py:341-353 and :407).
+            "reset": "full",
+            # No get_state or set_state.  The state entry points are reset (quadruped_env.py:319) and step
+            # (quadruped_env.py:261).
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics: step assigns mjData.ctrl and calls mujoco.mj_step "
+                "(quadruped_env.py:280-281). Contacts and terrain are MuJoCo's; termination uses invalid contacts "
+                "and terrain bounds (quadruped_env.py:292-296). There is no actuator, sensor or noise model beyond "
+                "the direct torque, so F2 is not claimed",
+                "engine is MuJoCo: QuadrupedEnv (quadruped_env.py:71) loads the composed scene with "
+                "MjModel.from_xml_path (quadruped_env.py:170) for robot go2 and scene flat (quadruped_env.py:87-89)",
+                "timestep_ms 2.0 is the sim_dt default 0.002 s (quadruped_env.py:90) assigned to "
+                "mjModel.opt.timestep (quadruped_env.py:183)",
+                "no wall-clock pacing (realtime_factor 0). The only sleep is while is_paused "
+                "(quadruped_env.py:275-277). Clock is lockstep: mjData.time advances inside step "
+                "(quadruped_env.py:281 and :298)",
+                "reset is full: reset sets time and ctrl to 0, calls mj_resetDataKeyframe and then mj_step "
+                "(quadruped_env.py:341-353 and :407)",
+                "snapshot_restore is false: QuadrupedEnv defines reset (quadruped_env.py:319) and step "
+                "(quadruped_env.py:261) and no get_state or set_state",
+                "the reward is the constant 0 (quadruped_env.py:1147-1150)",
+                "a random reset also draws the base pose (quadruped_env.py:362-383) and the ground tangential "
+                "friction (quadruped_env.py:412-414) from numpy's global generator",
+                "no physical quadruped is modelled or validated: F3 is not claimed",
+                "this contract is the sim backend only. The fake backend is the separate F0 stand-in and was not "
+                "compared with this simulator",
+            ],
+        },
+    }

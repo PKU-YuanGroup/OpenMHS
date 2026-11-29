@@ -24,6 +24,7 @@ generated from the driver, not from this page.
 | reset(seed, options) passes seed and options to gym.Env.reset, resets the physics, optionally randomizes the light and prompt, restores the fixed arm poses and returns observation and info | upstream_code | gym_av_aloha/env/sim_env.py:307-344 |
 | CubeTransferEnv.reset draws the cube position uniformly from x [-0.05, 0.05], y [0.05, 0.15], z 0 with the global np.random generator | upstream_code | gym_av_aloha/env/tasks/cube_transfer_env.py:94-105 |
 | step applies the action as control over n_ctrl_steps, each advancing SIM_PHYSICS_ENV_STEP_RATIO physics steps, and returns observation, reward, terminated, truncated and info | upstream_code | gym_av_aloha/env/sim_env.py:269-288 |
+| step interpolates the previous control to the action with np.linspace over n_ctrl_steps+1 points, drops the first point, and at each substep calls set_ctrl, which clips, then self.physics.step(nstep=SIM_PHYSICS_ENV_STEP_RATIO) | upstream_code | gym_av_aloha/env/sim_env.py:269-277 |
 | terminated is reward == max_reward and info is_success is the same comparison | upstream_code | gym_av_aloha/env/sim_env.py:282-286 |
 | SIM_PHYSICS_DT is 0.002 s and SIM_DT is 0.04 s from 20 physics steps | upstream_code | gym_av_aloha/env/sim_config.py:19-22 |
 | The default fps is 25 | upstream_code | gym_av_aloha/env/sim_env.py:38 |
@@ -48,13 +49,19 @@ joints, right gripper, then the seven middle joints (`sim_env.py:249-257`). The 
 `ticks` (1 to 10000) is the catalogue class's own count and is not a device fact. There is no operator-required
 bound and no site-limits overlay.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `mujoco`, level F1 (rigid-body dynamics with contacts),
-determinism `seeded` with `seed_control` `parameter`, timestep 40 ms (`SIM_DT = 0.04` s, `sim_config.py:19-22`),
+Fidelity contract (`driver.py`). The class `fidelity` is the fake backend: engine
+`analytic:cube-transfer kinematic fake`, level F0 (it stores the accepted action and has no dynamics), determinism
+`seeded` with `seed_control` `parameter`, timestep 40 ms (`SIM_DT = 0.04` s, `sim_config.py:19-22`),
 `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled:
-the fake is kinematic, the six 480x640 camera frames are NOT COVERED (the driver configures `cameras={}`), the fake
-returns reward 0 and never terminates, the fake stores an accepted action without clipping it, reset options are not
-modelled, and the fake was not compared with a real MuJoCo run. The endpoint refuses a command outside the cited
-clips before the call.
+the fake has no dynamics, it does not interpolate controls before clipping at each substep (`sim_env.py:269-277`),
+the six 480x640 camera frames are NOT COVERED (the driver configures `cameras={}`), the fake returns reward 0 and
+never terminates, the fake stores an accepted action without clipping it, reset options are not modelled, and the
+fake was not compared with a real MuJoCo run. The endpoint refuses a command outside the cited clips before the
+call. The real simulator has its own contract in `fidelity_by_backend["sim"]`: engine `mujoco`, level F1, because
+`step` calls `self.physics.step(nstep=SIM_PHYSICS_ENV_STEP_RATIO)` (`sim_env.py:277`) on the dm_control Physics
+built at `sim_env.py:86`. That contract cites `sim_config.py:19-22` for the 0.04 s step, `sim_env.py:269-277` for
+the interpolate-then-clip substeps, `robot.py:93` and `robot.py:104` for the clips, and
+`cube_transfer_env.py:63-80` for the contact reward.
 
 Safety: simulated R0 device with no hardware backend. The e-stop is the runtime's software latch; after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No physical e-stop is

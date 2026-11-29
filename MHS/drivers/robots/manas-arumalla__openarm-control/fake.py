@@ -17,8 +17,9 @@ model's already-compiled actuator list (``mjCModel::operator+=`` push_backs it).
 ``cap_lift_drive`` and then the 16 arm actuators.
 
 What this is not: MuJoCo.  It loads no mesh or texture, resolves no contact, tendon or equality constraint, and its
-integration is a placeholder first-order motion of each actuated joint toward its control target.  The driver's
-fidelity ``gaps`` state every difference.  Nothing here talks to a device or to the real engine.
+integration is a placeholder first-order motion of each actuated joint toward its control target.  The driver
+publishes this backend as fidelity level F0 (no dynamics).  The real MuJoCo path is a separate contract.  The
+driver's fidelity ``gaps`` state every difference.  Nothing here talks to a device or to the real engine.
 """
 
 from __future__ import annotations

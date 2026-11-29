@@ -3,10 +3,14 @@
 A GymnasiumDriver is configuration only: ``env_id`` names the environment and the bridge derives the contract from
 the action and observation spaces.  ``cap.world.step.v1`` takes ``{ticks, action}`` where ``action`` is
 ``{"values": [...]}`` with ``n_arms * n_channels`` entries in ``[-1, 1]``, ``cap.world.reset.v1`` takes
-``{seed, options}`` and ``cap.world.seed.v1`` takes ``{seed}``.  One real step integrates ``ceil(control_dt /
-time_step)`` Position Verlet substeps, so ``cap.world.step.v1`` is long-running with ``max_duration_ms`` 600000.
-The device is simulated (R0): no hardware backend exists, no e-stop reaches a machine and no operator-required
-limit is declared.
+``{seed, options}`` and ``cap.world.seed.v1`` takes ``{seed}``.  One real step calls ``advance``, which takes
+``max(1, ceil(duration / time_step))`` substeps (``phase_simulation.py:299-302``) of the Position Verlet
+timestepper assigned at ``phase_simulation.py:123``.  ``cap.world.step.v1`` is long-running with
+``max_duration_ms`` 600000.  That number is the binding's execution budget (CORE-100): when it passes, the
+server records ``unknown`` while the native call runs on, because this synchronous bridge cannot interrupt it
+(SAFE-017).  It is not a wall-clock bound of the simulator, and it is not the caller's response deadline
+(CORE-103).  The device is simulated (R0): no hardware backend exists, no e-stop reaches a machine and no
+operator-required limit is declared.
 
 The gate runs without the upstream stack (gymnasium, numpy, PyElastica, COOMM and the other dependencies in
 pyproject.toml:20-29), so the ``fake`` backend is the package's own pure-Python point-mass surrogate in fake.py.  A
@@ -29,13 +33,17 @@ PHASE = "gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py"
 DOC = "docs/envs/octopus_muscle.md"
 REGISTER = "gym_softrobot/__init__.py"
 
-#: One ``env.step`` calls ``advance(control_dt)`` (``muscle_crawl_env.py:103``), and ``advance`` integrates
-#: ``ceil(duration / time_step)`` Position Verlet substeps (``phase_simulation.py:299-302``). The defaults are
-#: ``time_step = 3.0e-4`` s and ``control_dt = 1/60`` s (``config.py:94-95``), so that count is 56. The upstream
-#: states no wall-clock duration; the muscle-crawl page only says the full model can be expensive
-#: (``docs/envs/octopus_muscle.md:192``). A real step was still running when the catalogue bound of 5000 ms fired.
-#: The endpoint accepts a command for at most 600000 ms, so the step binding uses that ceiling and does not shorten
-#: the integration. The action stays non-cancellable, as the class constraint is.
+#: One ``env.step`` calls ``advance(control_dt)`` (``muscle_crawl_env.py:103``). ``advance`` takes
+#: ``max(1, ceil(duration / time_step))`` substeps (``phase_simulation.py:299-302``) of the Position Verlet
+#: timestepper assigned at ``phase_simulation.py:123`` (``self.timestepper = ea.PositionVerlet()``). The defaults
+#: are ``time_step = 3.0e-4`` s and ``control_dt = 1/60`` s (``config.py:94-95``), so that count is 56. The
+#: upstream states no wall-clock duration; the muscle-crawl page only says the full model can be expensive
+#: (``docs/envs/octopus_muscle.md:192``). ``max_duration_ms`` is this binding's execution budget (CORE-100,
+#: MHS/spec/core.md), not a duration the simulator guarantees. The caller's response deadline is ``deadline_ms``,
+#: which the endpoint caps at 600000 ms (CORE-103); that ceiling is a different bound. When this budget passes,
+#: the server records ``unknown`` while the native call runs on, because this synchronous bridge cannot interrupt
+#: it (SAFE-017, MHS/spec/04-safety.md). The declaration stays 600000 and does not shorten the integration. The
+#: action stays non-cancellable, as the class constraint is.
 STEP_MAX_DURATION_MS = 600_000
 
 
@@ -67,7 +75,7 @@ class OctoMuscleCrawl(GymnasiumDriver):
              "translational velocity (3 values)", source="vendor_doc", ref=f"{DOC}:123-130"),
         Fact("One step advances the simulation by one control interval, control_dt", source="upstream_code",
              ref=f"{ENV}:103"),
-        Fact("advance integrates ceil(duration / time_step) Position Verlet substeps and no fewer than one",
+        Fact("advance integrates max(1, ceil(duration / time_step)) substeps of the configured timestepper",
              source="upstream_code", ref=f"{PHASE}:299-302"),
         Fact("The default control interval control_dt is 1/60 s", source="upstream_code", ref=f"{CONFIG}:95"),
         Fact("The default horizon is the number of control intervals in episode_duration_s",
@@ -83,7 +91,8 @@ class OctoMuscleCrawl(GymnasiumDriver):
              source="upstream_code", ref=f"{ENV}:111-112"),
         Fact("reset(seed) seeds the environment random generator and returns the observation with an info dict that "
              "reports time", source="upstream_code", ref=f"{ENV}:87-95"),
-        Fact("The simulation uses the Position Verlet integrator", source="upstream_code", ref=f"{PHASE}:123"),
+        Fact("The simulation assigns the Position Verlet timestepper", source="upstream_code",
+             ref=f"{PHASE}:123"),
         Fact("The default physics timestep is 3.0e-4 s", source="upstream_code", ref=f"{CONFIG}:94"),
         Fact("The robot is a rigid central sphere of radius 0.09 m with arms of length 0.45 m, base radius 0.02 m "
              "and 15 elements", source="upstream_code", ref=f"{CONFIG}:28-33"),
@@ -93,9 +102,8 @@ class OctoMuscleCrawl(GymnasiumDriver):
         Fact("The environment supports an rgb_array render mode", source="upstream_code", ref=f"{ENV}:33"),
         Fact("The full model is intentionally detailed and can be expensive", source="vendor_doc", ref=f"{DOC}:192"),
     ]
-    #: Declaring the action is what publishes ``long_running`` and ``max_duration_ms``. The family then replaces the
-    #: step input schema with the bridge schema, which has no field descriptions unless physics timing is configured,
-    #: and it skips its own descriptions for a declared action. ``_fill_model`` puts those descriptions back.
+    #: Declaring the step action publishes ``long_running`` and ``max_duration_ms``. The family keeps the bridge
+    #: step input schema for a declared step action, including its field descriptions and the required ``action``.
     actions = {
         "cap.world.step.v1": Action(
             name="step",
@@ -127,8 +135,9 @@ class OctoMuscleCrawl(GymnasiumDriver):
             "F0 kinematic/analytic surrogate: the fake integrates a point-mass central body with a hand-written "
             "force map; there are no Cosserat rods, no PyElastica or COOMM, and no contact, friction, suction or "
             "muscle dynamics, so forces and contacts are not modelled",
-            "the action-to-force map is test data: the nine channels are not the TM/LM/OM muscle groups and the "
-            "two suction bands of the upstream model",
+            "the action-to-force map is test data: the fake averages channels 0, 1, 2, 3, 4, 7 and 8 as one muscle "
+            "command and channels 5 and 6 as suction, the index list at muscle_crawl_env.py:83-85, and does not "
+            "apply the upstream TM, LM and OM stresses",
             "the six-value observation is the surrogate body's displacement and velocity, not the elastica sphere "
             "pose; arm shape, muscle activation and suction state are not modelled",
             "the fake was not compared with the upstream environment: gym_softrobot needs gymnasium, numpy, "
@@ -138,14 +147,10 @@ class OctoMuscleCrawl(GymnasiumDriver):
             "matplotlib",
             "snapshot and restore are not offered: the environment exposes no get_state/set_state pair",
             "no wall-clock pacing: realtime_factor 0, only steps advance simulated time by timestep_ms",
-            "one upstream environment step integrates ceil(control_dt / time_step) Position Verlet substeps "
-            "(56 at the defaults) and the step binding allows that call to run for up to 600000 ms",
+            "one upstream step calls advance(control_dt) (muscle_crawl_env.py:103), which takes "
+            "max(1, ceil(duration / time_step)) substeps (phase_simulation.py:299-302) of the Position Verlet "
+            "timestepper (phase_simulation.py:123); max_duration_ms 600000 is that binding's execution budget "
+            "(CORE-100), not a wall-clock bound of the simulator: when it passes, the server records unknown "
+            "and this synchronous bridge cannot interrupt the native call (SAFE-017)",
         ],
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems):
-        super()._fill_model(model, instance, problems)
-        step = model.binding("cap.world.step.v1")
-        if step is not None:
-            cls._describe_world_inputs(step)

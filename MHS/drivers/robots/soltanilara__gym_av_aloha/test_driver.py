@@ -4,6 +4,7 @@ The cases run on the fake backend (fake.py): mujoco and dm-control are not insta
 here compares the fake with the upstream MuJoCo environment.  Never remove the check_driver call.
 """
 
+import importlib.util
 import unittest
 from pathlib import Path
 
@@ -123,12 +124,33 @@ class CubeTransferCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:cube-transfer kinematic fake", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (40.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+        self.assertTrue(any("no dynamics" in gap for gap in fidelity["gaps"]))
+        self.assertTrue(any("sim_env.py:269-277" in gap for gap in fidelity["gaps"]))
+
+    def test_the_sim_backend_declares_rigid_body_fidelity(self) -> None:
+        # Read the class attribute only. Constructing the driver from a loose module import cannot resolve the
+        # relative fake backend; the served fake contract is checked above.
+        spec = importlib.util.spec_from_file_location("gym_av_aloha_driver", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        loader = spec.loader
+        self.assertIsNotNone(loader)
+        loader.exec_module(module)
+        contract = module.AVAlohaCubeTransfer.fidelity_by_backend["sim"]
+        self.assertEqual((contract["engine"], contract["fidelity_level"]), ("mujoco", "F1"))
+        self.assertEqual((contract["timestep_ms"], contract["realtime_factor"], contract["clock"]),
+                         (40.0, 0, "lockstep"))
+        self.assertEqual((contract["reset"], contract["snapshot_restore"]), ("full", False))
+        joined = " ".join(contract["gaps"])
+        self.assertIn("sim_env.py:277", joined)
+        self.assertIn("sim_env.py:269-277", joined)
+        self.assertIn("sim_config.py:19-22", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()
