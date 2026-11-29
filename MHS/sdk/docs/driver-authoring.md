@@ -237,7 +237,11 @@ before writing anything.
 Simulator families may declare `fidelity_by_backend = {"fake": {...}, "sim": {...}}` when the recording or analytic fake
 and the real simulator have different fidelity. Entries override the derived defaults and then the common `fidelity`
 mapping for that backend; an omitted entry retains existing behavior. Keep engine, timing, determinism and gaps accurate
-for the backend actually opened. A `native` class name documents provenance; it does not create a simulator factory.
+for the backend actually opened. The fake backend's `fidelity_level` is F0 unless that fake integrates the upstream's
+own dynamics, the same step the simulator takes. A placeholder or stand-in is F0 even when the class-level `fidelity`
+describes the real engine. The gate does not infer this by matching words in `gaps` or `engine`; say it with
+`fidelity_by_backend`. On `--backend sim`, when `fake` and `sim` are different implementations and publish the same
+contract, gate G5 warns `G5.FIDELITY_SHARED`. A `native` class name documents provenance; it does not create a simulator factory.
 Use a real `backends["sim"]` factory, a supported environment registration, or an explicitly supplied environment.
 ROS live simulation instead uses the operator's [explicit deployment configuration](ros-driver.md#explicit-simulation-deployments).
 
@@ -374,6 +378,10 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
   stop observable (G6 records it), and give each device its own fake object.
 - A fake backend serves the device as mode `simulated`, with id `<device id>/fake` and fidelity `F0`. Its evidence
   is `contract_checked`, never an MHS-Device level.
+- On a simulator package the fake's `fidelity_level` is F0 unless the fake integrates the upstream's own dynamics,
+  the same step the simulator takes. A placeholder or stand-in is F0 even when `fidelity` on the class describes the
+  real engine. Declare the two contracts with `fidelity_by_backend` (the paragraph in "Choosing the shape"). The gate
+  does not match words in `gaps` or `engine` to decide this.
 - The runtime reads every `@read` before and after each action, so a fake sees each read method called twice per action (and once after an
   e-stop); count calls with a filter, not with an exact number. An e-stop calls the `@estop` method and then every `safe_state=True`
   action: if both reach one native method, the fake sees it twice (and so does the device: the runtime cannot see inside a method, so
@@ -417,7 +425,7 @@ disabled, and never imports the package itself.
 | G2 | `driver.lock.json` validates and pins the card's package id, commit, repository and licence |
 | G3 | import and strict resolution against the catalogue; card mode and risk floor; hardware R1+ has `@estop`, `safe_state` and limits; every Limit has a source and ref; the fake is not the native class; no forbidden code |
 | G4 | every `ref` `path:LINE` (and a `GymnasiumDriver`'s `action_space_ref`) exists in the clone at the pinned commit (a path into a git submodule at the commit its gitlink records) |
-| G5 | `reference.json` and `REFERENCE.md` equal a fresh `reference` run |
+| G5 | `reference.json` and `REFERENCE.md` equal a fresh `reference` run. On `--backend sim`, a simulated package whose fake and sim backends are different implementations and publish the same fidelity contract warns `G5.FIDELITY_SHARED`; a fake contract this process cannot read warns `G5.FIDELITY_UNREAD` |
 | G6 | behaviour on fresh endpoints: reads; writes reach the fake; every bound, array element and nested leaf is refused `ENVELOPE_VIOLATION` with zero native calls; an e-stop cancels a running action and reaches the native stop; latched refusals; agent reset refused on hardware; native failure gives `failed`; `operator_required` gives `LIMITS_UNSET`; outputs validate |
 | G7 | attributes of the fake, and those the driver touched, exist on `native` in the clone's AST; serial/SCPI: the first token of every line the fake received (up to a space, `?`, `{` or `(`; `;` separates commands) occurs in the clone; a transport family's `native` (serial, SCPI, ROS, HTTP, SiLA 2, MCP client) exists in the clone |
 | G8 | in-process conformance `MHS-Sim` CL3; the MCP projection builds; inputs have a description (numbers a unit); tools are at most 2048 bytes |
@@ -459,6 +467,8 @@ Read the failing finding, `<gate>.<CODE>`, in the gate output or in `check-repor
 | `G4.REF_BINARY` (warning) | the cited file is not text (a PDF): `docs/manual.pdf:PAGE`; a reviewer opens the page |
 | `<gate>.NOT_RUN` (warning) | the gate was skipped because an earlier one failed (G5, G6, G8 and G9 after a G3 failure); fix the earlier finding first |
 | `G5.MISSING`, `G5.STALE` | `python3 -m mhs.driver reference <dir>` |
+| `G5.FIDELITY_SHARED` (warning) | on `--backend sim`, the fake and sim backends are different implementations and publish the same fidelity contract, so an agent cannot tell the stand-in from the simulator. Declare `fidelity_by_backend` for both (the `fidelity_by_backend` paragraph) |
+| `G5.FIDELITY_UNREAD` (warning) | on `--backend sim`, the fake's published contract could not be read here (the fake is the family default or lives outside the package, the reference could not be generated, or the driver has no simulator already open). This is not a pass |
 | `G6.ENVELOPE_NOT_ENFORCED`, `G6.ENVELOPE_INVALID` | declare the limit on the field the runtime checks; do not validate bounds in the driver |
 | `G6.ENVELOPE_GAP` | no out-of-limit input can be built: add `out_of_envelope` to `fixtures/conformance.json` |
 | `G6.ESTOP_NO_NATIVE`, `G6.ESTOP_FAILED`, `G6.ESTOP_SLOW` | `@estop` must call the native stop through `self.native`, return promptly and not wait for the running action; ordinary nested Python attribute objects are recorded too, including `self.native.motor.stop()` and nested assignments |
