@@ -182,13 +182,14 @@ class RawARC(GymnasiumDriver):
             "engine": "gymnasium:ARCLE/RawARCEnv-v0",
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "statistical",
+                "kind": "none",
                 "seed_control": "none",
                 "notes": "reset(seed) reaches gym.Env.reset (arcle/envs/base.py:70) and sets np_random, but the "
                          "problem index and the sub-problem are drawn uniformly from numpy's global random "
                          "generator (arcle/loaders/loader.py:49-53 when its rng is None, arcle/envs/base.py:99 "
                          "and :104), which reset(seed) does not seed, so a seed does not reproduce the initial "
-                         "problem; the transition model itself is deterministic",
+                         "problem; the transition model itself is deterministic. Two seeded runs on fresh "
+                         "endpoints differed (measured 2026-11-29)",
             },
             "timestep_ms": 0,
             "realtime_factor": 0,
@@ -199,9 +200,8 @@ class RawARC(GymnasiumDriver):
                 "no physics or continuous time: each tick applies one discrete ARC operation to the 30x30 int8 grid "
                 "(arcle/envs/arcenv.py:17, :60-76; arcle/envs/base.py:126, :129), so timestep_ms is 0 (event-driven "
                 "analytic) and realtime_factor is 0 (no wall-clock pacing)",
-                "the initial problem is not reproducible from the reset seed: the problem index and the sub-problem "
-                "come from numpy's global random generator (arcle/loaders/loader.py:49-53, arcle/envs/base.py:99 "
-                "and :104), so this backend is statistical, not seeded",
+                "The reset seed does not control default problem or sub-problem selection. With both indices unspecified, "
+                "each is drawn from NumPy's global RNG (arcle/loaders/loader.py:47-53, arcle/envs/base.py:87-106)",
                 "the default loader is ARCLoader(train=True) (arcle/envs/arcenv.py:17, arcle/loaders/loader.py:66-70) "
                 "and reads the training split under arcle/arcs/ARC/data/training (arcle/loaders/loader.py:72-87); "
                 "the evaluation split is only loaded with a non-default ARCLoader(train=False)",

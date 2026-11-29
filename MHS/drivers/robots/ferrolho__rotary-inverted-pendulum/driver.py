@@ -25,8 +25,10 @@ source path also supplies ``model/model.urdf`` (``policy/pendulum_geometry.py:28
 
 The gate cannot import mujoco here, so the ``fake`` backend is this package's own pure Python reduced model
 (``fake.py``); it is not the upstream environment.  The class-level ``fidelity`` describes that fake (F0) and
-``fidelity_by_backend["sim"]`` describes the real MuJoCo environment (F1).  This package is model-authored and
-unreviewed: the fake is checked here and the orchestrator's ``--backend sim`` run is the check of the real
+``fidelity_by_backend["sim"]`` describes the real MuJoCo environment.  Its fidelity level is withheld under
+FID-004: the model integrates rigid-body dynamics with joint limits and no geom contacts, so neither F0 nor F1
+applies, and a strict sim endpoint refuses rather than publish an invented level.  This package is model-authored
+and unreviewed: the fake is checked here and the orchestrator's ``--backend sim`` run is the check of the real
 environment.
 """
 
@@ -251,12 +253,15 @@ class RotaryInvertedPendulum(GymnasiumDriver):
         ],
     }
     #: The real MuJoCo environment behind ``backends["sim"]``.  The class-level ``fidelity`` above stays the fake's
-    #: F0 contract; this entry replaces it for the sim endpoint.  Upstream values cite the pinned line; bridge-owned
-    #: timing and determinism values cite the SDK line.
+    #: F0 contract; this entry replaces it for the sim endpoint.  The level is withheld (FID-004): F1 requires
+    #: contacts and F0 excludes these dynamics (policy/pendulum_env.py:345-381).  Upstream values cite the pinned line.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:rotary_inverted_pendulum",  # policy/pendulum_env.py:342, :664-666
-            "fidelity_level": "F1",  # rigid arm/pendulum bodies and actuator, policy/pendulum_env.py:353-381
+            # None withholds the level.  policy/pendulum_env.py:345-381 is rigid bodies, a position actuator and
+            # disabled geom contacts; the motor limit is a joint constraint.  F1 requires contacts and F0 excludes
+            # these dynamics, so FID-004 refuses the sim endpoint instead of publishing either level.
+            "fidelity_level": None,
             "determinism": {
                 "kind": "none",
                 "seed_control": "parameter",
@@ -271,13 +276,13 @@ class RotaryInvertedPendulum(GymnasiumDriver):
             },
             "timestep_ms": 1.0,  # policy/pendulum_env.py:343
             "realtime_factor": 0,  # no sleep in the step loop, policy/pendulum_env.py:1131-1134
-            "clock": "lockstep",  # physics_ticks_v1 contract, MHS/sdk/src/mhs/driver/families.py:1976-1977
+            "clock": "lockstep",  # data reset and commanded mj_step, policy/pendulum_env.py:750-752, :817-832, :997-1008, :1131-1134
             "reset": "full",  # mj_resetData and every episode state reinitialised, policy/pendulum_env.py:750-832
             "snapshot_restore": False,  # no get_state/set_state, policy/pendulum_env.py:750, :943, :1164, :1173
             "gaps": [
-                "contacts are disabled on every geom (contype 0, conaffinity 0, policy/pendulum_env.py:347), so the "
-                "rigid-body arm/pendulum dynamics carry no contact, ground or hard-stop contact model; F1 is claimed "
-                "for those dynamics, not for contacts",
+                "MuJoCo integrates rigid-body arm and pendulum dynamics with joint limits and no geom contacts.",
+                "All geoms have contact masks disabled. The arm has a joint-limit constraint, and there is no "
+                "ground or geometric hard-stop contact model.",
                 "the motor is a position actuator with kp 1000 and critical damping (policy/pendulum_env.py:338-339, "
                 ":378-381), not a stepper/gearbox model; the pendulum hinge uses the rig-1 sysid viscous and Coulomb "
                 "friction (policy/pendulum_env.py:364-366, policy/sysid_params_rig1.json:14,17) and the arm joint "
@@ -292,19 +297,17 @@ class RotaryInvertedPendulum(GymnasiumDriver):
                 "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only; the "
                 "default control step runs 20 physics steps of 1 ms (policy/pendulum_env.py:668-672, :1131-1134), "
                 "so the control period is 20 ms and wall-clock time is not modelled",
-                "no seeded determinism claim: the MHS Gymnasium bridge includes an incrementing episode counter in "
-                "every state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760, :2226), so a second reset on one "
-                "endpoint changes the hash even when the seeded native trajectory repeats; no replay comparison "
-                "was run",
+                "The two fresh endpoints matched for the measured seed and eight steps. A second reset on one "
+                "endpoint changes its episode counter and hash. No cross-version or cross-platform result is "
+                "available.",
                 "snapshot and restore are not offered: the class has reset/step/render/close "
                 "(policy/pendulum_env.py:750, :943, :1164, :1173) and no get_state/set_state",
                 "the physical rig path RealRotaryInvertedPendulumEnv in policy/real_env.py:48,76,79 uses "
                 "LowLevelClient and the binary serial firmware; it is not part of this simulator endpoint",
-                "the contract carries no F2/F3 validation record: the pinned source includes sim-vs-real comparison "
-                "and sysid validation tooling (policy/sim_vs_real.py:1-6, policy/freeswing_probe.py:1-7, "
-                "policy/sysid_wizard.py:13-14), but no validation record with against_device, metrics, evidence_ref "
-                "and validated_at is stated for the default MuJoCo environment; F1 is claimed for rigid-body "
-                "dynamics only",
+                "the endpoint supplies no F3 validation record for the deployed configuration: the pinned source "
+                "includes comparison and identification tooling (policy/sim_vs_real.py:1-6, "
+                "policy/freeswing_probe.py:1-7, policy/sysid_wizard.py:13-14), but no validation record with "
+                "against_device, metrics, evidence_ref and validated_at is stated for the default MuJoCo environment",
             ],
         },
     }

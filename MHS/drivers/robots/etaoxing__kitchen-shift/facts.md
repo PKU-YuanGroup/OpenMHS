@@ -43,13 +43,19 @@ MuJoCo physics, the robot controller and observation noise, the object goal pose
 comparison with the upstream simulator.
 
 `fidelity_by_backend["sim"]` describes the real environment: engine `mujoco:kitchen-v0`, level F1 (MuJoCo
-rigid-body dynamics with contacts, no validation against a physical Franka), determinism `seeded` with
-`seed_control` `parameter` (`seed` reseeds gym's numpy generator, `kitchen_v0.py:361-363`, and reset restores the
-model plus init_qpos/init_qvel, `:293-318`), timestep 80 ms (40 frames of 0.002 s, `kitchen_v0.py:44` and
-`assets/kitchen.xml:16`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps
-name the unvalidated actuator/contact parameters, the always-zero reward and never-done step
-(`kitchen_v0.py:215-220`), the registration's 280-step limit (`kitchen_shift/__init__.py:9`), the 10 settling steps
-of reset, the unbound rendering, the single registered task and the lack of pacing.
+rigid-body dynamics with explicit position actuators, floor contact geometry and calibrated joint and object
+observation perturbations, and no physical Franka validation record), determinism `seeded` with `seed_control`
+`parameter` (`seed` reseeds gym's numpy generator, `kitchen_v0.py:361-363`; reset restores init_qpos/init_qvel and
+integrates ten physics steps, `:293-318` and `adept_envs/franka_robot.py:263-282`; observations are drawn from that
+generator, `kitchen_v0.py:173-176` and `adept_envs/franka_robot.py:150-188`), physics timestep 2 ms
+(`assets/kitchen.xml:16`) with decimation 40 (`kitchen_v0.py:44`, `adept_envs/franka_robot.py:242-248`), an 80 ms
+control period, `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.
+`timing_by_backend["sim"]` counts those physics ticks (`model.opt.timestep`, `data.time`, `reset_clock` `restart`,
+at most 10 reset ticks). Its gaps name the explicit actuators, the floor plane and the observation perturbations,
+the 40-tick control call, the always-zero reward and the 280-step limit recorded as terminated
+(`kitchen_v0.py:215-220`, `kitchen_shift/__init__.py:6-10`), the 10 settling steps of reset, the unbound rendering,
+the single registered task and the lack of wall-clock pacing (`kitchen_v0.py:200-205`,
+`adept_envs/franka_robot.py:242-260`).
 
 Sim path (`driver.py`): `env_module = "kitchen_shift"` names the module whose import runs the module-level
 `register(...)` call for `kitchen-v0` (`kitchen_shift/__init__.py:1-12`), so `GymnasiumDriver.open_native` can call

@@ -37,6 +37,7 @@ Tags: `mani-skill`, `trifinger`, `rotate-cube`, `reinforcement-learning`, `simul
 | The environment constructor defaults num_envs to 1 and sim_backend to auto | upstream_code | `mani_skill/envs/sapien_env.py:191-210` |
 | sim_backend auto selects physx_cpu when num_envs is 1 | upstream_code | `mani_skill/envs/sapien_env.py:232-236` |
 | physx_cpu builds sapien.Device("cpu") and torch.device("cpu") | upstream_code | `mani_skill/envs/utils/system/backend.py:58-60` |
+| The Linux install requires sapien>=3.0.3 | upstream_code | `setup.py:50` |
 | render_backend "none" sets the render device to None | upstream_code | `mani_skill/envs/utils/system/backend.py:87-88` |
 | BaseEnv imports sapien.render and sapien.utils.viewer.control_window at module scope | upstream_code | `mani_skill/envs/sapien_env.py:10-13` |
 | With render_backend none the scene creates no RenderSystem | upstream_code | `mani_skill/envs/sapien_env.py:1216-1224` |
@@ -64,16 +65,24 @@ workspace.
 
 The `sim` backend is the real upstream environment: ``env_module = "mani_skill.envs.tasks.rotate_cube"`` imports the
 module whose decorator registers the id (`rotate_cube.py:351`, `utils/registration.py:242-249`), and
-``env_kwargs = {"sim_backend": "physx_cpu", "render_backend": "none"}`` selects SAPIEN's CPU PhysX and disables the
-scene RenderSystem. The real state observation is the agent's proprioception plus the task's extra observations. The
+``env_kwargs = {"sim_backend": "physx_cpu", "render_backend": "none"}`` selects SAPIEN's CPU PhysX
+(`sapien_env.py:1221-1227`, `backend.py:58-60`) and disables the scene RenderSystem. The recorded deployment is
+SAPIEN 3.0.3 (`sim.lock.json:38,118`). `setup.py:50` requires `sapien>=3.0.3` on Linux and does not name the bundled
+PhysX version. The real state observation is the agent's proprioception plus the task's extra observations. The
 pinned source does not state whether SAPIEN still needs a Vulkan device to create the URDF render materials when
 rendering is disabled; the fix directory's `graphics.txt` requests the Mesa lavapipe Vulkan image. The sim contract is
 `fidelity_by_backend["sim"]`: F1, no determinism claim (reset(seed) seeds the RNGs, but an unseeded reset does not
 reseed the episode RNG at the served default and no bit-identical replay is shown), a 10 ms physics timestep
-(sim_freq 100 Hz) and a 50 ms control period (control_freq 20 Hz) containing five physics steps, full reset, no
-protocol snapshot, no cameras or visual observation mode, no wall-clock pacing, and no validation against a physical
-TriFinger. It was not installed or run in this workspace; the orchestrator's `--backend sim` gate is the evidence for
-that path.
+(sim_freq 100 Hz) and a 50 ms control period (control_freq 20 Hz) containing five physics steps, and a full reset of
+the default single environment (`sapien_env.py:193,904-909,927-938,950-972,1031-1040` selects that environment,
+clears the episode counter and velocities, initializes the episode and resets the controllers; `rotate_cube.py:121-136`
+sets the cube pose, the goal pose and `prev_norms`, and calls `_initialize_agent`, whose robot qpos and pose are at
+`:236-251`). It has no protocol snapshot, no cameras or visual observation mode, no wall-clock pacing, and no
+validation against a physical TriFinger. On 2026-10-29 it was not installed or run in this workspace.
+`sim.lock.json` records the sim backend on the real simulator on 2026-11-29 (`gymnasium.make` of
+`TriFingerRotateCubeLevel0-v1` with `sim_backend="physx_cpu"` and `render_backend="none"`, SAPIEN 3.0.3). The fake
+remains the backend this package's check runs. Physics-tick accounting is not enabled: `sim_timestep`
+(`sapien_env.py:475-477`) and the decimation of 5 are readable, and the pinned source has no numeric physics clock.
 
 The install fixes are `platform.txt` (`linux/amd64`, because `mplib==0.1.1` and `sapien>=3.0.3` publish x86_64 Linux
 wheels), `graphics.txt` (`vulkan`; the fix directory requests it for SAPIEN's render materials, which the pinned source
@@ -86,4 +95,3 @@ visual observation modes are not modelled by the fake. No protocol snapshot is c
 bridge offers snapshots only through `checkpoint_by_backend`, and no such profile is declared, although the real
 environment exposes `get_state`/`set_state` (`sapien_env.py:1281-1320`). The fake has never been compared with a run of
 the upstream environment, and this package claims no such comparison. This is model-authored and unreviewed.
-

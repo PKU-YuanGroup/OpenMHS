@@ -108,7 +108,7 @@ class QuadrupedCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:go1 scene", "F0"))
-        self.assertEqual(fidelity["determinism"]["kind"], "none")
+        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (2.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)

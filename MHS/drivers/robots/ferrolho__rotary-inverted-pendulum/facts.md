@@ -79,19 +79,24 @@ absent wall-clock pacing, the fact that the fake was not compared with the upstr
 snapshot/restore.
 
 `fidelity_by_backend["sim"]` describes the real MuJoCo environment: engine `mujoco:rotary_inverted_pendulum`
-(`policy/pendulum_env.py:342`, `:664-666`), level F1 (rigid arm/pendulum bodies and actuator, `:353-381`), determinism
-`none` with seed control `parameter` (reset seeds `gym.Env.np_random`,
-`policy/pendulum_env.py:750-751`, and the reset draws are at `:808-817`; no determinism kind is claimed because the
-MHS Gymnasium bridge includes an incrementing episode counter in every state hash,
-`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226`), physics timestep 1 ms from `policy/pendulum_env.py:343`,
-control decimation 20 from `:668-672`, `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.
-Its gaps say that every geom disables contacts (`:347`), that the motor is a fixed MuJoCo position actuator
-(`:338-339`, `:378-381`) and friction is the rig-1 sysid model (`:364-366`, `policy/sysid_params_rig1.json:14,17`),
-that the default observation reads MuJoCo qpos/qvel and stacks four frames (`:426`, `:1212-1269`) without the
-firmware measurement model (`:444`, `:103`, `:1187-1210`), that domain randomisation is off by default (`:502`), that
-there is no wall-clock pacing and one control step is 20 physics steps (`:668-672`, `:1131-1134`), that no
-get_state/set_state exists (`:750`, `:943`, `:1164`, `:1173`), that the physical rig path (`policy/real_env.py:48,76,79`)
-is outside this endpoint, and that no F2/F3 validation record is claimed: the source's sim-vs-real comparison tooling
+(`policy/pendulum_env.py:342`, `:664-666`). The fidelity level is withheld under FID-004: MuJoCo integrates
+rigid-body arm and pendulum dynamics with joint limits and no geom contacts (`policy/pendulum_env.py:345-381`);
+F1 requires contacts and F0 excludes these dynamics. Determinism is `none` with seed control `parameter` (reset
+seeds `gym.Env.np_random`, `policy/pendulum_env.py:750-751`, and the reset draws are at `:808-817`). The two fresh
+endpoints matched for the measured seed and eight steps. A second reset on one endpoint changes its episode
+counter and hash (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226`). No cross-version or cross-platform result
+is available. Physics timestep 1 ms from `policy/pendulum_env.py:343`, control decimation 20 from `:668-672`,
+`realtime_factor` 0, clock `lockstep` (data reset and commanded physics advancement,
+`policy/pendulum_env.py:750-752,817-832,997-1008,1131-1134`), reset `full`, no snapshot and restore.
+Its gaps say that all geoms have contact masks disabled, the arm has a joint-limit constraint, and there is no
+ground or geometric hard-stop contact model (`policy/pendulum_env.py:347,353-381`), that the motor is a fixed
+MuJoCo position actuator (`:338-339`, `:378-381`) and friction is the rig-1 sysid model (`:364-366`,
+`policy/sysid_params_rig1.json:14,17`), that the default observation reads MuJoCo qpos/qvel and stacks four frames
+(`:426`, `:1212-1269`) without the firmware measurement model (`:444`, `:103`, `:1187-1210`), that domain
+randomisation is off by default (`:502`), that there is no wall-clock pacing and one control step is 20 physics
+steps (`:668-672`, `:1131-1134`), that no get_state/set_state exists (`:750`, `:943`, `:1164`, `:1173`), that the
+physical rig path (`policy/real_env.py:48,76,79`) is outside this endpoint, and that the endpoint supplies no F3
+validation record for the deployed configuration: the source's comparison and identification tooling
 (`policy/sim_vs_real.py:1-6`, `policy/freeswing_probe.py:1-7`, `policy/sysid_wizard.py:13-14`) is not a validation
 record with against_device, metrics, evidence_ref and validated_at for this contract.
 
@@ -105,6 +110,7 @@ e-stop path to a machine are claimed.
 Tags: rotary-inverted-pendulum, furuta-pendulum, reinforcement-learning, simulation, gymnasium, mujoco.
 
 The analytic fake's toy acceleration transition is not a sourced Furuta equation and models no rigid-body dynamics,
-so the class-level contract stays F0; the real MuJoCo environment behind `sim` is the F1 rigid-body model, with the
-contact/actuator gaps above. RealRotaryInvertedPendulumEnv (`policy/real_env.py:48,76,79`) and its LowLevelClient
-binary serial path are outside this package; no physical-rig stop is offered.
+so the class-level contract stays F0. The real MuJoCo environment behind `sim` integrates rigid-body arm and
+pendulum dynamics with joint limits and no geom contacts, so its fidelity level is withheld under FID-004.
+RealRotaryInvertedPendulumEnv (`policy/real_env.py:48,76,79`) and its LowLevelClient binary serial path are outside
+this package; no physical-rig stop is offered.

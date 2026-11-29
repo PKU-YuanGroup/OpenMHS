@@ -43,15 +43,19 @@ actuators), determinism `seeded` with `seed_control` `parameter` (Python `random
 `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps say what the fake does not
 model. `fidelity_by_backend["sim"]` describes the real environment: engine `mujoco:h1-stand-v0`, level F1
 (MuJoCo rigid-body dynamics with contacts, no physical validation), determinism `none` with `seed_control`
-`parameter` (the bridge passes a supplied seed to `env.reset`,
-`MHS/sdk/src/mhs/bridge/gymnasium.py:1796-1807`, and `reset_model` draws qpos noise from `self.np_random`,
-`humanoid_bench/env.py:229-242`, but the pin has no replay/state-hash test and the bridge's state hash counts
-episodes, `MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395` and `:1862`), physics timestep 2 ms
-(`humanoid_bench/assets/envs/h1_pos_stand.xml:2`) with a 20 ms control period per tick from `frame_skip=10`
-(`humanoid_bench/tasks.py:10`, `:60-62`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
-restore; its gaps name the ideal position actuators with configured gains, the unset contact parameters, the
-absent sensor-noise model, the unvalidated model, the missing determinism evidence, the single registered task,
-rendering, snapshots and the lack of pacing.
+`parameter` (reset routing passes a supplied seed to `env.reset`,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2179`, and `reset_model` draws qpos noise from `self.np_random`,
+`humanoid_bench/env.py:229-242`; the state hash includes the episode count,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761` and `:2225-2228`. The saved fresh-endpoint test matched, and
+later resets on one endpoint increment the episode count, so that match is not a broader replay claim),
+physics timestep 2 ms (`humanoid_bench/assets/envs/h1_pos_stand.xml:2`). `timing_by_backend["sim"]` serves
+those physics ticks in groups of ten (`frame_skip=10`, `humanoid_bench/tasks.py:10`, `:60-62`), publishes a
+20 ms control period and records completed physics ticks. The fake backend keeps its 20 ms environment-step
+contract. `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore; its gaps name the
+ideal position actuators with configured gains, the unset contact parameters, the absent sensor-noise model,
+the unvalidated model, the task reward and termination with `truncated=False` and the registered
+1,000-control-step time limit, the episode-dependent hash, the single registered task, rendering, snapshots
+and the lack of pacing.
 
 Configuration: `env_module = "humanoid_bench"` imports the module that runs the registration loop
 (`humanoid_bench/__init__.py:1-21`) before `gymnasium.make("h1-stand-v0")`; `env_kwargs = {"render_mode": None}`

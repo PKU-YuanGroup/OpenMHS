@@ -58,8 +58,10 @@ asks for linux/amd64 so those objects can be loaded, and the default configurati
 (`flycraft/env.py:27`, `flycraft/configs/NMR.json:3-9`).
 
 The real simulator's contract is `fidelity_by_backend["sim"]`: engine `custom:flycraft-f16 (upstream C++
-ControlLaw and PlaneModel)`, level F1 (the upstream rigid-body/aerodynamic model:
-`flycraft/planes/utils/f16Classes.py:206-216`, `:259-267`, not validated against a physical aircraft), determinism
+ControlLaw and PlaneModel)`, no MHS-005 level (compiled F16 flight dynamics are served and the pinned sources
+provide no evidence of resolved rigid-body contacts, `flycraft/planes/utils/f16Classes.py:122-126`, `:194-198`,
+`:206-216`, `:259-267`, `flycraft/terminations/crash_termination.py:30-33`; `fidelity_for` drops the F0 the fake
+contract would otherwise inherit, FID-004), determinism
 `none` with `seed_control` `parameter` (the bridge defaults the first reset to seed 0; a seeded `reset` reseeds the
 numpy Generator and hands it to the task and goal sampler: `flycraft/env.py:91-94`,
 `flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51`; the MHS Gymnasium bridge includes
@@ -68,15 +70,21 @@ no state-hash equality is claimed), timestep 100 ms (the `stepTime` passed to bo
 `flycraft/planes/f16_plane.py:35-38`, `:143-145`, `flycraft/planes/utils/f16Classes.py:145`, `:244`,
 `flycraft/configs/NMR.json:8`), `realtime_factor` 0 and clock `lockstep` (the Gymnasium family derives both at
 `MHS/sdk/src/mhs/driver/families.py:2077-2078`), reset `full` (`flycraft/env.py:96-97`), no snapshot and restore
-(`flycraft/planes/utils/f16Classes.py:229-230`). Its gaps say that the crash model is only a height check
-(`flycraft/terminations/crash_termination.py:30-33`); the
-observation is the plane state vector (`flycraft/env.py:74-79`) and the only noise in the default NMR.json is
-goal-sampling noise (`flycraft/configs/NMR.json:12-27`), with no sensor, actuator-noise or wind/gust model; the
+(`flycraft/planes/utils/f16Classes.py:229-230`). Its gaps say that the endpoint runs the upstream C++ F16 flight
+model and control law and supplies no physical-aircraft validation record or source-backed contact model
+(`flycraft/planes/utils/f16Classes.py:122-126`, `:194-198`, `:206-216`, `:259-267`, `README.md:346`); the served
+crash predicate uses aircraft height, and terrain and contact response are not evidenced by the Python wrapper or
+the available source for the compiled model (`flycraft/terminations/crash_termination.py:30-39`); the default task
+samples uniform goals without additive goal noise (`flycraft/configs/NMR.json:17`, `:26`,
+`flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-78`), the Python observation uses
+plane state directly (`flycraft/env.py:74-79`), and the configuration supplies no explicit sensor-noise or
+wind/gust model, with binary internals unverified; the
 pinned clone ships `f16cl.so`/`f16model.so` compiled and does not state their internal integration or any substep
-count, so 100 ms names the `stepTime` passed to the initializers; the timeout termination fires when
-`step_cnt >= max_simulate_time * step_frequence - 1`, i.e. on step 399 of the 400-step maximum
-(`flycraft/terminations/timeout_termination.py:22-26`, `flycraft/terminations/termination_base.py:106-107`,
-`flycraft/configs/NMR.json:8-9`); the env exposes no get_state/set_state while the C++ saveStates/loadStates
+count, so 100 ms names the `stepTime` passed to the initializers; the timeout first becomes eligible at step 399
+and returns both `terminated=True` and `truncated=True` if reached, and other configured termination rules can end
+and truncate an episode earlier (`flycraft/terminations/timeout_termination.py:22-26`,
+`flycraft/terminations/termination_base.py:106-107`, `flycraft/configs/NMR.json:8-9`, `flycraft/env.py:168-199`,
+`flycraft/terminations/crash_termination.py:30-33`); the env exposes no get_state/set_state while the C++ saveStates/loadStates
 functions only have ctypes signatures (`flycraft/planes/utils/f16Classes.py:229-230`); rendering is not exercised
 (no render method in `flycraft/env.py:20-234`, and the driver passes no `render_mode`); no wall-clock pacing applies
 (`realtime_factor` 0 and only `cap.world.step.v1` advances simulated time); and no seeded determinism is claimed

@@ -126,6 +126,7 @@ Outputs:
 - The environment constructor defaults num_envs to 1 and sim_backend to auto (upstream_code: mani_skill/envs/sapien_env.py:191-210)
 - sim_backend auto selects physx_cpu when num_envs is 1 (upstream_code: mani_skill/envs/sapien_env.py:232-236)
 - physx_cpu builds sapien.Device("cpu") and torch.device("cpu") (upstream_code: mani_skill/envs/utils/system/backend.py:58-60)
+- The Linux install requires sapien>=3.0.3 (upstream_code: setup.py:50)
 - render_backend "none" sets the render device to None (upstream_code: mani_skill/envs/utils/system/backend.py:87-88)
 - BaseEnv imports sapien.render and sapien.utils.viewer.control_window at module scope (upstream_code: mani_skill/envs/sapien_env.py:10-13)
 - With render_backend none the scene creates no RenderSystem (upstream_code: mani_skill/envs/sapien_env.py:1216-1224)

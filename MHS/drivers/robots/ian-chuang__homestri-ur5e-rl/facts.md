@@ -40,18 +40,24 @@ UR5e was modelled or validated.
 Sim backend inputs: `env_module = "homestri_ur5e_rl"` because the id is registered by the package import
 (`homestri_ur5e_rl/__init__.py:1-6`), as the clone's own test imports it first
 (`scripts/test_base_robot_env.py:1-2`). `driver.py` declares
-`fidelity_by_backend = {"sim": {...}}` for the real MuJoCo environment: engine `mujoco`, level F1 (rigid-body
-dynamics with contacts; the controller computes joint torques from the mass matrix and site Jacobian at
-operational_space_controller.py:98-104, :144-150), determinism `none`/`none` because the reset restores the fixed
-`init_qpos`/`init_qvel` (base_robot_env.py:313-319), the reset/step path draws no random number, and the MHS
-Gymnasium bridge includes an incrementing episode counter in its state hash
-(`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760, :2226`), so replay equality across resets is not established;
-timestep 2 ms (scene.xml:6) with one `cap.world.step.v1` tick running `frame_skip` 40 physics steps
-(base_robot_env.py:37, :275-296), an 80 ms control period; `realtime_factor` 0, `lockstep`, full reset, no snapshot
-(no `get_state`, mujoco_env.py:394-400); gaps for the unvalidated contacts/actuators/sensors/cable, the gripper
-`ctrlrange` 0..255 against the action space [-1, 1] (scene.xml:404-408, base_robot_env.py:65, :294), the constant
-zero reward (base_robot_env.py:301-303), no pacing, the cable plugin parameters (wire.xml:16-19, :56-61), the
-editable-install deployment, and the missing validation. Package inputs: `editable.txt` because the README installs
+`fidelity_by_backend = {"sim": {...}}` for the real MuJoCo environment: engine `mujoco 3.2.7` for the recorded
+deployment (`sim.lock.json:32,49`; `setup.py:9` requires `mujoco` and states no version). Engine identity is
+`MjModel.from_xml_path` and `mj_step` (`mujoco_env.py:384,405`). Level F1 (rigid-body dynamics with contacts; the
+controller computes joint torques from the mass matrix and site Jacobian at
+operational_space_controller.py:98-104, :144-150). Determinism `none`/`none`: `MujocoEnv.reset` passes the seed
+to Gymnasium (`mujoco_env.py:145-155`) before the fixed `init_qpos`/`init_qvel` restore
+(`base_robot_env.py:313-319`); the inspected physics reset and step do not use that generator
+(`mujoco_env.py:391-400`; `base_robot_env.py:270-303`). One fresh-endpoint trajectory matched. The MHS Gymnasium
+bridge includes the episode counter in the state hash (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760, :2226`).
+Physics timestep 2 ms (`scene.xml:6`). `timing_by_backend["sim"]` accounts `cap.world.step.v1` ticks as that
+physics interval with decimation 40 (`base_robot_env.py:37`, `:275-296`; `mujoco_env.py:402-405`), an 80 ms
+control period, and the step receipt reports the simulated duration. The fake backend keeps its 80 ms step.
+`realtime_factor` 0, `lockstep`, full reset, no snapshot (no `get_state`, mujoco_env.py:394-400); gaps for the
+unvalidated contacts/actuators/sensors/cable, the gripper `ctrlrange` 0..255 against the action space [-1, 1]
+(scene.xml:404-408, base_robot_env.py:65, :294), the constant zero reward (base_robot_env.py:301-303), no pacing,
+the cable included at `scene.xml:14` whose `wire.xml:56-63` constants have undisclosed measurement and calibration
+provenance, the editable-install deployment, and that one eight-step trajectory matched while physical UR5e,
+gripper and cable validation is unreported. Package inputs: `editable.txt` because the README installs
 with `pip install -e .` (README.md:48-50) and a non-editable wheel from `find_packages()` (setup.py:6) omits the
 `envs/mujoco` and `utils` modules and the assets that base_robot_env.py:11, :41-44 imports and loads;
 `sim.lock.json` constrains `mujoco==3.2.7` and `numpy<2`; the controller calls

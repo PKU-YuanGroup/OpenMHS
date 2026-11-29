@@ -17,8 +17,10 @@ compiled Jiminy engine has Linux wheels only for x86_64 (manylinux.yml:20-26), s
 the fix inputs; the wheel bundles its own eigenpy/hppfcl/pinocchio bindings (manylinux.yml:94-99).
 
 The class-level ``fidelity`` describes the packaged fake (F0: a hand-written point-mass stand-in, not the Jiminy
-engine).  ``fidelity_by_backend['sim']`` is the real environment's contract (F1), so an endpoint opened on the real
-simulator does not publish the fake's contract.  Every value cites a line of the clone at the pinned commit
+engine).  ``fidelity_by_backend['sim']`` is the real environment's contract.  It withholds ``fidelity_level`` and
+``timestep_ms`` (FID-004): the deployed model is a rigid-body cart-pole with joint limits and no contact geometry,
+which MHS-005 does not classify, and a fixed native integration interval is unverified.  An endpoint opened on the
+real simulator does not publish the fake's contract.  Every value cites a line of the clone at the pinned commit
 (accdf3629d9d8c08bb97f2905f010f1616d2168a).  This package is model-authored and unreviewed: the fake gate is run here,
 and the orchestrator's ``--backend sim`` run is the evidence for the real environment; this text does not claim that a
 human checked it.
@@ -42,6 +44,9 @@ CORE_INIT = "python/jiminy_py/src/jiminy_py/core/__init__.py"
 EULER = "core/src/stepper/euler_explicit_stepper.cc"
 MOTORS = "core/src/hardware/basic_motors.cc"
 SIMULATOR = "python/jiminy_py/src/jiminy_py/simulator.py"
+ENGINE_CC = "core/src/engine/engine.cc"
+ROBOT_CC = "core/src/robot/robot.cc"
+SENSOR_H = "core/include/jiminy/core/hardware/abstract_sensor.h"
 
 
 class JiminyCartPole(GymnasiumDriver):
@@ -158,23 +163,26 @@ class JiminyCartPole(GymnasiumDriver):
         ],
     }
     #: The real environment's contract (spec 05-fidelity FID-002), selected for backend "sim" only.  The registration
-    #: at ENV_INIT:31-38 makes gymnasium.make build CartPoleJiminyEnv (cartpole.py:38), whose physics is the Jiminy
-    #: engine (cartpole.py:11-13, :139-147) on the toy URDF (cartpole.py:103-110); reset(seed) seeds the environment
-    #: and the engine (generic.py:381-394, :560-562).
+    #: at ENV_INIT:31-38 makes gymnasium.make build CartPoleJiminyEnv (cartpole.py:38).  ``fidelity_level`` and
+    #: ``timestep_ms`` are omitted, not inherited: an omitted key would keep the fake's F0 and its 20 ms tick, and
+    #: neither describes this model (FID-004).  ``fidelity_for`` drops those inherited keys on sim.
     fidelity_by_backend = {
         "sim": {
             "engine": "jiminy:cartpole",
-            "fidelity_level": "F1",
             "determinism": {
                 "kind": "seeded",
                 "seed_control": "parameter",
-                "notes": "BaseJiminyEnv.reset(seed) calls _initialize_seed, which builds np.random.SeedSequence(seed), "
-                         f"sets the environment's SFC64 state and seeds the engine ({GENERIC}:381-394, "
-                         f"{GENERIC}:560-562); the step uses the fixed euler_explicit stepper with "
-                         f"dtMax = CONTROL_DT and draws no random numbers ({CARTPOLE}:139-147, {GENERIC}:810; "
-                         f"{EULER}:6-22), so one seed and one action sequence repeat a trajectory",
+                "notes": "reset seeds the environment sampler and the engine: BaseJiminyEnv.reset calls "
+                         f"_initialize_seed when a seed is supplied ({GENERIC}:560-562), which builds "
+                         "np.random.SeedSequence(seed), sets the environment SFC64 state and calls simulator.seed "
+                         f"({GENERIC}:381-394); Simulator.seed stores randomSeedSeq and resets the engine "
+                         f"({SIMULATOR}:525-561); Engine::reset reseeds its generator and Robot::reset resets the "
+                         f"sensors with that generator ({ENGINE_CC}:753-764; {ROBOT_CC}:109-142). CartPole reset "
+                         "samples the initial state from np_random and a discrete action selects its force from "
+                         f"AVAIL_CTRL ({CARTPOLE}:184-208). The CartPole encoders use the default empty noise and "
+                         f"bias settings ({SENSOR_H}:68-74). That seed route and the measured match support the "
+                         "seeded claim",
             },
-            "timestep_ms": 20.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
@@ -184,9 +192,18 @@ class JiminyCartPole(GymnasiumDriver):
                 f"({URDF}:1-81) and its only motor is a jiminy.SimpleMotor whose effort is the clamped command "
                 f"with no actuator dynamics ({CARTPOLE}:113-116; {MOTORS}:83-125); the engine still integrates the "
                 f"rigid-body cart-pole ({CARTPOLE}:124, {CARTPOLE}:11-13, {CARTPOLE}:103-110, {CARTPOLE}:139-147)",
-                "one tick is one env.step of STEP_DT = CONTROL_DT = 0.02 s "
-                f"({CARTPOLE}:20-23) integrated with the euler_explicit stepper's fixed dtMax = CONTROL_DT "
-                f"({CARTPOLE}:139-147); the step is one synchronous simulator.step call ({GENERIC}:810)",
+                "One current adapter tick calls env.step for 20 ms. Explicit Euler has a 20 ms maximum "
+                "integration interval and can take shorter intervals at breakpoints "
+                f"({CARTPOLE}:20-23, {CARTPOLE}:139-147; {GENERIC}:810; {ENGINE_CC}:2062-2088, "
+                f"{ENGINE_CC}:2220-2228)",
+                "Jiminy integrates a rigid-body cart-pole with joint limits and no contact geometry "
+                f"({CARTPOLE}:103-124, {CARTPOLE}:139-147; {URDF}:1-81). F1 requires contacts and F0 excludes "
+                "dynamics, so under MHS-005 section 2.3 and FID-004 the deployed model has no supported level. "
+                "The required level is withheld until a supported classification exists",
+                "The locked CartPole environment requests 20 ms per control call and caps the Euler integration "
+                "interval at 20 ms. A fixed native integration interval is unverified "
+                f"({CARTPOLE}:20-23, {CARTPOLE}:139-147; {GENERIC}:805-811; {EULER}:6-22; "
+                f"{ENGINE_CC}:2062-2088, {ENGINE_CC}:2220-2228)",
                 "the registration adds gymnasium's 500-step TimeLimit "
                 f"({ENV_INIT}:31-38); BaseJiminyEnv.has_terminated returns terminated=False and truncates when the "
                 f"observation leaves its box ({GENERIC}:1434-1464), and a step truncates at simulation_duration_max "
@@ -209,3 +226,21 @@ class JiminyCartPole(GymnasiumDriver):
             ],
         },
     }
+
+    def fidelity_for(self, backend: str | None) -> dict:
+        """Publish the sim contract without an inherited level or a fixed physics tick.
+
+        The class fidelity is the fake's F0 and 20 ms. The SDK merge copies any key a backend override omits.
+        This model is rigid-body cart-pole dynamics with joint limits and no contact geometry, which MHS-005
+        does not classify, and the engine can shorten its integration interval below the 20 ms cap (FID-004).
+        The sim view must not keep either inherited value.
+        """
+        out = super().fidelity_for(backend)
+        selected = self.backend if backend is None else backend
+        declared = type(self).fidelity_by_backend.get("sim", {})
+        if selected == "sim" and isinstance(declared, dict):
+            if "fidelity_level" not in declared:
+                out.pop("fidelity_level", None)
+            if "timestep_ms" not in declared:
+                out.pop("timestep_ms", None)
+        return out

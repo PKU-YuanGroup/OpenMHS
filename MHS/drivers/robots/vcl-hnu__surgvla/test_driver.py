@@ -39,10 +39,11 @@ class SimDeclaration(unittest.TestCase):
         self.assertEqual(driver.env_module, "surrol.gym")
         self.assertNotIn("sim", driver.backends)
         sim = driver.fidelity_by_backend["sim"]
-        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("pybullet", "F1"))
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("pybullet 3.2.7", "F1"))
         self.assertEqual(sim["determinism"]["kind"], "statistical")
+        self.assertIn("reusing a reset seed does not fix the goal draw", sim["determinism"]["notes"])
         self.assertEqual(sim["timestep_ms"], 1000.0 / 240.0)
-        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("partial", False))
         self.assertGreaterEqual(len(sim["gaps"]), 5)
 
 
@@ -156,7 +157,7 @@ class ECMReachCases(unittest.TestCase):
                          ("analytic:kinematic (fake.py)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
-                         (100.0, 0, "lockstep"))
+                         (1000.0 / 240.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 

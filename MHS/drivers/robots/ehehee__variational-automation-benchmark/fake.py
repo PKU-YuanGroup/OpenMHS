@@ -20,9 +20,6 @@ FRAME_CHANNELS = 3
 N_INITS = 50
 # placeholder: OSC_POSE control width; the clone exposes only robots[0].action_dim (env.py:282-283)
 ACTION_DIM = 7
-# placeholder: robosuite 1.4.0's OSC_POSE controller clips each normalized input to this range
-ACTION_MIN = -1.0
-ACTION_MAX = 1.0
 # placeholder: how far one fake step moves a joint per unit of command
 STEP_GAIN = 0.01
 # placeholder: the default camera names of the task schema (schema.py:39)
@@ -97,16 +94,10 @@ class FakeVABEnv:
         return self._observation()
 
     def step(self, action):
-        """``env.py:214-228``: advance one control step and return the four-tuple the driver unpacks.
-
-        The action is the fixed seven-value OSC_POSE + gripper vector.  Like robosuite's controller, the fake clips
-        each value to the normalized input range; the OpenMHS runtime refuses a value outside it before this call.
-        """
+        """``env.py:214-228``: advance one control step and return the four-tuple the driver unpacks."""
         vector = list(action) if action is not None else []
-        if len(vector) != ACTION_DIM:
-            raise ValueError(f"action must contain {ACTION_DIM} values, got {len(vector)}")
         for joint in range(JOINT_POS_LEN):
-            command = max(ACTION_MIN, min(ACTION_MAX, float(vector[joint])))
+            command = float(vector[joint]) if joint < len(vector) else 0.0
             self._joint_pos[joint] = self._joint_pos[joint] + STEP_GAIN * command
             self._joint_vel[joint] = STEP_GAIN * command
         self._tick += 1

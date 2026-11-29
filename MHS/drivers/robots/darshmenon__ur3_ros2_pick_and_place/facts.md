@@ -21,8 +21,8 @@ The original card and correction are recorded in `RESULT.json` notes.
 | URReachEnv is a Gymnasium environment (a gym.Env subclass) for a UR5e reach task. | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:26-27 |
 | URReachEnv resolves MuJoCo Menagerie models from $MUJOCO_MENAGERIE_PATH or ~/mujoco_menagerie and raises FileNotFoundError when that directory is absent. | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:11-23 |
 | URReachEnv models six UR5e joints and composes a 15-number observation from six joint positions, six joint velocities and three target coordinates. | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:55-61 |
-| The normalized joint-velocity action space is a six-element Box with low -1.0 and high 1.0. | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:55-66 |
-| Each upstream action is scaled by 0.5 to rad/s and advances the MuJoCo model with five mj_step calls. | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:100-104 |
+| The action space is a six-element Box with low -1.0 and high 1.0; the six inputs are scaled position-servo targets (universal_robots_ur5e/ur5e.xml:10-11,124-130). | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:55-66 |
+| Each upstream action is scaled by 0.5 onto the six arm position-servo targets and advances the MuJoCo model with five mj_step calls (universal_robots_ur5e/ur5e.xml:10-11,124-130). | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:100-104 |
 | URReachEnv stores the model timestep multiplied by five as its _dt attribute. | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:56 |
 | On reset the environment restores the MuJoCo data and samples the target radius from 0.2 to 0.55, the azimuth from -pi/2 to pi/2 and the elevation from 0.1 to pi/2. | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:81-93 |
 | The step reward is the negative end-effector-to-target distance plus 1.0 when that distance is below 0.05. | upstream_code | mujoco_ur_rl_ros2/envs/ur_reach_env.py:106-111 |
@@ -38,11 +38,12 @@ The original card and correction are recorded in `RESULT.json` notes.
 The package serves the Gymnasium interface through the `cap.world.step.v1`,
 `cap.world.reset.v1` and `cap.world.seed.v1` catalogue classes. The bridge
 derives the step schema from the backend's six-element action space and cites
-the upstream `Box(low=-1.0, high=1.0, ...)` line. Both backends declare the
-same `physics_ticks_v1` timing, so the published step schema, including the
-required `ticks` and its multiple-of-five rule, is the same on the fake and the
-simulator. The action is a normalized joint-velocity command; the bridge passes
-it to `env.step` unchanged.
+the upstream `Box(low=-1.0, high=1.0, ...)` line. Physics-tick accounting
+(`physics_ticks_v1`, required ticks in multiples of five) is the sim backend
+only. The fake keeps main's untimed step: `ticks` stays optional and counts
+environment calls. The six inputs are scaled position-servo targets
+(`universal_robots_ur5e/ur5e.xml:10-11,124-130`); the bridge passes the action
+to `env.step` unchanged.
 
 The upstream environment's own ROS policy nodes, MoveIt configuration,
 Gazebo launch files, RL training scripts, MJCF model files elsewhere in the
@@ -56,15 +57,12 @@ configured with render_mode="human"; the fake never does.
 
 The gate-tested fake backend is the package's `FakeURReachEnv`, a deterministic
 analytic stand-in. It is F0: engine `analytic:package stand-in (no MuJoCo
-physics)`, `timestep_ms: 2.0`, `realtime_factor: 0`, lockstep clock, full reset,
-seeded determinism and no snapshot/restore. It keeps the upstream clock
-attributes `model.opt.timestep` (0.002 s) and `data.time` and advances that
-bookkeeping clock by five substeps per `step` (source copy:
-`ur_reach_env.py:56,100-104`), but it integrates no MuJoCo physics: no
-contacts, gripper, rendering or viewer. It returns the upstream observation
-size (15 numbers) with placeholder values, and it always returns `terminated`
-and `truncated` as false. The upstream reward and termination criteria are
-recorded as source facts, not as fake behaviour.
+physics)`, `timestep_ms: 0`, `realtime_factor: 0`, lockstep clock, full reset,
+seeded determinism and no snapshot/restore. It has no physics timestep and
+integrates no MuJoCo physics: no contacts, gripper, rendering or viewer. It
+returns the upstream observation size (15 numbers) with placeholder values, and
+it always returns `terminated` and `truncated` as false. The upstream reward
+and termination criteria are recorded as source facts, not as fake behaviour.
 
 The upstream simulator is not opened by the fake backend, which is the
 gate-tested backend here. `URReachEnv` needs MuJoCo and a
@@ -75,25 +73,33 @@ sim requirements, constraints, asset manifest and run environment. No network ac
 upstream execution was used while writing this page; the sim-gate run is the evidence for the
 real environment.
 
-The sim contract is F1. The upstream builds a MuJoCo rigid-body scene with
-contacts from the externally pinned Menagerie arm and gripper
-(`ur_reach_env.py:35-38,52`); the six arm actuators are the Menagerie general
-position servos, the gripper is attached but never commanded
-(`ur_reach_env.py:55,101`), and no sensor or noise model is declared and no
-contact, actuator or hardware validation is claimed. The pinned `render()` has
-only the human viewer branch (`ur_reach_env.py:121-125`) although the class
-metadata lists `rgb_array` (`ur_reach_env.py:29`), and the environment has no
+The sim contract is F1. MuJoCo resolves contacts using the Menagerie geometry
+and friction parameters, including 0.7 and 0.6 on the gripper pads
+(`robotiq_2f85/2f85.xml:45-53,151-158`). The six arm inputs are scaled
+position-servo targets (`universal_robots_ur5e/ur5e.xml:9-25,124-130`), and the
+step does not command a gripper channel (`ur_reach_env.py:55,100-104`). The
+observation exposes ideal joint state and target position
+(`ur_reach_env.py:75-79`). Contact and actuator parameters have no hardware
+calibration here. The external models are loaded and compiled at
+`ur_reach_env.py:35-38,52`. The pinned `render()` has only the human viewer
+branch (`ur_reach_env.py:121-125`) although the class metadata lists
+`rgb_array` (`ur_reach_env.py:29`), and the environment has no
 `get_state`/`set_state`, so no RGB frames or protocol snapshots are offered.
-The 2 ms timestep is
-MuJoCo's library default for the pinned external `ur5e.xml`, which sets no
-`<option timestep>`; neither that number nor the XML file is in the cloned
-repository, and the exact collision, inertia and actuator parameters were not
-read from the clone. Determinism is `none`: the reset seeds Gymnasium's
-`np_random` and step draws no random values (`ur_reach_env.py:81-82,100-104`),
-but the MHS Gymnasium bridge includes an incrementing episode counter in
-`state_hash` (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226`), so a
-later same-seed reset on one endpoint changes the hash; no replay comparison
-was run.
+The 2 ms timestep is MuJoCo's library default for the pinned external
+`ur5e.xml`, which sets no `<option timestep>` (`universal_robots_ur5e/ur5e.xml:4`);
+neither that number nor the XML file is in the cloned repository. The bridge
+checks for out-of-band clock changes and verifies the net advance per opaque
+native call (`MHS/sdk/src/mhs/bridge/gymnasium.py:1921-1927,1950-1986,2122-2129`).
+A hidden discontinuity that preserves the expected net delta is outside that
+check. The saved live receipt verified 2 ms physics, five completed ticks and
+a 10 ms control call. Determinism is `none` with seed control `parameter`: the
+reset seeds Gymnasium's `np_random` and draws the target
+(`ur_reach_env.py:81-98`, including the draws at 86-88) and the step path draws
+no random values (`ur_reach_env.py:100-119`). Two fresh endpoints matched on
+the recorded seeded eight-step trajectory. Subsequent resets on one endpoint
+increment the hash's episode counter
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761,2225-2228`). No replay
+guarantee is declared.
 
 Copied action
 bounds and observation dimensions are sourced declarations. The fake's
@@ -141,31 +147,36 @@ simulator launch was performed here.
 `fidelity_by_backend` keeps the fake analytical F0 separate from the simulator's
 MuJoCo F1 deployment declaration. The upstream compiles its model and reads
 `model.opt.timestep` (`ur_reach_env.py:52-56`); the externally pinned Menagerie
-`ur5e.xml` (sim.lock.json assets) sets no `<option timestep>`, so MuJoCo's
-default 0.002 s applies and the declaration states `timestep_ms: 2.0`. The
-number is not a line of the clone, and the exact external model's collision,
-inertia and actuator parameters were not read from the clone. The upstream keeps
-`_dt` as five physics steps (`ur_reach_env.py:56`), and each upstream `env.step`
-advances those five substeps (`:100-104`). There is no wall-clock pacing, exact
-snapshot or hardware calibration claim; determinism is `none` because the MHS
-Gymnasium bridge's state hash counts episodes (see "Fidelity contract"). The
-declaration and the run-env/asset wiring were written without executing MuJoCo
-here; the sim-gate run is the evidence.
+`ur5e.xml` (sim.lock.json assets) sets no `<option timestep>`
+(`universal_robots_ur5e/ur5e.xml:4`), so MuJoCo's default 0.002 s applies and
+the declaration states `timestep_ms: 2.0`. The number is not a line of the
+clone. MuJoCo resolves contacts with the hash-matched Menagerie friction,
+including 0.7 and 0.6 on the gripper pads, and the six arm actuators are affine
+position servos (`universal_robots_ur5e/ur5e.xml:9-25,124-130`). The upstream
+keeps `_dt` as five physics steps (`ur_reach_env.py:56`), and each upstream
+`env.step` advances those five substeps (`:100-104`). There is no wall-clock
+pacing, exact snapshot or hardware calibration claim. Determinism is `none`:
+two fresh endpoints matched on the recorded seeded eight-step trajectory, and
+subsequent resets on one endpoint increment the hash's episode counter (see
+"Fidelity contract"). The saved live receipt verified 2 ms physics, five
+completed ticks and a 10 ms control call.
 
 ## Physics-tick declaration
 
-Both backends opt into the same `physics_ticks_v1` contract: explicit ticks must
-be positive multiples of five, and K requested physics ticks make K/5 native
+Only the sim backend opts into `physics_ticks_v1`: explicit ticks must be
+positive multiples of five, and K requested physics ticks make K/5 native
 calls. The physics clock is `data.time` and the interval is
 `model.opt.timestep`; the pinned clone states the attribute but not its numeric
-value, so the 2 ms is the engine default for the external model and the SDK
+value, so the 2 ms is the engine default for the external model
+(`universal_robots_ur5e/ur5e.xml:4` sets no `<option timestep>`) and the SDK
 publishes both that interval and the five-step control period, with
 command-local measured timing in receipts. Reset uses
 `mj_resetData` and `mj_forward` without `mj_step` (pinned
 `ur_reach_env.py:81-98`); step has five `mj_step` calls and returns without
-native autoreset (`:100-119`). Deployment must exclude any independent clock
-advancement. The fake publishes the same required ticks and multiple-of-five
-rule from its own bookkeeping clock, so `reference.json` describes a step a
-client can satisfy on either backend; that clock is accounting, not a physics
-claim. No MuJoCo run was performed while writing this page; the sim-gate run is
-the evidence.
+native autoreset (`:100-119`). The bridge checks for out-of-band clock changes
+and verifies the net advance per opaque native call
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1921-1927,1950-1986,2122-2129`). A hidden
+discontinuity that preserves the expected net delta is outside that check. The
+saved live receipt verified 2 ms physics, five completed ticks and a 10 ms
+control call. The fake keeps main's timing contract: `timestep_ms` 0, optional
+ticks that count environment calls, and no bookkeeping physics clock.

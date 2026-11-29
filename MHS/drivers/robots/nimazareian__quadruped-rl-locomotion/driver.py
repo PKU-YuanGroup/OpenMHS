@@ -95,7 +95,7 @@ class QuadrupedRl(MujocoDriver):
         "engine": "mujoco:go1 scene",
         "fidelity_level": "F0",
         "determinism": {
-            "kind": "none",
+            "kind": "seeded",
             "seed_control": "none",
             "notes": "the fake has no RNG: its transition is plain arithmetic on the MJCF's model shape, and the "
                      "bridge's seed input is recorded only for the class contract. The upstream reset draws qpos "
@@ -145,9 +145,11 @@ class QuadrupedRl(MujocoDriver):
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "MuJoCo integrates the fixed MJCF with mj_step and the bridge resets with mj_resetData + "
-                         "mj_forward; the model has no random term and the bridge records the seed input without "
-                         "using it. The bridge does not claim bit-identical replay, and the upstream reset noise "
-                         "(go1_mujoco_env.py:417-440) is not part of this reset",
+                         "mj_forward; the model has no random term. The seed input is accepted for the class "
+                         "contract and the receipt echoes the configured seed 0 "
+                         "(MHS/sdk/src/mhs/driver/families.py:2175-2184; "
+                         "MHS/sdk/src/mhs/bridge/mujoco.py:522-529). The bridge does not claim bit-identical replay, "
+                         "and the upstream reset noise (go1_mujoco_env.py:417-440) is not part of this reset",
             },
             "timestep_ms": 2.0,
             "realtime_factor": 0,
@@ -155,10 +157,11 @@ class QuadrupedRl(MujocoDriver):
             "reset": "full",
             "snapshot_restore": True,
             "gaps": [
-                "F1: MuJoCo rigid-body dynamics with contacts, not F2/F3: the actuator gears "
-                "(unitree_go1/go1_torque.xml:212-228), the joint damping, armature and friction loss (:10, :14-23) "
-                "and the contact model (:4, :9) are the values the MJCF sets, not a validated actuator, sensor or "
-                "contact model, and the model was never validated against a physical Go1",
+                "F1: MuJoCo rigid-body dynamics with contacts, not F2/F3: the contact pair is the floor plane "
+                "(unitree_go1/scene_torque.xml:19-22) and the robot collision geoms "
+                "(unitree_go1/go1_torque.xml:25-29, :88-97), and the torque drive is the motor gears "
+                "(unitree_go1/go1_torque.xml:212-228); friction and actuator fidelity are unvalidated, and the "
+                "model was never validated against a physical Go1",
                 "the pinned source's model files do not state the physics timestep: the robot model's <option> "
                 "(unitree_go1/go1_torque.xml:4) sets only cone and impratio, and neither the scene "
                 "(unitree_go1/scene_torque.xml:1-22) nor the robot model (unitree_go1/go1_torque.xml:1-233) sets "
@@ -177,10 +180,14 @@ class QuadrupedRl(MujocoDriver):
                 "episode limit (go1_mujoco_env.py:53) is not applied",
                 "the scene is unitree_go1/scene_torque.xml (go1_mujoco_env.py:32-33 defaults ctrl_type to "
                 "'torque'); the position-control scene and the pretrained models are not served",
-                "MuJoCo 2.3.0 (requirements.txt:7) has no mj_getState/mj_setState/mj_stateSize, so snapshot/restore "
-                "use the bridge's basic profile (exact time plus qpos/qvel/act/ctrl), not the full integration "
-                "state (MHS/sdk/src/mhs/bridge/mujoco.py:488-502, :608-617, :785-812); the upstream environment "
-                "exposes no get_state/set_state",
+                "snapshot/restore stays supported through the bridge's basic profile, which covers time, qpos, "
+                "qvel, activation and control (MHS/sdk/src/mhs/bridge/mujoco.py:488-506, :608-617, :803-812). "
+                "The pinned MuJoCo 2.3.0 header "
+                "(https://raw.githubusercontent.com/google-deepmind/mujoco/2.3.0/include/mujoco/mujoco.h, "
+                "mjVERSION_HEADER 230 at line 27; the simulation and initialization API at lines 125-210) "
+                "declares mj_step, mj_forward, mj_resetData and mj_copyData and does not declare mj_getState, "
+                "mj_setState or mj_stateSize, so 2.3.0 serves that basic profile rather than the integration-state "
+                "codec; the upstream environment exposes no get_state/set_state",
                 "no rendering, viewer or wall-clock pacing: realtime_factor 0 and only ticks advance simulated "
                 "time (MHS/sdk/src/mhs/bridge/mujoco.py:546-569); the upstream render modes and default camera "
                 "config (go1_mujoco_env.py:10-18, :24-30) are not used",

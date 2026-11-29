@@ -96,6 +96,31 @@ class H1Stand(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: after an e-stop the runtime refuses step and reset until "
                   "mhs.safety.reset clears the latch, and the last world state stays readable")
+    #: Sim only.  One native step integrates ``Task.frame_skip`` physics steps of the scene timestep
+    #: (``humanoid_bench/tasks.py:10``, ``:60-62``, ``humanoid_bench/assets/envs/h1_pos_stand.xml:2``).
+    #: ``HumanoidEnv`` is Gymnasium 0.29.1's ``MujocoEnv`` (``setup.py:8``, ``humanoid_bench/env.py:103``,
+    #: ``:150-160``), which stores ``model`` and ``data``; ``model.opt.timestep`` is the physics timestep and
+    #: ``data.time`` is MuJoCo 3.1.6's simulation clock (``setup.py:12``).  Reset restores that clock through
+    #: ``mj_resetDataKeyframe`` and ``mj_forward`` and does not integrate (``humanoid_bench/env.py:229-242``).
+    #: Registration does not set autoreset (``humanoid_bench/__init__.py:16-20``).  The fake backend is absent
+    #: here, so it keeps its 20 ms environment-step contract.
+    timing_by_backend = {
+        "sim": {
+            "mode": "physics_ticks_v1",
+            "control_decimation": 10,
+            "physics_timestep_attr": "model.opt.timestep",
+            "physics_clock_attr": "data.time",
+            "native_autoreset": False,
+            "reset_advances_physics": False,
+            "source_refs": [
+                f"{STAND_XML}:2",
+                f"{TASKS}:10",
+                f"{TASKS}:60-62",
+                f"{ENV}:150-160",
+                f"{ENV}:226-242",
+            ],
+        },
+    }
     #: The contract of the analytic fake this package deploys (spec 05-fidelity F0), not of the upstream MuJoCo
     #: environment; ``fidelity_by_backend["sim"]`` below is the real environment's contract.
     fidelity = {
@@ -133,9 +158,12 @@ class H1Stand(GymnasiumDriver):
     #: Task.__init__ creates no viewer (humanoid_bench/tasks.py:25-26); the scene's includes and meshes are resolved
     #: relative to that source file (humanoid_bench/env.py:123-130,
     #: humanoid_bench/assets/envs/h1_pos_stand.xml:5-7).  The scene sets a 2 ms MuJoCo timestep
-    #: (humanoid_bench/assets/envs/h1_pos_stand.xml:2) and Task.step runs frame_skip=10 of those steps per 20 ms
-    #: control tick (humanoid_bench/tasks.py:10, :60-62); the bridge's state hash counts episodes, so the seeded
-    #: native reset path publishes no determinism kind (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395, :1862).
+    #: (humanoid_bench/assets/envs/h1_pos_stand.xml:2).  timing_by_backend["sim"] serves those ticks in groups of
+    #: frame_skip=10 and publishes a 20 ms control period plus completed physics ticks
+    #: (humanoid_bench/tasks.py:10, :60-62).  Reset routing passes the seed to env.reset
+    #: (MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2179); the state hash includes the episode count
+    #: (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2225-2228), so the seeded native reset path publishes no
+    #: determinism kind.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:h1-stand-v0",
@@ -143,13 +171,13 @@ class H1Stand(GymnasiumDriver):
             "determinism": {
                 "kind": "none",
                 "seed_control": "parameter",
-                "notes": "the bridge passes a supplied seed to env.reset "
-                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1796-1807) and HumanoidEnv.reset_model draws uniform "
-                         "qpos noise from self.np_random (humanoid_bench/env.py:229-242), so the seed controls the "
-                         "next reset; the pin has no replay or state-hash equality test (the render/interactive "
-                         "humanoid_bench/test_env.py:1-83 compares no hashes), and the bridge's state hash "
-                         "includes an incrementing episode counter "
-                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395, :1862), so no determinism kind is claimed",
+                "notes": "reset routing passes a supplied seed to env.reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2179) and HumanoidEnv.reset_model draws uniform "
+                         "qpos noise from self.np_random (humanoid_bench/env.py:229-242). The state hash includes "
+                         "the episode count (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2225-2228). The saved "
+                         "fresh-endpoint comparison on 2026-11-29 matched state hashes and observations for one "
+                         "seeded command sequence; that match is not a broader replay claim, because a later reset "
+                         "on the same endpoint increments the episode count, so no determinism kind is claimed",
             },
             "timestep_ms": 2.0,
             "realtime_factor": 0,
@@ -165,17 +193,18 @@ class H1Stand(GymnasiumDriver):
                 "humanoid_bench/assets/robots/h1_pos.xml:1-251); the "
                 "observation returns ideal qpos and qvel with no sensor-noise model "
                 "(humanoid_bench/tasks.py:32-36), and the model was never validated against a physical H1",
-                "one cap.world.step.v1 tick is HumanoidEnv.step, which delegates to Task.step: unnormalize the "
-                "action and run do_simulation for frame_skip=10 physics steps "
-                "(humanoid_bench/env.py:226-227, humanoid_bench/tasks.py:60-62, :10) of the scene's 2 ms timestep "
-                "(humanoid_bench/assets/envs/h1_pos_stand.xml:2), i.e. a 20 ms control period per tick; the reward, "
-                "termination and truncated flag come from the task (humanoid_bench/tasks.py:64-69, "
+                "the sim backend serves physics ticks of the scene's 2 ms timestep "
+                "(humanoid_bench/assets/envs/h1_pos_stand.xml:2) in groups of ten: one native HumanoidEnv.step "
+                "delegates to Task.step, unnormalizes the action and runs do_simulation for frame_skip=10 "
+                "(humanoid_bench/env.py:226-227, humanoid_bench/tasks.py:60-62, :10), a 20 ms control period, and "
+                "the step receipt reports completed physics ticks. The task supplies reward and termination and "
+                "returns truncated=False; the registered 1,000-control-step time limit can truncate the served "
+                "episode (humanoid_bench/tasks.py:64-69, :12, humanoid_bench/__init__.py:16-20, "
                 "humanoid_bench/envs/basic_locomotion_envs.py:46-97)",
                 "no seeded determinism claim: the reset noise comes from self.np_random "
-                "(humanoid_bench/env.py:237-238), the pin has no replay or state-hash equality test "
-                "(humanoid_bench/test_env.py:1-83 compares no hashes), and the MHS Gymnasium bridge "
-                "includes an incrementing episode counter in every state hash "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395 and :1862), so a second reset on one endpoint "
+                "(humanoid_bench/env.py:237-238). The state hash includes the episode count "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2225-2228). The saved fresh-endpoint test "
+                "matched, while later resets on one endpoint increment the episode count, so a second reset "
                 "changes the hash even when the native trajectory repeats",
                 "reset restores keyframe 0, calls mj_forward and adds uniform qpos noise of +/-0.01 from the seeded "
                 "numpy generator (humanoid_bench/env.py:64, :229-242); it is a full reset of the model state, not a "

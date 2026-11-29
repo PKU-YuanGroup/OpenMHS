@@ -188,15 +188,21 @@ class DexPointAllegroRelocate(GymnasiumDriver):
     #:   (``MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761``, ``:2226``), so successive seeded resets of one endpoint
     #:   do not produce identical state hashes; contact-solver replay equality was not tested.
     #: * timestep_ms 5.0: ``LabRelocateEnv.__init__`` calls ``self.scene.set_timestep(0.005)``
-    #:   (``dexpoint/env/sim_env/relocate_env.py:28-29``); the default ``frame_skip`` 10
-    #:   (``dexpoint/env/rl_env/relocate_env.py:17``) makes one ``env.step`` ten physics steps, a 50 ms control
-    #:   period (``dexpoint/env/rl_env/base.py:111-113``).
+    #:   (``dexpoint/env/sim_env/relocate_env.py:29``).  The constructor default ``frame_skip`` is 10
+    #:   (``dexpoint/env/rl_env/relocate_env.py:17``); ``setup`` selects ``arm_sim_step``
+    #:   (``dexpoint/env/rl_env/base.py:115-119``) and that step runs ``frame_skip`` ``scene.step`` calls
+    #:   (``dexpoint/env/rl_env/base.py:161-164``), a 50 ms control period.  ``physics_ticks_v1`` is not
+    #:   declared: the constructed scene's readable interval is ``scene.timestep``
+    #:   (``dexpoint/env/rl_env/base.py:181``), and SAPIEN 2.1.0 ``Scene`` exposes no elapsed-time attribute
+    #:   the bridge can sample.  ``current_step`` counts control steps.  The protocol tick stays one control step.
     #: * realtime_factor 0 and clock lockstep: ``arm_sim_step`` advances the scene only when called and contains no
     #:   sleep (``dexpoint/env/rl_env/base.py:141-164``); the bridge runs one ``env.step`` per tick
     #:   (``MHS/sdk/src/mhs/bridge/gymnasium.py:1847``).
-    #: * reset full: ``reset`` calls ``reset_internal`` (zeroes ``current_step``, unpacks the first state and
-    #:   re-randomises the object and target), then resets the robot qpos and pose
-    #:   (``dexpoint/env/rl_env/relocate_env.py:124-150``, ``dexpoint/env/rl_env/base.py:186-192``).
+    #: * reset partial: ``reset_internal`` restores the packed scene and rerandomises the object and target
+    #:   (``dexpoint/env/rl_env/base.py:186-192``); ``reset`` then restores joint positions, the position drive
+    #:   target and the robot pose (``dexpoint/env/rl_env/relocate_env.py:129-149``).  The step path writes a
+    #:   separate drive-velocity target (``dexpoint/env/rl_env/base.py:155-164``) that this reset path does not
+    #:   cover, so the coverage is unverified and the level is ``partial``.
     #: * snapshot_restore false: the clone has no public ``get_state``/``set_state`` method and the driver declares
     #:   no ``checkpoint_by_backend``; ``scene.pack``/``unpack`` are used only inside ``reset_internal``
     #:   (``dexpoint/env/rl_env/base.py:186-192``).
@@ -221,23 +227,26 @@ class DexPointAllegroRelocate(GymnasiumDriver):
             "timestep_ms": 5.0,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "one cap.world.step.v1 tick is one upstream control step: frame_skip 10 physics steps of 0.005 s "
-                "(dexpoint/env/rl_env/relocate_env.py:17, dexpoint/env/sim_env/relocate_env.py:29, "
-                "dexpoint/env/rl_env/base.py:111-113; the bridge runs one env.step per tick, "
-                "MHS/sdk/src/mhs/bridge/gymnasium.py:1847), so the control period is 50 ms while timestep_ms names "
+                "one cap.world.step.v1 tick is one upstream control step: the scene timestep is 0.005 s "
+                "(dexpoint/env/sim_env/relocate_env.py:29) and the constructor default frame_skip is 10 "
+                "(dexpoint/env/rl_env/relocate_env.py:17); setup selects arm_sim_step "
+                "(dexpoint/env/rl_env/base.py:115-119) and that step runs frame_skip scene.step calls "
+                "(dexpoint/env/rl_env/base.py:161-164). The bridge runs one env.step per tick "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1847), so the control period is 50 ms while timestep_ms names "
                 "the 5 ms physics step (FID-015)",
                 "F1, not F3: the rigid-body scene uses the engine's contact solver plus the code's hand-set PD "
                 "gains, collision materials and densities (dexpoint/utils/common_robot_utils.py:119-149, "
                 "dexpoint/utils/ycb_object_utils.py:77-81, dexpoint/env/sim_env/relocate_env.py:129-130, :165); none "
                 "of these were identified from or validated against the physical Allegro hand and xArm6, and no "
                 "sensor or measurement-noise model is simulated",
-                "the default scene is state-only: use_visual_obs is False (dexpoint/env/sim_env/relocate_env.py:14) "
-                "and no renderer is created (dexpoint/env/sim_env/constructor.py:33-40), so no camera, RGB, depth "
-                "or point-cloud observation is bound; day.ktx is only used by the GUI/visual path "
-                "(dexpoint/env/sim_env/constructor.py:89-91, README.md:37-39) and is not needed here",
+                "the default scene is state-only: LabRelocateEnv defaults use_visual_obs to False "
+                "(dexpoint/env/sim_env/relocate_env.py:13-15), and setup then chooses the oracle state and skips "
+                "add_default_scene_light (dexpoint/env/rl_env/base.py:121-127), so day.ktx is not loaded on this "
+                "path and no camera, RGB, depth or point-cloud observation is bound; a Vulkan renderer is created "
+                "only when use_gui or offscreen rendering is requested (dexpoint/env/sim_env/constructor.py:33-40)",
                 "no snapshot/restore: the environment has no public get_state/set_state; reset_internal uses "
                 "scene.pack/unpack internally only (dexpoint/env/rl_env/base.py:186-192) and the bridge binds no "
                 "checkpoint profile",
@@ -258,6 +267,10 @@ class DexPointAllegroRelocate(GymnasiumDriver):
                 "and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so successive seeded resets of one "
                 "endpoint do not produce identical state hashes; the contact solver's reproducibility and replay "
                 "equality were not tested here",
+                "Reset restores packed scene state, resamples object and goal poses, and reinitializes the robot "
+                "pose and position targets. Coverage of drive-velocity targets is unverified "
+                "(dexpoint/env/rl_env/base.py:186-192, dexpoint/env/rl_env/relocate_env.py:129-149; the step path "
+                "writes the drive-velocity target at dexpoint/env/rl_env/base.py:155-164)",
             ],
         },
     }

@@ -15,8 +15,9 @@ whose decorator registers the id: ``env_module = "mani_skill.envs.tasks.rotate_c
 ``mani_skill/utils/registration.py:242-249``.  ``env_kwargs`` selects the upstream PhysX CPU physics and disables
 rendering (``mani_skill/envs/sapien_env.py:95-109``).  The pinned source does not state whether SAPIEN still needs a
 Vulkan device to create the URDF render materials when rendering is disabled; the fix directory therefore asks for
-the Mesa lavapipe image.  The sim path is declared here and is exercised by the orchestrator's gate; it was not
-installed or run in this authoring workspace, and the fake remains the backend checked here.
+the Mesa lavapipe image.  On 2026-10-29 the sim path was declared here and was not installed in this authoring
+workspace.  ``sim.lock.json`` records the later real-simulator run (2026-11-29, SAPIEN 3.0.3).  The fake remains
+the backend this package's check runs.
 
 The ``fidelity`` attribute is the contract of the fake model as deployed (spec 05-fidelity FID-002).  The fake is
 kinematic, so it declares F0 and says in its gaps that it has no rigid-body dynamics, contacts or actuators and that it
@@ -113,6 +114,7 @@ class TriFingerRotateCube(GymnasiumDriver):
              ref=f"{SAPIEN_ENV}:232-236"),
         Fact("physx_cpu builds sapien.Device(\"cpu\") and torch.device(\"cpu\")", source="upstream_code",
              ref=f"{BACKEND}:58-60"),
+        Fact("The Linux install requires sapien>=3.0.3", source="upstream_code", ref="setup.py:50"),
         Fact("render_backend \"none\" sets the render device to None", source="upstream_code", ref=f"{BACKEND}:87-88"),
         Fact("BaseEnv imports sapien.render and sapien.utils.viewer.control_window at module scope",
              source="upstream_code", ref=f"{SAPIEN_ENV}:10-13"),
@@ -171,8 +173,10 @@ class TriFingerRotateCube(GymnasiumDriver):
     fidelity_by_backend = {
         "sim": {
             "engine": (
-                "sapien:PhysX CPU (physx_cpu), TriFingerRotateCubeLevel0-v1 "
-                "(mani_skill/envs/sapien_env.py:1221-1227; mani_skill/envs/utils/system/backend.py:58-60)"
+                "sapien:3.0.3 PhysX CPU (physx_cpu), TriFingerRotateCubeLevel0-v1 "
+                "(mani_skill/envs/sapien_env.py:1221-1227; mani_skill/envs/utils/system/backend.py:58-60; "
+                "setup.py:50). Recorded deployment sapien==3.0.3 (sim.lock.json:38,118). "
+                "The pinned clone does not specify the bundled PhysX version."
             ),
             #: F1: PhysX rigid-body contacts on the dynamic cube (rotate_cube.py:102-109) and the PD joint actuators
             #: (trifingerpro.py:103-110); no validation against a physical TriFinger.
@@ -192,9 +196,14 @@ class TriFingerRotateCube(GymnasiumDriver):
             },
             #: PhysX integrator step: self.scene.px.timestep = 1.0 / self._sim_freq (sapien_env.py:1236); one
             #: env.step runs sim_freq/control_freq = 5 of them (sapien_env.py:282,1132-1137; types.py:83-86).
+            #: sim_timestep is readable (sapien_env.py:475-477). physics_ticks_v1 is not declared: the pinned
+            #: source has no numeric physics clock. elapsed_steps is a torch.Tensor of control steps
+            #: (sapien_env.py:490-492, :1057), which the bridge cannot sample as a clock.
             "timestep_ms": 10.0,
             "realtime_factor": 0,
             "clock": "lockstep",
+            #: Default single-environment reset (num_envs stays 1). The served path selects that environment,
+            #: clears the episode counter and velocities, initializes the episode and resets the controllers.
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
@@ -202,6 +211,13 @@ class TriFingerRotateCube(GymnasiumDriver):
                 "steps of 10 ms each (100 Hz physics, 20 Hz control; mani_skill/utils/structs/types.py:83-86; "
                 "mani_skill/envs/sapien_env.py:282,1132-1137,1236); timestep_ms is the 10 ms physics step, and a "
                 "client that reasons per bridge tick must use the 50 ms control period",
+                "the default single-environment reset is full: with no options env_idx, reset selects "
+                "torch.arange(0, num_envs) and the constructor default num_envs is 1 "
+                "(mani_skill/envs/sapien_env.py:193,904-909), zeroes _elapsed_steps and calls _clear_sim_state "
+                "and agent.reset (:927-938), zeroes dynamic-actor and articulation velocities (:1031-1040), "
+                "then calls _initialize_episode and resets the controller (:950-972). RotateCube sets the cube "
+                "pose, the goal pose and prev_norms, and _initialize_episode calls _initialize_agent "
+                "(mani_skill/envs/tasks/rotate_cube.py:121-136; the robot qpos and pose are set at :236-251)",
                 "rendering is disabled with render_backend=\"none\" (mani_skill/envs/sapien_env.py:102-109; "
                 "mani_skill/envs/utils/system/backend.py:87-88), and the scene creates no RenderSystem when the "
                 "render device is None (mani_skill/envs/sapien_env.py:1223-1224), so no rendered frames are served; "

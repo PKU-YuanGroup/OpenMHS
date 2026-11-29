@@ -136,8 +136,10 @@ class InvertedPendulumCases(unittest.TestCase):
         # The import-time registration is at pybulletgym/envs/__init__.py:1-10.
         self.assertEqual(driver.env_module, "pybulletgym.envs")
         sim = driver.fidelity_by_backend["sim"]
-        self.assertEqual((sim["engine"], sim["fidelity_level"]),
-                         ("pybullet-gym:InvertedPendulumPyBulletEnv-v0", "F1"))
+        self.assertEqual(sim["engine"], "pybullet-gym:InvertedPendulumPyBulletEnv-v0")
+        # Rigid-body dynamics with no collision contact response: MHS-005 has no level (FID-004).
+        self.assertNotIn("fidelity_level", sim)
+        self.assertTrue(any("no classification for this deployed model" in gap for gap in sim["gaps"]))
         self.assertGreaterEqual(len(sim["gaps"]), 5)
 
     def test_the_estop_latches_the_simulation(self) -> None:

@@ -74,22 +74,20 @@ The orchestrator measured this on 2026-11-28 in the `sim.lock.json` container (l
 1.4-1.6 s, the first step more than 5.2 s (it ended `unknown` with `MHS.OUTCOME.TIMEOUT`, reason
 `max_duration_exceeded`, at the class's 5000 ms bound), and later steps 1.4-1.7 s, both with a zero action and with
 every value at its upper limit. Those numbers are the orchestrator's measurement of the pinned deployment, not an
-upstream duration guarantee. The binding therefore declares `max_duration_ms=30000`, the same execution budget the
-reset class declares; it stays non-long-running so a slow step returns its final receipt rather than a `running`
-receipt the conformance client does not poll. The fake step is instant and compiles nothing.
+upstream duration guarantee. The sim binding therefore declares `max_duration_ms=30000`, the same execution budget
+the reset class declares; it stays non-long-running so a slow step returns its final receipt rather than a `running`
+receipt the conformance client does not poll. The fake step is instant, compiles nothing, and keeps the catalogue
+class's 5000 ms bound.
 
-`action.values` is a fixed seven-element array: six normalized OSC_POSE pose deltas followed by the gripper command
-(`env.py:282-283` returns the single-arm robot's `action_dim`; `README.md:46` sizes every action with it). The
-per-element limit is -1 to 1. The clone loads the task's controller configuration through
+On the sim endpoint `action.values` is a fixed seven-element array: six normalized OSC_POSE pose deltas followed by
+the gripper command (`env.py:282-283` returns the single-arm robot's `action_dim`; `README.md:46` sizes every action
+with it). The per-element limit is -1 to 1. The clone loads the task's controller configuration through
 `suite.load_controller_config` (`env.py:74-75`); the YAML selects `OSC_POSE` (`TASK_YAML:4`), and robosuite 1.4.0, the
 clone's pinned dependency (`requirements.txt:1`), gives that controller `input_min=-1` and `input_max=1` and clips
-each input to the range. The bound therefore cites the clone line that selects the controller, not a number written
-in the clone: the clone does not vendor robosuite's controller configuration, so G4 reports `REF_VALUE` on
-`env.py:74-75` and a reviewer confirms the two numbers in robosuite 1.4.0's OSC_POSE configuration. The previous
-contract had no length and no bound, so a one-element action reached robosuite's `_pre_action` length assertion and
-surfaced as `MHS.ADAPTER.SHIM_FAILED`; the runtime now refuses a wrong-length array as an invalid input and an
-out-of-envelope value with `MHS.SAFETY.ENVELOPE_VIOLATION` before `VABEnv.step` is called. The fake uses the same
-seven-value shape and clips each value to the same range.
+each input to the range. The sim bound cites the clone line that selects the controller, not a number written in the
+clone. A wrong-length array is an invalid input and an out-of-envelope value is `MHS.SAFETY.ENVELOPE_VIOLATION`,
+both before `VABEnv.step`. The fake binding publishes neither the length nor the envelope: a short vector is padded
+with zeros and an out-of-range value is passed through, which is the contract `fake.py` implements.
 
 The number of initial states is per-task: `README.md:13-19` shows 50 seeds for the single-arm suites and `README.md:20`
 shows 5 for the crate task; the fake has 50 placeholder indices, and the real environment raises `IndexError` outside
@@ -100,16 +98,28 @@ initial states and the driver reports `IndexError` as `MHS.DEVICE.PRECONDITION_U
 
 The fake backend (`fake.py`) is a pure Python stand-in for VABEnv: it implements the same `reset`, `step`,
 `delivery_progress`, `reward`, `language_instruction` and `action_dim` members (gate G7) but no MuJoCo, robosuite
-scene, contact, controller or success-predicate logic. Its `step` requires the same seven-value action and clips each
-value to the same -1 to 1 normalized range as robosuite's controller; the OpenMHS runtime refuses an out-of-envelope
-value before the fake is called. Its camera frames are 2 x 2 x 3 placeholders; the real task YAMLs request
-128 x 128 x 3 (`README.md:93-94`). Its proprio arrays use the documented lengths but Python floats rather than
+scene, contact, controller or success-predicate logic. Its `step` pads a short action with zeros and does not clip
+out-of-range values. Its camera frames are 2 x 2 x 3 placeholders; the README example requests
+128 x 128 x 3 (`README.md:92-94`). Its proprio arrays use the documented lengths but Python floats rather than
 float32 numpy arrays. The fake was never compared with the upstream environment because robosuite,
 MuJoCo, numpy and pyyaml were not installed where the gate ran. The class-level `fidelity` is therefore the fake's
-honest F0 contract; `fidelity_by_backend["sim"]` is the real robosuite/MuJoCo environment's F1 contract (engine
-`mujoco:libero.vab.env/VABEnv`, 50 ms control step, full reset, no snapshot, with gaps for unvalidated actuator/contact
-parameters and the single served task). The step binding declares a 30000 ms execution budget so the real backend's
-one-time numba compile fits (see "Step execution bound"); that is a declared runtime bound, not an upstream duration.
+honest F0 contract (`analytic`, timestep 50 ms, one native call per tick). `fidelity_by_backend["sim"]` is the real
+robosuite/MuJoCo environment's F1 contract (engine `mujoco:libero.vab.env/VABEnv`). Its physics timestep is 2 ms
+(robosuite 1.4.0 `SIMULATION_TIMESTEP` at `macros.py:11`, written at `models/world.py:13`). The control period is
+50 ms at `control_freq` 20 (`env.py:56`, `:103`) with decimation 25 (`environments/base.py:388-393`). Determinism
+kind is `none`: reset applies the selected YAML poses (`env.py:95`, `:189-212`), and two fresh endpoints given the
+same index diverged at step 1 (measured 2026-11-29). The required `seed` argument selects that initial state. Reset
+is `full`: `env.py:200-212` delegates to robosuite, which calls `sim.reset()` when `hard_reset` is false
+(`environments/base.py:247-258`) and resets the controllers and robot (`robot_env.py:505-520`, `robot.py:118-153`).
+Contacts come from the task scene and object assets (`env.py:128-156`, `cream_cheese.xml:8-10`,
+`libero_floor_base_style.xml:26-30`), the OSC_POSE controller (`env.py:73-75`) and the task cameras
+(`env.py:96-112`); they have no physical validation record. The served cameras are the task YAML's two 128 x 128 RGB
+views (`TASK_YAML:5-8`, `env.py:54-55`, `:255-264`). OSMesa is `MUJOCO_GL=osmesa` in the sim run configuration. The
+simulator models a Franka Panda (`_arena_table.py:82-89`, `on_the_ground_panda.py:7-20`) and has no validation
+record against a physical Panda. The sim profile and step binding declare both periods, dispatch one native call per
+25 physics ticks, and the receipt reports completed physics ticks and duration. The sim step binding's 30000 ms
+budget covers the one-time numba compile (see "Step execution bound"); that is a declared runtime bound, not an
+upstream duration.
 
 `driver.py`'s `sim` backend is the real upstream environment. `make_sim_env` imports the installed editable tree's
 `libero.vab.load_task`, loads the README quick-start YAML (`README.md:39-40`) and calls `task.make_env()` with the
@@ -121,10 +131,10 @@ pinned `/src` tree read-only; the factory derives the checkout from `libero.__fi
 `os.environ`, an imported object or an upstream file. The action input is the task's OSC_POSE + gripper vector
 (the YAML selects OSC_POSE at `TASK_YAML:4-7`, and `README.md:46` sizes actions with `env.action_dim`); robosuite
 1.4.0's OSC controller sets `control_dim = 6` (`robosuite/controllers/osc.py:147`) and the single-arm robot appends
-the gripper (`robosuite/robots/single_arm.py:350-353`), which is why the package's `fixtures/conformance.json` and
-the step schema use seven values. The same robosuite controller configuration sets `input_min=-1` and `input_max=1`
-and clips each value to that normalized range; the package declares that range on `action.values` and cites the
-clone's controller-selection line (`env.py:74-75`). The real observation's numpy arrays are converted to JSON lists
+the gripper (`robosuite/robots/single_arm.py:350-353`), which is why the sim step schema uses seven values. The same
+robosuite controller configuration sets `input_min=-1` and `input_max=1` and clips each value to that normalized
+range; the sim binding declares that range on `action.values` and cites the clone's controller-selection line
+(`env.py:74-75`). The fake schema does not. The real observation's numpy arrays are converted to JSON lists
 without changing their values.
 
 The package is model-authored and unreviewed (`driver.lock.json` `reviewed_by` is null). The fake backend is checked

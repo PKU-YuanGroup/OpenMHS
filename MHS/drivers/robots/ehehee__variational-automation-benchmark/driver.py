@@ -6,38 +6,39 @@ environment, not a bare MuJoCo model: ``VABEnv`` subclasses ``SingleArmEnv`` and
 (``libero/libero/vab/env.py:50`` and ``:116-156``).  This package is therefore a direct ``Driver`` over ``VABEnv``,
 which is the card's ``decision`` (``direct-driver``); the ``MujocoDriver`` helper is not used (RESULT.json).
 
-The two bound capabilities are ``cap.world.step.v1`` and ``cap.world.reset.v1``.  A step applies the control vector
-in ``action.values`` once per tick and calls ``VABEnv.step``; a reset calls ``VABEnv.reset(init_index=seed)`` and
-returns the selected initial-state index as the required ``seed`` output.  The README calls the 50 initial states of
-a single-arm task "seeds" and calls ``reset(init_index=i)`` (``README.md:42-43``), so the reset input maps the
-catalogue's integer ``seed`` to the environment's own initial-state selector.  ``cap.world.seed.v1`` is deliberately
-not bound: VABEnv exposes no random-number-generator seed, and the integer would have to pretend to be one.
+The two bound capabilities are ``cap.world.step.v1`` and ``cap.world.reset.v1``.  On the fake backend a step applies
+the control vector in ``action.values`` once per tick and calls the stand-in ``step``; a short vector is padded and
+values outside -1..1 are accepted, and the catalogue class's 5000 ms bound is left in place.  On the sim backend
+``ticks`` counts 2 ms physics ticks: one ``VABEnv.step`` runs per 25 ticks (the 50 ms control period), the action is
+the seven-value OSC_POSE vector bounded by -1 and 1, and the execution bound is 30000 ms.  A reset calls
+``VABEnv.reset(init_index=seed)`` and returns the selected initial-state index as the required ``seed`` output.
+The README calls the 50 initial states of a single-arm task "seeds" and calls ``reset(init_index=i)``
+(``README.md:42-43``), so the reset input maps the catalogue's integer ``seed`` to the environment's own
+initial-state selector.  ``cap.world.seed.v1`` is deliberately not bound: VABEnv exposes no random-number-generator
+seed, and the integer would have to pretend to be one.
 
-The step action is the seven-value single-arm OSC_POSE control: six normalized end-effector pose deltas followed by
+The sim action is the seven-value single-arm OSC_POSE control: six normalized end-effector pose deltas followed by
 the gripper command.  ``VABEnv.action_dim`` is ``robots[0].action_dim`` (``env.py:282-283``), the README sizes every
 action with ``env.action_dim`` (``README.md:46``), and the task YAML selects one panda with OSC_POSE (``TASK_YAML:4``).
 The clone loads the controller configuration through ``suite.load_controller_config`` (``env.py:74-75``); robosuite
 1.4.0, the clone's pinned dependency (``requirements.txt:1``), gives the OSC_POSE controller ``input_min=-1`` and
-``input_max=1`` and clips each input value to that range.  That is why the array is a fixed seven values bounded by
--1 and 1, not an arbitrary-length vector.  A one-element action would reach robosuite's
-``_pre_action`` length assertion and surface as a shim failure, so the runtime now refuses it before the environment
-is called.  The bound cites the clone line that selects the controller, and the pinned dependency line that fixes
-its version; a reviewer confirms the two numbers in robosuite 1.4.0's OSC_POSE configuration, which the clone does
-not vendor.
+``input_max=1`` and clips each input value to that range.  The sim binding therefore fixes the array at seven values
+bounded by -1 and 1 and refuses a wrong length or an out-of-range value before ``VABEnv.step``.  The bound cites the
+clone line that selects the controller; a reviewer confirms the two numbers in robosuite 1.4.0's OSC_POSE
+configuration, which the clone does not vendor.  The fake binding does not publish that length or envelope.
 
-The step's execution bound is 30000 ms, not the catalogue class's 5000 ms.  On the real simulator the first
-``VABEnv.step`` of a fresh endpoint runs the task's OSC_POSE controller for the first time.  robosuite 1.4.0,
-the clone's pinned dependency (``requirements.txt:1``), decorates its controller and transform helpers with
-``numba.jit(nopython=True, cache=True)`` (``robosuite/utils/numba.py:9-11``, enabled at
+On the real simulator the first ``VABEnv.step`` of a fresh endpoint runs the task's OSC_POSE controller for the
+first time.  robosuite 1.4.0, the clone's pinned dependency (``requirements.txt:1``), decorates its controller and
+transform helpers with ``numba.jit(nopython=True, cache=True)`` (``robosuite/utils/numba.py:9-11``, enabled at
 ``robosuite/macros.py:20``; ``robosuite/utils/control_utils.py:7,43,85`` and
 ``robosuite/utils/transform_utils.py:316,461``), so that first step compiles the remaining kernels; later steps
 reuse them.  The orchestrator measured the first step at 5.2 s and later steps at 1.4-1.7 s (2026-11-28,
 linux/arm64, loaded machine; reset 1.4-1.6 s), so the class's 5000 ms bound ended the first step as ``unknown``
-with ``MHS.OUTCOME.TIMEOUT`` before it finished.  The action therefore declares ``max_duration_ms=30000``, the
-same execution budget the reset class declares.  It stays non-long-running, as in
+with ``MHS.OUTCOME.TIMEOUT`` before it finished.  The sim binding therefore declares ``max_duration_ms=30000``,
+the same execution budget the reset class declares.  It stays non-long-running, as in
 ``robots/google-research__ravens``: a slow step then returns its final receipt instead of a non-terminal
 ``running`` receipt that the conformance client does not poll.  That measurement is the orchestrator's, not an
-upstream duration guarantee.
+upstream duration guarantee.  The fake binding keeps the catalogue class's 5000 ms bound.
 
 The device is simulated (R0): there is no hardware backend and no e-stop path to a machine.  The fake backend
 (``fake.py``) is the package's own pure Python stand-in; robosuite, MuJoCo and numpy were not installed where the
@@ -58,11 +59,12 @@ unreviewed; the fake backend is checked here and the orchestrator's container is
 """
 
 import copy
+import math
 from collections.abc import Mapping
 from pathlib import Path
 
 from mhs import canonical
-from mhs.driver import Driver, DriverFailed, Fact, Field, Limit, action, read
+from mhs.driver import Driver, DriverDefinitionError, DriverFailed, Fact, Field, Limit, action, read
 
 ENV = "libero/libero/vab/env.py"
 BIMANUAL = "libero/libero/vab/bimanual_env.py"
@@ -75,13 +77,41 @@ SETUP = "setup.py"
 TASK_YAML = "tasks/libero_object_target_pos_var20x20/pick_up_the_cream_cheese_and_place_it_in_the_basket.yaml"
 #: The single-arm OSC_POSE control width: six pose deltas plus the gripper command (env.py:282-283, README.md:46).
 ACTION_DIM = 7
-#: Execution budget of ``cap.world.step.v1``.  The first step compiles robosuite 1.4.0's numba-jitted OSC and
-#: transform helpers (``requirements.txt:1``); the catalogue class's 5000 ms bound cut the orchestrator's
-#: measured 5.2 s first step (2026-11-28, linux/arm64, loaded machine).  This takes the reset class's 30000 ms
-#: budget instead.  The step is not marked ``long_running``: a slow step must return its final receipt, not the
-#: non-terminal ``running`` receipt that the conformance client does not poll.  It is a declared execution bound,
-#: not an upstream duration guarantee.
+#: Physics tick of the pinned robosuite 1.4.0 dependency (macros.py:11 ``SIMULATION_TIMESTEP = 0.002``), written
+#: into the model option (models/world.py:13) and stored as ``model_timestep`` (environments/base.py:178).
+PHYSICS_TIMESTEP_MS = 2.0
+#: Native control calls per physics-tick request.  ``control_freq`` 20 (env.py:56, :103) is a 50 ms period, and
+#: ``int(control_timestep / model_timestep)`` is 25 (environments/base.py:388-393).
+CONTROL_DECIMATION = 25
+#: Execution budget of the sim ``cap.world.step.v1`` binding only.  The first step compiles robosuite 1.4.0's
+#: numba-jitted OSC and transform helpers (``requirements.txt:1``); the catalogue class's 5000 ms bound cut the
+#: orchestrator's measured 5.2 s first step (2026-11-28, linux/arm64, loaded machine).  The sim binding takes the
+#: reset class's 30000 ms budget instead.  The step is not marked ``long_running``: a slow step must return its
+#: final receipt, not the non-terminal ``running`` receipt that the conformance client does not poll.  The fake
+#: binding keeps the catalogue 5000 ms bound.  This is a declared execution bound, not an upstream duration guarantee.
 STEP_MAX_DURATION_MS = 30000
+#: Opt-in physics-tick accounting for the sim backend (FID-015).  A plain ``Driver`` does not apply this map; the
+#: sim instance model and ``step``/``reset`` below do.  Attribute paths are the constructed ``VABEnv`` members:
+#: ``MjSim.model`` forwards ``opt`` and ``MjSim.data`` forwards ``time`` (robosuite 1.4.0 binding_utils.py).
+SIM_TIMING = {
+    "mode": "physics_ticks_v1",
+    "control_decimation": CONTROL_DECIMATION,
+    "physics_timestep_attr": "sim.model.opt.timestep",
+    "physics_clock_attr": "sim.data.time",
+    "native_autoreset": False,
+    "reset_advances_physics": False,
+    "source_refs": [
+        "libero/libero/vab/env.py:56",
+        "libero/libero/vab/env.py:103",
+        "requirements.txt:1",
+        "robosuite/macros.py:11",
+        "robosuite/models/world.py:13",
+        "robosuite/environments/base.py:178",
+        "robosuite/environments/base.py:388-393",
+        "libero/libero/vab/env.py:200-212",
+        "robosuite/environments/base.py:247-258",
+    ],
+}
 
 
 def _plain(value):
@@ -114,6 +144,80 @@ def _pinned_source_root() -> Path:
         if (root / TASK_YAML).is_file():
             return root
     raise FileNotFoundError(f"{TASK_YAML} is not under the imported libero checkout or /src")
+
+
+def _sim_timing_descriptor() -> dict:
+    """The published physics-tick descriptor.  It does not open MuJoCo; the live clock is checked in ``setup``."""
+
+    from mhs.bridge.simulation_timing import PhysicsTiming
+
+    return PhysicsTiming(
+        CONTROL_DECIMATION,
+        PHYSICS_TIMESTEP_MS / 1000.0,
+        SIM_TIMING["physics_timestep_attr"],
+        SIM_TIMING["physics_clock_attr"],
+        tuple(SIM_TIMING["source_refs"]),
+    ).descriptor()
+
+
+def _apply_sim_contract(model) -> None:
+    """Publish physics-tick accounting, the seven-value envelope and the 30000 ms budget on a sim model copy.
+
+    The class model stays the fake contract: an unbounded ``action.values``, no envelope, and the catalogue
+    5000 ms step bound.  This mutates ``model`` and must be called on a copy.
+    """
+
+    descriptor = _sim_timing_descriptor()
+    model.operating_notes = tuple(descriptor["notes"])
+    step = model.binding("cap.world.step.v1")
+    if step is None or not isinstance(step.input_schema, dict):
+        raise DriverDefinitionError("cap.world.step.v1 is missing from the sim contract")
+    step.simulation_timing = descriptor
+    step.title = ("Hold the seven-value OSC_POSE action for each control call of 25 physics ticks and return "
+                  "the last transition")
+    constraints = dict(step.constraints)
+    constraints["max_duration_ms"] = STEP_MAX_DURATION_MS
+    step.constraints = constraints
+    schema = copy.deepcopy(step.input_schema)
+    properties = schema.setdefault("properties", {})
+    ticks = dict(properties.get("ticks") or {})
+    ticks.update(
+        minimum=CONTROL_DECIMATION,
+        maximum=(10000 // CONTROL_DECIMATION) * CONTROL_DECIMATION,
+        multipleOf=CONTROL_DECIMATION,
+        description="Physics ticks to advance, in whole multiples of 25. Physics timestep 2 ms; control period "
+                    "50 ms. Receipt timing notes report completed physics ticks and duration.",
+    )
+    properties["ticks"] = ticks
+    action_field = dict(properties.get("action") or {})
+    action_properties = dict(action_field.get("properties") or {})
+    values = dict(action_properties.get("values") or {})
+    items = dict(values.get("items") or {})
+    items["type"] = "number"
+    items["x-mhs-unit"] = "1"
+    values["items"] = items
+    values["minItems"] = ACTION_DIM
+    values["maxItems"] = ACTION_DIM
+    values["description"] = ("Seven normalized values: OSC_POSE delta x, y, z, roll, pitch and yaw, then the "
+                             "gripper command. Each value is in [-1, 1] (env.py:282-283).")
+    action_properties["values"] = values
+    action_field["properties"] = action_properties
+    action_field["description"] = "Action held for each opaque control call of 25 physics ticks; repeated ticks/25 times."
+    properties["action"] = action_field
+    step.input_schema = schema
+    limits = dict(step.limits)
+    limits["action.values"] = Limit(
+        min=-1.0, max=1.0, unit="1", source="upstream_code", ref=f"{ENV}:74-75",
+        reason="the clone loads the task's OSC_POSE controller through suite.load_controller_config "
+               "(env.py:74-75); robosuite 1.4.0, pinned at requirements.txt:1, sets the OSC_POSE input range "
+               "to -1..1 and clips each value to it; the single-arm robot appends the gripper command",
+    ).to_json()
+    step.limits = limits
+    tick = model.param("tick")
+    if tick is not None:
+        tick.field = Field("integer", unit="1",
+                           description="Verified physics ticks since reset; a lower bound after a timing fault. "
+                                       "Per-command completed ticks and duration are in receipt timing notes.")
 
 
 def make_sim_env(**options):
@@ -272,48 +376,67 @@ class VABEnvDriver(Driver):
         ],
     }
     #: The real environment's contract (spec 05-fidelity FID-002).  ``VABEnv`` is a robosuite ``SingleArmEnv``
-    #: (env.py:15-17, :50) over MuJoCo; its constructor uses control_freq 20 (:56, :103), camera observations and
-    #: offscreen rendering (:96-110), initialization_noise=None (:95), and reset applies the YAML initial state
-    #: (:200-212).  The sim factory builds the README quick-start task (:39-40) with the constructor's own
-    #: ``hard_reset=False`` (:59, :207-210).  The fake's F0 above is replaced by this F1 for the sim endpoint.
+    #: (env.py:15-17, :50) over MuJoCo.  ``timestep_ms`` is the 2 ms physics timestep.  The control period is 50 ms
+    #: at ``control_freq`` 20 (env.py:56, :103) with decimation 25.  Reset applies one YAML initial state
+    #: (env.py:200-212) and does not establish a repeatable trajectory.  The sim factory builds the README
+    #: quick-start task (README.md:39-40) with ``hard_reset=False`` (driver.py make_sim_env).  The fake's F0 above
+    #: is replaced by this F1 for the sim endpoint.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:libero.vab.env/VABEnv",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
-                "seed_control": "reset_required",
-                "notes": "the reset input is the initial-state index (README.md:42-43); VABEnv applies the matching "
-                         "YAML pose to every object (env.py:189-198, :200-212) and the constructor sets "
-                         "initialization_noise=None (env.py:95), so one init index and one action sequence repeat a "
-                         "trajectory under MuJoCo's deterministic integration; the environment exposes no "
-                         "random-number seed, so cap.world.seed.v1 is not bound",
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "Reset applies the selected YAML object poses. A fresh-endpoint comparison using the same "
+                         "index diverged at step 1. No determinism guarantee is declared. The required argument "
+                         "named seed is the initial-state selector (init_index), not an RNG seed. Two seeded runs "
+                         "on fresh endpoints differed (measured 2026-11-29).",
             },
-            "timestep_ms": 50.0,
+            "timestep_ms": PHYSICS_TIMESTEP_MS,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "F1: MuJoCo rigid-body dynamics with contacts through robosuite's SingleArmEnv (env.py:15-17, :50); "
-                "actuator, contact and sensor parameters are robosuite's defaults, not F2/F3, and were never "
-                "validated against a physical robot",
-                "one tick is one VABEnv.step control step at control_freq 20 (env.py:56, :103), i.e. 50 ms; the "
-                "physics substeps inside it use robosuite's simulation timestep, and there is no wall-clock pacing",
-                "reset selects one of the YAML's fixed initial states and reapplies it (env.py:200-212); the sim "
-                "factory passes the constructor's hard_reset=False (env.py:59, :207-210), so the compiled model and "
-                "its OSMesa context are reused while the sim, robot, controllers and object poses are reset",
+                "F1 uses MuJoCo contacts from the task's scene and object assets, the selected OSC_POSE controller "
+                "and the task's camera settings. Contact and actuator fidelity have no physical validation record "
+                "for this endpoint. The scene and objects are composed at env.py:128-156; the cream-cheese collision "
+                "geom sets friction and solver parameters "
+                "(libero/libero/assets/stable_hope_objects/cream_cheese/cream_cheese.xml:8-10); the floor plane is "
+                "libero/libero/assets/scenes/libero_floor_base_style.xml:26-30; the controller is loaded at "
+                "env.py:73-75 and cameras, control_freq and renderer are forwarded at env.py:96-112.",
+                "The physics timestep is 2 ms (robosuite 1.4.0 SIMULATION_TIMESTEP at macros.py:11, written into "
+                "the model option at models/world.py:13, and stored as model_timestep at environments/base.py:178). "
+                "The control period is 50 ms: VABEnv sets control_freq 20 (env.py:56) and forwards it (env.py:103), "
+                "and environments/base.py:388-393 integrates int(control_timestep/model_timestep) = 25 physics steps "
+                "per native step. cap.world.step.v1 ticks are 2 ms physics ticks. The sim binding dispatches one "
+                "VABEnv.step per 25 ticks and the receipt reports completed physics ticks and duration. There is no "
+                "wall-clock pacing (realtime_factor 0).",
+                "The served factory sets hard_reset=False (driver.py make_sim_env), overriding the upstream default "
+                "True (env.py:59). Reset applies the indexed YAML object poses and clears the predicate cache "
+                "(env.py:189-212). With hard_reset false, robosuite 1.4.0 reuses the compiled model and calls "
+                "sim.reset() (environments/base.py:247-258, mj_resetData, no integration), then resets controllers "
+                "and the robot (environments/robot_env.py:505-520, robots/robot.py:118-153). reset stays full.",
                 "only the README quick-start task is served (README.md:39-40); the other 61 tasks and the "
                 "VABBimanualEnv class are not bound by this package",
-                "camera images are 128 x 128 x 3 as the task YAML sets (README.md:92-94) and are rendered offscreen "
-                "with OSMesa; cap.world.* binds no render capability and there is no artifact store",
+                "The served task YAML sets cameras agentview and robot0_eye_in_hand at 128 x 128 with camera_depth "
+                "false (tasks/libero_object_target_pos_var20x20/pick_up_the_cream_cheese_and_place_it_in_the_basket.yaml:5-8). "
+                "VABEnv enables offscreen rendering (env.py:54-55), forwards those cameras (env.py:96-112) and "
+                "returns the two RGB images (env.py:255-264). OSMesa comes from MUJOCO_GL=osmesa in the sim run "
+                "configuration. The driver binds no render capability and no artifact store.",
                 "snapshot and restore are not offered: VABEnv exposes no get_state/set_state",
                 "the sim backend was not compared with a recorded upstream trajectory; no bit-identical replay of a "
                 "published run is claimed",
-                "no physical robot is modelled and nothing was validated against hardware",
+                "The simulator models a Franka Panda. The endpoint serves simulation only and provides no validation "
+                "record against a physical Panda. The floor arena selects the OnTheGround prefix "
+                "(libero/libero/vab/_arena_table.py:82-89) and OnTheGroundPanda loads robots/panda/robot.xml "
+                "(libero/libero/envs/robots/on_the_ground_panda.py:7-20).",
             ],
         },
     }
+    #: Declared for the sim backend only.  The fake backend keeps one native call per catalogue tick.
+    timing_by_backend = {"sim": SIM_TIMING}
 
     def fidelity_for(self, backend: str | None = None) -> dict:
         """The contract of the selected backend: the fake's F0 above, the real simulator's F1 for ``sim``."""
@@ -324,6 +447,16 @@ class VABEnvDriver(Driver):
         if isinstance(override, Mapping):
             contract.update(copy.deepcopy(dict(override)))
         return contract
+
+    def _driver_model(self):
+        """The fake serves the class model.  A sim instance publishes physics ticks on its own copy."""
+
+        model = type(self).driver_model()
+        if self.backend != "sim":
+            return model
+        model = copy.deepcopy(model)
+        _apply_sim_contract(model)
+        return model
 
     # -------------------------------------------------------------- lifecycle
     def __init__(self, **kwargs):
@@ -337,6 +470,9 @@ class VABEnvDriver(Driver):
         self._success = False
         self._completion_rate = 0.0
         self._done = False
+        self._timing = None
+        self._timing_last_clock = None
+        self._timing_fault = None
         if self.backend == "sim":
             # Build on the loading thread that later closes the endpoint: the OSMesa context is created here, and
             # the constructor's hard_reset=False keeps every worker-thread reset on that same context.
@@ -354,6 +490,7 @@ class VABEnvDriver(Driver):
         self._success = False
         self._completion_rate = 0.0
         self._done = False
+        self._bind_physics_timing()
 
     def teardown(self) -> None:
         """Release the environment this driver opened; nothing is disconnected on an e-stop worker."""
@@ -434,29 +571,116 @@ class VABEnvDriver(Driver):
     def action_dim(self) -> int:
         return int(self.native.action_dim)
 
+    # ---------------------------------------------------------------- timing
+    def _env_attr(self, name: str):
+        """First path component of the physics-tick attributes (``sim.model.opt.timestep``, ``sim.data.time``)."""
+
+        return getattr(self.native, name)
+
+    def _bind_physics_timing(self) -> None:
+        """Resolve the sim clock after the opening reset and require it to be zero with no integration."""
+
+        from mhs.bridge.simulation_timing import PhysicsTiming, TimingError
+
+        try:
+            timing = PhysicsTiming.resolve(SIM_TIMING, self._env_attr)
+            clock = timing.sample(self._env_attr)
+        except TimingError as exc:
+            raise DriverFailed("MHS.DEVICE.FAULTED", f"physics timing unavailable: {exc}") from exc
+        if clock != 0.0:
+            raise DriverFailed("MHS.DEVICE.FAULTED",
+                               "reset did not return the physics clock to zero without integration")
+        self._timing = timing
+        self._timing_last_clock = 0.0
+        self._timing_fault = None
+
+    def _verify_reset_clock(self) -> None:
+        """A sim reset must restore ``sim.data.time`` to zero.  The fake has no physics clock."""
+
+        if self.backend != "sim":
+            return
+        timing = self._timing
+        if timing is None:
+            self._bind_physics_timing()
+            return
+        from mhs.bridge.simulation_timing import TimingError
+
+        try:
+            clock = timing.sample(self._env_attr)
+        except TimingError as exc:
+            self._timing_fault = str(exc)
+            raise DriverFailed("MHS.DEVICE.FAULTED", f"physics clock after reset failed: {exc}") from exc
+        if clock != 0.0:
+            self._timing_fault = "reset did not return the physics clock to zero"
+            raise DriverFailed("MHS.DEVICE.FAULTED", self._timing_fault)
+        self._timing_last_clock = 0.0
+        self._timing_fault = None
+
+    def _claim_step_report(self, ticks: int):
+        """The command-local physics-tick ledger.  A server dispatch already holds one on the call context."""
+
+        from mhs.bridge.simulation_timing import CONTEXT_KEY, SimulationTimingReport, report_from_context
+
+        timing = self._timing
+        ctx = self.ctx
+        report = report_from_context(ctx) if ctx is not None else None
+        if report is None:
+            if ctx is not None and getattr(ctx, "operation_id", None) is not None:
+                raise DriverFailed("MHS.ADAPTER.MANIFEST_INVALID",
+                                   "physics timing requires matching step binding metadata on server dispatch")
+            report = SimulationTimingReport(timing.descriptor(), ticks)
+            if ctx is not None:
+                ctx.extra = {**(ctx.extra or {}), CONTEXT_KEY: report}
+        if not report.matches(timing, ticks):
+            raise DriverFailed("MHS.ADAPTER.MANIFEST_INVALID", "receipt timing descriptor differs from backend")
+        report.claim()
+        return report
+
+    def _timing_fault_now(self, message: str) -> None:
+        self._timing_fault = message
+        raise DriverFailed("MHS.DEVICE.FAULTED", message)
+
+    def _read_clock(self, timing, *, when: str) -> float:
+        from mhs.bridge.simulation_timing import TimingError
+
+        try:
+            return timing.sample(self._env_attr)
+        except TimingError as exc:
+            self._timing_fault_now(f"physics clock {when} failed: {exc}")
+
     # ---------------------------------------------------------------- actions
     @action(cap="cap.world.step.v1",
             description="Apply the control vector once per tick through VABEnv.step and return the last transition",
-            max_duration_ms=STEP_MAX_DURATION_MS,
             input={
                 "ticks": Field("integer", unit="1",
                                description="Control steps to advance; the values are applied at every step"),
                 "action": Field("object", description="The control vector, shaped like VABEnv.step's action",
                                 properties={
-                                    "values": Field(
-                                        "array", items=Field("number", unit="1"), length=ACTION_DIM,
-                                        description="Seven normalized values: OSC_POSE delta x, y, z, roll, pitch "
-                                                    "and yaw, then the gripper command (env.py:282-283)",
-                                        limit=Limit(min=-1.0, max=1.0, unit="1", source="upstream_code",
-                                                    ref=f"{ENV}:74-75",
-                                                    reason="the clone loads the task's OSC_POSE controller through "
-                                                           "suite.load_controller_config (env.py:74-75); robosuite "
-                                                           "1.4.0, pinned at requirements.txt:1, sets the OSC_POSE "
-                                                           "input range to -1..1 and clips each value to it; the "
-                                                           "single-arm robot appends the gripper command")),
+                                    "values": Field("array", items=Field("number"),
+                                                    description="Controller action values, one per robot control "
+                                                                "dimension; the fake pads or trims to its width"),
                                 }),
             })
     def step(self, ticks: int, action: dict) -> dict:
+        if self.backend == "sim":
+            return self._step_physics(ticks, action)
+        return self._step_control(ticks, action)
+
+    def _control_vector(self, action: dict) -> list:
+        """The fake's vector: a missing ``values`` is a zero action of ``action_dim``; any numeric list is passed on."""
+
+        values = action.get("values") if isinstance(action, dict) else None
+        if values is None:
+            return [0.0] * int(self.native.action_dim)
+        try:
+            return [float(item) for item in values]
+        except (TypeError, ValueError) as exc:
+            raise DriverFailed("MHS.CAPABILITY.INPUT_INVALID",
+                               f"action.values must be a list of numbers: {exc}") from exc
+
+    def _sim_vector(self, action: dict) -> list:
+        """The sim vector: exactly seven finite values in [-1, 1], refused before ``VABEnv.step``."""
+
         values = action.get("values") if isinstance(action, dict) else None
         if not isinstance(values, (list, tuple)) or len(values) != ACTION_DIM:
             raise DriverFailed("MHS.CAPABILITY.INPUT_INVALID",
@@ -466,20 +690,20 @@ class VABEnvDriver(Driver):
         except (TypeError, ValueError) as exc:
             raise DriverFailed("MHS.CAPABILITY.INPUT_INVALID",
                                f"action.values must be a list of numbers: {exc}") from exc
-        observation = self._observation_value()
-        reward = self._reward_value()
-        done = bool(getattr(self, "_done", False))
-        for _ in range(int(ticks)):
-            self.check_cancelled()
-            observation, reward, done, info = self.native.step(vector)
-            info = dict(info) if info else {}
-            self._tick = self._tick_value() + 1
-            self._store_observation(observation)
-            self._reward = float(reward)
-            self._done = bool(done)
-            self._success = bool(info.get("success", False))
-            self._language = str(info.get("language", self.native.language_instruction))
-            self._completion_rate = float(info.get("completion_rate", 0.0))
+        if any(not math.isfinite(item) or item < -1.0 or item > 1.0 for item in vector):
+            raise DriverFailed("MHS.SAFETY.ENVELOPE_VIOLATION", "action.values must lie in [-1, 1]")
+        return vector
+
+    def _record_transition(self, observation, reward, done, info) -> None:
+        info = dict(info) if info else {}
+        self._store_observation(observation)
+        self._reward = float(reward)
+        self._done = bool(done)
+        self._success = bool(info.get("success", False))
+        self._language = str(info.get("language", self.native.language_instruction))
+        self._completion_rate = float(info.get("completion_rate", 0.0))
+
+    def _transition(self, observation, reward, done) -> dict:
         observation = self._observation_value()
         state_hash = canonical.digest({"observation": observation, "tick": self._tick_value(),
                                        "success": self._success_value()})
@@ -491,6 +715,87 @@ class VABEnvDriver(Driver):
             "tick": self._tick_value(),
             "state_hash": state_hash,
         }
+
+    def _step_control(self, ticks: int, action: dict) -> dict:
+        """One native call per catalogue tick.  This is the fake backend's contract."""
+
+        vector = self._control_vector(action)
+        observation = self._observation_value()
+        reward = self._reward_value()
+        done = bool(getattr(self, "_done", False))
+        for _ in range(int(ticks)):
+            self.check_cancelled()
+            observation, reward, done, info = self.native.step(vector)
+            self._tick = self._tick_value() + 1
+            self._record_transition(observation, reward, done, info)
+        return self._transition(observation, reward, done)
+
+    def _step_physics(self, ticks: int, action: dict) -> dict:
+        """One ``VABEnv.step`` per 25 physics ticks.  The receipt ledger records completed ticks and duration."""
+
+        if isinstance(ticks, bool) or not isinstance(ticks, int) or not 0 < ticks <= 10000 or ticks % CONTROL_DECIMATION:
+            raise DriverFailed("MHS.CAPABILITY.INPUT_INVALID",
+                               "ticks must be a positive multiple of 25 physics ticks (2 ms), at most 10000")
+        vector = self._sim_vector(action)
+        if self._timing is None:
+            raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET", "physics timing is not bound; reset the endpoint")
+        if self._timing_fault:
+            raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET",
+                               "timing fault requires an explicit verified reset or reopen")
+        timing = self._timing
+        report = self._claim_step_report(ticks)
+        reason = "failed"
+        observation = self._observation_value()
+        reward = self._reward_value()
+        done = bool(getattr(self, "_done", False))
+        try:
+            before = self._read_clock(timing, when="before the step")
+            if before != self._timing_last_clock:
+                self._timing_fault_now("physics clock changed outside a step or reset")
+            for _ in range(ticks // CONTROL_DECIMATION):
+                try:
+                    self.check_cancelled()
+                except Exception as exc:
+                    from mhs.signals import Cancelled
+
+                    if isinstance(exc, Cancelled):
+                        reason = "cancelled"
+                    raise
+                before = self._read_clock(timing, when="before a control call")
+                if before != self._timing_last_clock:
+                    self._timing_fault_now("physics clock changed between control calls")
+                try:
+                    timing.check_step_resolution(before)
+                except Exception as exc:
+                    self._timing_fault_now(f"physics clock cannot resolve the control period: {exc}")
+                report.begin_call()
+                native_error = None
+                try:
+                    observation, reward, done, info = self.native.step(vector)
+                except BaseException as exc:  # noqa: BLE001 - the clock is read before the failure is reported
+                    native_error = exc
+                    info = {}
+                try:
+                    after = timing.sample(self._env_attr)
+                    completed = timing.ticks_between(before, after)
+                except Exception as exc:
+                    report.end_call(None, returned=native_error is None)
+                    self._timing_fault_now(f"physics clock after step failed: {exc}")
+                if completed > CONTROL_DECIMATION or (native_error is None and completed != CONTROL_DECIMATION):
+                    report.end_call(None, returned=native_error is None)
+                    self._timing_fault_now("native step violated the declared control decimation of 25")
+                report.end_call(completed, returned=native_error is None)
+                self._timing_last_clock = after
+                self._tick = self._tick_value() + completed
+                if native_error is not None:
+                    self._timing_fault = "native step failed; observation may be stale"
+                    raise DriverFailed("MHS.DEVICE.FAULTED",
+                                       f"VABEnv.step failed ({type(native_error).__name__})") from native_error
+                self._record_transition(observation, reward, done, info)
+            reason = "terminated" if done else "requested_ticks"
+            return self._transition(observation, reward, done)
+        finally:
+            report.close(reason)
 
     @action(cap="cap.world.reset.v1",
             description="Reset VABEnv to the task's initial state selected by the seed (the init index)",
@@ -513,4 +818,5 @@ class VABEnvDriver(Driver):
         self._completion_rate = 0.0
         self._done = False
         self._language = str(self.native.language_instruction)
+        self._verify_reset_clock()
         return {"observation": self._observation_value(), "seed": index}

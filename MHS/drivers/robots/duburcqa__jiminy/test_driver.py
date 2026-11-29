@@ -141,10 +141,17 @@ class CartPoleCases(unittest.TestCase):
         assert spec.loader is not None
         spec.loader.exec_module(module)
         sim = module.JiminyCartPole.fidelity_by_backend["sim"]
-        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("jiminy:cartpole", "F1"))
+        self.assertEqual(sim["engine"], "jiminy:cartpole")
+        # Rigid-body dynamics with joint limits and no contact geometry: MHS-005 has no level (FID-004).
+        self.assertNotIn("fidelity_level", sim)
+        # A 20 ms control call and a 20 ms Euler cap are not a fixed native integration interval.
+        self.assertNotIn("timestep_ms", sim)
         self.assertEqual(sim["determinism"]["kind"], "seeded")
-        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (20.0, 0, "lockstep"))
+        self.assertEqual((sim["realtime_factor"], sim["clock"]), (0, "lockstep"))
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertTrue(any("no contact geometry" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("fixed native integration interval is unverified" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("shorter intervals at breakpoints" in gap for gap in sim["gaps"]))
         self.assertGreaterEqual(len(sim["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:

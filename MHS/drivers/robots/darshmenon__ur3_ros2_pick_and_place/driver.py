@@ -53,25 +53,10 @@ class URReach(GymnasiumDriver):
     native = "mujoco_ur_rl_ros2.envs.ur_reach_env:URReachEnv"
     backends = {"fake": ".fake:FakeURReachEnv", "sim": make_sim_env}
     # Pinned step integrates exactly five times; reset uses mj_resetData and
-    # mj_forward without mj_step. Both backends publish the same timed step
-    # contract, so the reference generated from the fake shows the simulator's
-    # required `ticks` and multiple-of-five rule instead of an optional ticks
-    # value a client cannot use. The fake keeps the same bookkeeping clock
-    # attributes (model.opt.timestep and data.time) without running MuJoCo.
-    # The deployment must have no external stepper.
+    # mj_forward without mj_step. Physics-tick accounting is the sim backend
+    # only. The fake keeps main's untimed step: ticks stay optional and count
+    # environment calls. The deployment must have no external stepper.
     timing_by_backend = {
-        "fake": {
-            "mode": "physics_ticks_v1",
-            "control_decimation": 5,
-            "physics_timestep_attr": "model.opt.timestep",
-            "physics_clock_attr": "data.time",
-            "native_autoreset": False,
-            "reset_advances_physics": False,
-            "source_refs": [
-                "mujoco_ur_rl_ros2/envs/ur_reach_env.py:81-98",
-                "mujoco_ur_rl_ros2/envs/ur_reach_env.py:100-119",
-            ],
-        },
         "sim": {
             "mode": "physics_ticks_v1",
             "control_decimation": 5,
@@ -114,13 +99,14 @@ class URReach(GymnasiumDriver):
             ref="mujoco_ur_rl_ros2/envs/ur_reach_env.py:55-61",
         ),
         Fact(
-            "The normalized joint-velocity action space is a six-element Box with low -1.0 and high 1.0.",
+            "The action space is a six-element Box with low -1.0 and high 1.0; the six inputs are scaled "
+            "position-servo targets (universal_robots_ur5e/ur5e.xml:10-11,124-130).",
             source="upstream_code",
             ref="mujoco_ur_rl_ros2/envs/ur_reach_env.py:55-66",
         ),
         Fact(
-            "Each upstream action is scaled by 0.5 to rad/s and advances the MuJoCo model with five "
-            "mj_step calls.",
+            "Each upstream action is scaled by 0.5 onto the six arm position-servo targets and advances the "
+            "MuJoCo model with five mj_step calls (universal_robots_ur5e/ur5e.xml:10-11,124-130).",
             source="upstream_code",
             ref="mujoco_ur_rl_ros2/envs/ur_reach_env.py:100-104",
         ),
@@ -182,7 +168,7 @@ class URReach(GymnasiumDriver):
     )
 
     # The deployed package fake is a deterministic, analytic stand-in.  It is
-    # not the upstream MuJoCo simulator, so its 2 ms clock is bookkeeping and the
+    # not the upstream MuJoCo simulator, so its timestep is zero and the
     # physics gaps below are part of the contract rather than an implicit claim.
     fidelity_by_backend = {
         "fake": {
@@ -193,7 +179,7 @@ class URReach(GymnasiumDriver):
                 "seed_control": "parameter",
                 "notes": "the fake seeds a Python random.Random from reset(seed); it exposes no state snapshot",
             },
-            "timestep_ms": 2.0,
+            "timestep_ms": 0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
@@ -208,9 +194,8 @@ class URReach(GymnasiumDriver):
                 "test data and do not reproduce MuJoCo state",
                 "the fake does not model the upstream reward, termination or truncation criteria; it reports a "
                 "placeholder distance reward and returns terminated and truncated as false",
-                "the fake advances a bookkeeping physics clock at the pinned 2 ms model timestep and five "
-                "substeps per step (ur_reach_env.py:56,100-104), but it runs no MuJoCo contacts, rendering or "
-                "viewer and has no wall-clock pacing; the clock is accounting, not simulated dynamics",
+                "the fake has no physics timestep, contacts, rendering or viewer and no wall-clock pacing; upstream "
+                "_dt is the model timestep times five (ur_reach_env.py:56)",
                 "the fake exposes no get_state/set_state, so the bridge cannot take exact snapshots and declares "
                 "seeded rather than exact determinism",
             ],
@@ -220,11 +205,12 @@ class URReach(GymnasiumDriver):
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "none", "seed_control": "parameter",
-                "notes": "the upstream reset seeds Gymnasium's np_random (ur_reach_env.py:81-82) and step draws no "
-                         "random values (ur_reach_env.py:100-104), so the seed controls the target draw; the MHS "
-                         "Gymnasium bridge includes an incrementing episode counter in state_hash "
-                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a later same-seed reset on one "
-                         "endpoint changes the hash, and no replay comparison was run",
+                "notes": "the upstream reset seeds Gymnasium's np_random and draws the target "
+                         "(ur_reach_env.py:81-98, including the draws at 86-88) and the step path draws no random "
+                         "values (ur_reach_env.py:100-119). Two fresh endpoints matched on the recorded seeded "
+                         "eight-step trajectory. The MHS Gymnasium bridge includes an incrementing episode counter "
+                         "in state_hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761,2225-2228), so subsequent "
+                         "resets on one endpoint change the hash. No replay guarantee is declared",
             },
             # The upstream multiplies model.opt.timestep by five for its control period
             # (ur_reach_env.py:56); the externally pinned Menagerie ur5e.xml (the sim.lock.json assets) sets no
@@ -241,22 +227,26 @@ class URReach(GymnasiumDriver):
                 "(sim.lock.json), not files of the upstream clone; the clone states only that _menagerie() loads "
                 "universal_robots_ur5e/ur5e.xml and robotiq_2f85/2f85.xml (ur_reach_env.py:11-23,35-36), so the "
                 "exact collision, inertia and actuator parameters were not read from the pinned clone",
-                "physics_ticks_v1 fixes five physics steps per native control call (ur_reach_env.py:56,100-104); the "
-                "SDK reads model.opt.timestep and data.time and cannot detect independent clock advancement or hidden "
-                "native autoreset. The pinned clone does not state the 2 ms value: the compiled external ur5e.xml sets "
-                "no <option timestep>, so the engine's 0.002 s default applies; the bridge verifies model.opt.timestep "
-                "at open, but no live MuJoCo deployment was run for this declaration",
-                "F1: MuJoCo rigid-body dynamics with contacts from the pinned Menagerie arm and gripper "
-                "(ur_reach_env.py:35-38,52), but the six arm actuators are the Menagerie general position servos with "
-                "their gains and force ranges, the gripper is attached but never commanded (ur_reach_env.py:55,101), "
-                "and no contact friction, sensor, noise, calibration or hardware validation is modelled or claimed",
+                "physics_ticks_v1 fixes five physics steps per native control call and the selected path has no native "
+                "autoreset (ur_reach_env.py:56,81-104). The bridge checks for out-of-band clock changes and verifies "
+                "the net advance per opaque native call (MHS/sdk/src/mhs/bridge/gymnasium.py:1921-1927,1950-1986,"
+                "2122-2129). A hidden discontinuity that preserves the expected net delta is outside that check. "
+                "The pinned clone does not state the 2 ms value: the compiled external ur5e.xml sets no <option "
+                "timestep> (universal_robots_ur5e/ur5e.xml:4), so the engine's 0.002 s default applies. The saved "
+                "live receipt verified 2 ms physics, five completed ticks and a 10 ms control call",
+                "MuJoCo resolves contacts using the Menagerie geometry and friction parameters, including 0.7 and "
+                "0.6 on the gripper pads (robotiq_2f85/2f85.xml:45-53,151-158). The six arm inputs are scaled "
+                "position-servo targets (universal_robots_ur5e/ur5e.xml:9-25,124-130), and the step does not "
+                "command a gripper channel (ur_reach_env.py:55,100-104). The observation exposes ideal joint state "
+                "and target position (ur_reach_env.py:75-79). Contact and actuator parameters have no hardware "
+                "calibration here. The external models are loaded and compiled at ur_reach_env.py:35-38,52",
                 "no wall-clock pacing; the pinned render() has only a human viewer branch (ur_reach_env.py:121-125) "
                 "although the class metadata advertises rgb_array (ur_reach_env.py:29), and the environment exposes "
                 "no get_state/set_state, so mhs.snapshot and mhs.restore are not supported",
-                "determinism is not claimed: the reset seeds Gymnasium's np_random and step draws no random values "
-                "(ur_reach_env.py:81-82,100-104), but the MHS Gymnasium bridge includes an incrementing episode "
-                "counter in state_hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a later same-seed "
-                "reset on one endpoint changes the hash and no replay/hash comparison was run",
+                "Two fresh endpoints matched on the recorded seeded eight-step trajectory. Subsequent resets on one "
+                "endpoint increment the hash's episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761,"
+                "2225-2228). No replay guarantee is declared. The reset seeds Gymnasium's np_random and draws the "
+                "target (ur_reach_env.py:81-98) and step draws no random values (ur_reach_env.py:100-119)",
             ],
         },
     }

@@ -74,17 +74,27 @@ rigid-body Jiminy engine: no contacts, friction, actuator, sensor or noise model
 `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled and that the fake was never
 compared with the upstream environment.
 
-Fidelity contract on the real simulator (`driver.py`, `fidelity_by_backend["sim"]`): engine `jiminy:cartpole`, level
-F1 (the Jiminy engine integrates the rigid-body cart-pole URDF, `cartpole.py:11-13`, `:103-110`, `:124`, `:139-147`; contact
-and actuator fidelity are not modelled because the toy URDF has no collision geometry, `cartpole.urdf:1-81`, and its
-only motor is a `SimpleMotor` whose effort is the clamped command without actuator dynamics, `cartpole.py:113-116`,
-`core/src/hardware/basic_motors.cc:83-125`), determinism `seeded` with `seed_control` `parameter`
-(`generic.py:381-394`, `:560-562`; the step uses the fixed `euler_explicit` stepper with `dtMax = CONTROL_DT` and
-draws no random numbers, `cartpole.py:139-147`, `generic.py:810`, `core/src/stepper/euler_explicit_stepper.cc:6-22`),
-timestep 20 ms (`cartpole.py:20-23`, `:139-147`), one tick is one `env.step` of `STEP_DT` (`cartpole.py:20-21`,
-`generic.py:810`), `realtime_factor` 0, clock `lockstep`, reset `full` (`generic.py:552`, `:599`, `:658`;
-`cartpole.py:184-195`), no snapshot and restore (no `checkpoint_by_backend`; the pinned environment defines no
-`get_state`/`set_state`), the registration's 500-step `TimeLimit` (`__init__.py:31-38`) with truncation out of bounds or at `simulation_duration_max`
+Fidelity contract on the real simulator (`driver.py`, `fidelity_by_backend["sim"]`): engine `jiminy:cartpole`. The
+level is withheld. Jiminy integrates a rigid-body cart-pole with joint limits and no contact geometry
+(`cartpole.py:103-124`, `:139-147`; `cartpole.urdf:1-81`). F1 requires contacts and F0 excludes dynamics, so under
+MHS-005 §2.3 and FID-004 the deployed model has no supported level, and the required level stays withheld until a
+supported classification exists. Contact and actuator fidelity are not modelled because the toy URDF has no collision
+geometry (`cartpole.urdf:1-81`) and its only motor is a `SimpleMotor` whose effort is the clamped command without
+actuator dynamics (`cartpole.py:113-116`, `core/src/hardware/basic_motors.cc:83-125`); the engine still integrates the
+rigid-body cart-pole (`cartpole.py:124`, `:11-13`, `:103-110`, `:139-147`). Determinism is `seeded` with
+`seed_control` `parameter`. Reset seeds the environment sampler and the engine (`generic.py:381-394`, `:560-562`;
+`cartpole.py:184-208`; `python/jiminy_py/src/jiminy_py/simulator.py:525-561`; `core/src/engine/engine.cc:753-764`;
+`core/src/robot/robot.cc:109-142`), and the CartPole encoders use the default empty noise and bias settings
+(`core/include/jiminy/core/hardware/abstract_sensor.h:68-74`). That seed route and the measured match support the
+seeded claim. `timestep_ms` is withheld: the locked CartPole environment requests 20 ms per control call and caps the
+Euler integration interval at 20 ms, and a fixed native integration interval is unverified (`cartpole.py:20-23`,
+`:139-147`; `generic.py:805-811`; `core/src/stepper/euler_explicit_stepper.cc:6-22`;
+`core/src/engine/engine.cc:2062-2088`, `:2220-2228`). One current adapter tick calls `env.step` for 20 ms. Explicit
+Euler has a 20 ms maximum integration interval and can take shorter intervals at breakpoints (`cartpole.py:20-23`,
+`:139-147`; `generic.py:810`; `core/src/engine/engine.cc:2062-2088`, `:2220-2228`). `realtime_factor` 0, clock
+`lockstep`, reset `full` (`generic.py:552`, `:599`, `:658`; `cartpole.py:184-195`), no snapshot and restore (no
+`checkpoint_by_backend`; the pinned environment defines no `get_state`/`set_state`), the registration's 500-step
+`TimeLimit` (`__init__.py:31-38`) with truncation out of bounds or at `simulation_duration_max`
 (`generic.py:1434-1464`, `:843-849`, `:125`), no rendering exercised (the constructor resolves `render_mode` but
 creates no viewer, `generic.py:127`, `:172-198`; the viewer is created by `render()`, `generic.py:898-917`,
 `python/jiminy_py/src/jiminy_py/simulator.py:763-780`), no wall-clock pacing (`generic.py:810`; only ticks advance the

@@ -152,9 +152,13 @@ class SemanticDigitalTwin(MujocoDriver):
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "The MuJoCo bridge publishes determinism none: cap.world.reset.v1 restores the model "
-                         "defaults with mj_resetData plus mj_forward and ignores the seed, the bridge capability "
-                         "declares none because a state API does not establish callback, plugin or RNG determinism, "
-                         "and no repeated-trajectory state-hash comparison was run.",
+                         "defaults with mj_resetData plus mj_forward and applies no reset seed "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529), the bridge capability declares none because a "
+                         "state API does not establish callback, plugin or RNG determinism "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:444-445), and reset has no seed control "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:690-691). Two fresh-endpoint trajectories matched in the "
+                         "recorded eight-step check on 2026-11-29; that match is limited to that run and is not a "
+                         "replay guarantee.",
             },
             "timestep_ms": 5.0,
             "realtime_factor": 0,
@@ -162,9 +166,10 @@ class SemanticDigitalTwin(MujocoDriver):
             "reset": "full",
             "snapshot_restore": True,
             "gaps": [
-                "F1: MuJoCo rigid-body dynamics with contacts, not F2/F3: the MJCF authors the actuator gains and "
-                "contact parameters (resources/mjcf/mjx_single_cube_no_mesh.xml:7-9, 20-32, 97, 101-115, 151-152) "
-                "but declares no sensor or noise model, and nothing was validated against a physical robot",
+                "Contact is modelled between the box and floor. The Panda links and fingers have no collision geoms "
+                "in this scene, so it cannot simulate finger-box grasp contact. The model includes position "
+                "actuators and a finger equality constraint, with no sensor or noise model "
+                "(resources/mjcf/mjx_single_cube_no_mesh.xml:72-84,96-115,143-152)",
                 "the bridge resets with mj_resetData plus mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529), "
                 "starting from the model's reference configuration qpos0 (zero arm and finger coordinates and the "
                 "box at its body pose 0.5 0 0.03, resources/mjcf/mjx_single_cube_no_mesh.xml:149-150), not from the "
@@ -176,11 +181,13 @@ class SemanticDigitalTwin(MujocoDriver):
                 "qvel, ctrl, tick, timestep and seed) and a native checkpoint "
                 "(MHS/sdk/src/mhs/bridge/mujoco.py:488-508), not camera images or sensor arrays",
                 "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the model's 5 ms step only",
-                "the model is a simulation asset: no physical robot is modelled or controlled and nothing here was "
-                "validated against hardware",
+                "The scene models a simplified Panda arm and gripper "
+                "(resources/mjcf/mjx_single_cube_no_mesh.xml:1,39-84). The endpoint controls only the simulation, "
+                "and the model has no hardware validation.",
                 "the pinned MJCF states no determinism property and the bridge publishes determinism none "
                 "(MHS/sdk/src/mhs/bridge/mujoco.py:444-445); reset ignores the seed (MHS/sdk/src/mhs/bridge/"
-                "mujoco.py:690-691) and no repeated-trajectory state-hash comparison was run",
+                "mujoco.py:690-691). The two fresh-endpoint trajectories matched in the recorded eight-step check. "
+                "No replay guarantee is declared.",
             ],
         },
     }

@@ -82,13 +82,15 @@ does not control the trajectory), timestep 4.1667 ms (`CtrlAviary.py:21`, `BaseA
 `p.setTimeStep` at `:675`), `realtime_factor` 0 (`p.setRealTimeSimulation(0)`, `BaseAviary.py:674`), clock `lockstep`
 (the Gymnasium family declares it, `MHS/sdk/src/mhs/driver/families.py:2078`; the served world advances only through
 `p.stepSimulation`, `BaseAviary.py:543`), reset `full` (`p.resetSimulation` and `_housekeeping`,
-`BaseAviary.py:416-424`), no snapshot and restore (the environment exposes no `get_state`/`set_state` checkpoint pair,
-only `close()` and PyBullet client/id getters, `BaseAviary.py:606-636`, and no checkpoint profile is configured,
-`MHS/sdk/src/mhs/bridge/gymnasium.py:1214-1237`). Its gaps record that the propeller forces are applied as external
+`BaseAviary.py:416-424`). The endpoint configures no checkpoint profile and therefore exposes no MHS snapshot/restore
+(`driver.py:73-223` declares no `checkpoint_by_backend` and sets `snapshot_restore` false;
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1214-1220,1234-1237`). Its gaps record that the propeller forces are applied as external
 forces (`BaseAviary.py:1528-1536`), that the served default sets `wind = 0` (`BaseAviary.py:1544`) so the wind-drag
 block is not applied and the PYB branch calls only `_physics` (`BaseAviary.py:522-524`), not `_groundEffect` or
-`_downwash`, that the state Box declares 16 values while `_getDroneStateVector` returns 20 for tello
-(`CtrlAviary.py:156-208`, `BaseAviary.py:764-783`), that only the default one-tello world is built
+`_downwash`, that the state Box declares 16 values while `_getDroneStateVector` returns 16 values plus the last
+motor command, 20 for tello (`CtrlAviary.py:156-208,225-230`, `BaseAviary.py:659-662,775-790`; the bridge publishes
+the 20 values it receives and does not truncate them, `MHS/sdk/src/mhs/bridge/gymnasium.py:1525-1533`), that only the
+default one-tello world is built
 (`CtrlAviary.py:12-27`), and that the model was never validated against a physical drone.
 
 The sim backend builds the real `CtrlAviary` class with its headless defaults (`CtrlAviary.py:12-27`,

@@ -35,18 +35,23 @@ package.
 
 ## Fidelity contract
 
-The class-level `fidelity` is the fake backend's contract (F0, engine `mujoco:go1 scene`, determinism `none`,
-`timestep_ms` 2.0, lockstep clock, full reset and the fake's own gaps); this verification does not change it.
+The class-level `fidelity` is the fake backend's contract (F0, engine `mujoco:go1 scene`, determinism `seeded`
+with `seed_control` `none`, `timestep_ms` 2.0, lockstep clock, full reset and the fake's own gaps). The F0 level
+is the stand-in's; the determinism kind is the one published on main.
 `fidelity_by_backend["sim"]` is the real MuJoCo 2.3.0 model's F1 contract: engine `mujoco:go1 scene`
 (`unitree_go1/scene_torque.xml:1`; `requirements.txt:7` pins 2.3.0), determinism `none` with `seed_control` `none`
-(the bridge's reset is `mj_resetData` + `mj_forward` and no seed changes a trajectory), `realtime_factor` 0, clock
-`lockstep`, reset `full`, and snapshot/restore supported through the bridge's basic profile.  The pinned model files
-state no physics timestep: the `<option>` at `unitree_go1/go1_torque.xml:4` sets only cone and impratio, so
-`timestep_ms` is 2.0 from the upstream wrapper comment at `go1_mujoco_env.py:37` and the pinned MuJoCo 2.3.0
-default; the model files themselves state no physics timestep, and the gap says so.  Its gaps also disclose that
-the actuator and contact values are the MJCF's and were not validated against a physical Go1, that the raw scene
-is not the RL episode, that the reset is not `reset_model`, that 2.3.0 has no
-`mj_getState`/`mj_setState`/`mj_stateSize`, and that no rendering or wall-clock pacing is served.
+(the seed input is accepted for the class contract and the receipt echoes the configured seed 0,
+`MHS/sdk/src/mhs/driver/families.py:2175-2184`, `MHS/sdk/src/mhs/bridge/mujoco.py:522-529`), `realtime_factor` 0,
+clock `lockstep`, reset `full`, and snapshot/restore supported through the bridge's basic profile.  The pinned
+model files state no physics timestep: the `<option>` at `unitree_go1/go1_torque.xml:4` sets only cone and
+impratio, so `timestep_ms` is 2.0 from the upstream wrapper comment at `go1_mujoco_env.py:37` and the pinned
+MuJoCo 2.3.0 default; the model files themselves state no physics timestep, and the gap says so.  Its gaps also
+disclose that the contact pair is the floor (`unitree_go1/scene_torque.xml:19-22`) and the robot collision geoms
+(`unitree_go1/go1_torque.xml:25-29`, `:88-97`) with the torque-drive motor gears (`:212-228`), that friction and
+actuator fidelity are unvalidated, that the raw scene is not the RL episode, that the reset is not `reset_model`,
+that snapshot/restore uses the basic profile's time, qpos, qvel, activation and control
+(`MHS/sdk/src/mhs/bridge/mujoco.py:488-506`, `:608-617`, `:803-812`) because the pinned 2.3.0 header does not
+declare `mj_getState`, `mj_setState` or `mj_stateSize`, and that no rendering or wall-clock pacing is served.
 
 Tags (short lowercase keywords): `go1`, `mujoco`, `quadruped`, `reinforcement-learning`, `robot`, `simulation`,
 `unitree`.

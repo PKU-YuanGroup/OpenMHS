@@ -56,20 +56,29 @@ including that the stand-in was never compared with a SAPIEN run and that its ge
 Sim backend: the clone never calls `register`/`gym.register`, and its example builds the class directly
 (`example/example_use_state_only_env.py:22`). `backends["sim"] = _build_sim_env` therefore imports
 `AllegroRelocateRLEnv` and returns it with the constructor defaults (`dexpoint/env/rl_env/relocate_env.py:17-19`);
-the bridge receives that pre-built environment and derives the spaces from it. The default path is state-only
-(`use_visual_obs=False`, `dexpoint/env/sim_env/relocate_env.py:14`) and creates no Vulkan renderer
-(`dexpoint/env/sim_env/constructor.py:33-40`), so it needs no display and leaves the physics on SAPIEN.
+the bridge receives that pre-built environment and derives the spaces from it. The default path is state-only:
+`LabRelocateEnv` defaults `use_visual_obs` to False (`dexpoint/env/sim_env/relocate_env.py:13-15`), and `setup`
+then chooses the oracle state and skips `add_default_scene_light` (`dexpoint/env/rl_env/base.py:121-127`), so
+`day.ktx` is not loaded. A Vulkan renderer is created only when `use_gui` or offscreen rendering is requested
+(`dexpoint/env/sim_env/constructor.py:33-40`), so the default backend needs no display and leaves the physics on SAPIEN.
 `fidelity_by_backend["sim"]` publishes the real environment's contract: SAPIEN 2.1.0 (`setup.py:23`,
 `dexpoint/env/sim_env/base.py:6`), F1, no determinism claim (the reset seed controls the numpy draws at
 `dexpoint/env/rl_env/relocate_env.py:124-127`, `dexpoint/env/rl_env/base.py:57-59` and
 `dexpoint/utils/random_utils.py:10-18`, but the Gymnasium bridge's state hash counts the episode and tick at
 `MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761` and `:2226`, so successive seeded resets do not reproduce state
-hashes), `seed_control` `parameter` (the bridge stores the seed for the next reset), a 5 ms physics timestep with a
-10-step (50 ms) control period (`dexpoint/env/sim_env/relocate_env.py:29`, `dexpoint/env/rl_env/base.py:113`),
-`realtime_factor` 0, lockstep, full reset, no public snapshot/restore, and gaps for the unvalidated contact/actuator
+hashes), `seed_control` `parameter` (the bridge stores the seed for the next reset), a 5 ms physics timestep
+(`dexpoint/env/sim_env/relocate_env.py:29`) and a 50 ms control period (constructor `frame_skip` 10 at
+`dexpoint/env/rl_env/relocate_env.py:17`; `setup` selects `arm_sim_step` at `dexpoint/env/rl_env/base.py:115-119`
+and that step runs `frame_skip` `scene.step` calls at `dexpoint/env/rl_env/base.py:161-164`),
+`realtime_factor` 0, lockstep, partial reset, no public snapshot/restore, and gaps for the unvalidated contact/actuator
 values, the state-only observation, the legacy `TimeLimit.truncated` mapping, the absence of a physical comparison,
-the unstated physics backend below SAPIEN and the missing determinism claim. Re-verified value by value against the
-pinned source on 2026-11-29 by `deepseek-v4.1-flash:1017` (a model, not a human).
+the unstated physics backend below SAPIEN, the missing determinism claim, and reset coverage. Reset restores packed
+scene state, resamples object and goal poses, and reinitializes the robot pose and position targets. Coverage of
+drive-velocity targets is unverified (`dexpoint/env/rl_env/base.py:186-192`,
+`dexpoint/env/rl_env/relocate_env.py:129-149`; the step path writes that target at
+`dexpoint/env/rl_env/base.py:155-164`). `physics_ticks_v1` is not declared: the constructed SAPIEN 2.1.0 scene
+exposes `scene.timestep` and no elapsed-time attribute, so one protocol tick remains one control step.
+Re-verified value by value against the pinned source on 2026-11-29 by `deepseek-v4.1-flash:1017` (a model, not a human).
 
 Installation: the run installs the pinned export editable (`editable.txt`, `README.md:34`). `setup.py:17` uses
 `find_packages()`, and `dexpoint/env` has no `__init__.py`, so a normal wheel leaves the environment modules out (`dexpoint/env/rl_env/relocate_env.py:16`). The robot and YCB paths are

@@ -228,9 +228,9 @@ class MuscleMimicMyoFullBody(Driver):
             "no physical device is modelled and nothing was validated against hardware",
         ],
     }
-    #: The contract of the real simulator served by ``backends["sim"]``: ``mujoco`` with a 2 ms physics step and a
-    #: 10 ms environment step (five physics substeps per environment step).  Every field overrides the fake's
-    #: contract for that backend.
+    #: The contract of the real simulator served by ``backends["sim"]``.  ``timestep_ms`` is the 2 ms physics
+    #: interval.  The endpoint still counts 10 ms control calls (one native step per requested tick).  Every field
+    #: overrides the fake's contract for that backend.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco",
@@ -244,21 +244,27 @@ class MuscleMimicMyoFullBody(Driver):
                          "NoDomainRandomization (mujoco_base.py:95), but the run is not compared with a reference "
                          "trajectory and no determinism test supports a stronger kind.",
             },
-            #: FID-015: the published timestep is the physics step the integrator uses, not the 10 ms control period.
+            #: Physics interval of the integrator (0.002 s).  The served endpoint counts 10 ms control calls.
             "timestep_ms": 2.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "rigid-body MuJoCo dynamics with contacts and Hill-type muscle actuators (myofullbody.py:26-27, "
-                ":52, :130-131, mujoco_base.py:258-260) plus four foot touch sensors (myofullbody.py:386-390); the "
-                "served default applies no domain randomization (mujoco_base.py:95) and no sensor or observation "
-                "noise model is declared, and the contact and actuator parameters are the model's, not validated "
-                "against a physical human",
-                "one cap.world.step.v1 tick is one environment step: n_substeps=5 physics steps of the 0.002 s "
-                "timestep (myofullbody.py:56-57, :133-141, mujoco_base.py:105-115, :258-260, :1326-1333), so the "
-                "physics timestep is 2 ms and the control period is 10 ms; no wall-clock pacing (realtime_factor 0)",
+                "F1 rigid-body MuJoCo dynamics of the locked musclemimic_models==1.0.6 MyoFullBody model: Hill-type "
+                "muscle actuators (myofullbody.py:26-27) integrated by native MuJoCo (mjx_enabled is false at "
+                "myofullbody.py:52, so the MJX spec change at :130-131 is not applied; mj_step at "
+                "mujoco_base.py:258-260). The locked archive declares the floor in model/scene/musclemimic_scene.xml:16, "
+                "contact pairs in model/body/myofullbody.xml:38-58, and the four touch sensors r_foot, r_toes, l_foot "
+                "and l_toes in model/leg/assets/myolegs_assets.xml:124-128. The pinned clone selects that XML at "
+                "myofullbody.py:449-453, enables touch observations at myofullbody.py:66, and reads native touch values "
+                "at loco_mujoco/core/observations/base.py:1415-1450. The served default applies no domain randomization "
+                "(mujoco_base.py:95) and no sensor or observation noise model is declared; contact and actuator "
+                "parameters are the model's and are not validated against a physical human",
+                "the endpoint counts 10 ms control calls: each cap.world.step.v1 tick calls the complete native step "
+                "once, and that step is n_substeps=5 physics steps of the 0.002 s timestep (500 Hz physics, 100 Hz "
+                "control; myofullbody.py:56-57, :77-78, :133-141, mujoco_base.py:105-115, :258-260, :1315-1333). "
+                "timestep_ms 2 names that physics interval. No wall-clock pacing (realtime_factor 0)",
                 "the model and its meshes come from the installed musclemimic_models package (myofullbody.py:449-453, "
                 "pyproject.toml:70); this clone ships no MJCF",
                 "no snapshot or restore: this driver declares no checkpoint method, so mhs.snapshot/mhs.restore are "

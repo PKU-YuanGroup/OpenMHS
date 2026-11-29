@@ -40,12 +40,17 @@ upstream dynamics with simplified equations and placeholder masses, draws the an
 applies the 1000-step limit itself, and models no rendering or wall-clock pacing.
 
 `fidelity_by_backend["sim"]` publishes the real PyBullet environment instead: engine
-`pybullet-gym:InvertedPendulumPyBulletEnv-v0`, level F1, determinism `none` with `seed_control` `parameter` (the
-bridge's legacy reset path calls `env.seed(seed)` before `reset`, `MHS/sdk/src/mhs/bridge/gymnasium.py:1792-1812`;
-the seed reaches `BaseBulletEnv._seed`,
-`pybulletgym/envs/roboschool/envs/env_bases.py:41-44`, and the robot draws the pole angle from that generator,
-`pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18`; the MHS state hash includes an incrementing
-episode counter, `MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396,1862`, so no hash-equality claim is made), timestep
+`pybullet-gym:InvertedPendulumPyBulletEnv-v0`, no MHS-005 level (rigid-body cart-and-pole dynamics with joint
+constraints and no collision contact response; the current levels have no classification for this deployed model,
+`inverted_pendulum.xml:3-19`, PyBullet 3.2.7 `BulletMJCFImporter.cpp:353-365,920-938,1624-1637` and
+`PhysicsServerCommandProcessor.cpp:839-851,2721`; `fidelity_for` drops the F0 the fake contract would otherwise
+inherit), determinism `none` with `seed_control` `parameter` (the bridge's legacy reset falls back to
+`env.seed(seed)` before `reset` when reset rejects the seed keyword,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2179`; that reaches `BaseBulletEnv.seed` / `_seed`,
+`pybulletgym/envs/roboschool/envs/env_bases.py:41-44,121`, and the robot draws the pole angle from that generator,
+`pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18`; the state hash includes the episode
+counter and each reset increments it, `MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761,2225-2228`, so no
+hash-equality claim is made), timestep
 16.5 ms (the scene sets `fixedTimeStep` to 0.0165 s with one substep and calls `stepSimulation` once per environment
 step, `pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:13-14`,
 `pybulletgym/envs/roboschool/scenes/scene_bases.py:73,76`), `realtime_factor` 0, clock `lockstep`, reset `full` (the
@@ -53,9 +58,13 @@ environment restores its saved Bullet state on later resets and redraws the pole
 `pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:16-24`,
 `pybulletgym/envs/roboschool/envs/env_bases.py:41-44`,
 `pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18`), no snapshot and restore. Its gaps state the
-direct `TORQUE_CONTROL` motor command, the disabled contact response
-(`pybulletgym/envs/assets/mjcf/inverted_pendulum.xml:5`), one Bullet step per tick, no rendering or bridge checkpoint
-profile, no wall-clock pacing and no validation against a physical device.
+direct `TORQUE_CONTROL` slider drive (`interted_pendulum.py:20-25`, `robot_bases.py:363-367`) and the XML setup
+whose default geom sets `contype="0"`, whose ground geom is commented out, and whose active rail, cart and pole
+geoms set no contype (`inverted_pendulum.xml:5,12-19`). PyBullet 3.2.7 copies that zero contype into each geom's
+collision group (`BulletMJCFImporter.cpp:353-365,920-938,1624-1637`) and applies the group/mask predicate
+(`PhysicsServerCommandProcessor.cpp:839-851,2721`), so those geoms have zero group bits, there is no ground geom,
+and the model has no collision contact response. The same gaps state one Bullet step per tick, no rendering or
+bridge checkpoint profile, no wall-clock pacing and no validation against a physical device.
 
 Sim path: `env_module = "pybulletgym.envs"` (the import-time `register(...)` at `pybulletgym/envs/__init__.py:1-10`).
 The install is the README's editable one (`README.md:87`, which warns at `:90` that a non-editable install copies no

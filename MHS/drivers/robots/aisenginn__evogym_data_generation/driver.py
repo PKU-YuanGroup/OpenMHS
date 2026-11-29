@@ -110,25 +110,25 @@ class EvogymWalker(GymnasiumDriver):
         Fact("EvoGymBase.reset ignores its seed and options arguments and resets the simulator",
              source="upstream_code", ref=f"{BASE}:65-69"),
         Fact("BenchmarkBase.VOXEL_SIZE is 0.1", source="upstream_code", ref=f"{BASE}:384"),
-        Fact("The simulator runs physics_updates_per_step=30 updates per environment step", source="upstream_code",
-             ref=f"{SIM}:23"),
+        Fact("The simulator sets physics_updates_per_step to 30", source="upstream_code", ref=f"{SIM}:23"),
+        Fact("Sim::step returns before incrementing sim_time when an update reports instability",
+             source="upstream_code", ref=f"{SIM}:105-114"),
         Fact("Each physics update integrates 0.0001 s with the RK4 integrator", source="upstream_code",
              ref=f"{ENVIRONMENT}:190"),
         Fact("The C++ physics loop has no active random source: its only rand() perturbations are commented out",
              source="upstream_code", ref=f"{ENVIRONMENT}:175-183"),
-        Fact("EvoSim.reset reverts the simulation to snapshot 0", source="upstream_code", ref=f"{PY_SIM}:245-248"),
+        Fact("EvoSim.reset reverts the simulation to snapshot 0", source="upstream_code", ref=f"{PY_SIM}:245-249"),
         Fact("The project's own test samples a 5x5 robot and constructs an environment with "
              "gym.make(env_name, body=body)", source="upstream_code",
              ref="tests/screen_free/test_baseline_envs.py:29-30"),
         Fact("The Walker-v0 example supplies a body from sample_robot((5,5))", source="upstream_code",
              ref="examples/gym_test.py:8-9"),
         Fact("The voxel types define H_ACT as 3 and V_ACT as 4", source="upstream_code", ref=f"{UTILS}:8-15"),
-        Fact("EvoViewer creates its GLFW window only in _init_viewer, which render() calls",
-             source="upstream_code", ref=f"{VIEWER}:413-419"),
+        Fact("EvoViewer initializes its viewer lazily in _init_viewer", source="upstream_code",
+             ref=f"{VIEWER}:413-419"),
         Fact("EvoGymBase constructs an EvoViewer in its constructor but does not render there",
              source="upstream_code", ref=f"{BASE}:35-41"),
-        Fact("WalkingFlat render_mode defaults to None, so reset and step open no window", source="upstream_code",
-             ref=f"{WALK}:21"),
+        Fact("WalkingFlat render_mode defaults to None", source="upstream_code", ref=f"{WALK}:21"),
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
@@ -177,50 +177,76 @@ class EvogymWalker(GymnasiumDriver):
     }
     #: The real simulator's contract (spec 05-fidelity FID-002).  Importing evogym.envs registers Walker-v0
     #: (envs/__init__.py:13-20) and gymnasium.make builds evogym.envs.walk:WalkingFlat with the body in env_kwargs.
-    #: The engine integrates one 0.1 ms RK4 step 30 times per environment step (Sim.cpp:23, Environment.cpp:190),
-    #: so timestep_ms is the physics step and the control period is 3 ms.  The native loop has no active RNG, but
-    #: the bridge's state hash includes an incrementing episode counter, so no determinism kind is claimed.
+    #: timestep_ms is the 0.1 ms integrator step (Environment.cpp:190).  physics_ticks_v1 is not enabled: the
+    #: constructed environment has no readable physics-timestep or physics-clock attribute, and an unstable
+    #: Sim::step returns before sim_time advances (Sim.cpp:105-114), so completed substeps are not observable.
+    #: No MHS-005 level classifies the deployed soft body (FID-004).  fidelity_for drops the F0 the fake contract
+    #: would otherwise inherit onto sim.
     fidelity_by_backend = {
         "sim": {
             "engine": "custom:evogym.simulator_cpp (C++ point-mass soft-body engine built by CMake)",
-            "fidelity_level": "F1",
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the C++ physics loop has no active random source (its only rand() perturbations are "
-                         "commented out, Environment.cpp:175-183) and EvoGymBase.reset ignores seed and options "
-                         "(base.py:65-69), so the seed controls no draw; EvoSim.reset reverts to snapshot 0 "
-                         "(evogym/sim.py:245-248).  The pinned source states no bit-exact replay across builds and "
-                         "the package ran no replay comparison; the MHS Gymnasium bridge also includes an "
-                         "incrementing episode counter in each state hash "
-                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1394 and :1862), so a second reset on one "
-                         "endpoint changes the hash even when the native trajectory repeats.  No determinism kind "
-                         "is claimed",
+                         "commented out, evogym/simulator/SimulatorCPP/Environment.cpp:175-183) and EvoGymBase.reset "
+                         "ignores seed and options (evogym/envs/base.py:65-69), so the seed controls no draw; "
+                         "EvoSim.reset reverts to snapshot 0 (evogym/sim.py:245-249). The eight-step fresh-endpoint "
+                         "comparison on 2026-11-29 matched. Same-endpoint resets change the episode component of "
+                         "the state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761,2225-2228). No determinism "
+                         "kind is claimed",
             },
             "timestep_ms": 0.1,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "one cap.world.step.v1 tick is one EvoSim.step, which runs physics_updates_per_step=30 RK4 "
-                "updates of 0.0001 s (Sim.cpp:23, Environment.cpp:190); timestep_ms 0.1 is the physics timestep "
-                "and the control period is 3 ms",
+                "Each successful native transition runs 30 × 0.1 ms updates "
+                "(evogym/simulator/SimulatorCPP/Sim.cpp:23, evogym/simulator/SimulatorCPP/Environment.cpp:190). "
+                "An unstable transition can exit the loop early "
+                "(evogym/simulator/SimulatorCPP/Sim.cpp:105-114). The endpoint currently reports transitions "
+                "without a verified substep count. The current endpoint counts opaque transitions and cannot "
+                "promise ticks × 0.1 ms (MHS/sdk/src/mhs/bridge/gymnasium.py:1817-1824,1846-1865).",
                 "the robot is a fixed 5x5 body with one horizontal actuator supplied through env_kwargs because "
                 "WalkingFlat requires a body (walk.py:17-27); the upstream test samples a 5x5 body with "
                 "sample_robot (tests/screen_free/test_baseline_envs.py:29-30), and the observation width follows "
                 "the body (walk.py:33-37), so a different body changes the observation and action widths",
                 "reset ignores seed and options (base.py:65-69): EvoSim.reset always returns to snapshot 0 "
                 "(evogym/sim.py:245-248), so the seed input does not change the initial state",
+                "Rewinds point positions, velocities and simulator time to snapshot zero. Actuator equilibrium "
+                "state is outside the snapshot (evogym/sim.py:245-249, "
+                "evogym/simulator/SimulatorCPP/Sim.cpp:126-129, "
+                "evogym/simulator/SimulatorCPP/Environment.cpp:239-260, "
+                "evogym/simulator/SimulatorCPP/PhysicsEngine.cpp:99-115).",
                 "snapshot and restore are not offered by the Gymnasium environment: it exposes no "
                 "get_state/set_state, although the C++ Sim has revert(sim_time) "
                 "(evogym/simulator/SimulatorCPP/PythonBindings.cpp:37, evogym/sim.py:245-248)",
-                "rendering is not exercised: render_mode defaults to None (walk.py:21), EvoGymBase constructs only "
-                "the Python EvoViewer (base.py:35-37) and the GLFW window is created by EvoViewer._init_viewer "
-                "only when render() is called (viewer.py:413-419, Interface.cpp:11-18)",
-                "soft-body material, contact and actuator parameters are the clone's defaults and were not "
-                "validated against a physical robot: this is F1, not F3",
+                "With render_mode=None, the served reset and step path does not initialize the viewer "
+                "(evogym/envs/walk.py:17-22, evogym/envs/base.py:35-41,54-69).",
+                "The fixed voxel body uses the pinned solver's spring, collision and actuator parameters. "
+                "Actuation changes spring equilibrium lengths. Physical robot validation is absent "
+                "(evogym/simulator/SimulatorCPP/Environment.cpp:186-196,225-236, "
+                "evogym/simulator/SimulatorCPP/PhysicsEngine.cpp:74-95,99-115).",
+                "Deformable voxel point-mass/spring dynamics with collision response. The current MHS-005 levels "
+                "have no classification for this deployed model "
+                "(evogym/simulator/SimulatorCPP/Environment.cpp:186-196, "
+                "evogym/simulator/SimulatorCPP/PhysicsEngine.cpp:500-513).",
                 "no wall-clock pacing: realtime_factor 0 and only ticks advance the 3 ms control period",
             ],
         },
     }
+
+    def fidelity_for(self, backend: str | None) -> dict:
+        """Publish the sim contract without an inherited F0–F3 level.
+
+        The class fidelity is the fake's F0. The SDK merge copies that level onto any backend override that
+        omits ``fidelity_level``. This model is deformable voxel dynamics, which MHS-005 does not classify
+        (FID-004), so the sim view must not keep that inherited level.
+        """
+        out = super().fidelity_for(backend)
+        selected = self.backend if backend is None else backend
+        declared = type(self).fidelity_by_backend.get("sim", {})
+        if selected == "sim" and isinstance(declared, dict) and "fidelity_level" not in declared:
+            out.pop("fidelity_level", None)
+        return out

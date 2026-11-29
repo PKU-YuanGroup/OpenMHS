@@ -170,11 +170,12 @@ class TactilePush(GymnasiumDriver):
                          "through the fallback (MHS/sdk/src/mhs/bridge/gymnasium.py:2172-2175); reset draws the "
                          "object y and the goal from self.np_random (envs/tactile_push_env.py:136,144-146) and "
                          "step draws the external force from it on every step because current_step is set to 0 at "
-                         "reset and never incremented (envs/tactile_push_env.py:167,185-190). The seed therefore "
-                         "controls the native trajectory, but no determinism kind is claimed: the MHS Gymnasium "
-                         "bridge includes an incrementing episode counter in each state hash "
-                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226), so a second reset on one endpoint "
-                         "changes the hash, and no replay comparison was run",
+                         "reset and never incremented (envs/tactile_push_env.py:167,185-190). env.seed therefore "
+                         "controls the sampled reset and force draws. A fresh-endpoint comparison matched for "
+                         "the measured seed 20261129 and eight steps (measured 2026-11-29). The kind stays none: "
+                         "the MHS Gymnasium bridge includes an incrementing episode counter in each state hash "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226), and that effect applies to "
+                         "successive resets of the same endpoint. The endpoint declares no replay guarantee",
             },
             "timestep_ms": 5.0,
             "realtime_factor": 0,
@@ -185,17 +186,26 @@ class TactilePush(GymnasiumDriver):
                 "F1: DiffRedMax integrates rigid-body dynamics (externals/DiffHand/core/projects/redmax/"
                 "Simulation.cpp:255-269,1057-1078) and the pusher model declares ground/general-primitive "
                 "contacts and a 13x10 rect_array tactile sensor (envs/assets/pusher/pusher.xml:49-62). The "
-                "contact, actuator and tactile parameters are XML constants with no noise model "
-                "(envs/assets/pusher/pusher.xml:8-12,49-62) and were never validated against a physical tactile "
-                "sensor, so the model is not F2/F3",
-                "timestep_ms is the 5 ms model integration step: the XML sets timestep 5e-3 "
+                "pusher uses fixed XML contact and ideal force-actuator parameters and a 13x10 tactile array "
+                "(envs/assets/pusher/pusher.xml:8-12,49-62). The tactile array has no separately configured "
+                "measurement-noise model. Step injects a seeded external-force disturbance "
+                "(envs/tactile_push_env.py:184-195), so the model is not F2/F3",
+                "timestep_ms is the 5 ms physics integration step: the XML sets timestep 5e-3 "
                 "(envs/assets/pusher/pusher.xml:2), the constructor reads it into _options->_h "
-                "(externals/DiffHand/core/projects/redmax/Simulation_Constructor.cpp:107-108), and forward "
-                "passes _options->_h to integration_BDF1 "
-                "(externals/DiffHand/core/projects/redmax/Simulation.cpp:1077-1078); one tick is five such "
-                "integrations: frame_skip 5 (envs/tactile_push_env.py:66-67,195) times 5e-3 s, i.e. a 25 ms "
-                "control period; StepSimFunction calls sim.set_u and sim.forward(frame_skip) "
-                "(envs/redmax_torch_functions.py:121-133)",
+                "(externals/DiffHand/core/projects/redmax/Simulation_Constructor.cpp:107-108), the Python "
+                "binding exposes that value as sim.options.h "
+                "(externals/DiffHand/core/projects/redmax/python_interface.cpp:43,90; "
+                "envs/tactile_push_env.py:67), and forward passes _options->_h to integration_BDF1 "
+                "(externals/DiffHand/core/projects/redmax/Simulation.cpp:1077-1078). One native control call "
+                "integrates frame_skip 5 times, a 25 ms control period with decimation 5 "
+                "(envs/tactile_push_env.py:66-67,195; envs/redmax_torch_functions.py:121-133). The bridge "
+                "advances one native control call per requested tick "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1847). Physics-tick accounting is not enabled: the "
+                "pinned binding exposes no scalar physics clock on the constructed environment "
+                "(externals/DiffHand/core/projects/redmax/python_interface.cpp:85-246); Simulation.h keeps "
+                "state histories and a wall-clock TimeReport "
+                "(externals/DiffHand/core/projects/redmax/Simulation.h:18,168-185), and neither is a clock "
+                "attribute",
                 "reset is a full state reset: it rebuilds the initial state from sim.get_q_init, sets q[1] and q[4], "
                 "randomizes the goal and updates the goal virtual object, then calls sim.reset and recomputes the "
                 "tactile field (envs/tactile_push_env.py:133-172); sim.reset restores the initial q and qdot and "
@@ -203,22 +213,24 @@ class TactilePush(GymnasiumDriver):
                 "returns the bare observation (envs/tactile_push_env.py:172), which the bridge consumes through "
                 "its legacy reset path",
                 "step is the legacy four-value return (observation, reward, False, info) "
-                "(envs/tactile_push_env.py:216-232); the bridge's legacy step path maps the done flag to "
-                "terminated with truncated false (MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028), so the "
-                "TimeLimit stop at max_episode_steps=100 (envs/__init__.py:12) is reported as terminated rather "
-                "than truncated",
-                "the bridge asks for observation_type tactile_flatten (envs/tactile_push_env.py:21,34-36,114-119) "
+                "(envs/tactile_push_env.py:216-232). The registration sets max_episode_steps=100 "
+                "(envs/__init__.py:9-13), and gym 0.23.1 make wraps that limit in TimeLimit "
+                "(gym/envs/registration.py:151-154). TimeLimit.step sets info['TimeLimit.truncated'] to the "
+                "negation of the inner done and then sets done=True "
+                "(gym/wrappers/time_limit.py:15-21); the native done is False, so that flag is True. The "
+                "bridge's four-tuple mapping sets terminated to that done flag and truncated to false "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028), so the TimeLimit stop is reported as "
+                "terminated rather than truncated",
+                "the bridge asks for observation_type tactile_flatten (envs/tactile_push_env.py:21,31-40,114-125) "
                 "so it carries one 393-number vector; the upstream default tactile_map is a (tactile, state) tuple",
                 "the upstream force guard reads self.current_step % 10 (envs/tactile_push_env.py:185), but reset "
                 "only sets current_step to 0 (envs/tactile_push_env.py:167) and step never increments it, so the "
                 "external force is redrawn on every step; the fake increments its own counter and draws every "
                 "tenth step, so the two force sequences and trajectories differ under the same seed",
-                "no seeded determinism claim: reset and step draw only from self.np_random, seeded by "
-                "RedMaxTorchEnv.seed (envs/redmax_torch_env.py:48-50; envs/tactile_push_env.py:136,144-146,185-190), "
-                "so the seed controls the native trajectory, but the MHS Gymnasium bridge includes an incrementing "
-                "episode counter in each state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226), so a "
-                "second reset on one endpoint changes the hash even for the same seed and actions; no replay "
-                "comparison was run",
+                "A fresh-endpoint comparison matched for the measured seed 20261129 and eight steps "
+                "(measured 2026-11-29). Repeated resets on a single endpoint change its episode counter, which "
+                "is included in the hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226). The endpoint "
+                "declares no replay guarantee",
                 "snapshot and restore are not offered: this driver declares no checkpoint_by_backend profile for "
                 "the sim backend, and the base class's reset_from_checkpoint and get_simulation_state raise "
                 "NotImplementedError (envs/redmax_torch_env.py:77-87), so the bridge declares "
@@ -229,7 +241,9 @@ class TactilePush(GymnasiumDriver):
                 "no wall-clock pacing: realtime_factor 0 and only ticks advance simulated time; the step path "
                 "calls sim.forward(num_steps) with no sleep or timer "
                 "(envs/redmax_torch_functions.py:121-133)",
-                "no physical device is modelled and the simulator was never validated against hardware",
+                "The pusher uses WSG-50 and GelSlim geometry (envs/assets/pusher/pusher.xml:1,26-30,60-62). "
+                "This endpoint supplies no validation record for the deployed pusher configuration against a "
+                "physical device",
             ],
         },
     }

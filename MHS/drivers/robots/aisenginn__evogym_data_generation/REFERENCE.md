@@ -122,16 +122,17 @@ Outputs:
 - WalkingFlat.reset calls the base reset and returns the observation with an empty info dict (upstream_code: evogym/envs/walk.py:74-84)
 - EvoGymBase.reset ignores its seed and options arguments and resets the simulator (upstream_code: evogym/envs/base.py:65-69)
 - BenchmarkBase.VOXEL_SIZE is 0.1 (upstream_code: evogym/envs/base.py:384)
-- The simulator runs physics_updates_per_step=30 updates per environment step (upstream_code: evogym/simulator/SimulatorCPP/Sim.cpp:23)
+- The simulator sets physics_updates_per_step to 30 (upstream_code: evogym/simulator/SimulatorCPP/Sim.cpp:23)
+- Sim::step returns before incrementing sim_time when an update reports instability (upstream_code: evogym/simulator/SimulatorCPP/Sim.cpp:105-114)
 - Each physics update integrates 0.0001 s with the RK4 integrator (upstream_code: evogym/simulator/SimulatorCPP/Environment.cpp:190)
 - The C++ physics loop has no active random source: its only rand() perturbations are commented out (upstream_code: evogym/simulator/SimulatorCPP/Environment.cpp:175-183)
-- EvoSim.reset reverts the simulation to snapshot 0 (upstream_code: evogym/sim.py:245-248)
+- EvoSim.reset reverts the simulation to snapshot 0 (upstream_code: evogym/sim.py:245-249)
 - The project's own test samples a 5x5 robot and constructs an environment with gym.make(env_name, body=body) (upstream_code: tests/screen_free/test_baseline_envs.py:29-30)
 - The Walker-v0 example supplies a body from sample_robot((5,5)) (upstream_code: examples/gym_test.py:8-9)
 - The voxel types define H_ACT as 3 and V_ACT as 4 (upstream_code: evogym/utils.py:8-15)
-- EvoViewer creates its GLFW window only in _init_viewer, which render() calls (upstream_code: evogym/viewer.py:413-419)
+- EvoViewer initializes its viewer lazily in _init_viewer (upstream_code: evogym/viewer.py:413-419)
 - EvoGymBase constructs an EvoViewer in its constructor but does not render there (upstream_code: evogym/envs/base.py:35-41)
-- WalkingFlat render_mode defaults to None, so reset and step open no window (upstream_code: evogym/envs/walk.py:21)
+- WalkingFlat render_mode defaults to None (upstream_code: evogym/envs/walk.py:21)
 
 Tags: evogym, soft-robot, walker, locomotion, reinforcement-learning, simulation, gymnasium.
 

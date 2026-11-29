@@ -26,11 +26,12 @@ backend is the local acceptance check.  The ``sim`` backend builds the upstream
 ``FrankaHandPhysics`` over the upstream's default MuJoCo FR3 + Franka Hand scene
 (``franka_sim/mujoco_franka_sim.py:244-251``).  The scene's physics loop
 (``MujocoFrankaSim.run_simulation``, ``franka_sim/mujoco_franka_sim.py:1109-1153``)
-runs in a daemon thread only while a command is in flight; the driver stops it
-before returning, because the upstream loop steps while ``running`` is set and
-``stop()`` clears that flag (``franka_sim/mujoco_franka_sim.py:1123`` and
-``:1180-1190``).  That keeps the state a receipt hashes equal to the state the
-next read returns.  Nothing here ran on a real Franka Hand.  The pinned commit
+runs while at least one native command or e-stop call is in flight.  The loop
+steps while ``running`` is set and ``stop()`` clears that flag
+(``franka_sim/mujoco_franka_sim.py:1123-1126`` and ``:1180-1190``).  The final
+caller clears the flag and waits up to five seconds.  A receipt issued while
+another call remains active has no next-read state-equality guarantee.
+Nothing here ran on a real Franka Hand.  The pinned commit
 is d893e17dc77a338a92a1673a8e616c8b251cc5a9.
 """
 
@@ -75,13 +76,13 @@ def _open_sim_hand(**_options):
 
     The physics loop is the upstream's own wall-clock-paced
     ``run_simulation`` (``franka_sim/mujoco_franka_sim.py:1109-1153``), but the
-    factory does not start it: the driver runs it for the duration of each
-    command and stops it before returning (see ``FrankaHand._sim_enter``).  The
-    loop advances the scene only while ``running`` is set and ``stop()`` clears
-    that flag (``franka_sim/mujoco_franka_sim.py:1123`` and ``:1180-1190``), so
-    stopping it does not change the model, the step or the command; it only
-    prevents the free-running clock from moving the state between a receipt
-    and the read that follows it.  The hand backend stores that scene as
+    factory does not start it.  Physics runs while at least one native command
+    or e-stop call is in flight.  The final caller clears the loop flag and
+    waits up to five seconds (``FrankaHand._sim_leave``).  The loop advances
+    the scene only while ``running`` is set and ``stop()`` clears that flag
+    (``franka_sim/mujoco_franka_sim.py:1123-1126`` and ``:1180-1190``).  A
+    receipt issued while another call remains active has no next-read
+    state-equality guarantee.  The hand backend stores that scene as
     ``self.sim`` (``franka_sim/gripper/physics.py:52``), so the driver can
     control the loop without touching the upstream object.
     """
@@ -161,9 +162,9 @@ class FrankaHand(Driver):
              source="vendor_doc", ref="docs/robot-state.md:203"),
         Fact("Neither gripper backend reads a real grip force, and the commanded force is not applied as a limit",
              source="vendor_doc", ref="docs/robot-state.md:203"),
-        Fact("A grasp drives the fingers fully closed and saturates the physics servo at FINGER_FORCE_LIMIT (100 N) "
-             "whatever force the client asked for; force limiting is not implemented",
-             source="vendor_doc", ref="docs/robot-state.md:251-259"),
+        Fact("Requested speed and grasp force are ignored. The PD servo computes force per finger and clips it at "
+             "±100 N per finger. Grasp detection uses stall width, and temperature is a fixed stub",
+             source="upstream_code", ref="franka_sim/mujoco_franka_sim.py:858-863"),
         Fact("stop() drives the fingers fully open and reuses the homing path; the real Franka Hand halts in place, "
              "so a client that stops mid-grasp sees the object released in the simulator",
              source="vendor_doc", ref="docs/robot-state.md:271-276"),
@@ -175,8 +176,9 @@ class FrankaHand(Driver):
              source="upstream_code", ref="franka_sim/gripper/physics.py:189-190"),
         Fact("The reported temperature is a stub, constant 30 Cel", source="vendor_doc",
              ref="docs/robot-state.md:204"),
-        Fact("The shipped scene contains no graspable body, so by default every grasp closes on nothing and answers false",
-             source="vendor_doc", ref="docs/robot-state.md:209-211"),
+        Fact("The scene has no graspable body. A free-space grasp reports success whenever the measured closing width "
+             "falls strictly within the requested epsilon band, including sufficiently small non-zero requests",
+             source="upstream_code", ref="franka_sim/gripper/physics.py:198-204"),
         Fact("homing drives the fingers fully open, blocks until they settle, clears the grasp and stuck state and "
              "always reports success", source="upstream_code", ref="franka_sim/gripper/physics.py:145-154"),
         Fact("move validates the width, drives the fingers and blocks until they settle or the timeout elapses, then "
@@ -279,25 +281,25 @@ class FrankaHand(Driver):
             "reset": "none",
             "snapshot_restore": False,
             "gaps": [
-                "only the hand is served: the scene is the FR3 with the hand attached and the arm is held at its "
-                "initial pose; no arm command is exposed (franka_sim/mujoco_franka_sim.py:244-251, :436 and :852)",
-                "the scene contains no graspable body, so a free-space grasp closes the fingers on each other and "
-                "answers false for a non-zero commanded width; a grasp at exactly 0 m passes the band in free "
-                "space (docs/robot-state.md:209-211 and :246-249; franka_sim/gripper/physics.py:185-188)",
-                "the commanded grasp force is not a limit and the commanded speed does not pace the motion; the "
-                "finger servo saturates at FINGER_FORCE_LIMIT 100 N whatever force the client asks for "
-                "(franka_sim/mujoco_franka_sim.py:74 and :858-863; franka_sim/gripper/physics.py:159-160 and "
-                ":189-196)",
+                "The FR3 arm remains under position servo control with `ARM_INITIAL_Q` as its target. The package "
+                "exposes hand commands only (franka_sim/mujoco_franka_sim.py:436, :852-856 and :865-872)",
+                "The scene has no graspable body. A free-space grasp reports success whenever the measured closing "
+                "width falls strictly within the requested epsilon band, including sufficiently small non-zero "
+                "requests (docs/robot-state.md:209-210; franka_sim/gripper/physics.py:198-204)",
+                "Requested speed and grasp force are ignored. The PD servo computes force per finger and clips it "
+                "at ±100 N per finger. Grasp detection uses stall width, and temperature is a fixed stub "
+                "(franka_sim/gripper/physics.py:159-160 and :189-196; franka_sim/mujoco_franka_sim.py:74 and "
+                ":858-863; docs/robot-state.md:200-204)",
                 "the finger actuator is the sim's own PD servo (kp 1000, kd 20, 100 N cap) and the contact model "
                 "is MuJoCo's, not the real hand's mechanics (franka_sim/mujoco_franka_sim.py:67-74, :235-237 "
                 "and :858-863)",
                 "no reset and no snapshot/restore: neither MujocoFrankaSim (franka_sim/mujoco_franka_sim.py:368-1189) nor "
                 "FrankaHandPhysics (franka_sim/gripper/physics.py:20-231) defines a reset or a state setter, and the "
                 "driver's e-stop only drives the fingers open",
-                "the upstream server runs the physics loop continuously (franka_sim/server/lifecycle.py:228), "
-                "while this driver runs it only for the duration of a command and stops it before the receipt is "
-                "taken so the receipt's state hash is the state the next read returns "
-                "(franka_sim/mujoco_franka_sim.py:1123 and :1180-1190); between commands the scene does not advance",
+                "Physics runs while at least one native command or e-stop call is in flight. The final caller clears "
+                "the loop flag and waits up to five seconds. A receipt issued while another call remains active "
+                "has no next-read state-equality guarantee (franka_sim/mujoco_franka_sim.py:1123-1126 and "
+                ":1180-1190; driver.py:139-154)",
                 "the model was never validated against a physical Franka Hand",
             ],
         },

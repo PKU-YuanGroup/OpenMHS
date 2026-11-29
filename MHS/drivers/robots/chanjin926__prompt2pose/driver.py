@@ -211,11 +211,11 @@ class ArrayCan(GymnasiumDriver):
                 "notes": "cap.world.reset.v1(seed) calls ManiSkill's BaseEnv.reset(seed), which sets the main and "
                          "episode RNG and seeds torch before _initialize_episode (ManiSkill 3.0.1 "
                          "mani_skill/envs/sapien_env.py:911-922, :950-953); envs/array_can.py:85-100 draws the "
-                         "can xy positions and orientations from that seeded torch RNG, and cap.world.seed.v1 "
-                         "stores the seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436, "
-                         ":1796-1802).  No determinism kind is claimed: the bridge's state hash includes an "
-                         "incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396), and the "
-                         "source does not establish bit-identical PhysX CPU replay across thread schedules.",
+                         "can xy positions and orientations from that seeded torch RNG. cap.world.seed.v1 stores "
+                         "the seed and the next reset applies it (MHS/sdk/src/mhs/bridge/gymnasium.py:1791-1800, "
+                         ":2156-2179). No determinism kind is claimed: the bridge hash includes the episode count "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2225-2228), and the source does not "
+                         "establish bit-identical PhysX CPU replay across thread schedules.",
             },
             "timestep_ms": 10.0,
             "realtime_factor": 0,
@@ -232,10 +232,10 @@ class ArrayCan(GymnasiumDriver):
                 "step to 1/sim_freq (mani_skill/envs/sapien_env.py:1236); one cap.world.step.v1 tick is one "
                 "env.step, a 50 ms control period of five 10 ms PhysX steps "
                 "(mani_skill/envs/sapien_env.py:1132-1136)",
-                "no seeded determinism claim: the reset seed reaches ManiSkill's main and episode RNG and the "
-                "torch draws in envs/array_can.py:85-100, but the bridge's state hash includes an incrementing "
-                "episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396) and no bit-identical PhysX CPU "
-                "replay across resets or thread schedules was established",
+                "The reset seed controls the task's placement draws (envs/array_can.py:85-100; ManiSkill 3.0.1 "
+                "mani_skill/envs/sapien_env.py:950-953). The fresh-endpoint trajectory matched. The bridge hash "
+                "includes episode count (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2225-2228), and "
+                "cross-schedule PhysX replay remains unverified.",
                 "F1, not F3: contact and actuator fidelity are not validated: each can uses a convex collision "
                 "mesh (envs/array_can.py:69) with mass and inertia set by the task (envs/array_can.py:59-70), the "
                 "task sets no friction, restitution or contact-solver parameters, and the Panda is ManiSkill's "

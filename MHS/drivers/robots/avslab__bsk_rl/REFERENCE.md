@@ -133,6 +133,7 @@ Outputs:
 - Importing bsk_rl runs the module-level gymnasium registrations, including SatelliteTasking-v1 (upstream_code: src/bsk_rl/__init__.py:1-30)
 - SatelliteTasking requires a configured satellite instance as its first constructor argument (upstream_code: src/bsk_rl/gym.py:582-595)
 - The upstream integration test configures SatelliteTasking-v1 with a DoNothingSatellite (Time observation, Drift action), UniformTargets(n_targets=0), NoReward, sim_rate=1.0, max_step_duration=10.0 and time_limit=100.0 (upstream_code: tests/integration/test_int_gym_env.py:12-31)
+- The served sim configuration's action space is Discrete(1), so it accepts only action index 0 (upstream_code: tests/integration/test_int_gym_env.py:37-38)
 - The simulator is a Basilisk SimulationBaseClass (upstream_code: src/bsk_rl/sim/simulator.py:21)
 - The simulator constructs the world model from the configured world type (upstream_code: src/bsk_rl/sim/simulator.py:155-165)
 - The simulator propagates for at most max_step_duration and stops earlier at an FSW event or the time limit (upstream_code: src/bsk_rl/sim/simulator.py:167-189)

@@ -63,14 +63,19 @@ integrates no physics, determinism `none` because its map comes from Python's `r
 seed, `timestep_ms` 0 (one discrete transition per step), `realtime_factor` 0, clock `lockstep`, reset `full`, no
 snapshot and restore, and gaps that say it is a re-implementation whose random stream differs from upstream.
 `fidelity_by_backend["sim"]` describes the real environment that the registration builds: engine
-`gym:explorer-v01`, level F0 (a kinematic grid world: one discrete move, no forces, velocities, contacts or actuator
-dynamics; the lidar is deterministic geometric ray casting with no noise; `explorer.py:111-141`, `:155-168`,
-`:207-216`; `lidarSensor.py:20-68`), determinism `none`
+`gym:explorer-v01`, level F0 (one step attempts a move to an adjacent cell; a blocked or out-of-bounds attempt
+leaves position unchanged and ends the episode; lidar is geometric ray casting, with no force, contact, actuator
+or sensor-noise dynamics; `mars-explorer/mars_explorer/envs/explorer.py:111-141,155-173,185-197`;
+`mars-explorer/mars_explorer/utils/lidarSensor.py:20-68`), determinism `none`
 (the map is drawn from numpy's global RNG, `randomMapGenerator.py:71-72`, `:38-39`, and `reset()` takes no seed,
 `explorer.py:38`; the MHS seed does not control the map), `timestep_ms` 0 (one step is one control transition;
 `explorer.py:164-173`, `:207-216`), `realtime_factor` 0, clock `lockstep`, reset `full` (`explorer.py:38-92`), no
-snapshot and restore, and the real gaps: no physics, the MHS seed not controlling the map, no wall-clock pacing,
-the nested 21 x 21 x 1 observation (441 numbers), the unbound pygame viewer, and no validation against a device.
+snapshot and restore, and the real gaps: a blocked or out-of-bounds move leaves position unchanged and ends the
+episode, the MHS seed not controlling the map, no wall-clock pacing, the bridge serializes the 21 x 21 x 1
+observation as nested lists
+(441 numbers) and does not bind rendering (`mars-explorer/mars_explorer/envs/explorer.py:33,78-81,100-108`,
+`mars-explorer/mars_explorer/envs/settings.py:5`, `MHS/sdk/src/mhs/bridge/gymnasium.py:1525-1530`, generated action
+list `REFERENCE.md:27-91`), and no validation against a device.
 The sim contract does not publish the fake's contract.
 
 Limits: the driver declares none. The only bound is the action space, which the Gymnasium bridge derives from

@@ -199,8 +199,8 @@ class CtrlAviary(GymnasiumDriver):
     #: (BaseAviary.py:406), so the trajectory is statistical, not reproducible.  The served world is not wall-clock
     #: paced (p.setRealTimeSimulation(0), BaseAviary.py:674), the Gymnasium family declares the lockstep clock
     #: (MHS/sdk/src/mhs/driver/families.py:2078), reset() rebuilds the simulation (BaseAviary.py:416-424), and the
-    #: environment has no get_state/set_state checkpoint pair
-    #: (BaseAviary.py:606-636; MHS/sdk/src/mhs/bridge/gymnasium.py:1214-1237).
+    #: endpoint configures no checkpoint profile and therefore exposes no MHS snapshot/restore
+    #: (driver.py:73-223; MHS/sdk/src/mhs/bridge/gymnasium.py:1214-1220,1234-1237).
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet:Physics.PYB (dronesim CtrlAviary)",
@@ -238,13 +238,14 @@ class CtrlAviary(GymnasiumDriver):
                 "no wall-clock pacing: realtime_factor 0, p.setRealTimeSimulation(0) (BaseAviary.py:674) and "
                 "ticks advance simulated time by timestep_ms only (p.setTimeStep at BaseAviary.py:675, "
                 "p.stepSimulation at :543)",
-                "snapshot and restore are not offered: the environment exposes no get_state/set_state checkpoint "
-                "pair, only close() and PyBullet client/id getters (BaseAviary.py:606-636), and no checkpoint "
-                "profile is configured (MHS/sdk/src/mhs/bridge/gymnasium.py:1214-1237)",
+                "The endpoint configures no checkpoint profile and therefore exposes no MHS snapshot/restore "
+                "(driver.py:73-223 declares no checkpoint_by_backend and sets snapshot_restore false; "
+                "MHS/sdk/src/mhs/bridge/gymnasium.py:1214-1220,1234-1237)",
                 "CtrlAviary's state Box declares 16 values (dronesim/envs/CtrlAviary.py:156-208) while "
                 "_getDroneStateVector returns 16 values plus the last motor command, 20 for tello "
-                "(dronesim/envs/BaseAviary.py:764-783); the bridge publishes the 20 values it receives and does not "
-                "truncate them (MHS/sdk/src/mhs/bridge/gymnasium.py:1525-1551)",
+                "(dronesim/envs/CtrlAviary.py:225-230; dronesim/envs/BaseAviary.py:659-662,775-790); the bridge "
+                "publishes the 20 values it receives and does not truncate them "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1525-1533)",
                 "only the default one-tello world is built (dronesim/envs/CtrlAviary.py:12-27; the sim factory "
                 "passes one fixed initial_xyzs pose); multi-drone worlds, other drone models and "
                 "initial_xyzs/vels/rpys are not configurable from MHS",

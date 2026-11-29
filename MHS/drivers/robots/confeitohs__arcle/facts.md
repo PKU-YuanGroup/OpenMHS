@@ -42,11 +42,13 @@ Fidelity contract: the class-level `fidelity = {...}` describes the fake (engine
 (no physics)`, level F0, determinism `seeded` with `seed_control` `parameter`, timestep 0 ms, `realtime_factor` 0,
 clock `lockstep`, reset `full`, no snapshot and restore). `fidelity_by_backend["sim"]` describes the real environment:
 engine `gymnasium:ARCLE/RawARCEnv-v0`, level F0 (discrete ARC grid transitions, no physics or dynamics), determinism
-`statistical` with `seed_control` `none` because reset(seed) does not control the global numpy problem and
-sub-problem draws (`arcle/envs/base.py:99,104`, `arcle/loaders/loader.py:49-53`), timestep 0 ms (event-driven
+`none` with `seed_control` `none` because reset(seed) does not control the global NumPy problem and
+sub-problem draws (`arcle/loaders/loader.py:49-53`, `arcle/envs/base.py:95-106`) and two seeded runs on fresh
+endpoints differed (measured 2026-11-29), timestep 0 ms (event-driven
 analytic model; one tick is one operation), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
-restore. The gaps say what is not modelled and that no physical device is modelled and the model was never validated
-against one.
+restore. The gaps say what is not modelled, that the reset seed does not control default problem or sub-problem
+selection when both indices are unspecified (`arcle/loaders/loader.py:47-53`, `arcle/envs/base.py:87-106`), and
+that no physical device is modelled and the model was never validated against one.
 
 Sim install: the card's `pip install .` builds a Poetry wheel that walks the whole `arcle` tree (`pyproject.toml:9`)
 and resolves the Mini-ARC submodule's absolute `flask/bin/python3` symlink (`arcle/arcs/Mini-ARC/flask/pyvenv.cfg:1`,

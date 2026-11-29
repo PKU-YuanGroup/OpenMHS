@@ -58,14 +58,19 @@ before the first step because the constructor leaves `_additional_carry` unset: 
 environment unchanged.
 
 The sim contract is published through `fidelity_by_backend["sim"]` and `fidelity_for`: engine `mujoco`, level F1,
-`timestep_ms` 2 (the physics step the integrator uses, `myofullbody.py:56` and `mujoco_base.py:105-115,1323`); one
-environment step runs five of them, so the control period is 10 ms (`myofullbody.py:57`,
-`mujoco_base.py:1326-1333`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.
-Determinism is `none`: the driver makes no determinism claim or replay comparison, `reset` takes a JAX key and uses
-`jax.random.key(0)` when none is passed (`mujoco_base.py:194-209`), the served default has no domain randomization
-(`mujoco_base.py:95`), the driver passes no key and does not apply an operator seed. The sim `gaps` in `driver.py`
-name the served default without a noise model, the external model package, the absent snapshot support and the lack
-of validation against hardware or a reference trajectory.
+`timestep_ms` 2 (the physics interval, `myofullbody.py:56` and `:77`, `mujoco_base.py:105-115,1323`). The served
+endpoint counts 10 ms control calls: each requested tick calls the complete native step once, and that step is five
+physics steps (`myofullbody.py:57`, `:78`, `mujoco_base.py:258-260`, `:1326-1333`). `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot and restore. Determinism is `none`: the driver makes no determinism claim or
+replay comparison, `reset` takes a JAX key and uses `jax.random.key(0)` when none is passed
+(`mujoco_base.py:194-209`), the served default has no domain randomization (`mujoco_base.py:95`), the driver passes
+no key and does not apply an operator seed. The sim `gaps` name the locked `musclemimic_models==1.0.6` model: the
+floor at `model/scene/musclemimic_scene.xml:16`, the contact pairs at `model/body/myofullbody.xml:38-58`, and the four
+touch sensors at `model/leg/assets/myolegs_assets.xml:124-128`. The pinned clone selects that XML at
+`myofullbody.py:449-453`, enables touch observations at line 66, and reads native touch values at
+`loco_mujoco/core/observations/base.py:1415-1450`. The gaps also name the served default without a noise model, that
+the endpoint counts 10 ms control calls, the absent snapshot support and the lack of validation against hardware or a
+reference trajectory.
 
 ## Safety
 

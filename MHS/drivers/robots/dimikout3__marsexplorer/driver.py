@@ -155,10 +155,10 @@ class MarsExplorer(GymnasiumDriver):
         ],
     }
     #: The contract of the real environment that the registration builds (explorer-v01 -> mars_explorer.envs:Explorer,
-    #: __init__.py:3-6).  It is the upstream grid world, still F0: one step is one discrete move and the map is drawn
-    #: from numpy's global RNG with no seed (explorer.py:38, randomMapGenerator.py:71-72, :38-39); reset() rebuilds the full
-    #: map, lidar, position and trajectories (explorer.py:38-92), and there is no get_state/set_state pair
-    #: (explorer.py:17-221).
+    #: __init__.py:3-6).  It is the upstream grid world, still F0: one step attempts a move to an adjacent cell and the
+    #: map is drawn from numpy's global RNG with no seed (explorer.py:38, randomMapGenerator.py:71-72, :38-39); reset()
+    #: rebuilds the full map, lidar, position and trajectories (explorer.py:38-92), and there is no get_state/set_state
+    #: pair (explorer.py:17-221).
     fidelity_by_backend = {
         "sim": {
             "engine": "gym:explorer-v01",
@@ -179,18 +179,21 @@ class MarsExplorer(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "kinematic grid world only: one step is one discrete move to a neighbouring cell, with no forces, "
-                "velocities, contacts or actuator dynamics and no sensor noise; the lidar is deterministic "
-                "geometric ray casting (explorer.py:111-141, :155-168, :207-216; lidarSensor.py:20-68); the "
-                "fidelity level is F0",
+                "One step attempts a move to an adjacent cell. A blocked or out-of-bounds attempt leaves position "
+                "unchanged and ends the episode. Lidar is geometric ray casting, with no force, contact, actuator "
+                "or sensor-noise dynamics (mars-explorer/mars_explorer/envs/explorer.py:111-141,155-173,185-197; "
+                "mars-explorer/mars_explorer/utils/lidarSensor.py:20-68)",
                 "the map layout that the lidar scans is drawn from numpy's global RNG (randomMapGenerator.py:71-72, "
                 ":38-39) and reset() accepts no seed (explorer.py:38); the MHS seed is recorded for the next reset "
                 "but is not used to draw the map, so cap.world.seed.v1 alone does not reproduce a trajectory",
                 "no wall-clock pacing and no fixed timestep: one step advances timeStep by one control transition "
                 "(explorer.py:164-173, :207-216), so timestep_ms is 0 (an event-driven analytic model)",
-                "the bridge serializes the 21 x 21 x 1 observation array (explorer.py:33, settings.py:5) as "
-                "nested lists (441 numbers), not as a rendered frame; cap.world.render.v1 is not bound and the "
-                "pygame viewer behind Explorer.render (viewer.py:15, explorer.py:100-106) is not served",
+                "the observation is the 21 x 21 x 1 explored map and render() is a separate pygame viewer "
+                "(mars-explorer/mars_explorer/envs/explorer.py:33,78-81,100-108; "
+                "mars-explorer/mars_explorer/envs/settings.py:5); the bridge serializes that box as nested lists "
+                "under values (441 numbers), not as a rendered frame "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1525-1530); cap.world.render.v1 is not in the generated "
+                "action list (REFERENCE.md:27-91), so the pygame viewer is not served",
                 "snapshot and restore are not offered: Explorer exposes no get_state/set_state pair "
                 "(explorer.py:17-221)",
                 "no physical device is modelled and the model was never validated against one",

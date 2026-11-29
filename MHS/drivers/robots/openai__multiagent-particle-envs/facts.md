@@ -65,16 +65,24 @@ The sim backend is `driver._build_sim_env`. `multiagent/__init__.py:9-21` regist
 `multiagent.envs`, and importing the package prompts on stdin unless `SUPPRESS_MA_PROMPT=1`
 (`multiagent/__init__.py:31-32`); `run-env.json` sets that variable. The README's usable constructor is
 `make_env.py` (`README.md:21`), and its own install line is `pip install -e .` (`README.md:14`); `make_env.py` is a
-top-level module and `setup.py:9` only installs `find_packages()`. `editable.txt` therefore keeps the pinned tree at
-`/src`, and the factory loads the upstream module `make_env` from there and calls `make_env('simple')`
-(`make_env.py:32-44`). `_OneAgentView` takes element 0 of the one-agent lists (`multiagent/environment.py:80-116`;
-`multiagent/scenarios/simple.py:9`) and passes the declared Discrete index as the one-hot vector the default
-`discrete_action_input=False` branch reads (`multiagent/environment.py:30-31,173-175`; the upstream's own
-`InteractivePolicy` builds that vector at `multiagent/policy.py:33-40`). The action space stays the upstream
-`Discrete(5)`. The fake applies the other, integer branch, so indices 1-4 drive opposite signs on the two backends;
-the class-level fidelity describes the fake (F0) and `fidelity_by_backend["sim"]` describes the real environment (F1,
-timestep 100 ms, determinism none, no TimeLimit, no contacts because the simple scenario sets `collide=False`, no
-rendering or wall-clock pacing, and no snapshots).
+top-level module and `setup.py:9` only installs `find_packages()`. On the locked deployment the supplied source tree is
+the tree the factory searches (`sim.lock.json`). The factory checks that `make_env.py` and
+`multiagent/scenarios/simple.py` are present and that the loaded `make_env.py` path matches. It does not check the
+git commit and does not verify that the loaded file's `multiagent` imports come from that tree. It calls
+`make_env('simple')` (`make_env.py:32-44`). `_OneAgentView` takes element 0 of the one-agent lists
+(`multiagent/environment.py:80-116`; `multiagent/scenarios/simple.py:9`) and passes the declared Discrete index as
+the one-hot vector the default `discrete_action_input=False` branch reads (`multiagent/environment.py:30-31,173-175`;
+the upstream's own `InteractivePolicy` builds that vector at `multiagent/policy.py:33-40`). The action space stays
+the upstream `Discrete(5)`. The fake applies the other, integer branch, so indices 1-4 drive opposite signs on the
+two backends. The class-level fidelity describes the fake (F0). `fidelity_by_backend["sim"]` describes the real
+environment: engine `multiagent 0.0.1` (`setup.py:3-5`) `MultiAgentEnv` built by `make_env` (`make_env.py:32-44`).
+No F0–F3 level is published. The simple scenario integrates damped point-mass dynamics at 100 ms, and collision
+response is disabled for the agent and landmark (`multiagent/core.py:158-169`, `multiagent/scenarios/simple.py:9-19`,
+`multiagent/core.py:180-185`). F1 requires contacts and F0 excludes these dynamics
+(`MHS/spec/05-fidelity.md:112-115`), so `fidelity_for` drops the F0 the fake contract would otherwise inherit.
+Timestep 100 ms, determinism none, clock `lockstep` (the class advances only in `step`,
+`multiagent/environment.py:80-104` and `multiagent/core.py:117-131`; `GymnasiumDriver` publishes `lockstep` at
+`MHS/sdk/src/mhs/driver/families.py:2153-2155`), no TimeLimit, no rendering or wall-clock pacing, and no snapshots.
 
 The numbers in `fake.py` are placeholder test data, not facts, not limits and not device bounds.
 

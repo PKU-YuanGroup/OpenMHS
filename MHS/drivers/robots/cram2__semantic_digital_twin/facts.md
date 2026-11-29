@@ -74,23 +74,27 @@ wall-clock time; that no rendering or sensor stream is served; and that no physi
 `resources/mjcf/mjx_single_cube_no_mesh.xml:1`; the clone pins `mujoco==3.3.5` at `requirements.txt:34`), level F1
 (rigid bodies, inertias, contacts and actuators at `resources/mjcf/mjx_single_cube_no_mesh.xml:7-9, 41-71, 96-97,
 101-115, 141-153`; not F2/F3 per `MHS/spec/05-fidelity.md:115-116`), determinism `none` with seed control `none`
-(the bridge publishes `determinism: none` at `MHS/sdk/src/mhs/bridge/mujoco.py:444-445`, its reset ignores the seed
-at `MHS/sdk/src/mhs/bridge/mujoco.py:522-529, 690-691`, and no repeated-trajectory state-hash comparison was run),
+(the bridge publishes `determinism: none` at `MHS/sdk/src/mhs/bridge/mujoco.py:444-445`, reset applies no seed at
+`MHS/sdk/src/mhs/bridge/mujoco.py:522-529, 690-691`, and the two fresh-endpoint trajectories matched in the recorded
+eight-step check on 2026-11-29; that match is limited to that run and no replay guarantee is declared),
 timestep 5 ms (`resources/mjcf/mjx_single_cube_no_mesh.xml:118`; the bridge reads `model.opt.timestep` at
 `MHS/sdk/src/mhs/bridge/mujoco.py:180-181`), `realtime_factor` 0 and clock `lockstep`
 (`MHS/spec/05-fidelity.md:77, 170-171`; the bridge steps only on `cap.world.step.v1` at
 `MHS/sdk/src/mhs/bridge/mujoco.py:546-570`), reset `full` (`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`), and
 snapshot and restore through the bridge's MuJoCo integration state (`MHS/sdk/src/mhs/bridge/mujoco.py:606-822`).
-The F1 gaps say that the MJCF authors the actuator gains and contact parameters
-(`resources/mjcf/mjx_single_cube_no_mesh.xml:7-9, 20-32, 97, 101-115, 151-152`) but declares no sensor or noise
-model, and that nothing was validated against a physical robot; that reset starts from the model's reference
+The F1 gaps say that contact is modelled between the box and floor, that the Panda links and fingers have no
+collision geoms in this scene so it cannot simulate finger-box grasp contact, and that the model includes position
+actuators and a finger equality constraint with no sensor or noise model
+(`resources/mjcf/mjx_single_cube_no_mesh.xml:72-84,96-115,143-152`); that reset starts from the model's reference
 configuration qpos0 (zero arm and finger coordinates and the box at its body pose
 `resources/mjcf/mjx_single_cube_no_mesh.xml:149-150`), not the keyframes (`:156-165`); that the upstream Multiverse
 connector (`src/semantic_digital_twin/adapters/multi_sim.py:11`) and its semantic world layer are not run; that no
 camera or sensor stream is served and the bridge state is limited to time, qpos, qvel, ctrl, tick, timestep, seed
-and a native checkpoint (`MHS/sdk/src/mhs/bridge/mujoco.py:488-508`); that nothing paces wall-clock time; and that
-no physical robot is modelled. The upstream pins `mujoco==3.3.5` (`requirements.txt:34`) and parses the same model
-in its own
+and a native checkpoint (`MHS/sdk/src/mhs/bridge/mujoco.py:488-508`); that nothing paces wall-clock time; that the
+scene models a simplified Panda arm and gripper (`resources/mjcf/mjx_single_cube_no_mesh.xml:1,39-84`), the endpoint
+controls only the simulation, and the model has no hardware validation; and that the two fresh-endpoint trajectories
+matched in the recorded eight-step check and no replay guarantee is declared. The upstream pins `mujoco==3.3.5`
+(`requirements.txt:34`) and parses the same model in its own
 Multi-simulator test (`test/test_adapters/test_multi_sim.py:41`), whose 5e-4 s step belongs to the Multiverse
 connector path this package does not run.
 

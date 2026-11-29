@@ -51,16 +51,24 @@ The sim backend imports the real mujoco module and loads the same scene: the sce
 (`models/jvrc_mj_description/xml/scene.xml:3`), whose option sets the 1 ms timestep
 (`models/jvrc_mj_description/xml/jvrc1.xml:8`), and it resolves its meshes from `../meshes`
 (`models/jvrc_mj_description/xml/jvrc1.xml:4`). `cap.world.step.v1` ticks are those 1 ms physics steps; the upstream
-environment's 25 ms control period (`envs/jvrc/configs/base.yaml:2`) is not served. The bridge's reset restores the
-model defaults through `mj_resetData` plus `mj_forward` (`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`), so it resets to
-the MJCF qpos0; the upstream `MujocoEnv.reset` starts from `mj_resetData`
-(`envs/common/mujoco_env.py:113-116`) but its `reset_model` sets the nominal pose
-(`envs/common/base_humanoid_env.py:247-269`). The bridge declares determinism `none`: reset accepts a seed input for
-the class contract but does not use it, and the endpoint serves no `cap.world.seed.v1`
-(`MHS/sdk/src/mhs/driver/families.py:2101-2103`, `MHS/sdk/src/mhs/bridge/mujoco.py:439-462`). The bridge serves no
-camera and opens no window. No upstream trajectory comparison or hardware execution was performed where this package
-was written. The lockstep software stop freezes stepping; a safety reset releases the latch without stepping or
-resetting the world. State remains readable.
+environment's 25 ms control period (`envs/jvrc/configs/base.yaml:2`) is not served. No wall-clock pacing. Each
+command tick advances one 1 ms MuJoCo physics step (`models/jvrc_mj_description/xml/jvrc1.xml:8`,
+`MHS/sdk/src/mhs/bridge/mujoco.py:546-570`). The bridge's reset restores the model defaults through `mj_resetData`
+plus `mj_forward` (`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`), so it resets to the MJCF qpos0; the upstream
+`MujocoEnv.reset` starts from `mj_resetData` (`envs/common/mujoco_env.py:113-116`) but its `reset_model` sets the
+nominal pose (`envs/common/base_humanoid_env.py:247-269`). Determinism is `none` / `none`: reset accepts a seed for
+the class contract and does not use it, and the bridge is configured with seed 0
+(`MHS/sdk/src/mhs/driver/families.py:2175-2184`); the reset returns that configured seed
+(`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`). The endpoint serves no `cap.world.seed.v1`
+(`MHS/sdk/src/mhs/bridge/mujoco.py:439-462`). A fresh-endpoint comparison on 2026-11-29 (reset seed 20261129, eight
+steps) matched as one trajectory. `snapshot_restore` is true: `pyproject.toml:12` pins `mujoco==3.4.0`, and the
+bridge selects and executes the integration checkpoint (`MHS/sdk/src/mhs/bridge/mujoco.py:608-653,785-812`). The
+native model defines ideal force, torque, gyro and accelerometer channels
+(`models/jvrc_mj_description/xml/jvrc1.xml:494-511`). The served endpoint does not publish those channels
+(`MHS/sdk/src/mhs/bridge/mujoco.py:467-478,488-506`). The bridge serves no camera and opens no window. No upstream
+trajectory comparison with JvrcWalkEnv or hardware execution was performed where this package was written. The
+lockstep software stop freezes stepping; a safety reset releases the latch without stepping or resetting the world.
+State remains readable.
 
 ## Sim backend install
 

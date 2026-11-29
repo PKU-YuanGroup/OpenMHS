@@ -24,8 +24,9 @@ so those model files remain where the loader looks for them.
 
 The device is simulated (R0): there is no hardware backend, no path to a machine and no operator-required bound.  The
 class-level ``fidelity`` describes the fake (F0, an analytic stand-in); ``fidelity_by_backend["sim"]`` describes the
-real PyBullet environment.  The sim backend was not run where this package was authored; a ``--backend sim`` check is
-the evidence for it.  This package is model-authored and unreviewed.
+real PyBullet environment and withholds an MHS-005 level (FID-004: rigid-body dynamics with joint constraints and
+no collision contact response).  The sim backend was not run where this package was authored; a ``--backend sim``
+check is the evidence for it.  This package is model-authored and unreviewed.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -136,29 +137,30 @@ class InvertedPendulum(GymnasiumDriver):
         ],
     }
     #: The real simulator: the bridge imports ``env_module`` and makes the registered legacy-gym environment.  The
-    #: bridge's legacy reset path calls ``env.seed(seed)`` before ``env.reset()`` (MHS/sdk/src/mhs/bridge/
-    #: gymnasium.py:1792-1812), which reaches BaseBulletEnv._seed
-    #: (pybulletgym/envs/roboschool/envs/env_bases.py:41-44); the scene sets the engine fixed timestep to 0.0165 s
-    #: with one substep and steps it with stepSimulation
-    #: (pybulletgym/envs/roboschool/scenes/scene_bases.py:73,76).
+    #: legacy reset falls back to ``env.seed(seed)`` before ``env.reset()`` (MHS/sdk/src/mhs/bridge/gymnasium.py:
+    #: 2156-2179), which reaches BaseBulletEnv.seed / _seed
+    #: (pybulletgym/envs/roboschool/envs/env_bases.py:41-44,121); the scene sets the engine fixed timestep to
+    #: 0.0165 s with one substep and steps it with stepSimulation
+    #: (pybulletgym/envs/roboschool/scenes/scene_bases.py:73,76).  No MHS-005 level classifies rigid-body
+    #: cart-and-pole dynamics that have joint constraints and no collision contact response (FID-004).
+    #: ``fidelity_for`` drops the F0 the fake contract would otherwise inherit onto sim.
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet-gym:InvertedPendulumPyBulletEnv-v0",
-            "fidelity_level": "F1",
             "determinism": {
                 "kind": "none",
                 "seed_control": "parameter",
-                "notes": "the seed path is complete for the reset draw: the bridge's legacy reset path calls "
-                         "env.seed(seed) before env.reset() (MHS/sdk/src/mhs/bridge/gymnasium.py:1792-1812), "
-                         "BaseBulletEnv._seed builds gym.utils.seeding.np_random(seed) and shares that generator "
-                         "with the robot (pybulletgym/envs/roboschool/envs/env_bases.py:41-44), and "
+                "notes": "the seed path reaches the reset draw: the bridge's legacy reset falls back to "
+                         "env.seed(seed) before env.reset() when reset rejects the seed keyword "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2179), BaseBulletEnv._seed builds "
+                         "gym.utils.seeding.np_random(seed), shares that generator with the robot, and is "
+                         "published as seed (pybulletgym/envs/roboschool/envs/env_bases.py:41-44,121), and "
                          "InvertedPendulum.robot_specific_reset draws the pole angle from it "
-                         "(pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18).  The pinned "
-                         "source states no bit-exact PyBullet replay, and the MHS Gymnasium bridge includes an "
-                         "incrementing episode counter in each state hash "
-                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396, :1862), so a second reset on one "
-                         "endpoint changes the hash even when the native trajectory repeats; no determinism kind "
-                         "is claimed",
+                         "(pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18).  The state "
+                         "hash includes the episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761) and "
+                         "each reset increments it (MHS/sdk/src/mhs/bridge/gymnasium.py:2225-2228), so a second "
+                         "reset on one endpoint changes the hash even when the native trajectory repeats; no "
+                         "determinism kind is claimed",
             },
             "timestep_ms": 16.5,
             "realtime_factor": 0,
@@ -167,12 +169,23 @@ class InvertedPendulum(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "rigid-body PyBullet dynamics only: apply_action commands the slider with TORQUE_CONTROL directly "
-                "(pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:25; "
+                "(pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:20-25; "
                 "pybulletgym/envs/roboschool/robots/robot_bases.py:363-367), with no actuator dynamics, friction "
                 "identification or sensor noise; the MJCF's only actuator declaration is a motor that inherits a "
                 "ctrlrange of -3..3 (pybulletgym/envs/assets/mjcf/inverted_pendulum.xml:7,24-25) and PyBullet is "
-                "not given an actuator model; the default geom sets contype=0 "
-                "(pybulletgym/envs/assets/mjcf/inverted_pendulum.xml:5), so the model has no contact response",
+                "not given an actuator model. The default geom sets contype=0, the ground geom is commented out, "
+                "and the active rail, cart and pole geoms set no contype of their own "
+                "(pybulletgym/envs/assets/mjcf/inverted_pendulum.xml:5,12-19). PyBullet 3.2.7 "
+                "examples/Importers/ImportMJCFDemo/BulletMJCFImporter.cpp:353-365,920-938,1624-1637 copies that "
+                "zero contype into each geom's collision group, and "
+                "examples/SharedMemory/PhysicsServerCommandProcessor.cpp:839-851,2721 applies the group/mask "
+                "predicate, so those geoms have zero group bits, there is no ground geom, and the model has no "
+                "collision contact response",
+                "Rigid-body cart-and-pole dynamics with joint constraints and no collision contact response. "
+                "The current MHS-005 levels have no classification for this deployed model "
+                "(pybulletgym/envs/assets/mjcf/inverted_pendulum.xml:3-19; PyBullet 3.2.7 "
+                "examples/Importers/ImportMJCFDemo/BulletMJCFImporter.cpp:353-365,920-938,1624-1637; "
+                "examples/SharedMemory/PhysicsServerCommandProcessor.cpp:839-851,2721).",
                 "one MHS tick is one Bullet step of 0.0165 s: the scene sets fixedTimeStep=0.0165 with one substep "
                 "(pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:13-14; "
                 "pybulletgym/envs/roboschool/scenes/scene_bases.py:73), stepSimulation is called once per env.step "
@@ -188,3 +201,18 @@ class InvertedPendulum(GymnasiumDriver):
             ],
         },
     }
+
+    def fidelity_for(self, backend: str | None) -> dict:
+        """Publish the sim contract without an inherited F0–F3 level.
+
+        The class fidelity is the fake's F0. The SDK merge copies that level onto any backend override that
+        omits ``fidelity_level``. This model is rigid-body cart-and-pole dynamics with joint constraints and
+        no collision contact response, which MHS-005 does not classify (FID-004), so the sim view must not
+        keep that inherited level.
+        """
+        out = super().fidelity_for(backend)
+        selected = self.backend if backend is None else backend
+        declared = type(self).fidelity_by_backend.get("sim", {})
+        if selected == "sim" and isinstance(declared, dict) and "fidelity_level" not in declared:
+            out.pop("fidelity_level", None)
+        return out

@@ -23,9 +23,11 @@ entry module ``multiagent.envs`` does not exist, and the import also prompts on 
 ``SUPPRESS_MA_PROMPT`` is ``1`` (``multiagent/__init__.py:31-32``).  The README points users at ``make_env.py`` for
 the usable constructor (``README.md:21``), and the README's own install is ``pip install -e .`` (``README.md:14``);
 ``make_env.py`` is a top-level module that ``setup.py``'s ``find_packages()`` does not install (``setup.py:9``).
-The ``sim`` backend is therefore the callable ``_build_sim_env``: it loads the upstream's own ``make_env.py`` file
-from the pinned tree (mounted at ``/src`` by ``editable.txt``), calls ``make_env('simple')`` (``make_env.py:32-44``),
-and returns the real
+The ``sim`` backend is therefore the callable ``_build_sim_env``.  The locked deployment supplies the pinned source
+tree (``sim.lock.json``).  The factory checks that ``make_env.py`` and ``multiagent/scenarios/simple.py`` are files
+under one searched root and that the loaded ``make_env.py`` path matches.  It does not check the git commit and does
+not verify that the loaded file's ``multiagent`` imports come from that tree.  It calls ``make_env('simple')``
+(``make_env.py:32-44``) and returns the real
 ``MultiAgentEnv`` in ``_OneAgentView``, which only takes element 0 of the one-agent lists and passes the declared
 Discrete index as the one-hot vector the default ``discrete_action_input=False`` branch reads
 (``multiagent/environment.py:30-31`` and ``:173-175``; the upstream's own ``InteractivePolicy`` builds that vector at
@@ -57,7 +59,12 @@ SOURCE_ROOT = Path("/src")
 
 
 def _sim_source_root() -> Path:
-    """The pinned tree the sim factory loads: the gate's ``/src`` mount, else the checkout beside this package."""
+    """A directory that contains ``make_env.py`` and ``multiagent/scenarios/simple.py``.
+
+    The gate's ``/src`` mount is searched first, then the checkout beside this package.  A filename match is not a
+    commit check, and it does not prove that ``make_env.py``'s ``multiagent`` imports come from the same directory.
+    The locked deployment supplies the pinned tree (``sim.lock.json``).
+    """
     roots: list[Path] = [SOURCE_ROOT, Path.cwd()]
     for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
         if entry:
@@ -85,11 +92,14 @@ def _build_sim_env(**_options):
 
     ``make_env.py`` is the constructor ``README.md:21`` names; it loads ``simple.py`` with ``scenarios.load`` and
     builds ``MultiAgentEnv(world, scenario.reset_world, scenario.reward, scenario.observation)`` (``make_env.py:32-44``).
-    It is a top-level module, not a package, and ``setup.py:9`` installs only ``find_packages()``; ``editable.txt``
-    keeps the pinned tree at ``/src`` (``README.md:14``), and this factory loads that exact file by path.  The module
-    object is the upstream file: it is not copied, aliased, subclassed or patched, it is not inserted into
-    ``sys.modules``, and no module attribute is assigned.  ``run-env.json`` sets ``SUPPRESS_MA_PROMPT=1`` for the
-    ``input()`` guard at ``multiagent/__init__.py:31-32``.  The returned object is the real environment;
+    It is a top-level module, not a package, and ``setup.py:9`` installs only ``find_packages()``.  On the locked
+    deployment the supplied source tree is the tree this factory searches (``sim.lock.json``).  The factory checks
+    the filenames ``make_env.py`` and ``multiagent/scenarios/simple.py`` and that the loaded ``make_env.py`` path
+    matches.  It does not check the commit and does not verify the origin of that file's ``multiagent`` imports.
+    The loaded module object is that ``make_env.py`` file: it is not copied, aliased, subclassed or patched, it is
+    not inserted into ``sys.modules``, and no module attribute is assigned.  ``run-env.json`` sets
+    ``SUPPRESS_MA_PROMPT=1`` for the ``input()`` guard at ``multiagent/__init__.py:31-32``.  The returned object is
+    the real environment;
     ``_OneAgentView`` only changes the per-agent list shape the bridge reads.
     """
     root = _sim_source_root()
@@ -264,17 +274,21 @@ class ParticleSimple(GymnasiumDriver):
         ],
     }
     #: The real environment's contract, cited value by value:
-    #: engine: make_env.py:32-44 builds MultiAgentEnv (multiagent/environment.py:9), whose World.step integrates the
-    #: state (multiagent/core.py:117-131);
-    #: fidelity_level F1: the world integrates forces, velocity and position (multiagent/core.py:158-169);
+    #: engine: setup.py:3-5 names the distribution multiagent version 0.0.1; make_env.py:32-44 builds MultiAgentEnv
+    #: (multiagent/environment.py:9), whose World.step integrates the state (multiagent/core.py:117-131);
+    #: fidelity_level is not published: core.py:158-169 integrates damped force, velocity and position at dt 0.1 s,
+    #: simple.py:9-19 sets collide False on the agent and the landmark, and core.py:180-185 returns [None, None]
+    #: before any contact force.  F1 requires contacts and F0 excludes these dynamics
+    #: (MHS/spec/05-fidelity.md:112-115), so the claim is the gap below and fidelity_for drops the F0 the fake
+    #: contract would otherwise inherit;
     #: determinism none: reset() takes no seed (multiagent/environment.py:106) and draws from numpy's global
     #: generator (multiagent/scenarios/simple.py:34-38); the wrapper accepts the bridge's seed keyword and ignores it
-    #: (driver.py:126-130);
+    #: (driver.py:136-140);
     #: timestep_ms 100: world.dt is 0.1 s (multiagent/core.py:93-94) and integrate_state applies it once per step
     #: (multiagent/core.py:161-169);
     #: realtime_factor 0 and clock lockstep: the class only advances in step() (multiagent/environment.py:80-104;
-    #: multiagent/core.py:117-131), and the GymnasiumDriver derives lockstep with no pacing
-    #: (MHS/sdk/src/mhs/driver/families.py:2077-2078);
+    #: multiagent/core.py:117-131), and GymnasiumDriver._derived_fidelity sets clock lockstep
+    #: (MHS/sdk/src/mhs/driver/families.py:2153-2155);
     #: reset full: reset calls the scenario reset callback (multiagent/environment.py:106-116), which resets every
     #: position and velocity (multiagent/scenarios/simple.py:24-39);
     #: snapshot_restore false: the class body defines no get_state/set_state (multiagent/environment.py:9-283), and
@@ -285,14 +299,13 @@ class ParticleSimple(GymnasiumDriver):
     #: and does not apply the registration's TimeLimit (__init__.py:14).
     fidelity_by_backend = {
         "sim": {
-            "engine": "multiagent:MultiAgentEnv (simple.py scenario, built by the upstream make_env factory)",
-            "fidelity_level": "F1",
+            "engine": "multiagent 0.0.1:MultiAgentEnv (simple.py scenario, built by the upstream make_env factory)",
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "MultiAgentEnv.reset() takes no seed and draws positions from numpy's global generator "
                          "(environment.py:106; scenarios/simple.py:34-38); the wrapper accepts the bridge's seed "
-                         "keyword but does not use it (driver.py:126-130), so no seed controls a trajectory",
+                         "keyword but does not use it (driver.py:136-140), so no seed controls a trajectory",
             },
             "timestep_ms": 100.0,
             "realtime_factor": 0,
@@ -300,6 +313,8 @@ class ParticleSimple(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
+                "The simple scenario integrates damped point-mass dynamics at 100 ms. Collision response is "
+                "disabled for the agent and landmark.",
                 "the sim backend builds MultiAgentEnv through the upstream's own make_env('simple') factory "
                 "(make_env.py:32-44), not through gym.make: the registered entry points name the absent module "
                 "multiagent.envs (multiagent/__init__.py:9-21)",
@@ -325,3 +340,18 @@ class ParticleSimple(GymnasiumDriver):
             ],
         },
     }
+
+    def fidelity_for(self, backend: str | None) -> dict:
+        """Publish the sim contract without an inherited F0-F3 level.
+
+        The class fidelity is the fake's F0. The SDK merge copies that level onto any backend override that
+        omits ``fidelity_level``. The simple scenario integrates damped point-mass dynamics and disables
+        collision response, which the F0-F3 taxonomy does not classify (MHS/spec/05-fidelity.md:112-115), so
+        the sim view must not keep that inherited level.
+        """
+        out = super().fidelity_for(backend)
+        selected = self.backend if backend is None else backend
+        declared = type(self).fidelity_by_backend.get("sim", {})
+        if selected == "sim" and isinstance(declared, dict) and "fidelity_level" not in declared:
+            out.pop("fidelity_level", None)
+        return out

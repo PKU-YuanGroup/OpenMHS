@@ -142,14 +142,16 @@ class FlyCraft(GymnasiumDriver):
     #: default NMR.json and only stores the plane (flycraft/env.py:24-59).  reset constructs the compiled
     #: ControlLaw/PlaneModel (flycraft/env.py:96, flycraft/planes/f16_plane.py:35-38), which load the committed
     #: Linux x86-64 flight-model libraries (flycraft/planes/utils/f16Classes.py:122-126, :194-198).
+    #: Compiled F16 flight dynamics are served, and the pinned sources provide no evidence of resolved rigid-body
+    #: contacts, so no MHS-005 level is published (FID-004).  ``fidelity_for`` drops the F0 the fake contract
+    #: would otherwise copy onto this backend.
     fidelity_by_backend = {
         "sim": {
             # ControlLaw loads f16cl.so (flycraft/planes/utils/f16Classes.py:122-126); PlaneModel loads f16model.so
             # (:194-198).  Both C++ models get the environment's stepTime (f16Classes.py:145, :244).
             "engine": "custom:flycraft-f16 (upstream C++ ControlLaw and PlaneModel)",
-            # F1: the C++ model supplies rigid-body/aerodynamic flight dynamics; it has no contact model and no
-            # validation against a physical aircraft (gaps below).
-            "fidelity_level": "F1",
+            # No fidelity_level.  F1 needs resolved contacts, which these sources do not show, and F0 would deny
+            # the compiled flight dynamics.  The level is withheld (FID-004); see fidelity_for.
             "determinism": {
                 "kind": "none",
                 "seed_control": "parameter",
@@ -175,16 +177,20 @@ class FlyCraft(GymnasiumDriver):
             # no get_state/set_state; see the snapshot gap.
             "snapshot_restore": False,
             "gaps": [
-                "F1: the upstream C++ F16 model supplies rigid-body/aerodynamic flight dynamics and a control law "
-                "(flycraft/planes/utils/f16Classes.py:122-126, :194-198, :206-216, :259-267; README.md:346), but it "
-                "is not a higher-fidelity or validated model: no validation against a physical aircraft is included "
-                "in the pinned source (F3 absent)",
-                "no contact or collision model: the only crash check compares height with h0 "
-                "(flycraft/terminations/crash_termination.py:30-33), so terrain, ground contact and crash geometry "
-                "are not simulated",
-                "the observation is the plane's state vector (flycraft/env.py:74-79); the only noise in the default "
-                "NMR.json is the goal-sampling noise (flycraft/configs/NMR.json:12-27), and the file configures no "
-                "sensor, actuator-noise or wind/gust model",
+                "Compiled F16 flight dynamics are served. The pinned sources provide no evidence of resolved "
+                "rigid-body contacts (flycraft/planes/utils/f16Classes.py:122-126, :194-198, :206-216, :259-267; "
+                "flycraft/terminations/crash_termination.py:30-33)",
+                "The endpoint runs the upstream C++ F16 flight model and control law. The endpoint supplies no "
+                "physical-aircraft validation record or source-backed contact model "
+                "(flycraft/planes/utils/f16Classes.py:122-126, :194-198, :206-216, :259-267; README.md:346)",
+                "The served crash predicate uses aircraft height. Terrain and contact response are not evidenced "
+                "by the Python wrapper or the available source for the compiled model "
+                "(flycraft/terminations/crash_termination.py:30-39)",
+                "The default task samples uniform goals without additive goal noise. The Python observation uses "
+                "plane state directly. The configuration supplies no explicit sensor-noise or wind/gust model, "
+                "and binary internals are unverified (flycraft/configs/NMR.json:17, :26; "
+                "flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-78; "
+                "flycraft/env.py:74-79)",
                 "one tick is one ControlLaw/PlaneModel step at 1/step_frequence = 100 ms "
                 "(flycraft/planes/f16_plane.py:35-38, :112-145, flycraft/planes/utils/f16Classes.py:145, :244, "
                 "flycraft/configs/NMR.json:8); the pinned clone ships f16cl.so/f16model.so compiled and does not "
@@ -194,10 +200,11 @@ class FlyCraft(GymnasiumDriver):
                 "(flycraft/env.py:96-97, flycraft/planes/f16_plane.py:35-38, "
                 "flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51); it is a full "
                 "reset, not a replay of the previous episode",
-                "the timeout termination fires when step_cnt >= max_simulate_time * step_frequence - 1 "
-                "(flycraft/terminations/timeout_termination.py:22-26, "
-                "flycraft/terminations/termination_base.py:106-107, flycraft/configs/NMR.json:8-9): max_episode_steps "
-                "is 400, and the first truncation is on step 399",
+                "The timeout first becomes eligible at step 399 and returns both `terminated=True` and "
+                "`truncated=True` if reached. Other configured termination rules can end and truncate an episode "
+                "earlier (flycraft/terminations/timeout_termination.py:22-26, "
+                "flycraft/terminations/termination_base.py:106-107, flycraft/configs/NMR.json:8-9, "
+                "flycraft/env.py:168-199, flycraft/terminations/crash_termination.py:30-33)",
                 "snapshot and restore are not offered: FlyCraftEnv exposes no get_state/set_state, the C++ "
                 "saveStates/loadStates functions only have ctypes signatures "
                 "(flycraft/planes/utils/f16Classes.py:229-230), and the driver configures no JSON checkpoint "
@@ -217,3 +224,18 @@ class FlyCraft(GymnasiumDriver):
             ],
         },
     }
+
+    def fidelity_for(self, backend: str | None) -> dict:
+        """Publish the sim contract without an inherited F0-F3 level.
+
+        The class fidelity is the fake's F0. The SDK merge copies that level onto any backend override that
+        omits ``fidelity_level``. Compiled F16 flight dynamics are served, and the pinned sources provide no
+        evidence of resolved rigid-body contacts, which MHS-005 does not classify (FID-004), so the sim view
+        must not keep that inherited level.
+        """
+        out = super().fidelity_for(backend)
+        selected = self.backend if backend is None else backend
+        declared = type(self).fidelity_by_backend.get("sim", {})
+        if selected == "sim" and isinstance(declared, dict) and "fidelity_level" not in declared:
+            out.pop("fidelity_level", None)
+        return out

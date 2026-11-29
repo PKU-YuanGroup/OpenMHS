@@ -63,11 +63,13 @@ _SIM_FIDELITY = {
               "pyrobosim/pyrobosim/core/world.py:26-92)",
     "fidelity_level": "F0",
     "determinism": {
-        "kind": "seeded",
+        "kind": "none",
         "seed_control": "reset_required",
         "notes": "World.reset(deterministic=False, seed=seed) calls np.random.seed(seed) and reloads the world "
-                 "(pyrobosim/pyrobosim/core/world.py:100-125); the reset action echoes that seed.  The initial "
-                 "load and the other actions draw no seed from this driver.",
+                 "(pyrobosim/pyrobosim/core/world.py:100-125); the reset action echoes that seed.  A supplied "
+                 "seed controls the inspected sampling path (pyrobosim/pyrobosim/core/world.py:846-868, "
+                 "1145-1158; pyrobosim/pyrobosim/utils/polygon.py:216-233).  Matching endpoint hashes have yet "
+                 "to be established.  The initial load and the other actions draw no seed from this driver.",
     },
     "timestep_ms": 0,
     "realtime_factor": 0,
@@ -81,13 +83,13 @@ _SIM_FIDELITY = {
         "the scene is the packaged roscon_2024_workshop_world.yaml loaded unchanged; the driver adds no "
          "location, object or robot and builds no scene of its own (pyrobosim/pyrobosim/core/yaml_utils.py:93-108)",
         "World.reset reloads source_yaml_file and, with deterministic=False, resamples object and robot poses "
-         "from the seeded global NumPy RNG; the served reads expose entity names and open states but no pose, so "
-         "that resampling is not visible in the state hash.  The reload does not reapply the YAML params to the "
-         "existing World and add_robot only raises the inflation radius to the robot radius, so the reset does "
-         "not restore inflation_radius to the YAML value and a written value above the robot radius survives it; "
-         "open and close themselves are deterministic "
-         "(pyrobosim/pyrobosim/core/world.py:100-125, 846-868, 1110-1115, 1145-1158, 674-715, 717-771; "
-         "pyrobosim/pyrobosim/core/yaml_utils.py:119-127)",
+         "from the seeded global NumPy RNG.  Pose coordinates are omitted from served reads.  Sampling can still "
+         "affect published entity membership or the result of closing a hallway.  Open and close draw no random "
+         "values and operate on the current world.  The reload does not reapply the YAML params to the existing "
+         "World and add_robot only raises the inflation radius to the robot radius, so the reset does not restore "
+         "inflation_radius to the YAML value and a written value above the robot radius survives it "
+         "(pyrobosim/pyrobosim/core/world.py:100-125, 674-715, 717-771, 758-766, 846-868, 947-962, 1110-1115, "
+         "1145-1158, 1179-1190; pyrobosim/pyrobosim/core/yaml_utils.py:119-127)",
         "snapshot_restore is false: the driver binds no mhs.snapshot/mhs.restore, and the pinned source states "
          "no World snapshot or restore method (searched pyrobosim/pyrobosim/core/world.py:26-1811; the only "
          "snapshot in the core is robot.py:335-341, about planner graphs)",

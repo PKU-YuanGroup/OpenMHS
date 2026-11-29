@@ -119,7 +119,7 @@ class SurgVLAECMReach(GymnasiumDriver):
                      "that _sample_goal does not use (it draws from the global numpy RNG), so the fake's seeded goal "
                      "stream is a stand-in, not upstream's",
         },
-        "timestep_ms": 100.0,
+        "timestep_ms": 1000.0 / 240.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
@@ -131,10 +131,11 @@ class SurgVLAECMReach(GymnasiumDriver):
             "contacts and ECM inverse kinematics, surrol/gym/surrol_env.py:93-119 and surrol/tasks/ecm_env.py:125-145)",
             "the seed path is a stand-in: upstream seed() stores numpy's generator but _sample_goal uses the global "
             "numpy RNG (surrol/tasks/ecm_reach.py:32), so the fake seeds its own random.Random instead",
-            "one fake step advances the 100 ms control period without modelling the 24 physics substeps: the "
-            "upstream control period is 100 ms (surrol/tasks/ecm_env.py:48) and one env.step calls "
-            "p.stepSimulation() 24 times at 240 Hz (surrol/gym/surrol_env.py:102, "
-            "surrol/utils/pybullet_utils.py:18-20); no wall-clock pacing is modelled and realtime_factor is 0",
+            "one fake step is one kinematic transition and does not model the 24 physics substeps: the published "
+            "timestep_ms stays the 1000/240 ms physics interval, the upstream control period is 100 ms "
+            "(surrol/tasks/ecm_env.py:48) and one env.step calls p.stepSimulation() 24 times "
+            "(surrol/gym/surrol_env.py:102, surrol/utils/pybullet_utils.py:18-20); no wall-clock pacing is "
+            "modelled and realtime_factor is 0",
             "the fake loads no URDF assets and offers no rendering; it returns a zero orientation placeholder where "
             "the upstream reports the PyBullet ECM pose",
             "snapshot and restore are not offered: the fake and the upstream environment expose no get_state/set_state",
@@ -147,54 +148,66 @@ class SurgVLAECMReach(GymnasiumDriver):
     #: surrol.tasks.ecm_reach:ECMReach over PyBullet.  README.md:35 installs the tree editable so the subpackages
     #: setup.py:11-13 omits and the assets under surrol/assets (surrol/const.py:3-4, surrol/robots/ecm.py:59) are
     #: importable.  The class-level ``fidelity`` above still describes the kinematic fake (F0).
+    #: physics_ticks_v1 is not declared on sim.  A normal step is 24 physics steps and reset integrates 60 warm-up
+    #: steps, but the constructed environment stores ``_duration`` and ``cid`` and has no physics-timestep attribute
+    #: and no physics-clock attribute the bridge can read.  The 1/240 s step is Bullet's ``m_physicsDeltaTime``
+    #: default, not a field of ECMReach.  The fake backend is not listed here and keeps main's timestep.
     fidelity_by_backend = {
         "sim": {
-            "engine": "pybullet",
+            "engine": "pybullet 3.2.7",
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "statistical",
                 "seed_control": "none",
-                "notes": "the desired goal, the only random draw in the served code, comes from numpy's global "
-                         "generator (surrol/tasks/ecm_reach.py:32); SurRoLEnv.seed stores a gym.utils.seeding "
-                         "generator (surrol/gym/surrol_env.py:160-162) that _sample_goal never reads, and the "
-                         "bridge's legacy reset calls env.seed(seed) before env.reset() "
-                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2175), so reset(seed=...) does not repeat a "
-                         "goal and the same seed gives a different uniformly drawn goal each episode "
-                         "(surrol/tasks/ecm_reach.py:29-34); the bridge's state hash also holds the incrementing "
-                         "episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761,2226), so no hash-equality "
-                         "claim is made",
+                "notes": "scoped to the uniform reset-goal distribution: ECMReach._sample_goal draws the desired "
+                         "goal with np.random.rand across the workspace (surrol/tasks/ecm_reach.py:29-34). "
+                         "SurRoLEnv.seed stores a different generator (surrol/gym/surrol_env.py:160-162) that "
+                         "_sample_goal never reads, and the bridge's legacy reset calls env.seed(seed) before "
+                         "env.reset() (MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2175), so reusing a reset seed does "
+                         "not fix the goal draw. The supplied run is a two-endpoint comparison (equal_observed "
+                         "false, claim_refuted false). FID-019's five-run distribution test (N >= 5, min/max/mean) "
+                         "is missing.",
             },
             "timestep_ms": 1000.0 / 240.0,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "F1: the upstream is a PyBullet rigid-body scene (surrol/gym/surrol_env.py:8,42,64-66 and "
-                "surrol/tasks/ecm_reach.py:25) with contacts (surrol/assets/ecm/ecm.urdf:91-96,121-126,151-156) and "
-                "ECM inverse kinematics (surrol/tasks/ecm_env.py:138-145, surrol/robots/arm.py:251-269); the joints "
-                "are driven by PyBullet's position-control motor with default gains (surrol/robots/arm.py:136-152), "
-                "not a model of the dVRK actuators, and no sensor, noise or tissue model is declared; the pinned "
-                "source reports no validation against a physical ECM",
-                "the seed path is not a replay control: SurRoLEnv.seed stores gym.utils.seeding.np_random "
-                "(surrol/gym/surrol_env.py:160-162), but ECMReach._sample_goal draws from numpy's global generator "
-                "(surrol/tasks/ecm_reach.py:32); the bridge's legacy reset calls env.seed(seed) before env.reset() "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2175), so the same reset seed does not repeat the desired "
-                "goal, and the observation/state sequence that contains it differs; determinism is statistical, "
-                "not seeded",
-                "no wall-clock pacing: realtime_factor 0 and lockstep; the physics engine advances only when "
-                "SurRoLEnv.step calls step(self._duration) (surrol/gym/surrol_env.py:102), whose loop calls "
-                "p.stepSimulation() int(duration * 240) times (surrol/utils/pybullet_utils.py:18-20), i.e. 240 "
-                "engine steps per simulated second (the served code sets no other step).  The physics timestep is "
-                "1000/240 ms; the control period is 100 ms because EcmEnv overrides _duration to 0.1 "
-                "(surrol/tasks/ecm_env.py:48), i.e. 24 physics steps per environment step, and one bridge tick is one "
-                "environment step (MHS/sdk/src/mhs/bridge/gymnasium.py:1834-1869)",
-                "reset rebuilds the whole scene (p.resetSimulation, plane, robot and goal sphere, "
-                "surrol/gym/surrol_env.py:121-141) and returns the bare observation "
-                "(surrol/gym/surrol_env.py:141); step returns the legacy four-value (observation, reward, done, "
-                "info) (surrol/gym/surrol_env.py:109-119), and gym.make's TimeLimit at max_episode_steps=50 "
-                "(surrol/gym/__init__.py:43-47) reports the episode limit as done, which the bridge maps to "
-                "terminated rather than truncated (MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028)",
+                "F1: PyBullet rigid-body dynamics with ECM link collision geometry "
+                "(surrol/assets/ecm/ecm.urdf:91-96,121-126,151-156) and a ground plane "
+                "(surrol/gym/surrol_env.py:66 and :131; the robot is loaded fixed-base with "
+                "flags=URDF_MAINTAIN_LINK_ORDER and no self-collision flag, surrol/robots/arm.py:56-60). "
+                "Goal contact, tissue contact and hardware calibration are outside the model: the goal sphere "
+                "is visual-only (surrol/assets/sphere/sphere.urdf:7-20), and the pinned source declares no tissue "
+                "model and no validation against a physical ECM. The joints are driven by PyBullet's "
+                "position-control motor with default gains (surrol/robots/arm.py:136-152) through ECM inverse "
+                "kinematics (surrol/tasks/ecm_env.py:138-145, surrol/robots/arm.py:251-269); no sensor or noise "
+                "model is declared",
+                "the claim is the uniform reset-goal distribution only: SurRoLEnv.seed stores "
+                "gym.utils.seeding.np_random (surrol/gym/surrol_env.py:160-162), but ECMReach._sample_goal draws "
+                "from numpy's global generator (surrol/tasks/ecm_reach.py:29-34), so reusing a reset seed does not "
+                "fix the goal draw. The supplied run is a two-endpoint comparison. FID-019's five-run distribution "
+                "test is missing",
+                "no wall-clock pacing: realtime_factor 0 and lockstep. Construction and reset each call step(0.25) "
+                "(surrol/gym/surrol_env.py:72-75 and :131-135); step() runs int(duration * 240) p.stepSimulation() "
+                "calls (surrol/utils/pybullet_utils.py:18-20), so each of those calls is 60 warm-up physics steps. "
+                "A normal environment step calls step(self._duration) (surrol/gym/surrol_env.py:102) after EcmEnv "
+                "sets _duration to 0.1 (surrol/tasks/ecm_env.py:47-48), which is 24 physics steps. The engine "
+                "timestep is the Bullet server default m_physicsDeltaTime(1./240.) "
+                "(https://github.com/bulletphysics/bullet3/blob/d3afe76132fc76b0f9b2359cbaef47a3766e7fbb/examples/SharedMemory/PhysicsServerCommandProcessor.cpp#L1749, "
+                "the PyBullet 3.2.7 tree; recorded deployment pybullet==3.2.7 at sim.lock.json:35,62). "
+                "The served constructor and reset do not call setTimeStep. "
+                "One bridge tick remains one environment step (MHS/sdk/src/mhs/bridge/gymnasium.py:1847) because "
+                "the constructed environment has no readable physics-timestep or physics-clock attribute",
+                "reset is partial: native physics is rebuilt (p.resetSimulation, the plane and _env_setup, "
+                "surrol/gym/surrol_env.py:121-141) while the goal-ID list persists and grows. obj_ids is created "
+                "only in the constructor (surrol/gym/surrol_env.py:67); ECMReach._env_setup appends a goal id on "
+                "every setup and _sample_goal_callback then uses index 0 (surrol/tasks/ecm_reach.py:24-39). Reset "
+                "returns the bare observation (surrol/gym/surrol_env.py:141). step returns the legacy four-value "
+                "(observation, reward, done, info) (surrol/gym/surrol_env.py:109-119), and gym.make's TimeLimit at "
+                "max_episode_steps=50 (surrol/gym/__init__.py:43-47) reports the episode limit as done, which the "
+                "bridge maps to terminated rather than truncated (MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028)",
                 "snapshot and restore are not offered: the driver declares no checkpoint profile, and the served "
                 "classes define no get_state/set_state pair (searched surrol/gym/surrol_env.py:23-240, "
                 "surrol/tasks/ecm_env.py:1-172, surrol/tasks/ecm_reach.py:1-60, surrol/robots/ecm.py:1-207 and "
@@ -207,4 +220,3 @@ class SurgVLAECMReach(GymnasiumDriver):
             ],
         },
     }
-

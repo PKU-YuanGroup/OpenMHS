@@ -47,14 +47,19 @@ The device is simulated (R0), so no limit is `operator_required`, and there is n
 Fidelity contracts (`driver.py`): the class-level `fidelity = {...}` describes the packaged fake: engine `analytic`,
 level F0 (two-link Euler approximation, no PyBullet physics), determinism `seeded` with `seed_control` `parameter`,
 timestep 20 ms (1/50 s, `benchmark_env.py:143-145`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
-and restore. `fidelity_by_backend["sim"]` describes the real environment: engine `pybullet`, level F1 (rigid-body
-dynamics with contacts), determinism `none` with `seed_control` `parameter`: `CartPole.reset(seed)` reseeds numpy's
+and restore. `fidelity_by_backend["sim"]` describes the real environment: engine `pybullet 3.2.7` for the
+recorded deployment (`sim.lock.json:37,112`; `setup.py:18` names `pybullet` with no version, and
+`cartpole.py:173-180,281-285` connects PyBullet DIRECT). No MHS-005 level is published: the served default
+integrates articulated cart-pole dynamics with an ideal force at the slider and no resolved body contacts
+(`cartpole.py:281-322,552-583`; `assets/cartpole_template.urdf:4-76`). F1 requires contacts and F0 requires no
+dynamics (`MHS/spec/05-fidelity.md:112-115`), so `fidelity_for` drops the F0 the fake contract would otherwise
+inherit. Determinism is `none` with `seed_control` `parameter`: `CartPole.reset(seed)` reseeds numpy's
 Generator (`benchmark_env.py:193-214`, `:340-341`) before the initial state is drawn (`cartpole.py:286-330`), but the
 MHS Gymnasium bridge includes an incrementing episode counter and the tick in every state hash
 (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:2226`), so successive resets of one endpoint differ and no
 determinism kind is claimed; timestep 20 ms (physics and control are both 50 Hz with one PyBullet step per control step;
 `benchmark_env.py:64-65`, `:143-145`; `cartpole.py:283`), `realtime_factor` 0 (`cartpole.py:284`), `lockstep`, reset
-`full`, no snapshot. Both gap lists say what is not modelled; the sim gaps name the simplified URDF/inertia, the ideal
+`full`, no snapshot. Both gap lists say what is not modelled; the sim gaps name the missing fidelity level, the simplified URDF/inertia, the ideal
 force input, the unset contact/friction/solver parameters and unexercised contact path, the unbound renderer, the
 legacy four-tuple truncation mapping, the absent determinism claim and the missing validation.
 

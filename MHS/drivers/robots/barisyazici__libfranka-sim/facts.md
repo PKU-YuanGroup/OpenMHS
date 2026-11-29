@@ -5,23 +5,24 @@ clone and `upstream_code` is code of the clone. The same facts are in `driver.py
 is generated from the driver, not from this page. The package covers the simulated Franka Hand
 (`franka_sim.gripper.physics:FrankaHandPhysics`); the FCI arm bridge and the mobile-duo scene are not bound here.
 The `fake` backend is the package's F0 stand-in; the `sim` backend builds the upstream `FrankaHandPhysics` over the
-upstream's default MuJoCo FR3 + Franka Hand scene (`franka_sim/mujoco_franka_sim.py:244-251`). The driver runs the
-upstream `run_simulation` loop only while a command is in flight and stops it before returning; the loop steps while
-its `running` flag is set and `stop()` clears that flag (`franka_sim/mujoco_franka_sim.py:1123` and `:1180-1190`), so
-the state a receipt hashes is the state the next read returns (OP-001).
+upstream's default MuJoCo FR3 + Franka Hand scene (`franka_sim/mujoco_franka_sim.py:244-251`). Physics runs while at
+least one native command or e-stop call is in flight. The final caller clears the loop flag and waits up to five
+seconds. The loop steps while its `running` flag is set and `stop()` clears that flag
+(`franka_sim/mujoco_franka_sim.py:1123-1126` and `:1180-1190`). A receipt issued while another call remains active
+has no next-read state-equality guarantee.
 
 | fact | source | ref |
 |---|---|---|
 | The simulator reports max_width as a constant 0.08 m, matching the real Franka Hand's 8 cm stroke | vendor_doc | docs/robot-state.md:202 |
 | A grasp succeeds only when the stall distance d satisfies width - epsilon_inner < d < width + epsilon_outer | vendor_doc | docs/robot-state.md:203 |
 | Neither gripper backend reads a real grip force, and the commanded force is not applied as a limit | vendor_doc | docs/robot-state.md:203 |
-| A grasp drives the fingers fully closed and saturates the physics servo at FINGER_FORCE_LIMIT (100 N) whatever force the client asked for; force limiting is not implemented | vendor_doc | docs/robot-state.md:251-259 |
+| Requested speed and grasp force are ignored. The PD servo computes force per finger and clips it at ±100 N per finger. Grasp detection uses stall width, and temperature is a fixed stub | upstream_code | franka_sim/mujoco_franka_sim.py:858-863 |
 | stop() drives the fingers fully open and reuses the homing path; the real Franka Hand halts in place, so a client that stops mid-grasp sees the object released in the simulator | vendor_doc | docs/robot-state.md:271-276 |
 | The kinematic backend ignores the commanded speed entirely | vendor_doc | docs/robot-state.md:201 |
 | The physics move accepts speed for protocol compatibility but does not use it to pace the motion | upstream_code | franka_sim/gripper/physics.py:159-160 |
 | The physics grasp accepts speed and force for protocol compatibility but does not use them | upstream_code | franka_sim/gripper/physics.py:189-190 |
 | The reported temperature is a stub, constant 30 Cel | vendor_doc | docs/robot-state.md:204 |
-| The shipped scene contains no graspable body, so by default every grasp closes on nothing and answers false | vendor_doc | docs/robot-state.md:209-211 |
+| The scene has no graspable body. A free-space grasp reports success whenever the measured closing width falls strictly within the requested epsilon band, including sufficiently small non-zero requests | upstream_code | franka_sim/gripper/physics.py:198-204 |
 | homing drives the fingers fully open, blocks until they settle, clears the grasp and stuck state and always reports success | upstream_code | franka_sim/gripper/physics.py:145-154 |
 | move validates the width, drives the fingers and blocks until they settle or the timeout elapses, then sets is_stuck if they did not settle | upstream_code | franka_sim/gripper/physics.py:156-168 |
 | get_state returns the summed width, maximum width, grasp flag and temperature from a lock-free snapshot | upstream_code | franka_sim/gripper/physics.py:222-231 |
