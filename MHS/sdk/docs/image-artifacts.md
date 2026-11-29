@@ -14,12 +14,14 @@ python3 -m mhs serve path/to/camera-driver --backend fake --mcp --artifacts
 This explicit option creates a private temporary store owned by that endpoint.
 It is limited to the in-process MCP launcher. A Gymnasium `cap.world.render.v1`
 call uses the same store. The call reads the frame the bridge already retained
-for the last observation and does not call `env.render()`: a renderer may
+for the last observation. A render does not call `env.render()`; the endpoint
+reads state around every invocation as for any other capability. A renderer may
 advance or mutate native state, and the bridge cannot prove that it does not.
 The store is required before any pixels are encoded, and the PNG bound is
-checked again before encoding. A frame-sized picture is never inline in the
-receipt, the world resource or evidence: those carry a descriptor or an
-`unavailable` omission. `python3 -m mhs sim serve <package> --mcp --artifacts`
+checked again before encoding. A frame-sized picture of the observation is
+never inline in the receipt, the world resource or evidence: those carry a
+descriptor or an `unavailable` omission. What an environment puts into `info`
+under its own keys is published as it always was. `python3 -m mhs sim serve <package> --mcp --artifacts`
 forwards `--artifacts` into the container (refused with `--stdio`; the store
 stays on the container's `/tmp` and adds no mount). Programmatic applications can
 pass `artifact_store=LocalArtifactStore(...)` to `build_server`, `MHSServer` or

@@ -565,20 +565,26 @@ commits to the pixels. A smaller frame space, including a symbolic grid, keeps
 {"frame": {"shape": [240, 256, 3], "dtype": "uint8", "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
 ```
 
-A frame-sized uint8 picture is never inline in a receipt, a resource, evidence or a
-snapshot observation. Every copy of an observation uses the same encoder. That
-includes `final_observation`, `final_obs` and `terminal_observation`, including
-those keys nested under `final_info`, and any other `info` value that matches the
-observation space. Any other `info` array of at least `frame_min_samples` numbers
-is a descriptor when it is a uint8 frame of this shape, and an `unavailable` note
-otherwise. A non-frame leaf stays ordinary JSON. An observation whose container
-does not match its space (a list where the space is a `Dict`, a missing key, a
-wrong length) is the environment's error. The bridge reports it as
-`MHS.DEVICE.FAULTED`, the same way it reports an observation outside its space,
-before anything is published. The walk that classifies frames follows a supported
-space to its full depth, up to 32 levels, so a frame nine levels down is a
-descriptor. A space deeper than that, or a cycle, is `MHS.ADAPTER.MANIFEST_INVALID`
-when the bridge is built, not an inline fallback at run time.
+A frame-sized uint8 picture of the observation is never inline in a receipt, a
+resource, evidence or a snapshot observation. The only `info` values the bridge
+re-encodes are copies of the observation under `final_observation`, `final_obs`
+and `terminal_observation`, and the same keys inside `final_info`. A frame in
+those copies is a descriptor. Every other leaf of a copy, and every other `info`
+value, is the JSON the parent bridge published. What an environment puts into
+`info` under its own keys is published as it always was, and the size limits of
+receipts apply. An observation whose container does not match its space (a list
+where the space is a `Dict`, a missing key, a wrong length) is the environment's
+error. The bridge reports it as `MHS.DEVICE.FAULTED`, the same way it reports an
+observation outside its space, before anything is published. The depth at which
+a space is accepted is 14. That is the smallest depth later stages can carry:
+the world document places the observation one level down, a tuple is encoded as
+`{"items": [child]}` (two JSON levels) and a frame descriptor's shape integer
+sits three levels under that node, so an all-tuple frame is `2*N + 4` levels
+deep, and checkpoint JSON refuses a node past depth 32. A frame nine levels
+down is a descriptor. A deeper space, or a cycle, is
+`MHS.ADAPTER.MANIFEST_INVALID` when the bridge is built, so an accepted space
+does not fail later in world, snapshot or step. A camera name longer than 64
+characters is an omission, not a tighter depth.
 
 A camera name is `observation` for a top-level frame, `observation.<field>` for a
 `Dict` field (the served alias; an integer key keeps `str(key)`), and
@@ -592,19 +598,22 @@ hash still commits to a picture the endpoint cannot publish. The caller can use 
 frame whose sides are at most 8192 and whose camera name is at most 64 characters,
 or read the environment outside this endpoint.
 
-A snapshot is an envelope the endpoint already trusts by its hashes. The
-observation in it is taken as recorded. Every descriptor in a submitted snapshot
-is checked for structure before the native setter runs: the object has exactly
-`shape`, `dtype` and `digest`, the shape equals the field, the dtype is `uint8`,
-and the digest matches `sha256:` plus 64 hex digits and agrees with the space. A
-malformed descriptor is `MHS.CONFLICT.SNAPSHOT_MISMATCH` and the setter does not
-run. A digest that is well formed is the recorded value; the bridge does not
-recompute it from pixels the snapshot does not hold. A legacy snapshot that still
-inlines the picture is verified as submitted. The endpoint then compares the
-post-restore state with the normalized form (a descriptor, or the omission
-above). A picture that does not match the declared space is the same conflict,
-and the setter does not run. A snapshot taken before the first reset, whose
-observation is empty, restores as it did before this encoding. After a restore
+A snapshot is an envelope the endpoint already trusts by its hashes. Before the
+native setter runs, the submitted observation is accepted only when it is exactly
+the document this bridge publishes for its space: every declared field present,
+no field the space does not declare, a descriptor only at a frame position (a
+`Dict` field named `frame` is an ordinary field), and every other position of
+the type the encoder writes. A frame position is a descriptor whose `shape`,
+`dtype` (`uint8`) and `sha256:` digest agree with the space, or an `unavailable`
+omission when that frame is not a camera. The digest is the recorded value; the
+bridge does not recompute it from pixels the snapshot does not hold. Anything
+else is `MHS.CONFLICT.SNAPSHOT_MISMATCH`, the setter does not run, and the
+refusal's receipt does not echo the submitted state. A snapshot holding an
+inline frame cannot be restored by this version and must be retaken. A snapshot
+of an environment without frames restores as it did before this encoding, and
+so does a snapshot taken before the first reset, whose observation is empty. A
+completed restore's receipt reports the state just read back and a `state_hash`
+of that state. After a restore
 the retained pixels are gone, so an observation camera is
 `MHS.DEVICE.PRECONDITION_UNMET` until the next reset or step. The world document
 has no field that says the observation was recorded rather than observed; that
@@ -614,10 +623,11 @@ Those bytes are not a served picture.
 
 `cap.world.render.v1` is bound only when a publishable frame is in the
 observation. The call reads the frame the bridge already retained for the last
-observation. It does not call `env.render()`. A renderer may advance or mutate
-native state, and the bridge cannot prove that a particular `env.render` does
-neither, so an environment whose observation has no descriptor-sized frame does
-not bind the capability. Cameras are `observation`, `observation.<field>` and
+observation. A render does not call `env.render()`; the endpoint reads state
+around every invocation as for any other capability. A renderer may advance or
+mutate native state, and the bridge cannot prove that a particular `env.render`
+does neither, so an environment whose observation has no descriptor-sized frame
+does not bind the capability. Cameras are `observation`, `observation.<field>` and
 `observation.items.<n>`. The process profile carries those frames as dtype, shape
 and C-order bytes of a known fixed-width dtype in native byte order, not as
 nested integers. A space description that cannot fit one host message (16 MiB,

@@ -372,10 +372,12 @@ class GripPickAndPlace(Driver):
             "one cap.world.step.v1 tick models the upstream constructor defaults of 10 world steps of 1/240 s "
             "(template_env.py:42-43); both are configurable per environment instance and the fake uses fixed "
             "placeholder values",
-            "the observation carries robot joint positions/velocities/efforts, object and tray poses, and "
-            "shoulder_camera.rgb at the upstream uint8 shape 512 x 512 x 3 (camera.py:18-19 and :201; "
-            "template_env.py:127-128 and :197-202), served as a frame descriptor; depth is float32 and seg is "
-            "the raw mask (camera.py:204-216), so the fake omits both rather than embedding their bytes",
+            "the observation keys are the upstream's: plane and table (template_env.py:123-125), robot, "
+            "tray and object (pick_and_place_env.py:71-72), and shoulder_camera (template_env.py:127-128). "
+            "obs() publishes each entity's state and the camera (template_env.py:190-204). The fake's plane "
+            "and table poses are placeholders. shoulder_camera.rgb is the upstream uint8 shape 512 x 512 x 3 "
+            "(camera.py:18-19 and :201), served as a frame descriptor; depth is float32 and seg is the raw "
+            "mask (camera.py:204-216), so the fake omits both rather than embedding their bytes",
             "the fake accepts a numeric gripper delta finger-distance command only; the upstream step also accepts the "
             "strings 'open' and 'close' (template_env.py:170-174), which the published schema does not expose",
             "reset performs no seeding: the upstream reset takes no seed argument and the environment seeds its "

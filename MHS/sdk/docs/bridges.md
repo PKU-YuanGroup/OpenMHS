@@ -293,24 +293,28 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   `{"frame": {"shape", "dtype": "uint8", "digest"}}` wherever that `Box` sits (top level, a `Dict` field, a
   `Tuple` item named `observation.items.<n>`). `digest` is `sha256:` plus the SHA-256 of the C-order bytes.
   The state hash, the world resource and a snapshot use the same descriptor. A smaller frame, including a
-  symbolic grid such as MiniGrid's 7×7×3, stays `{"values": [...]}`. A picture is never inline in a receipt,
-  resource or snapshot. `info` copies `final_observation`, `final_obs` and `terminal_observation` (including
-  under `final_info`), and any other `info` value that matches the observation space, use the same encoder.
-  Any other `info` array of at least `frame_min_samples` numbers is a descriptor when it is a uint8 frame and
-  an `unavailable` note otherwise. A non-frame leaf stays ordinary JSON. A camera name longer than 64
+  symbolic grid such as MiniGrid's 7×7×3, stays `{"values": [...]}`. A picture in the observation is never
+  inline in a receipt, resource or snapshot. The only `info` values the bridge re-encodes are copies of the
+  observation under `final_observation`, `final_obs` and `terminal_observation`, and the same keys inside
+  `final_info`: a frame in those copies is a descriptor, and every other leaf stays the JSON the parent bridge
+  published. What an environment puts into `info` under its own keys is published as it always was, and the
+  size limits of receipts still apply. A camera name longer than 64
   characters, or a side outside 1..8192, is `{"unavailable": {reason, shape, dtype, digest, caller}}` and is
   not a camera. The digest is the SHA-256 of the C-order bytes, so the state hash still commits to a picture
   the endpoint cannot publish. Two fields that would share a camera name keep the first spelling; each later
   field gains `#2`, `#3`. An observation whose container does not match its space is `MHS.DEVICE.FAULTED`
-  before anything is published. The classifier walks a space to depth 32, so a frame nine levels down is a
-  descriptor; a deeper space or a cycle is `MHS.ADAPTER.MANIFEST_INVALID` when the bridge is built. An
+  before anything is published. The depth accepted when the bridge is built is 14, the deepest all-tuple
+  frame the checkpoint can read back (`2*N + 4` against a checkpoint depth of 32), so a frame nine levels down
+  is a descriptor and a deeper space or a cycle is `MHS.ADAPTER.MANIFEST_INVALID`. An accepted space does not
+  fail later in world, snapshot or step. An
   isolated-process host sends a numeric array as dtype, shape and C-order bytes of a known fixed-width dtype
   in native byte order. A declared frame, or a space description, that cannot fit one host reply (16 MiB) is
   refused at definition (`MHS.ADAPTER.MANIFEST_INVALID`). A reply lost after the call ran is
   `MHS.OUTCOME.UNKNOWN`.
 - `cap.world.render.v1` is bound only when a publishable frame is in the observation. It reads the frame the
-  bridge already retained for the last observation. It does not call `env.render()`. A renderer may advance
-  or mutate native state, and the bridge cannot prove that a particular `env.render` does neither, so an
+  bridge already retained for the last observation. A render does not call `env.render()`; the endpoint reads
+  state around every invocation as for any other capability. A renderer may advance or mutate native state,
+  and the bridge cannot prove that a particular `env.render` does neither, so an
   environment with no descriptor-sized observation frame does not bind the capability. Cameras are
   `observation`, `observation.<field>` (the served alias) and `observation.items.<n>`. The published input
   defaults to the first camera. One camera keeps an enum. When the enum, measured with the driver's real

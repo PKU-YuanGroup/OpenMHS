@@ -8,7 +8,10 @@ only the public surface of ``PickAndPlaceEnvironment`` that the driver calls:
 there is no pybullet, rigid-body dynamics, contact, gripper physics, camera
 rendering or point-cloud pipeline.  The default ``camera_mode`` is ``on_shoulder``
 (template_env.py:51), which registers ``shoulder_camera`` (template_env.py:127-128).
-``obs`` stores that camera's rgb, depth, seg and pose (template_env.py:193-202).
+``init`` also registers ``plane`` and ``table`` (template_env.py:123-125).
+``obs`` copies each entity's ``state`` and that camera's rgb, depth, seg and
+pose (template_env.py:190-202).  ``tick`` is the driver's read, not an
+observation key.
 The fake serves rgb at the upstream uint8 shape ``(512, 512, 3)`` (camera.py:18-19
 and :201).  Depth is float32 (camera.py:204-213) and seg is the raw mask with the
 uint8 cast commented out (camera.py:215-216), so both are omitted: a receipt must
@@ -33,6 +36,14 @@ GRIPPER_HIGH = 0.04                                               # placeholder
 #: (pick_and_place_env.py:39-43, :55-60), repeated here as test data.
 START_TRAY = [0.3, -0.7, 0.0]                                      # placeholder
 START_OBJECT = [0.3, -0.7, 0.1]                                    # placeholder
+#: Plane and table poses.  ``TemplateEnvironment.init`` registers both
+#: (template_env.py:83-92, :123-125) and ``obs`` publishes ``entity.state()``
+#: (template_env.py:190-191), which is ``{"pose": (position, quaternion)}``
+#: (object.py:476-488).  The numbers are the constructor defaults
+#: (object.py:39-40, template_env.py:45), repeated here as test data.
+START_PLANE = [0.0, 0.0, -0.3]                                     # placeholder
+START_TABLE = [0.0, 0.0, 0.0]                                      # placeholder
+_IDENTITY = [0.0, 0.0, 0.0, 1.0]                                   # placeholder
 #: Fraction of the joint error removed by one tick.
 JOINT_GAIN = 0.25                                                 # placeholder
 #: Upstream RGB frame (camera.py:18-19, :201): height 512, width 512, uint8 RGB.
@@ -139,6 +150,9 @@ class FakePickAndPlaceEnvironment:
         """Entity state plus the upstream shoulder rgb frame (one placeholder pixel)."""
         self._rgb.put(self._tick % 256)                            # placeholder
         return {
+            # template_env.py:123-125 and obs() at :190-191.  The entity pointer
+            # (object.py:488) is not JSON and is omitted, as the driver does.
+            "plane": {"pose": [list(START_PLANE), list(_IDENTITY)]},  # placeholder
             "robot": {
                 "joint_names": ["panda_joint{}".format(index) for index in range(1, JOINT_COUNT + 1)],
                 "positions": list(self._joints),
@@ -147,9 +161,9 @@ class FakePickAndPlaceEnvironment:
                 "ee_pose": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]],  # placeholder
                 "gripper_state": {"displacement": self._gripper},
             },
-            "tray": {"pose": [list(self._tray), [0.0, 0.0, 0.0, 1.0]]},   # placeholder
-            "object": {"pose": [list(self._object), [0.0, 0.0, 0.0, 1.0]]},  # placeholder
-            "tick": self._tick,
+            "table": {"pose": [list(START_TABLE), list(_IDENTITY)]},  # placeholder
+            "tray": {"pose": [list(self._tray), list(_IDENTITY)]},   # placeholder
+            "object": {"pose": [list(self._object), list(_IDENTITY)]},  # placeholder
             # template_env.py:127-128 and :197-202.  depth (camera.py:204-213) and seg
             # (camera.py:215-216) are not uint8 frames and are omitted.
             "shoulder_camera": {

@@ -70,8 +70,9 @@ that would share one camera name keep the first spelling; each later field
 gains a ``#2``, ``#3``, ... suffix so a render names one field.
 ``cap.world.render.v1`` is bound only when a publishable frame is in the
 observation.  It reads the frame the bridge already retained for the last
-observation.  It does not call ``env.render()``.  A renderer may advance or
-mutate native state, and this bridge cannot prove that a particular
+observation.  A render does not call ``env.render()``; the endpoint reads
+state around every invocation as for any other capability.  A renderer may
+advance or mutate native state, and this bridge cannot prove that a particular
 ``env.render`` does neither, so an environment whose observation has no
 descriptor-sized frame does not bind the capability.  The call publishes a
 lossless PNG through the endpoint artifact store and does not resample.  The
@@ -89,15 +90,17 @@ still receives the retained observation frame, and neither tick nor state
 hash changes.  The endpoint still refuses the call while its own latch is
 engaged, because the catalogue verb is ``invoke`` and a read is the only
 class the latch lets through.
-A frame-sized picture is never inline in a receipt, resource, snapshot or
-evidence.  ``info`` copies ``final_observation``, ``final_obs`` and
-``terminal_observation`` (and the same keys nested under ``final_info``), and
-any other ``info`` value that matches the observation space, use the same
-encoder.  Any other ``info`` array of at least ``frame_min_samples`` numbers
-becomes a descriptor when it is a uint8 frame, and an ``unavailable`` note
-otherwise.  The native checkpoint is opaque setter data and keeps its own
-bytes, inside its size bound.  A restored observation is the recorded
-snapshot.  The world document has no separate field for that fact.
+A frame-sized picture in the observation is never inline in a receipt,
+resource, snapshot or evidence.  The only ``info`` values this bridge
+re-encodes are copies of the observation under ``final_observation``,
+``final_obs`` and ``terminal_observation`` (and the same keys inside
+``final_info``).  Every other ``info`` value is the JSON the parent bridge
+published.  The native checkpoint is opaque setter data and keeps its own
+bytes, inside its size bound.  A restored observation is accepted only when
+it is exactly the document this bridge would have published for the space,
+including an empty observation from before the first reset.  A snapshot that
+still inlines a frame is refused and must be retaken.  The world document
+has no separate field for a recorded observation.
 
 The module is import-safe without gymnasium; pass a pre-built ``env=`` (tests
 use fakes) or ``env_id=`` for ``gym.make``.
@@ -124,6 +127,7 @@ from mhs.errors import MHSError
 from mhs.pixels import encode_png_rows, frame_descriptor
 from mhs.bridge.base import main as _bridge_main
 from mhs.bridge.dm_env_adapter import is_timestep_like
+from mhs.bridge.gym_checkpoint import MAX_DEPTH as _CHECKPOINT_MAX_DEPTH
 
 __all__ = ["GymnasiumBridge", "main"]
 
@@ -266,10 +270,18 @@ _DEFAULT_FRAME_MIN_SAMPLES = 16384
 _MAX_FRAME_MIN_SAMPLES = 16384
 _MAX_CAMERA_NAME = 64
 _MAX_FRAME_AXIS = 8192
-#: Frame classification walks a supported space to this depth.  Deeper than
-#: this, or a cycle, is a definition error when the bridge is built.  The
-#: derived action schema keeps its own shallower cap (``_MAX_SPACE_DEPTH``).
-_MAX_FRAME_DEPTH = 32
+# Depth accepted when the bridge is built: the smallest depth later stages can
+# carry.  Classification walks to the checkpoint JSON limit, and a camera name
+# longer than 64 characters is an ``unavailable`` omission rather than a
+# failure, so neither stage is tighter than checkpoint readback.  The world
+# document visits the observation one level down.  A tuple is ``{"items":
+# [child]}`` (two JSON levels) and a frame descriptor's shape integer sits
+# three levels under that node, so an all-tuple frame is the deepest encoding
+# (``2*N + 4``).  ``bounded_json`` refuses a node past ``MAX_DEPTH``.  One
+# budget covers every shape, so a space that would fail ``world``, snapshot
+# or step is a definition error here.  The derived action schema keeps its own
+# shallower cap (``_MAX_SPACE_DEPTH``).
+_MAX_FRAME_DEPTH = (_CHECKPOINT_MAX_DEPTH - 4) // 2
 #: Gymnasium observation copies. ``final_observation`` is the single-env key
 #: through 0.29; ``final_obs`` is the vector-env key. ``terminal_observation``
 #: is the copy Stable-Baselines3 and several fakes use. ``final_info`` is an
@@ -283,8 +295,12 @@ _UNAVAILABLE_CALLER = (
     "use a frame whose width and height are at most 8192 and whose camera name "
     "is at most 64 characters, or read the environment outside this endpoint"
 )
-_LEGACY_MISMATCH = (
-    "the legacy inline frame does not match the declared space (width, height, dtype or sample count)"
+_INLINE_FRAME = (
+    "a snapshot holding an inline frame cannot be restored by this version; retake the snapshot"
+)
+_OBSERVATION_MISMATCH = "observation does not match the declared space"
+_DESCRIPTOR_MISMATCH = (
+    "the frame descriptor does not match the declared space (shape, dtype or digest)"
 )
 _HOST_DTYPE_BYTES = {
     "bool": 1, "uint8": 1, "int8": 1, "uint16": 2, "int16": 2,
@@ -351,17 +367,6 @@ def _byte_bounds(space: Any) -> bool:
     if count < 1 or not lows or not highs:
         return False
     return _bound_is(lows, 0.0, count) and _bound_is(highs, 255.0, count)
-
-
-def _frame_space_shape(space: Any) -> tuple[int, ...] | None:
-    """The shape of a uint8 0..255 frame space, or None when ``space`` is not one."""
-
-    if _space_kind(space) != "box" or _dtype_name(getattr(space, "dtype", None)) != "uint8":
-        return None
-    shape = _frame_shape(_shape(space))
-    if shape is None or not _byte_bounds(space):
-        return None
-    return shape
 
 
 def _as_frame_bytes(data: Any, expected: int) -> bytes:
@@ -628,260 +633,49 @@ def _positive_shape(shape: Any) -> list[int] | None:
     return list(shape)
 
 
-def _legacy_frame_node(node: Any, field: _FrameField) -> Any:
-    """A restored frame node, checked before any native setter runs.
+def _is_inline_picture(node: Any) -> bool:
+    """True when ``node`` is the previous SDK's inline picture, not a descriptor."""
 
-    A descriptor must have exactly ``shape``, ``dtype`` and ``digest``, the
-    field's shape, dtype ``uint8`` and a ``sha256:`` digest.  The digest is
-    the recorded value: it is not recomputed from pixels the snapshot does not
-    carry.  An inline picture becomes a descriptor or an omission.  A picture
-    that is not the declared shape is :data:`_LEGACY_MISMATCH`.
-    """
-
-    if isinstance(node, dict) and "values" not in node and "frame" in node and "unavailable" not in node:
-        frame = node.get("frame")
-        expected = [int(axis) for axis in field.shape]
-        if (not isinstance(frame, dict) or set(frame) != {"shape", "dtype", "digest"}
-                or frame.get("dtype") != "uint8" or _positive_shape(frame.get("shape")) != expected
-                or not canonical.is_digest(frame.get("digest"))):
-            raise ValueError("the frame descriptor does not match the declared space (shape, dtype or digest)")
-        if not field.publishable:
-            raise ValueError("a descriptor was submitted for a frame that is not a camera")
-        return {"frame": {"shape": expected, "dtype": "uint8", "digest": frame["digest"]}}
-    if isinstance(node, dict) and "values" not in node and "unavailable" in node and "frame" not in node:
-        if field.publishable:
-            raise ValueError("an unavailable frame was submitted for a publishable camera")
-        body = node.get("unavailable")
-        expected = [int(axis) for axis in field.shape]
-        if (not isinstance(body, dict) or body.get("dtype") != "uint8"
-                or _positive_shape(body.get("shape")) != expected):
-            raise ValueError("the frame omission does not match the declared space")
-        return node
-    if isinstance(node, dict) and set(node) == {"values"}:
-        raw = node["values"]
-    elif isinstance(node, list):
-        raw = node
-    else:
-        raise ValueError(_LEGACY_MISMATCH)
-    try:
-        data = _frame_bytes(raw, field.shape)
-    except ValueError as exc:
-        raise ValueError(_LEGACY_MISMATCH) from exc
-    if field.publishable:
-        return _frame_descriptor(data, field.shape)
-    return _unavailable_frame(field.shape, field.name, digest=canonical.digest_bytes(data))
-
-
-def _write_legacy_field(root: Any, field: _FrameField, *, observation: bool) -> Any:
-    """Replace one frame node.  A missing key in a non-empty observation is a mismatch."""
-
-    if not field.path:
-        return _legacy_frame_node(root, field)
-    current = root
-    for index, (kind, key) in enumerate(field.path):
-        last = index == len(field.path) - 1
-        if kind == "key":
-            if not isinstance(current, dict) or str(key) not in current:
-                raise ValueError(_LEGACY_MISMATCH)
-            name = str(key)
-            if last:
-                current[name] = _legacy_frame_node(current[name], field)
-            else:
-                current = current[name]
-            continue
-        if observation:
-            items = current.get("items") if isinstance(current, dict) else None
-        else:
-            items = current if isinstance(current, list) else None
-        if not isinstance(items, list) or type(key) is not int or key < 0 or key >= len(items):
-            raise ValueError(_LEGACY_MISMATCH)
-        if last:
-            items[key] = _legacy_frame_node(items[key], field)
-        else:
-            current = items[key]
-    return root
-
-
-def _legacy_tree(root: Any, fields: list[_FrameField], *, observation: bool) -> Any:
-    # A snapshot taken before the first reset stores an empty observation.
-    # That document is not a frame, and it restores as it was recorded.
-    if observation and root == {}:
-        return root
-    if not fields or root is None:
-        return root
-    if any(not field.path for field in fields):
-        return _legacy_frame_node(root, next(field for field in fields if not field.path))
-    for field in fields:
-        root = _write_legacy_field(root, field, observation=observation)
-    return root
-
-
-def _is_pure_numeric(value: Any, depth: int = 0) -> bool:
-    if depth > _MAX_FRAME_DEPTH:
-        return False
-    if isinstance(value, bool) or isinstance(value, str):
-        return False
-    if isinstance(value, (int, float)):
+    if isinstance(node, list):
         return True
-    if isinstance(value, (list, tuple)):
-        return bool(value) and all(_is_pure_numeric(item, depth + 1) for item in value)
+    return (type(node) is dict and "values" in node
+            and "frame" not in node and "unavailable" not in node)
+
+
+def _is_number_tree(node: Any) -> bool:
+    """JSON a numeric Box, MultiDiscrete or MultiBinary leaf encodes as."""
+
+    if isinstance(node, bool) or type(node) in (int, float):
+        return True
+    if type(node) is list:
+        return all(_is_number_tree(item) for item in node)
     return False
 
 
-def _value_has_frame_shape(value: Any, shape: tuple[int, ...]) -> bool:
-    """True when ``value`` has ``shape``, without reading every sample."""
+def _require_frame_node(node: Any, field: _FrameField) -> None:
+    """A frame position is a descriptor, or an omission when it is not a camera.
 
-    value_shape = getattr(value, "shape", None)
-    if value_shape is not None:
-        try:
-            return tuple(int(axis) for axis in value_shape) == tuple(shape)
-        except (TypeError, ValueError):
-            return False
-    current = value
-    for axis in shape:
-        if isinstance(current, (str, bytes)) or not isinstance(current, (list, tuple)) or len(current) != axis:
-            return False
-        current = current[0] if current else None
-    return True
+    The digest is the recorded value: it is not recomputed from pixels the
+    snapshot does not hold.  An inline picture is refused.  This version does
+    not convert one.
+    """
 
-
-def _as_uint8_frame(value: Any) -> tuple[bytes, tuple[int, ...]] | None:
-    """C-order bytes of a uint8 image, or None when ``value`` is not one."""
-
-    dtype_name = _dtype_name(getattr(value, "dtype", None))
-    value_shape = getattr(value, "shape", None)
-    if dtype_name == "uint8" and value_shape is not None:
-        try:
-            axes = tuple(int(item) for item in value_shape)
-        except (TypeError, ValueError):
-            return None
-        frame = _frame_shape(axes)
-        if frame is None:
-            return None
-        try:
-            return _frame_bytes(value, frame), frame
-        except ValueError:
-            return None
-    if not isinstance(value, (list, tuple)) or not value:
-        return None
-    axes: list[int] = []
-    current: Any = value
-    seen: set[int] = set()
-    while isinstance(current, (list, tuple)) and current and len(axes) < 3 and id(current) not in seen:
-        seen.add(id(current))
-        axes.append(len(current))
-        current = current[0]
-    frame = _frame_shape(tuple(axes))
-    if frame is None:
-        return None
-    try:
-        return _frame_bytes(value, frame), frame
-    except ValueError:
-        return None
-
-
-def _json_number_count(value: Any, depth: int = 0) -> int:
-    """How many JSON numbers ``value`` contains, arrays and objects included."""
-
-    if depth > _MAX_FRAME_DEPTH:
-        return 0
-    if isinstance(value, bool) or value is None or isinstance(value, str):
-        return 0
-    if isinstance(value, (int, float)):
-        return 1
-    if isinstance(value, Mapping):
-        return sum(_json_number_count(item, depth + 1) for item in value.values())
-    if isinstance(value, (list, tuple)):
-        return sum(_json_number_count(item, depth + 1) for item in value)
-    size = getattr(value, "size", None)
-    if isinstance(size, int) and not isinstance(size, bool) and size >= 0 and callable(getattr(value, "tolist", None)):
-        return int(size)
-    return 0
-
-
-def _omitted_info_array(count: int) -> dict[str, Any]:
-    return {"unavailable": {
-        "reason": "an info array of at least %d elements is omitted" % count,
-        "caller": _UNAVAILABLE_CALLER,
-    }}
-
-
-def _scrub_json_arrays(value: Any, min_samples: int) -> Any:
-    """Drop a JSON array of at least ``min_samples`` numbers.  A descriptor stays."""
-
-    if isinstance(value, dict):
-        if "frame" in value and "values" not in value:
-            return value
-        return {str(key): _scrub_json_arrays(item, min_samples) for key, item in value.items()}
-    if isinstance(value, list):
-        if _json_number_count(value) >= min_samples:
-            return _omitted_info_array(min_samples)
-        return [_scrub_json_arrays(item, min_samples) for item in value]
-    return value
-
-
-def _require_descriptor_syntax(node: Any, seen: set[int] | None = None) -> None:
-    """Every ``frame`` object has shape, dtype ``uint8`` and a ``sha256:`` digest."""
-
-    if seen is None:
-        seen = set()
-    if isinstance(node, (dict, list)):
-        ident = id(node)
-        if ident in seen:
-            raise ValueError("the snapshot contains a cycle")
-        seen.add(ident)
-        try:
-            if isinstance(node, dict) and "frame" in node:
-                frame = node.get("frame")
-                if (not isinstance(frame, dict) or set(frame) != {"shape", "dtype", "digest"}
-                        or frame.get("dtype") != "uint8" or _positive_shape(frame.get("shape")) is None
-                        or not canonical.is_digest(frame.get("digest"))):
-                    raise ValueError(
-                        "the frame descriptor does not match the declared space (shape, dtype or digest)")
-            children = node.values() if isinstance(node, dict) else node
-            for item in children:
-                _require_descriptor_syntax(item, seen)
-        finally:
-            seen.discard(ident)
-
-
-def _legacy_info(info: Any, fields: list[_FrameField], min_samples: int) -> Any:
-    """Observation copies become descriptors.  Any other large array is omitted."""
-
-    if not isinstance(info, dict):
-        return _scrub_json_arrays(info, min_samples)
-    out: dict[str, Any] = {}
-    for key, item in info.items():
-        name = str(key)
-        if name in _INFO_OBSERVATION_KEYS:
-            out[name] = _legacy_tree(item, fields, observation=False)
-        elif name == _INFO_NESTED_KEY and isinstance(item, dict):
-            out[name] = _legacy_info(item, fields, min_samples)
-        else:
-            out[name] = _scrub_json_arrays(item, min_samples)
-    _require_descriptor_syntax(out)
-    return out
-
-
-def _dig(value: Any, path: tuple) -> Any:
-    current = value
-    for kind, key in path:
-        if kind == "key":
-            if not isinstance(current, Mapping) or key not in current:
-                raise ValueError("observation is missing a frame field")
-            current = current[key]
-            continue
-        if not isinstance(current, (list, tuple)) or type(key) is not int or key >= len(current):
-            raise ValueError("observation is missing a frame item")
-        current = current[key]
-    return current
-
-
-def _space_at(space: Any, path: tuple) -> Any:
-    current = space
-    for _kind, key in path:
-        current = current.spaces[key]
-    return current
+    if _is_inline_picture(node):
+        raise ValueError(_INLINE_FRAME)
+    expected = [int(axis) for axis in field.shape]
+    if field.publishable:
+        frame = node.get("frame") if type(node) is dict and set(node) == {"frame"} else None
+        if (type(frame) is not dict or set(frame) != {"shape", "dtype", "digest"}
+                or frame.get("dtype") != "uint8" or _positive_shape(frame.get("shape")) != expected
+                or not canonical.is_digest(frame.get("digest"))):
+            raise ValueError(_DESCRIPTOR_MISMATCH)
+        return
+    body = node.get("unavailable") if type(node) is dict and set(node) == {"unavailable"} else None
+    if (type(body) is not dict or set(body) != {"reason", "shape", "dtype", "digest", "caller"}
+            or type(body.get("reason")) is not str or type(body.get("caller")) is not str
+            or body.get("dtype") != "uint8" or _positive_shape(body.get("shape")) != expected
+            or not canonical.is_digest(body.get("digest"))):
+        raise ValueError("the frame omission does not match the declared space")
 
 
 def _png_bytes(data: bytes, shape: tuple[int, ...], max_bytes: int) -> tuple[bytes, int, int]:
@@ -1082,9 +876,6 @@ class GymnasiumBridge(Bridge):
         #: Frame classification for ``(id(root space), threshold)``.  Two fields
         #: that share one Box are two entries; bounds are memoised inside one pass.
         self._frame_field_cache: dict[tuple[int, int], list[_FrameField]] = {}
-        #: ``(kind, frame shape or None)`` for ``(id(space), threshold)``.  The
-        #: shape is the classified root frame, so a step does not re-read bounds.
-        self._match_cache: dict[tuple[int, int], tuple[str | None, tuple[int, ...] | None]] = {}
         self._enum_decision: dict[tuple, bool] = {}
         #: Fidelity the driver will publish, installed before ``capabilities`` so the
         #: camera-enum budget uses the same gaps the MCP tool description will.
@@ -2088,81 +1879,86 @@ class GymnasiumBridge(Bridge):
                     for index, (item, sub) in enumerate(zip(value, spaces))]
         return jsonable(value)
 
-    def _space_match(self, space: Any) -> tuple[str | None, tuple[int, ...] | None]:
-        """``(kind, root frame shape)`` of ``space``, computed once per space identity.
+    def _require_published(self, node: Any, space: Any, path: tuple,
+                            fields: Mapping[tuple, _FrameField], *, copy: bool) -> None:
+        """Refuse ``node`` unless it is what the observation encoder writes for ``space``.
 
-        A descriptor-sized root frame keeps the shape from classification.  The
-        per-step ``info`` walk then compares shapes and does not flatten bounds.
+        ``copy`` is an ``info`` observation copy: a tuple is a raw list and a
+        non-frame leaf is raw JSON.  The observation document wraps those the
+        other way (``{"items"}``, ``{"values"}``, ``{"index"}``).  A descriptor
+        is required only at a classified frame position, so a ``Dict`` field
+        named ``frame`` stays an ordinary field.
         """
 
-        key = (id(space) if space is not None else 0, self._frame_min_samples)
-        cached = self._match_cache.get(key)
-        if cached is not None:
-            return cached
+        if not copy and not path and node == {}:
+            # A snapshot taken before the first reset stores an empty observation.
+            return
+        field = fields.get(path)
+        if field is not None:
+            _require_frame_node(node, field)
+            return
         kind = _space_kind(space)
-        shape: tuple[int, ...] | None = None
-        if kind not in ("dict", "tuple"):
-            if space is self.observation_space:
-                root = next((field for field in self._frame_fields() if not field.path), None)
-                if root is not None:
-                    shape = root.shape
-            if shape is None:
-                shape = _frame_space_shape(space)
-        found = (kind, shape)
-        self._match_cache[key] = found
-        return found
-
-    def _could_be_observation(self, value: Any, space: Any) -> bool:
-        """True when ``value`` has the container or the frame shape of ``space``.
-
-        A frame box does not match every ``info`` leaf.  Treating it as a match
-        runs the frame encoder, and its mismatch, on each leaf of every step.
-        """
-
-        kind, shape = self._space_match(space)
         if kind == "dict":
-            if not isinstance(value, Mapping):
-                return False
-            entries = {key for _alias, key, _sub in _observation_entries(space)}
-            return set(value.keys()) == entries
+            if type(node) is not dict:
+                raise ValueError(_OBSERVATION_MISMATCH)
+            entries = {key: sub for _alias, key, sub in _observation_entries(space)}
+            expected = {str(key): (key, sub) for key, sub in entries.items()}
+            if set(node) != set(expected):
+                raise ValueError(_OBSERVATION_MISMATCH)
+            for name, (key, sub) in expected.items():
+                self._require_published(node[name], sub, path + (("key", key),), fields, copy=copy)
+            return
         if kind == "tuple":
             spaces = tuple(getattr(space, "spaces", ()) or ())
-            return isinstance(value, (list, tuple)) and len(value) == len(spaces)
-        return shape is not None and _value_has_frame_shape(value, shape)
+            if copy:
+                items = node if type(node) is list else None
+            else:
+                items = node.get("items") if type(node) is dict and set(node) == {"items"} else None
+            if type(items) is not list or len(items) != len(spaces):
+                raise ValueError(_OBSERVATION_MISMATCH)
+            for index, (item, sub) in enumerate(zip(items, spaces)):
+                self._require_published(item, sub, path + (("index", index),), fields, copy=copy)
+            return
+        if kind == "discrete":
+            if copy:
+                if type(node) is not int:
+                    raise ValueError(_OBSERVATION_MISMATCH)
+                return
+            if (type(node) is not dict or set(node) != {"index"}
+                    or type(node.get("index")) is not int):
+                raise ValueError(_OBSERVATION_MISMATCH)
+            return
+        if kind in ("box", "multidiscrete", "multibinary"):
+            if copy:
+                if not _is_number_tree(node):
+                    raise ValueError(_OBSERVATION_MISMATCH)
+                return
+            if (type(node) is not dict or set(node) != {"values"}
+                    or not _is_number_tree(node.get("values"))):
+                raise ValueError(_OBSERVATION_MISMATCH)
+            return
+        if not copy and type(node) is not dict:
+            raise ValueError(_OBSERVATION_MISMATCH)
 
-    def _observation_copy_or_none(self, value: Any, space: Any, fields: Mapping[tuple, _FrameField]) -> Any:
-        """The observation encoder when ``value`` matches ``space``, else None."""
+    def _require_published_info(self, info: Any, space: Any, fields: Mapping[tuple, _FrameField]) -> None:
+        """Observation-copy keys must be the encoded copy.  Every other value stays."""
 
-        if not self._could_be_observation(value, space):
-            return None
-        try:
-            encoded = self._encode_copy(value, space, (), fields)
-        except (ValueError, MappingError, TypeError):
-            return None
-        if _json_number_count(encoded) >= self._frame_min_samples:
-            return None
-        return encoded
+        if type(info) is not dict:
+            raise ValueError(_OBSERVATION_MISMATCH)
+        for key, item in info.items():
+            if type(key) is not str:
+                raise ValueError(_OBSERVATION_MISMATCH)
+            if key in _INFO_OBSERVATION_KEYS:
+                if item is None:
+                    continue
+                self._require_published(item, space, (), fields, copy=True)
+            elif key == _INFO_NESTED_KEY and type(item) is dict:
+                self._require_published_info(item, space, fields)
 
-    def _scrub_info_value(self, value: Any) -> Any:
-        """A descriptor, an omission note, or ordinary JSON.  No large number array."""
+    def _rewrite_info(self, info: Mapping[str, Any], space: Any,
+                      fields: Mapping[tuple, _FrameField]) -> dict[str, Any]:
+        """Encode Gymnasium's observation copies.  Every other value is ``jsonable``."""
 
-        frame = _as_uint8_frame(value)
-        if frame is not None and _element_count(frame[1]) >= self._frame_min_samples:
-            data, shape = frame
-            if _publishable_camera("info", shape):
-                return _frame_descriptor(data, shape)
-            return _unavailable_frame(shape, "info", digest=canonical.digest_bytes(data))
-        if isinstance(value, Mapping):
-            return {str(key): self._scrub_info_value(item) for key, item in value.items()}
-        count = _json_number_count(value)
-        shaped = getattr(value, "shape", None) is not None
-        if count >= self._frame_min_samples and (shaped or _is_pure_numeric(value)):
-            return _omitted_info_array(self._frame_min_samples)
-        if isinstance(value, (list, tuple)):
-            return [self._scrub_info_value(item) for item in value]
-        return jsonable(value)
-
-    def _rewrite_info(self, info: Mapping[str, Any], space: Any, fields: Mapping[tuple, _FrameField]) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for key, item in info.items():
             name = str(key)
@@ -2171,32 +1967,19 @@ class GymnasiumBridge(Bridge):
             elif name == _INFO_NESTED_KEY and isinstance(item, Mapping):
                 out[name] = self._rewrite_info(item, space, fields)
             else:
-                copied = self._observation_copy_or_none(item, space, fields)
-                out[name] = self._scrub_info_value(item) if copied is None else copied
+                out[name] = jsonable(item)
         return out
 
-    def _info_needs_rewrite(self, info: Mapping[str, Any], space: Any) -> bool:
-        if _info_mentions_observation(info):
-            return True
-        if any(_json_number_count(item) >= self._frame_min_samples for item in info.values()):
-            return True
-        if not self._frame_fields():
-            return False
-        return any(self._could_be_observation(item, space) for item in info.values())
-
     def _encode_info(self, info: Any, space: Any) -> Any:
-        """Served ``info``.  Without a frame copy or a large array this is ``jsonable``, byte for byte."""
+        """Served ``info``.  Without an observation copy this is ``jsonable``, as the parent bridge."""
 
         if not isinstance(info, Mapping):
             try:
-                plain = jsonable(info)
+                return jsonable(info)
             except MappingError:
                 return {}
-            if _json_number_count(plain) >= self._frame_min_samples:
-                return _omitted_info_array(self._frame_min_samples)
-            return plain
         raw = dict(info)
-        if not self._info_needs_rewrite(raw, space):
+        if not _info_mentions_observation(raw):
             try:
                 return jsonable(raw)
             except MappingError:
@@ -3246,14 +3029,12 @@ class GymnasiumBridge(Bridge):
             raise make_mhs_error("MHS.CONFLICT.SNAPSHOT_MISMATCH", "Gym checkpoint fields/configuration differ",
                                  {"retryable": False})
         try:
-            # On the copied world, before restore compares digests and before the
-            # setter runs.  An inline picture becomes a descriptor or an omission.
-            # The native checkpoint is not rewritten.
-            fields = self._frame_fields()
-            world["observation"] = _legacy_tree(world["observation"], fields, observation=True)
-            world["info"] = _legacy_info(world["info"], fields, self._frame_min_samples)
-            _require_descriptor_syntax(world["observation"])
-            _require_descriptor_syntax(world["info"])
+            # Before the setter.  The observation must already be the document
+            # this bridge publishes.  Nothing is rewritten, and the native
+            # checkpoint is not inspected.
+            fields = self._fields_by_path()
+            self._require_published(world["observation"], self.observation_space, (), fields, copy=False)
+            self._require_published_info(world["info"], self.observation_space, fields)
         except ValueError as exc:
             raise make_mhs_error("MHS.CONFLICT.SNAPSHOT_MISMATCH", str(exc), {"retryable": False}) from exc
         return world

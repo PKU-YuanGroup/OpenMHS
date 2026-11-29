@@ -3697,13 +3697,13 @@ class MHSServer:
                 normalized_state: Mapping[str, Any] | None = None
                 if callable(validator):
                     try:
-                        # The receipt keeps the submitted envelope.  The validator may
-                        # rewrite its argument (a legacy inline frame becomes a
-                        # descriptor), so it sees a copy.
+                        # The validator sees a copy and does not rewrite it.  A
+                        # refusal carries no submitted state: the receipt must
+                        # not echo an observation this bridge would not publish.
                         normalized_state = self._restore_document(device, validator(copy.deepcopy(state)))
                     except MHSError as exc:
                         self._finish_inflight(device.device_id, command_id, digest)
-                        return _reject(exc, digest=digest, input_payload={"snapshot": state})
+                        return _reject(exc, digest=digest)
                 expected_hash = (self._state_document_hash(device, normalized_state)
                                  if normalized_state is not None else claimed_hash)
                 previous_state: dict[str, Any] = {}
@@ -3826,6 +3826,10 @@ class MHSServer:
                bump=True, revision_before=revision_before)
 
         self._bump_revision(device, session)
+        # The state this receipt returns is the one just read back.  Its
+        # state_hash is the hash of that document, which the check above
+        # already required to equal the snapshot.
+        returned_state = _plain(actual_document)
         receipt = self._receipt(
             session=session,
             device=device,
@@ -3835,7 +3839,7 @@ class MHSServer:
             input_payload={"snapshot": state},
             input_digest=digest,
             status="completed",
-            output={"restored": True, "state": _plain(state), "state_hash": expected_hash},
+            output={"restored": True, "state": returned_state, "state_hash": actual_hash},
             effects=[{"kind": "simulation.restore", "summary": "state restored from snapshot",
                       "reversible": True, "severity": "R0"}],
             revision_before=revision_before,
