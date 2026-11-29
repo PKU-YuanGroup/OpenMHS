@@ -162,9 +162,10 @@ class FrankaHand(Driver):
              source="vendor_doc", ref="docs/robot-state.md:203"),
         Fact("Neither gripper backend reads a real grip force, and the commanded force is not applied as a limit",
              source="vendor_doc", ref="docs/robot-state.md:203"),
-        Fact("Requested speed and grasp force are ignored. The PD servo computes force per finger and clips it at "
-             "±100 N per finger. Grasp detection uses stall width, and temperature is a fixed stub",
+        Fact("The PD servo computes force per finger and clips it to ±FINGER_FORCE_LIMIT",
              source="upstream_code", ref="franka_sim/mujoco_franka_sim.py:858-863"),
+        Fact("FINGER_FORCE_LIMIT, the per-finger force cap, is 100 N",
+             source="upstream_code", ref="franka_sim/mujoco_franka_sim.py:74"),
         Fact("stop() drives the fingers fully open and reuses the homing path; the real Franka Hand halts in place, "
              "so a client that stops mid-grasp sees the object released in the simulator",
              source="vendor_doc", ref="docs/robot-state.md:271-276"),
@@ -176,8 +177,11 @@ class FrankaHand(Driver):
              source="upstream_code", ref="franka_sim/gripper/physics.py:189-190"),
         Fact("The reported temperature is a stub, constant 30 Cel", source="vendor_doc",
              ref="docs/robot-state.md:204"),
-        Fact("The scene has no graspable body. A free-space grasp reports success whenever the measured closing width "
-             "falls strictly within the requested epsilon band, including sufficiently small non-zero requests",
+        Fact("The shipped scene contains the arm, the hand and the ground, and no graspable body",
+             source="vendor_doc", ref="docs/robot-state.md:209-210"),
+        Fact("A grasp reports success only when the measured closing width falls strictly inside the requested "
+             "epsilon band. This package requests a ±5 mm band (driver.py:43, :47-48 and :365-366), so a sufficiently "
+             "small non-zero width can succeed when the fingers close on nothing",
              source="upstream_code", ref="franka_sim/gripper/physics.py:198-204"),
         Fact("homing drives the fingers fully open, blocks until they settle, clears the grasp and stuck state and "
              "always reports success", source="upstream_code", ref="franka_sim/gripper/physics.py:145-154"),

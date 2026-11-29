@@ -37,7 +37,9 @@ package.
 
 The class-level `fidelity` is the fake backend's contract (F0, engine `mujoco:go1 scene`, determinism `seeded`
 with `seed_control` `none`, `timestep_ms` 2.0, lockstep clock, full reset and the fake's own gaps). The F0 level
-is the stand-in's; the determinism kind is the one published on main.
+is the stand-in's; the determinism kind is the one published on main. Reset accepts the seed argument, restores a
+fixed start and echoes the configured seed `0` (`MHS/sdk/src/mhs/driver/families.py:2176-2183`,
+`MHS/sdk/src/mhs/bridge/mujoco.py:103`, `:114`, `:522-529`; the fake regression sends `7` and expects `0`).
 `fidelity_by_backend["sim"]` is the real MuJoCo 2.3.0 model's F1 contract: engine `mujoco:go1 scene`
 (`unitree_go1/scene_torque.xml:1`; `requirements.txt:7` pins 2.3.0), determinism `none` with `seed_control` `none`
 (the seed input is accepted for the class contract and the receipt echoes the configured seed 0,

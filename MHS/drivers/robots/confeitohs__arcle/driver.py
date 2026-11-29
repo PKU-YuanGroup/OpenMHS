@@ -184,11 +184,11 @@ class RawARC(GymnasiumDriver):
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "reset(seed) reaches gym.Env.reset (arcle/envs/base.py:70) and sets np_random, but the "
-                         "problem index and the sub-problem are drawn uniformly from numpy's global random "
-                         "generator (arcle/loaders/loader.py:49-53 when its rng is None, arcle/envs/base.py:99 "
-                         "and :104), which reset(seed) does not seed, so a seed does not reproduce the initial "
-                         "problem; the transition model itself is deterministic. Two seeded runs on fresh "
+                "notes": "reset(seed) reaches gym.Env.reset (arcle/envs/base.py:70). With both indices "
+                         "unspecified, the problem index and the sub-problem are drawn uniformly from NumPy's "
+                         "global random generator (arcle/loaders/loader.py:47-53, arcle/envs/base.py:87-106), "
+                         "which reset(seed) does not seed, so a seed does not reproduce the initial "
+                         "problem; the transition model itself is deterministic. Two seeded sim runs on fresh "
                          "endpoints differed (measured 2026-11-29)",
             },
             "timestep_ms": 0,

@@ -97,8 +97,10 @@ class QuadrupedRl(MujocoDriver):
         "determinism": {
             "kind": "seeded",
             "seed_control": "none",
-            "notes": "the fake has no RNG: its transition is plain arithmetic on the MJCF's model shape, and the "
-                     "bridge's seed input is recorded only for the class contract. The upstream reset draws qpos "
+            "notes": "the fake has no RNG: its transition is plain arithmetic on the MJCF's model shape. "
+                     "Reset accepts the seed argument, restores a fixed start and echoes the configured seed 0 "
+                     "(MHS/sdk/src/mhs/driver/families.py:2176-2183; "
+                     "MHS/sdk/src/mhs/bridge/mujoco.py:103, :114, :522-529). The upstream reset draws qpos "
                      "noise and a desired velocity from numpy's generator (go1_mujoco_env.py:417-453), which the "
                      "fake does not model",
         },

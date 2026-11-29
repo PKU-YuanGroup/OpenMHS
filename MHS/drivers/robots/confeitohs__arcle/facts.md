@@ -43,7 +43,7 @@ Fidelity contract: the class-level `fidelity = {...}` describes the fake (engine
 clock `lockstep`, reset `full`, no snapshot and restore). `fidelity_by_backend["sim"]` describes the real environment:
 engine `gymnasium:ARCLE/RawARCEnv-v0`, level F0 (discrete ARC grid transitions, no physics or dynamics), determinism
 `none` with `seed_control` `none` because reset(seed) does not control the global NumPy problem and
-sub-problem draws (`arcle/loaders/loader.py:49-53`, `arcle/envs/base.py:95-106`) and two seeded runs on fresh
+sub-problem draws (`arcle/loaders/loader.py:47-53`, `arcle/envs/base.py:87-106`) and two seeded sim runs on fresh
 endpoints differed (measured 2026-11-29), timestep 0 ms (event-driven
 analytic model; one tick is one operation), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
 restore. The gaps say what is not modelled, that the reset seed does not control default problem or sub-problem
