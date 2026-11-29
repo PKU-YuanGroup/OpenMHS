@@ -2586,7 +2586,9 @@ class GymnasiumBridge(Bridge):
         """
 
         if self._frames_reentered():
-            return bool(self._frame_world)
+            # Read the decision only: the environment is not read while the lock is owned.
+            frames = self._frames
+            return frames is not None and frames is not _REPLACED and frames.plan is not None
         env = self._env
         for attempt in (0, 1):
             other = None
@@ -2602,6 +2604,8 @@ class GymnasiumBridge(Bridge):
                     other = frames                      # a decision for another object than the sample
                 elif self._process is not None:
                     self._frames = _REPLACED            # a process host: main's documents
+                    if self._frames_released:           # released by a finaliser at this very point
+                        self._frames = None
                     return False
             if other is None:
                 break
@@ -2612,6 +2616,8 @@ class GymnasiumBridge(Bridge):
             with self._frames_lock:
                 if not self._frames_released and self._frames is other:
                     self._frames = _REPLACED            # the environment was replaced: main's documents
+                    if self._frames_released:           # released by a finaliser at this very point
+                        self._frames = None
             return False
         else:
             return False
