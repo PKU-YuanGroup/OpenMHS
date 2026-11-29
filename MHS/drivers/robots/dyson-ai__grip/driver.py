@@ -14,9 +14,13 @@ the upstream action object (``joint_position_cmd`` and ``gripper_cmd``);
 has no ``action_space``/``observation_space`` (base_env.py:8-92), so a
 ``GymnasiumDriver`` cannot derive a contract either.
 
-The device is simulated (R0): there is no hardware backend, no hardware e-stop
-path and no operator-required limit.  The gate cannot import pybullet, NumPy or
-the clone, so the checked ``fake`` backend is this package's pure-Python
+The device is simulated (R0): there is no hardware backend and no hardware
+e-stop path.  ``action.joint_position_cmd`` and ``action.gripper_cmd`` are
+``operator_required`` because the pinned clone states no numeric range for
+either command (template_env.py:167-168 and :208-209, bullet_robot.py:896-906,
+panda_gripper.py:60-65).  ``site-limits.example.json`` is example operator
+data, not a device bound.  The gate cannot import pybullet, NumPy or the
+clone, so the checked ``fake`` backend is this package's pure-Python
 stand-in (fake.py); it was never compared with the upstream simulator.  This
 package is model-authored and unreviewed.
 
@@ -44,7 +48,7 @@ import sys
 from types import MappingProxyType
 
 from mhs import canonical
-from mhs.driver import Driver, DriverFailed, Fact, Field, action, read, reset
+from mhs.driver import Driver, DriverFailed, Fact, Field, Limit, action, read, reset
 
 from .adapter import EnvironmentAdapter
 from .sim import configuration
@@ -61,6 +65,28 @@ PYPROJECT = "pyproject.toml"
 
 #: The Franka Panda arm has seven actuated joints (panda_robot.py:57-59).
 JOINT_COUNT = 7
+#: The clone states no numeric command range. step passes joint_position_cmd to
+#: set_angles (template_env.py:167-168), which writes targetPositions with no
+#: clip (bullet_robot.py:896-906). Runtime joint limits come from the external
+#: pybullet_data URDF (panda_robot.py:13-15, bullet_robot.py:312-323). sample
+#: draws np.random.randn(7) (template_env.py:208).
+_JOINT_LIMIT = Limit.operator_required(
+    "The pinned clone states no numeric range for joint_position_cmd. "
+    "step passes it to set_angles (grip/environments/template_env.py:167-168), "
+    "which writes targetPositions with no clip (grip/robot/bullet_robot.py:896-906). "
+    "Joint limits are read at runtime from the pybullet_data URDF "
+    "(grip/robot/panda_robot.py:13-15; grip/robot/bullet_robot.py:312-323), "
+    "and sample draws np.random.randn(7) (grip/environments/template_env.py:208).")
+#: A numeric gripper_cmd is a delta finger distance. step passes it to
+#: apply_gripper_delta_action (template_env.py:174), which clips each finger
+#: position to its runtime URDF limit (panda_gripper.py:60-65), not the delta.
+#: sample draws np.random.randn() (template_env.py:209).
+_GRIPPER_LIMIT = Limit.operator_required(
+    "The pinned clone states no numeric range for numeric gripper_cmd. "
+    "step passes it to apply_gripper_delta_action (grip/environments/template_env.py:174), "
+    "which adds the delta and clips each finger to its runtime URDF limit "
+    "(grip/robot/panda_gripper.py:60-65), not the delta. "
+    "sample draws np.random.randn() (grip/environments/template_env.py:209).")
 #: ``TemplateEnvironment.__init__`` default seed (template_env.py:34).
 DEFAULT_SEED = 77
 #: One environment tick runs ``sim_steps`` (10) world steps of ``time_step``
@@ -366,11 +392,13 @@ class GripPickAndPlace(Driver):
                                 properties={
                                     "joint_position_cmd": Field(
                                         "array", items="number", length=JOINT_COUNT, unit="rad", required=False,
-                                        description="Seven Franka Panda joint angles"),
+                                        description="Seven Franka Panda joint angles",
+                                        limit=_JOINT_LIMIT),
                                     "gripper_cmd": Field(
                                         "number", unit="m", required=False,
                                         description="Gripper delta finger-distance command (the upstream 'open'/'close' "
-                                                    "strings are not exposed)"),
+                                                    "strings are not exposed)",
+                                        limit=_GRIPPER_LIMIT),
                                 }),
             })
     def step(self, ticks: int, action=None) -> dict:

@@ -8,8 +8,8 @@ seed/options and returns the observation, and ``step`` returns the four-tuple
 ``(observation, reward, done, info)`` (``base_tactile_env.py:166-185``); the bridge handles both the legacy
 ``seed``/``reset`` fallback and the four-tuple.  The card's helper expresses the interface; this is not a deviation.
 
-The device is simulated (``mode = "simulated"``, R1: the capability advances a simulated robot arm, which the safety
-spec classifies as simulation stepping, MHS-004 section 2.1).  There is no hardware backend, no serial port and no
+The device is simulated (``mode = "simulated"``, R0: every effect of a step is confined to simulated state, which
+MHS/spec/04-safety.md section 2.1 classifies as isolated simulation stepping).  There is no hardware backend, no serial port and no
 robot API in the clone path used here, so the package fake in ``fake.py`` is the only declared backend.  The fake is
 a pure Python kinematic stand-in because the acceptance gate does not install the upstream stack; the package never
 imports the clone.  A backend name outside ``backends`` (``sim``) is served by ``gym.make(env_id)``
@@ -44,7 +44,7 @@ class TactileEdgeFollow(GymnasiumDriver):
     native = "tactile_gym.rl_envs.exploration.edge_follow.edge_follow_env:EdgeFollowEnv"
     backends = {"fake": ".fake:FakeEdgeFollowEnv"}
     action_space_ref = f"{ENV}:140"
-    risk = "R1"
+    risk = "R0"   # isolated simulation stepping (MHS/spec/04-safety.md section 2.1)
     display_name = "tactile_gym edge_follow-v0 (PyBullet simulation)"
     vendor, model = "ac-93", "tactile_gym edge_follow-v0"
     tags = ["tactile", "edge-follow", "pybullet", "robot-arm", "exploration", "reinforcement-learning",

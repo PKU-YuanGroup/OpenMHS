@@ -32,13 +32,14 @@ derives from the fake's `Box(-0.25, 0.25, shape=(2,))` (`action.values` with sou
 `tactile_gym/rl_envs/exploration/edge_follow/edge_follow_env.py:140`). `ticks` is bounded by
 `GymnasiumDriver.max_ticks` (10000 by default). The TCP limits at `edge_follow_env.py:71-79` are limits of the
 simulated robot controller, not of this interface, so they are stated as a Fact and not as a Limit. The device is
-simulated (R1), so no limit is `operator_required` and there is no operator overlay (`site-limits.example.json`).
+simulated (R0), so no limit is `operator_required` and there is no operator overlay (`site-limits.example.json`).
 
 ## Risk
 
-The device is `mode = "simulated"` and `risk = "R1"`. The package has no hardware backend and never touches a
-PyBullet process or a robot. The R1 classification follows MHS-004 section 2.1, which lists simulation stepping as a
-low-energy bounded action; the card's `safety.risk_floor` is R0 and is not exceeded downward. Because the driver is
+The device is `mode = "simulated"` and `risk = "R0"`. The package has no hardware backend and never touches a
+robot. The R0 classification follows MHS/spec/04-safety.md section 2.1: isolated simulation stepping has no physical
+effect, and that section says it corrects the earlier placement of simulation stepping among the R1 examples, which
+this package had followed until 2026-11-28. The card's `safety.risk_floor` is R0. Because the driver is
 simulated, no independent physical stop exists and none is claimed: an e-stop is the runtime's software latch, after
 which no step or reset is accepted until `mhs.safety.reset` clears the latch, and the last state stays readable. The
 e-stop is not a hardware safety function and nothing here was tested on hardware.

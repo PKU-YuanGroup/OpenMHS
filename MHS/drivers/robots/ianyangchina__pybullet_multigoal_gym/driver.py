@@ -11,7 +11,7 @@ five blocks.
 A GymnasiumDriver is configuration only.  The bridge derives ``cap.world.step.v1`` (``{ticks, action}`` with the
 action ``{values}`` bounded element by element by the environment's ``Box(-1, 1)``), ``cap.world.reset.v1``
 (``{seed, options}``) and ``cap.world.seed.v1`` (``{seed}``) from the environment.  The device is simulated and has
-no hardware backend.  The risk is R1, not R0, because every step advances a simulated robot arm (simulation
+no hardware backend.  The risk is R0: every effect of a step is confined to simulated state (isolated simulation
 stepping, MHS/spec/04-safety.md section 2.1), and there is no physical effect outside the process; no independent
 hardware e-stop exists or is claimed.
 
@@ -73,7 +73,7 @@ class KukaBlockStack(GymnasiumDriver):
     display_name = "pybullet_multigoal_gym KukaBlockStack (parallel jaw, sparse reward)"
     vendor, model = "Xintong Yang", "KukaBlockStackParallelGripSparseReward-v0"
     device_kind = "world.sim"
-    risk = "R1"
+    risk = "R0"   # isolated simulation stepping (MHS/spec/04-safety.md section 2.1)
     tags = ["kuka", "iiwa14", "block-stack", "manipulation", "pybullet", "reinforcement-learning", "simulation",
             "gym"]
     facts = [
