@@ -36,7 +36,12 @@ actuation unless its policy document sets `allow_hardware: true`.
 | `--token-file PATH` | bearer token for `--endpoint`; the endpoint binds the session principal to it |
 
 stdout carries one JSON-RPC object per line (at most 4 MiB); diagnostics go to
-stderr. Both launchers describe every input property (type, unit, enforced
+stderr. A longer inbound line is refused and is not dispatched. When a bounded
+prefix of that line contains a complete top-level string or integer `id`, the
+error echoes it. `mhs.mcp --command` and `--endpoint` use the SDK stdio and
+HTTP clients, so an over-limit MHS request fails with
+`MHS.LIMIT.PAYLOAD_TOO_LARGE` rather than waiting out the caller's deadline.
+Both launchers describe every input property (type, unit, enforced
 limit).
 
 ## Host policy
@@ -70,7 +75,7 @@ the conveyor, lab and arm reference endpoints.
 | `mhs__read` | one resource's state (`device_id` optional when the resource id is unique) | read-only |
 | `mhs__safety` | risk class, e-stop latch, interlocks, permits, safe state | read-only |
 | `mhs__operations` | list this connector's operations; `operation_id` (+ `wait_ms` <= 60000) reads one; `cancel_operation_id` cancels one | |
-| `mhs__evidence` | `count`, `head_digest`, `valid`, `verify`, the last `last_n` receipts (default 10, max 50) or the receipts of one `command_id`, and `uri` of the full bundle | read-only |
+| `mhs__evidence` | `count`, `head_digest`, `valid`, `verify` (the exported bundle checked in this process, `verified_by: "client"`), the last `last_n` receipts (default 10, max 50) or the receipts of one `command_id`, and `uri` of the full bundle | read-only |
 | `mhs__estop` | latch the e-stop of one device; never waits for a session or an approval | |
 | `mhs__reset` | operator tool: reset the latch | listed only with `operator_tools` |
 | `mhs__permit` | operator tool: issue a permit bound to the exact input | listed only with `operator_tools` |

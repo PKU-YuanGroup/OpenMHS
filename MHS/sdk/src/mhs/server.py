@@ -1697,7 +1697,14 @@ class MHSServer:
                 if not raw:
                     break
                 if len(raw) > max_request_bytes and not raw.endswith(b"\n"):
-                    emit(protocol.make_error(None, MHSError("MHS.LIMIT.PAYLOAD_TOO_LARGE")))
+                    # The line is refused unread past the limit. Echo id when a
+                    # bounded prefix already holds a complete top-level id;
+                    # otherwise id is null (the id could not be detected).
+                    try:
+                        recovered = protocol.request_id_from_prefix(raw)
+                    except Exception:  # noqa: BLE001 - a prefix scan must not kill the reader
+                        recovered = None
+                    emit(protocol.make_error(recovered, MHSError("MHS.LIMIT.PAYLOAD_TOO_LARGE")))
                     while raw and not raw.endswith(b"\n"):  # discard the rest of that line
                         raw = stdin.readline(max_request_bytes + 1)
                     continue

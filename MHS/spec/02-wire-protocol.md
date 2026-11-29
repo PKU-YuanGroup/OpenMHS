@@ -1071,10 +1071,29 @@ adapter's `redaction` rules.
 | Subscriptions per session | 64 | `MHS.LIMIT.SUBSCRIPTION_LIMIT`. |
 | Requests per second per principal | declared in `hello.limits.max_rate_per_s` | `MHS.LIMIT.RATE_EXCEEDED`, with `data.details.retry_after_ms`. |
 | Concurrent operations per session | declared | `MHS.LIMIT.OPERATION_LIMIT`. |
-| Evidence export size | declared | `MHS.EVIDENCE.EXPORT_TOO_LARGE`; client MUST page by `since_receipt`. |
+| Evidence export size | declared | `MHS.EVIDENCE.EXPORT_TOO_LARGE`; client MUST page by `since_receipt`. The reference endpoint does not advertise this limit: it returns the whole log and ignores `since_receipt`, so it does not return `MHS.EVIDENCE.EXPORT_TOO_LARGE` (PROTO-043). |
 
 **PROTO-043.** Limits MUST be advertised in `hello.limits`; an endpoint MUST NOT
 return a limit error for a value it did not advertise.
+
+An over-long request is refused with `MHS.LIMIT.PAYLOAD_TOO_LARGE` before the
+rest of the line or body is parsed. When a bounded prefix of that line
+contains a complete top-level string or integer `id` and the line is a JSON
+object, the endpoint MUST echo that `id` (PROTO-004). When the id cannot be
+recovered, including a batch, the response `id` MUST be null (JSON-RPC 2.0).
+The reference prefix is the first 8192 bytes. A client whose transport carries
+one request at a time MUST accept an error response with `id` null as the
+answer to the request in flight, and MUST NOT accept a response whose `id` is
+some other request's.
+
+`mhs.evidence.verify` with a `bundle` parameter is an ordinary request. A
+bundle over `max_request_bytes` is refused with `MHS.LIMIT.PAYLOAD_TOO_LARGE`.
+The client's `mhs evidence --verify` exports the bundle and checks it locally.
+The client's read bound is 16 MiB. A longer response, including
+`mhs.evidence.export` of a larger log, fails with `MHS.LIMIT.PAYLOAD_TOO_LARGE`.
+On stdio the client then closes its side of the stream, because that line was
+not one frame. A log past the read bound is the file
+`<state-dir>/evidence.jsonl`.
 
 ---
 

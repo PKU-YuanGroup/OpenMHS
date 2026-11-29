@@ -619,12 +619,21 @@ def _cmd_safety(args: argparse.Namespace) -> int:
 
 
 def _cmd_evidence(args: argparse.Namespace) -> int:
+    from .evidence import verify_bundle
+
     with _connect(args) as client:
         bundle = client.export_evidence()
-        if not (args.verify or args.ledger):
+        if not (args.verify or args.ledger or args.endpoint_verdict):
             _print_json(bundle)
             return EXIT_OK
-        result: dict[str, Any] = dict(client.verify_evidence(bundle))
+        # The bundle is checked here. Sending it back to the endpoint cannot
+        # succeed once it exceeds the endpoint's request limit, and the
+        # producer is the wrong party to be the only verifier.
+        result = verify_bundle(bundle).to_dict()
+        result["verified_by"] = "client"
+        if args.endpoint_verdict:
+            # No bundle parameter: the endpoint verifies the log it holds.
+            result["endpoint_verdict"] = client.verify_evidence()
     if args.ledger:
         from .run import verify_ledger
 
@@ -1436,7 +1445,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("evidence", help="export or verify the evidence bundle (optionally against a run ledger)")
     endpoint_arg(p)
-    p.add_argument("--verify", action="store_true")
+    p.add_argument("--verify", action="store_true",
+                   help="verify the exported bundle in this process (verified_by: client)")
+    p.add_argument("--endpoint-verdict", action="store_true",
+                   help="also ask the endpoint to verify its own log, without sending the bundle")
     p.add_argument("--ledger", default=None, metavar="FILE",
                    help="also check that this .mhs-run ledger's receipts are in the verified bundle")
     p.set_defaults(func=_cmd_evidence)

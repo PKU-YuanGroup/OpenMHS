@@ -1524,7 +1524,10 @@ class MCPProjection:
         last_n = min(last_n, EVIDENCE_MAX_N)
         command_id = arguments.get("command_id")
         bundle = self.client.export_evidence()
-        verify = self.client.verify_evidence(bundle)
+        from .evidence import verify_bundle
+
+        verify = verify_bundle(bundle).to_dict()
+        verify["verified_by"] = "client"
         receipts = [item for item in (bundle or {}).get("receipts") or [] if isinstance(item, Mapping)]
         if isinstance(command_id, str) and command_id:
             selected = [item for item in receipts if item.get("command_id") == command_id][-EVIDENCE_MAX_N:]
@@ -2377,9 +2380,16 @@ def serve_stdio(projection: MCPProjection, *, stdin: Any = None, stdout: Any = N
             if not raw:
                 break
             if len(raw) > MAX_FRAME_BYTES:
+                prefix = raw
                 while raw and not raw.endswith(b"\n"):  # discard the rest of the oversized line
                     raw = input_stream.readline(MAX_FRAME_BYTES + 1)
-                write(_error(None, -32700, "JSON-RPC frame exceeds 4 MiB"))
+                try:
+                    from .protocol import request_id_from_prefix
+
+                    recovered = request_id_from_prefix(prefix)
+                except Exception:  # noqa: BLE001 - a prefix scan must not kill the reader
+                    recovered = None
+                write(_error(recovered, -32700, "JSON-RPC frame exceeds 4 MiB"))
                 continue
             line = raw.strip()
             if not line:
