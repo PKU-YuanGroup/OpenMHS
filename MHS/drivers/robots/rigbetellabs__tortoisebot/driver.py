@@ -476,6 +476,9 @@ class Tortoisebot(RosDriver):
     # The device resource reads no topic: /odom and /scan are published from world updates, so they are silent while
     # the e-stop holds the world paused; a resource that waited for them would fail NOT_READY after every reset and
     # delay every command by its timeout.  They stay explicit read capabilities below.
+    # No state field is sampled from a running topic, so there is nothing to exclude from the state hash
+    # (ADPT-014): /odom, /clock and /scan are capabilities, not parameters of the device resource.
+    volatile_fields = ()
     estop_latency_ms = 1500
     commands = {
         _VEL_ID: _CMD_VEL,

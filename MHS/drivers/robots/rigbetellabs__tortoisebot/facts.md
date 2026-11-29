@@ -133,6 +133,33 @@ records the velocity publication. It keeps a paused flag that the world control 
 statistics sample, publishes the world statistics every 100 ms (placeholder) while subscribed, and silences `/odom`
 and `/scan` while paused.
 
+## Volatile state
+
+The device resource declares no parameter and no state read (`driver.py`), so `volatile_fields = ()` and there is no
+continuously sampled state field to exclude from the state hash. `/odom`, `/clock` and `/scan` are explicit read
+capabilities, not resource state: the DiffDrive system publishes `/odom` at 50 Hz (`tortoisebot_ignition.gazebo:51`),
+the gpu_lidar publishes `/scan` at 10 Hz (`:86-90`) and the bridge carries `/clock`
+(`ignition_sim.launch.py:76`), but a paused world stops all three. Making the resource wait on them would make a
+reset device unreadable after every e-stop and delay every command by a read timeout; the driver instead keeps them
+as fresh observations, and the velocity receipt reports the values the command sent.
+
+## Simulation deployment
+
+`sim.deployment.json` records the live contract (level F1: Ignition physics, sensor rendering, no calibration against
+the real robot) and `sim.lock.draft.json` records the environment: `ros:humble-ros-base`, the two ament_cmake packages
+`tortoisebot_gazebo` and `tortoisebot_description`, and five processes: the upstream `ign gazebo -r -s` headless
+server with Fortress's `--headless-rendering` option (`companion:gz_sim/src/cmd/cmdgazebo.rb.in:114`) because the gate container has no
+display; `robot_state_publisher` with the xacro output; `ros_gz_sim create`; a ros_gz bridge for `/cmd_vel`, `/odom`,
+`/clock` and `/scan`; and a second bridge for the two operator endpoints `/world/default/control` and
+`/world/default/stats`. The launch file is not used because it also starts the EKF, the joint-state bridge, the TF and
+camera bridges and a GUI branch (`ignition_sim.launch.py:95-149`), none of which the driver binds. The direct bridge
+does not take the launch's `best_effort` `/scan` override (`:89`), so the rosbridge default reliable subscription can
+match it. The spawner wrapper starts the bridges only after ignition advertises `/odom` and `/scan`, so the ready
+topics appear only after the robot exists. `run_env` forces Mesa software rendering for the headless `ogre2` sensor
+path. The upstream README installs `ignition-fortress` from `packages.osrfoundation.org` (`README.md:41-49`); the
+`ros:humble-ros-base` image does not configure that source, so the draft's apt install is the first thing a run must
+prove. The record is a draft until `mhs sim record` writes `sim.lock.json` after a passing gate.
+
 ## Tags
 
 `ros`, `ros2`, `ignition`, `gazebo`, `simulation`, `tortoisebot`, `cmd-vel`, `odometry`, `clock`, `scan`

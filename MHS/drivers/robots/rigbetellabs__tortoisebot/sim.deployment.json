@@ -1,0 +1,72 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "tortoisebot-ignition",
+  "fidelity": {
+    "engine": "Ignition Gazebo 6 (Fortress) headless physics server: DiffDrive, JointStatePublisher, gpu_lidar and camera sensors; no GUI client",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "The world fixes a 5 ms step and a 1.0 real-time factor but states no seed; gpu_lidar adds gaussian noise (stddev 0.01) and wall-clock scheduling makes runs non-repeatable."
+    },
+    "timestep_ms": 5,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The gate container has no GPU and no display; the server is started with the Fortress --headless-rendering option (companion:gz_sim/src/cmd/cmdgazebo.rb.in:114) in addition to the launch's ign gazebo -r -s (tortoisebot_gazebo/launch/ignition_sim.launch.py:117-121), and the Sensors system uses ogre2 (tortoisebot_gazebo/worlds/nav2_test_world.sdf:13-16). The gpu_lidar scan still depends on Mesa llvmpipe/EGL software rendering (run_env); the achieved rendering rate and whether ogre2 creates a headless context are not measured. If it fails, /scan is absent and the lidar read times out.",
+      "The world declares a 5 ms step and real-time factor 1.0 (tortoisebot_gazebo/worlds/nav2_test_world.sdf:28-31); the achieved real-time factor is not measured and can be below 1 under arm64 emulation. The driver's reads have 2 s timeouts and the e-stop confirmation is a 600 ms wall-clock window (driver.py), so a slow world can fail them.",
+      "The upstream launch starts robot_localization EKF (tortoisebot_gazebo/launch/ignition_sim.launch.py:138-149), joint_state_bridge (:95-109), the /tf and camera bridges (:77-80) and the GUI when gui is true (:111-115). This deployment starts none of them: /tf, /joint_states, /camera/image_raw and /odometry/filtered are not provided. The driver does not bind them; the camera sensor is still always_on in the URDF (tortoisebot_gazebo/gazebo/tortoisebot_ignition.gazebo:115-134), so it renders in the server and adds CPU load.",
+      "The launch overrides the /scan ROS publisher to best_effort (tortoisebot_gazebo/launch/ignition_sim.launch.py:89). This record starts ros_gz_bridge directly without that override, so /scan keeps the bridge's default reliable publisher; rosbridge's default subscription is reliable. This is a deployment choice, not the launch's QoS. The launch's /odom override is reliable (:90), the same as the direct bridge default.",
+      "The e-stop endpoints /world/default/control and /world/default/stats are not bridged by the upstream launch (:69-109); they exist only because the deployment starts a second parameter_bridge for the two operator_bridges arguments (driver.py; companion ros_gz README.md:55,78). If that bridge dies, the pause is unanswered or the fresh read-back sees no sample and the e-stop fails closed.",
+      "The stop is the paused flag in WorldStatistics.paused, not a measured standstill: the reply to WorldControl pause is true for any queued request (companion gz_sim SimulationRunner.cc:1174-1176), and any client of the bridged control service or a multi_step request can unpause or step the world after the confirmation window. MHS does not watch the flag after the e-stop.",
+      "While paused the world does not advance simulation time or step physics (companion gz_sim SimulationRunner.cc:345-350, Physics.cc:855-859); DiffDrive publishes no /odom (DiffDrive.cc:518-520) and the sensors do not update, so /clock, /odom and /scan freeze and their reads fail NOT_READY. The world resumes from the state it paused in, body velocities included; the resume publishes a zero Twist first but that publication is unacknowledged (DiffDrive stores the last Twist, DiffDrive.cc:654-661).",
+      "The installed ignition-fortress and ros-humble-ros-gz-* apt versions are not checked by rosbridge; the driver's stop citations are the pinned companions ignition-gazebo 6.18.0 and ros_gz 0.244.27. If the apt packages are other releases, the cited lines and the wire behaviour are not proven for the run. The upstream README adds packages.osrfoundation.org (README.md:41-49), which the sim base image does not configure; the draft lists ignition-fortress, and an apt failure is the first thing a run will show.",
+      "The deployment starts the upstream's xacro and spawner through small Python wrappers: the launch's Command(['xacro ', ...]) (:31-32) is replaced by a subprocess that writes the same robot_description into a temporary params file, and the launch's short-lived ros_gz_sim create node (:123-136) is wrapped so the process stays alive and the bridge starts only after ignition advertises /odom and /scan. These wrappers are deployment plumbing, not upstream code; they change process lifetime and readiness ordering, not the simulator or the node arguments.",
+      "The binding cannot tell the simulation from the real robot: tortoisebot_bringup/launch/autobringup.launch.py:76-82 starts differential.py, which drives the Raspberry Pi GPIO motors from the same /cmd_vel (tortoisebot_firmware/scripts/differential.py:102-130). The live endpoint is loopback-only in mhs sim, but the class is R2 and a real endpoint would move the base; on the real robot no /world/default world exists and the e-stop fails closed.",
+      "The world's physics element uses type=\"ignored\" (tortoisebot_gazebo/worlds/nav2_test_world.sdf:28), so Ignition's build default engine is used; the clone names no engine. The lidar adds gaussian noise stddev 0.01 (tortoisebot_gazebo/gazebo/tortoisebot_ignition.gazebo:105-109) and the wheel friction parameters (:139-165) are upstream values, not calibrated against a physical TortoiseBot. No measurement against the real robot is claimed.",
+      "The driver's explicit read capabilities use rosbridge subscriptions with no QoS override. The direct bridges publish /odom, /clock and /scan with the bridge's default KeepLast reliable QoS; the stats bridge's durability is the bridge default (volatile), so a late subscriber gets no replay. The e-stop's fresh read-back discards its first sample and needs two samples at least 40 ms apart; the stats publisher is throttled to 10 Hz (companion gz_sim SimulationRunner.cc:649-651). A transient-local override of the stats publisher is not covered beyond the burst rule."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "upstream_code",
+        "ref": "README.md:38"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the deployed graph is a rigid-body physics simulator with sensor rendering, not the kinematic fake (F0); it is not calibrated against the real robot, so it is F1, not F2 or F3"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "the world fixes a 5 ms step and a 1.0 RTF target (nav2_test_world.sdf:28-31) but states no seed; the lidar adds gaussian noise (tortoisebot_ignition.gazebo:105-110), so runs are not repeatable"
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "tortoisebot_gazebo/worlds/nav2_test_world.sdf:28"
+      },
+      "realtime_factor": {
+        "source": "upstream_code",
+        "ref": "tortoisebot_gazebo/worlds/nav2_test_world.sdf:30"
+      },
+      "clock": {
+        "source": "upstream_code",
+        "ref": "tortoisebot_gazebo/worlds/nav2_test_world.sdf:28-31"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "neither the world file nor the pinned clone exposes a reset service; the companion WorldControl pause/resume is not a simulation reset"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the clone and the world file expose no snapshot or restore service; the only world control is pause, step and unpause"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the pinned world, launch, plugin and companion lines: the headless ogre2 sensor path, the omitted upstream launch nodes, the bridge QoS choice, the operator endpoints, the installed package versions and the real-robot cmd_vel path are not measured without a run"
+      }
+    }
+  }
+}

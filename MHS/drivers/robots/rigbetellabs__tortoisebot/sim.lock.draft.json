@@ -1,0 +1,100 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:humble-ros-base",
+    "python": "3.10",
+    "system_packages": [
+      "ros-humble-ament-cmake",
+      "ros-humble-ament-lint-auto",
+      "ros-humble-ament-lint-common",
+      "ros-humble-ros-gz-bridge",
+      "ros-humble-ros-gz-sim",
+      "ros-humble-ros-gz-interfaces",
+      "ros-humble-robot-state-publisher",
+      "ros-humble-xacro",
+      "ros-humble-urdf",
+      "ros-humble-tf2-ros",
+      "ros-humble-tf2-msgs",
+      "ros-humble-rclcpp",
+      "ros-humble-rclpy",
+      "ros-humble-geometry-msgs",
+      "ros-humble-nav-msgs",
+      "ros-humble-sensor-msgs",
+      "ros-humble-rosgraph-msgs",
+      "ros-humble-std-msgs",
+      "ros-humble-ros2run",
+      "python3-yaml",
+      "ignition-fortress",
+      "libgl1-mesa-dri",
+      "libegl-mesa0",
+      "libgles2",
+      "libglu1-mesa"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "run_env": {
+      "IGN_GAZEBO_RESOURCE_PATH": "/env/ws/share:/opt/ros/humble/share",
+      "LIBGL_ALWAYS_SOFTWARE": "1",
+      "EGL_PLATFORM": "surfaceless",
+      "GALLIUM_DRIVER": "llvmpipe"
+    },
+    "ros": {
+      "distro": "humble",
+      "packages": [
+        "tortoisebot_gazebo",
+        "tortoisebot_description"
+      ],
+      "processes": [
+        [
+          "ign",
+          "gazebo",
+          "-r",
+          "-s",
+          "--headless-rendering",
+          "{src}/tortoisebot_gazebo/worlds/nav2_test_world.sdf"
+        ],
+        [
+          "python3",
+          "-c",
+          "exec('import json,subprocess,os\\nu=subprocess.check_output([\"xacro\",\"/src/tortoisebot_description/models/urdf/tortoisebot_sim.xacro\"]).decode()\\nn=chr(10)\\nf=\"/tmp/mhs-rsp.yaml\"\\nopen(f,\"w\").write(\"robot_state_publisher:\"+n+\"  ros__parameters:\"+n+\"    use_sim_time: true\"+n+\"    publish_frequency: 50.0\"+n+\"    robot_description: \"+json.dumps(u))\\nos.execvp(\"ros2\",[\"ros2\",\"run\",\"robot_state_publisher\",\"robot_state_publisher\",\"--ros-args\",\"--params-file\",f])')"
+        ],
+        [
+          "python3",
+          "-c",
+          "exec('import subprocess as s,time\\nwhile \"/world/default/create\" not in s.run([\"ign\",\"service\",\"-l\"],capture_output=True,text=True).stdout: time.sleep(1)\\ns.run([\"ros2\",\"run\",\"ros_gz_sim\",\"create\",\"-name\",\"tortoisebot\",\"-topic\",\"robot_description\",\"-x\",\"0.0\",\"-y\",\"0.0\",\"-z\",\"0.01\"])\\nwhile not all(t in s.run([\"ign\",\"topic\",\"-l\"],capture_output=True,text=True).stdout for t in [\"/odom\",\"/scan\"]): time.sleep(1)\\nopen(\"/tmp/mhs-tortoisebot-spawned\",\"w\").close()\\ntime.sleep(1e9)')"
+        ],
+        [
+          "python3",
+          "-c",
+          "exec('import os,time\\nwhile not os.path.exists(\"/tmp/mhs-tortoisebot-spawned\"): time.sleep(0.2)\\nos.execvp(\"ros2\",[\"ros2\",\"run\",\"ros_gz_bridge\",\"parameter_bridge\",\"/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist\",\"/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry\",\"/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock\",\"/scan@sensor_msgs/msg/LaserScan[ignition.msgs.LaserScan\",\"--ros-args\",\"-r\",\"__node:=ros_gz_bridge\"])')"
+        ],
+        [
+          "python3",
+          "-c",
+          "exec('import os,time\\nwhile not os.path.exists(\"/tmp/mhs-tortoisebot-spawned\"): time.sleep(0.2)\\nos.execvp(\"ros2\",[\"ros2\",\"run\",\"ros_gz_bridge\",\"parameter_bridge\",\"/world/default/control@ros_gz_interfaces/srv/ControlWorld\",\"/world/default/stats@ros_gz_interfaces/msg/WorldStatistics[ignition.msgs.WorldStatistics\",\"--ros-args\",\"-r\",\"__node:=world_bridge\"])')"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/clock",
+          "/odom",
+          "/scan",
+          "/world/default/stats"
+        ],
+        "timeout_s": 300
+      }
+    }
+  },
+  "upstream": {
+    "commit": "eae9f74a17213adb4dcc8552d65236d5549ebf62"
+  },
+  "notes": "Humble only. README.md:1 names ROS 2 Humble, the launch hardcodes /opt/ros/humble (tortoisebot_gazebo/launch/ignition_sim.launch.py:52), and the simulator is Ignition Fortress (README.md:36-49); Jazzy is not claimed by any upstream line. The pinned world names a 5 ms step and real-time factor 1.0 (tortoisebot_gazebo/worlds/nav2_test_world.sdf:28-31), and the robot plugins are ignition-gazebo DiffDrive, JointStatePublisher and gpu_lidar (tortoisebot_gazebo/gazebo/tortoisebot_ignition.gazebo:13-54,85-113). Two upstream ament_cmake packages are built: tortoisebot_description installs the xacro/meshes and tortoisebot_gazebo installs the world, the plugin fragment and the launch file. The launch file is not used because it unconditionally finds tortoisebot_navigation's EKF config (:15-21) and starts robot_localization (:138-149), the joint-state bridge (:95-109), the TF and camera bridges (:77-80) and the GUI branch (:111-115); none of those is bound by this driver. The deployment starts the upstream's own nodes directly instead, as the model package does: (1) the upstream headless server command ign gazebo -r -s <world> (:117-121) plus the Fortress --headless-rendering option (companion:gz_sim/src/cmd/cmdgazebo.rb.in:114): the upstream launch passes only -s, and this display-less container needs the explicit headless rendering option for the ogre2 sensors; (2) robot_state_publisher with the same xacro output the launch builds through Command(['xacro ', ...]) (:31-32,56-66), written to a YAML params file; (3) ros_gz_sim create, exactly the launch's spawner arguments (:123-136), wrapped only to keep the process alive after the short-lived create executable exits: the wrapper waits for the ignition /world/default/create service before it runs create, then touches /tmp/mhs-tortoisebot-spawned once ignition advertises /odom and /scan; (4) one ros_gz_bridge for /cmd_vel, /odom, /clock and /scan, the launch's topic arguments (:74-78) minus the unbound TF, joint-state and camera endpoints; (5) a second ros_gz_bridge for the two operator endpoints the driver's stop needs, /world/default/control and /world/default/stats. The bridge wrappers start only after the spawner has seen the robot's ignition topics, so ready.topics names only topics that exist after the robot is in the world. Every wrapper is a single-line python3 -c exec(...) string: the entry script stages each argv word on one line, so a literal newline inside a -c script would split it into several argv words (the earlier draft failed that way); the statement separators are escaped \\n inside the string. The launch overrides the /scan publisher to best_effort (:89); this record does not pass that override, so the direct bridge keeps its default reliable publisher and the rosbridge default subscription can match it. The two operator bridge arguments are the ones in driver.py operator_bridges (companion ros_gz README.md:55 and :78); without that second process the e-stop would fail closed. run_env supplies IGN_GAZEBO_RESOURCE_PATH and forces Mesa software rendering (LIBGL_ALWAYS_SOFTWARE, EGL_PLATFORM=surfaceless, GALLIUM_DRIVER=llvmpipe) because the gate container has no GPU or display; the Sensors system's ogre2 renderer (nav2_test_world.sdf:13-16) still has to produce the gpu_lidar scan headlessly, which is the main unverified part. The upstream README installs ignition-fortress from packages.osrfoundation.org (README.md:41-49); the ros:humble-ros-base image configures packages.ros.org and Ubuntu, not that source, and the sim record cannot add an apt source. The system_packages list carries the upstream's ROS package names and ignition-fortress (README.md:41-71) plus the ament build and Mesa headless-rendering packages the offline build and the no-GPU container need; if apt cannot resolve a name, the next run's error names it. The two package names built are the only colcon packages needed for the bound graph; no package is built from source that the pin does not contain. The acceptance gate also reads the two reviewed companion clones under work/companions (task.json companions) for the stop citations. The gate container receives each declared companion clone and its LOCK.json read-only at their resolved paths (mhs sim companion mounts), so the citations resolve even though work/companions is a link outside the tree; no package-side mount is needed. The record is a draft until mhs sim record writes sim.lock.json after a passing gate."
+}
