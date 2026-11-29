@@ -22,9 +22,11 @@ The import stays inside the factory, so the fake backend never loads the clone. 
 lock's string map (fake only) is still what G2 compares.  The package is model-authored and unreviewed; this workspace
 checks the fake backend, and the orchestrator's ``--backend sim`` run is the evidence for the real environment.
 
-The ``fidelity`` attribute states what is and is not modelled.  The fake is not the upstream PyTorch engine, the world
-step output carries one scalar reward where the wrapper returns one reward per agent, and the fake's transitions are
-placeholder test data, so the level is F1 (rigid-body-like dynamics, no validated contact or actuator model).
+The class-level ``fidelity`` describes the ``fake`` backend: a pure-Python placeholder Euler stand-in that never takes
+VMAS's step, so it is F0.  ``fidelity_by_backend["sim"]`` is the real simulator's complete contract: the step is VMAS's
+own PyTorch force/contact solver (``World.step``), F1 rigid-body dynamics with contacts, seeded by ``Environment._seed``,
+100 ms per ``World`` step, no wall-clock pacing, full reset, no snapshot/restore, and no comparison with a physical
+device.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -177,38 +179,128 @@ class VMASBalance(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the world state is kept and stays readable")
+    #: The fake backend's contract (the gate serves this backend).  ``fake.py`` is a pure-Python placeholder Euler
+    #: stand-in that never calls VMAS's ``World.step`` (vmas/simulator/core.py:1972-2006 and :2860-2908), so it is
+    #: F0: analytic state transitions with no dynamics.  The real simulator's contract is
+    #: ``fidelity_by_backend["sim"]``; that entry replaces this one for the sim backend and does not inherit these
+    #: gaps.
     fidelity = {
-        "engine": "vmas:balance",
-        "fidelity_level": "F1",
+        # Not the VMAS PyTorch solver: the fake integrates its own placeholder Euler step (fake.py:105-126).
+        "engine": "analytic:FakeVMASBalance (pure-Python placeholder Euler step; no VMAS PyTorch dynamics)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) seeds the fake's Python random generator and repeats a start state; the upstream "
-                     "wrapper calls Environment.seed, which seeds torch, numpy and Python random, so the same seed "
-                     "does not reproduce the upstream trajectory in this fake",
+            "notes": "reset(seed) reseeds the fake's Python random.Random, which draws the start state "
+                     "(fake.py:84-103), and the fake step is deterministic, so the same seed and actions repeat its "
+                     "trajectory. Upstream _seed seeds torch, numpy and Python random "
+                     "(vmas/simulator/environment/environment.py:311-323), but the fake does not run the upstream "
+                     "step, so one seed does not replay a VMAS trajectory here",
         },
+        # The fake's placeholder Euler step uses DT_S = 0.1 s (fake.py:33), copied from the upstream World dt
+        # default 0.1 s (vmas/simulator/core.py:1095); the fake does not call World.step.
         "timestep_ms": 100.0,
+        # The fake step does not sleep; only commands advance its state (fake.py:105-126).
         "realtime_factor": 0,
         "clock": "lockstep",
+        # reset(seed) rebuilds every fake scalar and list from the seeded generator (fake.py:84-103).
         "reset": "full",
+        # The fake exposes reset and step only, like the served Environment (environment.py:113 and :325); it has no
+        # get_state/set_state.
         "snapshot_restore": False,
         "gaps": [
-            "no contact or actuator model: the placeholder transition ignores VMAS's collision response, gravity, "
-            "friction and joint forces, and applies the action as an ideal velocity increment",
-            "the fake is not the upstream PyTorch rigid-body engine: its start states, integration and rewards are "
-            "placeholder test data and were never compared with a VMAS run",
-            "one scalar reward: the balance reward is the same tensor for every agent (balance.py:241), while "
-            "cap.world.step.v1 carries a single number; the sim backend returns that shared number, and the fake "
-            "returns the sum of its placeholder per-agent rewards",
-            "action shape: GymnasiumWrapper.step takes a list of per-agent actions, while the bridge sends the Dict "
-            "action keyed by agent name; the fake accepts both, and the sim backend keeps the Dict and adds a "
-            "leading batch axis of 1",
-            "reset: the wrapper calls Environment.reset_at(index=0) and sets the seed through Environment.seed; the "
-            "fake resets its whole scalar state and has no vectorized batch dimension",
-            "no rendering, no lidar, no communication channel and no snapshot/restore: the Environment exposes no "
-            "get_state/set_state and the fake declares none",
-            "the sim backend calls vmas.make_env(scenario='balance', wrapper=None); each Dict action gains a leading "
-            "batch axis of 1 and the shared reward is returned as one number; this authoring workspace did not "
-            "install or run VMAS, torch or gym, so the fake was not compared with an upstream trajectory",
+            "absence of dynamics: the fake applies a placeholder Euler velocity/position increment (fake.py:105-126) "
+            "and never calls VMAS's World.step (vmas/simulator/core.py:1972-2006 and :2860-2908); it has no "
+            "contact, collision, friction, gravity, joint or actuator forces, so F1 is not claimed for the stand-in",
+            "not the upstream PyTorch engine: the fake's start states, transitions and rewards are placeholder test "
+            "data (fake.py:27-40) and were never compared with a VMAS run",
+            "one scalar reward: the balance reward is the same tensor for every agent "
+            "(vmas/scenarios/balance.py:223-241) while cap.world.step.v1 carries a single number; the fake returns "
+            "the sum of its placeholder per-agent rewards (fake.py:120-126)",
+            "action shape: GymnasiumWrapper.step takes a list of per-agent actions "
+            "(vmas/simulator/environment/gym/base.py:94-109) while the bridge sends the Dict action keyed by agent "
+            "name (vmas/simulator/environment/environment.py:354-366); the fake accepts both (fake.py:128-144) and "
+            "has no vectorized batch dimension",
+            "reset: the wrapper calls Environment.reset_at(index=0) "
+            "(vmas/simulator/environment/gym/gymnasium.py:65-75); the fake resets its whole scalar state "
+            "(fake.py:84-103) and has no vectorized batch dimension",
+            "no rendering, lidar, communication channel or snapshot/restore: the fake declares none "
+            "(fake.py:62-164), and the served Environment has no get_state/set_state "
+            "(vmas/simulator/environment/environment.py:113-130 and :325-400)",
+            "timestep_ms 100 is the fake's placeholder DT_S = 0.1 s (fake.py:33), copied from the upstream World dt "
+            "default 0.1 s (vmas/simulator/core.py:1095); the fake does not integrate that step",
+            "the fake was not compared with the upstream simulator and no physical device is modelled: F3 is not "
+            "claimed",
         ],
+    }
+    #: The real simulator's complete contract.  The sim factory calls ``vmas.make_env(scenario="balance",
+    #: num_envs=1, device="cpu", continuous_actions=True, dict_spaces=True, terminated_truncated=True,
+    #: wrapper=None)`` (vmas/make_env.py:14-29 and :80-101), so the served object is the real ``Environment``
+    #: (vmas/simulator/environment/environment.py:50) for the balance scenario.  Every value below cites the
+    #: upstream line that states it; where the clone states nothing, the gaps say so instead of inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # The step is World.step (vmas/simulator/core.py:1972): VMAS's own PyTorch force/contact solver.  It
+            # applies agent forces, friction, gravity and collision forces, then integrates with semi-implicit
+            # Euler sub-steps (core.py:1995-2006, :2104-2197, :2294-2771 and :2860-2908).  No separate physics
+            # library.
+            "engine": "pytorch:vmas.simulator.core.World.step (custom force/contact solver, semi-implicit Euler "
+                      "integration)",
+            # F1: the served step integrates the rigid-body state with contacts and friction (core.py:1972-2006 and
+            # :2860-2908) at the declared timestep.  Contact and actuator fidelity remain gaps, and no actuator,
+            # sensor or noise model is claimed, so F2 is not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "Environment.reset(seed) calls _reset (vmas/simulator/environment/environment.py:113-130 "
+                         "and :216-217), which calls _seed and seeds torch, numpy and Python random "
+                         "(environment.py:311-323); the balance reset then draws the goal, line and package "
+                         "positions from that generator (vmas/scenarios/balance.py:86-153). cap.world.seed.v1 "
+                         "stores the seed for the next reset, so seed_control is parameter. The balance Agent "
+                         "leaves u_noise at its default 0 (vmas/simulator/core.py:850) and obs_noise at None "
+                         "(vmas/simulator/core.py:849), so "
+                         "_set_action adds no noise (environment.py:707-718) and the balance step makes no random "
+                         "draw (vmas/scenarios/balance.py:223-258); one seed and action sequence repeat a trajectory "
+                         "on this CPU deployment",
+            },
+            # World dt defaults to 0.1 s (vmas/simulator/core.py:1095) and substeps to 1 (core.py:1096), so _sub_dt
+            # is 0.1 s (core.py:1124-1125); balance constructs World without overriding either
+            # (vmas/scenarios/balance.py:33).
+            "timestep_ms": 100.0,
+            # Environment.step advances one World.step and returns (environment.py:393-398); it does not sleep.  The
+            # only sleep in the clone is a road_traffic pause (vmas/scenarios/road_traffic.py:2416), not the balance
+            # scenario.
+            "realtime_factor": 0,
+            # Time advances only in World.step, called by Environment.step (environment.py:393-398; core.py:1972).
+            "clock": "lockstep",
+            # Environment.reset resets the scenario world and the step counter for every environment
+            # (environment.py:113-130 and :204-220); ``_BalanceEnv.reset`` above forwards to it.
+            "reset": "full",
+            # The served Environment has reset (environment.py:113) and step (:325) and no get_state/set_state.
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics, not F2: contact response is VMAS's own force solver (core.py:2104-2197 and "
+                ":2294-2771) with the fixed defaults of the World constructor (core.py:1097-1106), not a validated "
+                "contact engine; the balance action is the agent's force scaled by u_multiplier 0.7 "
+                "(vmas/scenarios/balance.py:35-40; environment.py:707 and dynamics/holonomic.py:15) with no "
+                "actuator, sensor or noise model, so actuator, sensor and noise fidelity are not claimed",
+                "the served deployment is make_env(scenario='balance', num_envs=1, device='cpu', "
+                "continuous_actions=True, dict_spaces=True, terminated_truncated=True, wrapper=None) "
+                "(vmas/make_env.py:14-29 and :80-101); the upstream default is num_envs 32 "
+                "(vmas/simulator/environment/environment.py:69) and device cpu (:70), and the batched worlds are not "
+                "deployed here",
+                "no physical device was compared: F3 validation is not claimed",
+                "no wall-clock pacing: realtime_factor 0; Environment.step advances one World.step and does not "
+                "sleep (environment.py:393-398); the only sleep in the clone is a road_traffic pause "
+                "(vmas/scenarios/road_traffic.py:2416), not the balance scenario",
+                "snapshot and restore are not offered: the served Environment defines reset "
+                "(environment.py:113-130) and step (:325-400) and no get_state/set_state",
+                "the source states no wall-clock duration for a reset or a step, so no step duration is declared",
+                "the driver does not call Environment.render (environment.py:752); the balance scenario models no "
+                "camera, lidar or communication channel (balance.py:86-258)",
+                "the reference file is generated on the fake backend, so the action limits it shows are the fake's "
+                "placeholder Box (fake.py:43-71), not limits read from the real simulator",
+            ],
+        },
     }

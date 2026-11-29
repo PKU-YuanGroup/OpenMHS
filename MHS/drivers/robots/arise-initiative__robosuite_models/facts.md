@@ -28,14 +28,31 @@ source of that derived limit is the model (`mhs.bridge.mujoco`). The served mode
 `ctrlrange`; `ticks` is bounded by the catalogue class (1 to `max_ticks`, 10000 by default), not by a device bound.
 The device is simulated (R0), so no limit is `operator_required` and no `site-limits.example.json` is needed.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `mujoco:aloha`, level F1. Determinism is `exact`: MuJoCo
-integrates one model deterministically from the reset state and the model has no random element. The bridge reads the
-time step from `model.opt.timestep`; the served model sets none, so the fake backend uses a placeholder library
-default (fake.py) and publishes that stand-in value. `realtime_factor` 0, clock `lockstep`, reset `full`.
-The fake implements the integration-state snapshot functions, so `snapshot_restore` is true. The gaps say that the
-stand-in is not the engine (no mesh, contact, equality, inertia or actuator dynamics), that the served robot.xml is
-the bare two-arm model without the AlohaGripper that the robosuite wrapper attaches, and that no trajectory was
-compared with MuJoCo or with a physical Aloha.
+Fidelity contract (`driver.py`): the class-level `fidelity = {...}` is the FAKE backend's own contract, because
+`fake.py` is a pure-Python stand-in for the `mujoco` library and not MuJoCo. Its engine is
+`analytic:fake_mujoco (stand-in mujoco module, no MuJoCo physics)` and its level is F0: it moves each actuated joint
+a placeholder fraction of the way to its control value and computes no inertia, gravity, force, contact, friction,
+equality or actuator dynamics. Its determinism is `exact` with `seed_control` `none` (it draws no random numbers and
+reset zeroes the arrays), `timestep_ms` 2.0 is a placeholder copy of MuJoCo's library default (fake.py
+`_FALLBACK_TIMESTEP`), `realtime_factor` 0, clock `lockstep`, reset `full`, and `snapshot_restore` true (the fake
+implements the integration-state functions). Its gaps say the stand-in loads no mesh or texture, resolves no
+contact, serves the bare two-arm model without the AlohaGripper, publishes the placeholder timestep, exposes no
+cameras or sensors, was not compared with MuJoCo, and models no physical Aloha.
+
+The real simulator's complete contract is `fidelity_by_backend["sim"]` (`driver.py`). The `sim` backend is not
+listed in `backends`, so the family bridge imports the real `mujoco` library (`setup.py:17` requires
+`mujoco>=3.2.0`) and steps `robot.xml:1` with `mujoco.mj_step`; engine `mujoco:aloha`, level F1 (rigid bodies with
+inertial mass at `robot.xml:81-119` and `:134-168`, collision meshes at `:89` and below, two contact excludes at
+`:183-186`, and twelve motor actuators at `:188-201`). Determinism is `none` with `seed_control` `none`: the clone
+states no seed control or determinism claim, and the served reset is `mj_resetData` + `mj_forward` (it accepts a
+seed for the class contract but does not use it). `timestep_ms` 2.0 is MuJoCo's compiled default because the model
+states no `<option timestep>` (`robot.xml:2-4`); the clone does not state the number. `realtime_factor` 0 (no
+wall-clock pacing), clock `lockstep`, reset `full`, and `snapshot_restore` true (the bridge's MuJoCo
+integration-state checkpoints). The sim gaps say the model is the bare fixed-base two-arm body with no
+floor/table/objects and no gripper, that the intended elliptic-cone/impratio options are commented out, that only
+direct motors and no sensor or noise model exist (F1, not F2), that no cameras are published, that timing/clock/
+determinism come from the bridge and MuJoCo rather than an upstream environment, and that no physical Aloha was
+compared (F3 not claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the world

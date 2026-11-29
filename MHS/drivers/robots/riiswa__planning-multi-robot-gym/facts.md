@@ -36,12 +36,30 @@ derives from the environment instance (`vR` and `vL`: one bound per robot, no so
 `max_ticks`, 10000 by default). The device is simulated (R0), so no limit is `operator_required` and there is no
 site-limits overlay.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:PlanningMultiRobot-v0`, level F1 (planar
-differential-drive kinematics with circle distance tests, no contacts, wheel slip, actuator, sensor or noise model),
-determinism `seeded` with `seed_control` `parameter`, timestep 100 ms (the upstream default `dt` of 0.1 s,
-`planning_multi_robot_env.py:37`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The
-gaps say what is not modelled, that the fake was not compared with the upstream environment, that the `info` member
-`predict_position` is a callable dropped from JSON, and that no frame is rendered.
+Fidelity contracts (`driver.py`). The class-level `fidelity` is the FAKE backend's contract: engine
+`analytic:FakePlanningMultiRobotEnv` (the pure-Python stand-in in `fake.py`, not the upstream step), level F0
+(kinematic re-implementation; no dynamics, contacts, friction, actuator, sensor or noise model), determinism `seeded`
+with `seed_control` `parameter` (Python `random.Random`, which does not repeat the simulator's `np_random` stream),
+timestep 100 ms (copied from the upstream default `dt` of 0.1 s, `planning_multi_robot_env.py:37`), `realtime_factor`
+0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps say what the stand-in leaves out, that it was not
+compared with the upstream environment, that the `info` member `predict_position` is a callable dropped from JSON, and
+that no frame is rendered.
+
+`fidelity_by_backend = {"sim": {...}}` is the REAL simulator's contract, built by `gymnasium.make(env_id)` with the
+registration defaults (`planning_multi_robot_gym/__init__.py:5-8`; `planning_multi_robot_env.py:26-41`): engine
+`analytic:planning_multi_robot_gym.PlanningMultiRobotEnv` (pure-Python differential-drive kinematics in
+`PlanningMultiRobotEnv._predict_position` with the `math` module, `planning_multi_robot_env.py:183-212`, called by
+step at `:231-246`; no physics engine), level F0 (kinematic positions, durations and state transitions only; no force
+or contact integration, `:214-269`), determinism `seeded` with `seed_control` `parameter` (reset calls
+`super().reset(seed=seed)` at `:152` and every draw uses `self.np_random`, `:154-164` and `:264`), timestep 100 ms
+(the default `dt` of 0.1 s at `:37`, integrated at `:217` and `:231-238`), `realtime_factor` 0 and clock `lockstep`
+(step does not sleep, `:214-269`; `render_fps` 30 at `:24` paces only the human renderer at `:301-306`, and the source
+states no frame-skip constant), reset `full` (barriers, target and robots are rebuilt, `:152-168`), no snapshot and
+restore (the class serves reset at `:146`, step at `:214`, render at `:280` and close at `:312`, with no `get_state`
+or `set_state`). Its gaps state the missing dynamics, contact, friction, actuator, sensor and noise models, that no
+wall-clock pacing or wall-clock step duration is stated, that the served `render_mode` is None, that the `info`
+callable makes the served `info` object empty, and that no physical device was modelled or compared (F3 is not
+claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

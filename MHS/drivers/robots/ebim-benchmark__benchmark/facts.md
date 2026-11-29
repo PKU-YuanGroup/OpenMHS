@@ -39,13 +39,26 @@ random draw.
 
 ## Fidelity contract
 
-`driver.py` publishes the contract the bridge derives: engine `mujoco:full_robot_board_cable_routing`, level F1,
-timestep 0.5 ms (`duo_full_scene_grasp.xml:7`), `realtime_factor` 0, clock `lockstep`, reset `full`, snapshot/restore
-offered by the bridge, and determinism `seeded` with `seed_control` `none`. The gaps state that the fake is a stand-in
-for the MuJoCo library, not the engine; that the 71-count composite cable with initial none is not expanded, so the
-real model's 315 qpos and 246 qvel (39 explicit joints plus 69 cable ball joints at 4/3 each) are reduced to the 39
-explicit joints in the fake; that reset uses `mj_resetData` rather than the upstream home keyframe; and that the
-upstream grasp, cable-plugin, rendering and teleoperation layers are not exposed.
+`driver.py` publishes two contracts (MHS-005 section 2.3). The class-level `fidelity` is the fake backend's F0
+contract: `fake.py` is a stand-in for the `mujoco` library, not MuJoCo, so its engine says so, its level is F0, its
+determinism is `exact` with `seed_control` `none` (it draws no random numbers), and its timestep 0.5 ms copies the
+model's `<option timestep="0.0005">` (`duo_full_scene_grasp.xml:7`). Its gaps state that the fake has no dynamics; that
+the 71-count composite cable with initial none is not expanded, so the real model's 315 qpos and 246 qvel (39 explicit
+joints plus 69 cable ball joints at 4/3 each) are reduced to the 39 explicit joints; that reset zeroes the arrays
+instead of resolving `qpos0`; that the upstream grasp servo, clip guide, cable cap and plugin are not applied; and that
+rendering and teleoperation are not exposed.
+
+`fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco:full_robot_board_cable_routing`
+(`mujoco.mj_step` on the same model, `session.py:153`; loaded with `MjModel.from_xml_path`, `scene.py:29`), level F1
+(rigid-body dynamics with the model's contact and equality sections, `duo_full_scene_grasp.xml:1010-1028`), timestep
+0.5 ms (`duo_full_scene_grasp.xml:7`), `realtime_factor` 0 (the served bridge does not pace; the upstream loop is
+500 Hz, `config.py:76`), clock `lockstep`, reset `full` (`mj_resetData` + `mj_forward`), snapshot/restore from the
+MuJoCo integration-state codec, and determinism `none` / `none` because the clone states no determinism claim and its
+only seeding code is the optional `--randomize-board` draw from `np.random.default_rng(seed)` (`mnet_board.py:96`,
+`cli.py:194`, `session.py:94-97`). Its gaps state that the upstream CLI overrides the XML timestep (0.001 s desktop,
+`cli.py:228`; 0.002 s VR, `cli.py:249`), that the upstream home-keyframe/cable/ready-pose setup and `step_once`
+controllers are not served, that no wall-clock pacing or frame-skip constant is served or stated, that snapshot/restore
+is a bridge feature, and that no physical robot or cable was compared.
 
 ## Tags
 

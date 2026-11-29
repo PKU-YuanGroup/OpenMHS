@@ -38,13 +38,28 @@ Limits: the driver binds the action envelope of the clone's own interactive slid
 opening is 0 to 0.085 m. `step` itself does not assert these values; the cited sliders are the bounds the documented
 demo passes to `step` (`main.py:30`). The device is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `pybullet:ClutteredPushGrasp`, level F1 (rigid-body
-PyBullet scene with contacts and inverse kinematics), determinism `exact` with seed control `none` (the scene and
-reset are fixed and the clone seeds no random generator), `timestep_ms` 0 because the clone states no PyBullet
-physics time step (`SIMULATION_STEP_DELAY = 1/240` at `env.py:21` only paces the GUI), realtime factor 0, clock
-`lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled, that one tick is one
-`ClutteredPushGrasp.step` call of 120 physics iterations (`env.py:91`), and that the fake was not compared with the
+Fidelity contracts (`driver.py`): the class-level `fidelity` is the FAKE backend's contract, engine
+`analytic:FakeClutteredPushGrasp (placeholder kinematics, no PyBullet)`, level F0. The fake is a pure Python stand-in
+with a kinematic step; it never calls the upstream's `p.stepSimulation` (`env.py:64`), so F0 is its truthful level.
+Its determinism is `exact` with seed control `none` (it draws no random numbers), `timestep_ms` 0 because it models
+no simulated duration, realtime factor 0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps say that
+it has no dynamics and does not model PyBullet contacts, inverse kinematics, gravity, the box button, the reward
+thresholds, the camera arrays or the upstream's 120-step tick (`env.py:91`), and that it was not compared with the
 upstream environment.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's contract: engine `pybullet:p.stepSimulation`, level F1
+(rigid-body PyBullet scene with gravity and URDF contacts, `env.py:31-34`, `env.py:64`, `robot.py:168-176`).
+Determinism is `exact` with seed control `none`: the clone imports `random` (`env.py:3`) but never seeds or draws from
+it, and `reset` restores fixed rest poses and box joints (`robot.py:86-108`, `env.py:127-129`). `timestep_ms` is
+`1000/240` (4.1667 ms), the `SIMULATION_STEP_DELAY = 1/240` constant at `env.py:21`, with 120 `p.stepSimulation`
+iterations per tick (`env.py:91`), so one control tick is nominally 0.5 s. The clone never calls `p.setTimeStep`, so
+the actual physics timestep is not stated by the upstream; that is a gap, not an invented value. Realtime factor is
+0 and the clock is `lockstep`: the served factory uses `camera=None, vis=False` (`env.py:23`) and PyBullet connects
+with `p.DIRECT` (`env.py:31`), so the GUI sleep (`env.py:65-66`) never runs. Reset is `full` (`env.py:131-134`) and
+snapshot/restore is false (`env.py:81-137`). The sim gaps also record that only position control is served, no camera
+arrays are served, reset does not recreate the PyBullet client or clock, and no physical device was compared (no F3).
+The driver is `_needs_instance`, and `fidelity_for(backend)` selects the fake contract or the `sim` override so each
+served backend publishes its own contract.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the last observation and tick stay readable.

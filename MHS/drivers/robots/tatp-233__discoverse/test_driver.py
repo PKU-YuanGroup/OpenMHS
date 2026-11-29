@@ -93,7 +93,8 @@ class MMK2Cases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:mmk2", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeMujoco (stand-in mujoco module, placeholder joint motion, no MuJoCo)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (2.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))

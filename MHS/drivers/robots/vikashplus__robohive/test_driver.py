@@ -111,7 +111,7 @@ class FrankaReachCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("robohive:FrankaReachFixed-v0 (MuJoCo)", "F1"))
+                         ("analytic:FakeReachBaseV0 (placeholder kinematics, no MuJoCo)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (80.0, 0, "lockstep"))

@@ -50,13 +50,28 @@ the environment (`Box(-1, 1, shape=(3,))` at `rotorpy/learning/quadrotor_environ
 default).  The device is simulated (R0), so no bound is `operator_required` and there is no
 `site-limits.example.json`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `rotorpy:Quadrotor-v0`, level F0 (the fake is kinematic:
-it integrates a velocity command and computes no forces or contacts), determinism `seeded` with `seed_control`
-`parameter`, timestep 10 ms (the upstream default `sim_rate = 100` Hz at
-`rotorpy/learning/quadrotor_environments.py:83`, with `t_step = 1/sim_rate` at `:123`), `realtime_factor` 0, clock
-`lockstep`, reset `full`, no snapshot and restore.  The gaps disclose the batch-axis collapse, the unmodelled
-rigid-body dynamics, the difference between the fake's Python RNG and upstream's numpy/torch seeding, and the lack
-of auto-reset, rendering and snapshot support.
+Fidelity contract, fake backend (`driver.py`, class-level `fidelity = {...}`): engine `analytic:FakeQuadrotorEnv
+(kinematic velocity integration, no RotorPy dynamics)`, level F0 (the fake is kinematic: it integrates a velocity
+command and computes no forces or contacts), determinism `seeded` with `seed_control` `parameter`, timestep 10 ms
+(the fake copies the upstream default `sim_rate = 100` Hz at `rotorpy/learning/quadrotor_environments.py:83`, with
+`t_step = 1/sim_rate` at `:123`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.  The
+gaps disclose the batch-axis collapse, the unmodelled rigid-body dynamics, the difference between the fake's Python
+RNG and upstream's numpy/torch seeding (`:216-218` and `:298-300`), and the lack of auto-reset, rendering and
+snapshot support.
+
+Fidelity contract, real simulator (`driver.py`, `fidelity_by_backend["sim"]`): engine `torchdiffeq.odeint` with
+method `rk4` (the environment constructs `BatchedMultirotor(..., integrator="rk4")` at
+`rotorpy/learning/quadrotor_environments.py:127-133`, and `BatchedMultirotor.step` calls `odeint` at
+`rotorpy/vehicles/multirotor.py:863`), level F1 (6-DOF rigid-body dynamics with rotor thrust, a first-order motor
+lag and aerodynamic wrenches at `rotorpy/vehicles/multirotor.py:902`, `:914-940` and `:944-996`; no contact model),
+determinism `seeded` with `seed_control` `parameter` (`reset(seed)` seeds numpy and torch at
+`rotorpy/learning/quadrotor_environments.py:298-300`, a random reset draws with `torch.rand` at `:216-218`, and the
+served `motor_noise_std` is 0.0 at `rotorpy/vehicles/crazyflie_params.py:59`), timestep 10 ms (`sim_rate = 100` at
+`rotorpy/learning/quadrotor_environments.py:83` and `t_step = 1/sim_rate` at `:123`), `realtime_factor` 0 and clock
+`lockstep` (step only advances `self.t` by `t_step` at `:364-365`), reset `full` (`:211-239` and `:262-317`), no
+snapshot/restore (the class defines `close`, `reset` and `step` at `:208-209`, `:262` and `:319`).  Its gaps state
+the missing contact, sensor and validated-actuator/aerodynamic models, no wind in the served deployment, and that no
+physical device was compared.
 
 Safety: simulated R0 device.  There is no native stop; the e-stop is the runtime's software latch.  After it no
 step or reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

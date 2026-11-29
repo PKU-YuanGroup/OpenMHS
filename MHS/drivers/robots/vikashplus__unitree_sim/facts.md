@@ -34,13 +34,17 @@ actuator, `actuator_ctrlrange`; the limit source is `upstream_code` and the deri
 `actuator_ctrlrange`, as the simulator family is allowed to do). The values are the joint ranges in radians on
 `a1.xml:127-138`. No `operator_required` bound is needed and no bound is declared in `driver.py`.
 
-Fidelity: the model has no `<option timestep>`, so the stand-in uses MuJoCo's library default 2 ms as a placeholder
-for `timestep_ms`; a real MuJoCo load would use that same default. The fake backend (fake.py) is a stand-in for the
-MuJoCo library, not MuJoCo: it reads the model file for the actuator count and control ranges, the joint dimensions
-(19 qpos and 18 qvel: 7/6 for the free base plus 1/1 per hinge) and the free-joint start pose, but its integration is
-a placeholder first-order motion, it does not integrate the free base, and it resolves no mesh, contact, actuator,
-equality or tendon constraint. MuJoCo was not importable where the gate ran (no network, no pip), so no trajectory was
-compared with the real engine. The gaps are listed in the `fidelity` attribute of `driver.py`; a site that needs
-MuJoCo's physics runs the driver with a backend that imports MuJoCo.
+Fidelity: `driver.py` publishes two contracts. The class-level `fidelity` is the FAKE backend's (F0): fake.py is a
+stand-in for the MuJoCo library, not MuJoCo. It reads the model file for the actuator count and control ranges, the
+joint dimensions (19 qpos and 18 qvel: 7/6 for the free base plus 1/1 per hinge) and the free-joint start pose, but
+its integration is a placeholder first-order motion, it does not integrate the free base, and it resolves no mesh,
+contact, actuator, equality or tendon constraint. Its `timestep_ms` 2.0 is the placeholder step used because `a1.xml`
+declares no `<option timestep>` (`a1.xml:10-12`). The real simulator's contract is `fidelity_by_backend["sim"]`: the
+real MuJoCo library stepping `a1.xml` at its 2 ms default with rigid-body dynamics and contacts (F1). The clone states
+no timestep, no seeding code and no determinism claim, so the sim contract says so in its `gaps` rather than inventing
+those values. MuJoCo was not importable where the fake gate ran (no network, no pip), so no fake trajectory was
+compared with the real engine; `sim.lock.json` records the separate real-simulator run. The gaps are listed in the
+`fidelity` and `fidelity_by_backend` attributes of `driver.py`; a site that needs MuJoCo's physics runs the driver with
+a backend that imports MuJoCo.
 
 Tags: unitree, a1, quadruped, mujoco, simulation, robot

@@ -45,11 +45,22 @@ states the bound, so no limit is `operator_required` and no `site-limits.json` i
 
 ## Fidelity contract
 
-`driver.py` declares engine `gymnasium:SafetyPointGoal1Gymnasium-v0`, level F0 (the fake is a kinematic point model,
-not MuJoCo), determinism `seeded` with `seed_control` `parameter`, `timestep_ms` 20.0 (one environment step), 
-`realtime_factor` 0, clock `lockstep`, reset `full` and no snapshot/restore. The gaps say what is not modelled: the
-MuJoCo rigid-body dynamics and contacts, the analytic stand-in for the sensor and lidar values, the 10 physics
+The class-level `fidelity` is the FAKE backend's contract: engine `analytic:FakeSafetyPointGoal1 (kinematic Point
+Goal1, no MuJoCo)`, level F0, determinism `seeded` with `seed_control` `parameter`, `timestep_ms` 20.0 (one fake
+environment step), `realtime_factor` 0, clock `lockstep`, reset `full` and no snapshot/restore. Its gaps say what the
+stand-in leaves out: MuJoCo rigid-body dynamics and contacts, the analytic sensor and lidar values, the 10 physics
 substeps of 2 ms per upstream environment step, the layout RNG, rendering, vision, vase costs and validation.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's contract, served only by `--backend sim`: engine
+`mujoco:mujoco.mj_step (Safety-Gymnasium Point Goal1)` (underlying.py:24,355; world.py:410), level F1 (rigid-body
+dynamics with contacts; point.xml:17-29), determinism `seeded` with `seed_control` `parameter`
+(builder.py:156-159,170-175; random_generator.py:78-80) and `timestep_ms` 20.0: one `Builder.step` runs a binomial
+frameskip of 10 physics steps at probability 1.0 (underlying.py:95-96,345-355) of the point model's 0.002 s physics
+timestep (point.xml:19), so the physics timestep is 2 ms and 20 ms is the control period of one bridge tick. It is
+lockstep with `realtime_factor` 0, reset `full` (builder.py:161-191; underlying.py:295-322) and no snapshot/restore.
+Its gaps say what the real simulator does not model: actuator, sensor and noise dynamics (so not F2), no physical
+Point robot or sensor was compared (so not F3), and the clone states no realtime factor, clock field or snapshot
+binding for the served Builder surface.
 
 ## Safety
 

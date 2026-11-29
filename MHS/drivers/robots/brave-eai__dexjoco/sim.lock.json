@@ -48,15 +48,16 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:ad68e47b5da3f9346655538adafed06dc8be4a582524d215517d517c1e0be2b6",
+  "digest": "sha256:5ce27685186a8e9668660c8ec084cabe64cbc9122426da23813286976fa011fd",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:d93d1d14fbb424cd1020dbd04461a5d9603d36e70cccc33147a89e8553a2b1d4",
- "checked_at": "2026-11-17",
- "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it)"
+ "checked_at": "2026-11-28",
+ "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): dexjoco-data-converter/src/3rd/diffusion_policy"
 }

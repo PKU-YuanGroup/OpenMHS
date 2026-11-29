@@ -18,7 +18,8 @@ hardware e-stop exists or is claimed.
 The fake gate cannot import the clone (it needs gym, pybullet, numpy and numpy-quaternion, requirements.txt:1-6),
 and package code never imports the clone at module import.  The ``fake`` backend is therefore
 the package's pure Python stand-in (fake.py), which models the public surface and the registered 50-step horizon but
-no rigid-body dynamics.
+no rigid-body dynamics.  The class-level ``fidelity`` below is the fake backend's own F0 contract; the real
+simulator's complete F1 contract is ``fidelity_by_backend["sim"]``.
 
 The ``sim`` backend is ``_build_sim_env``, a package factory that calls the upstream's documented
 ``make_env(task='block_stack')`` (README.md:62, __init__.py:4-11, :178).  Importing ``pybullet_multigoal_gym`` only
@@ -150,20 +151,22 @@ class KukaBlockStack(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the default (fake) backend (spec 05-fidelity FID-002): the fake is F0, placeholder
-    #: kinematic transitions with no PyBullet, contacts, actuators or sensors.  The sim backend runs the real
-    #: PyBullet environment, which this F0 contract does not describe; the gaps say so, and the orchestrator's sim
-    #: run is the evidence.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: ``fake.py`` is a pure Python stand-in: it never calls PyBullet or the upstream environment, moves the end
+    #: effector by a placeholder displacement (fake.py:162-184) and has no rigid-body dynamics, contacts, actuator or
+    #: sensor model.  The REAL simulator's complete contract is ``fidelity_by_backend["sim"]`` below and does not
+    #: inherit this engine, determinism note or these gaps.
     fidelity = {
-        "engine": "pybullet:KukaBlockStackParallelGripSparseReward-v0 (kinematic fake stand-in)",
+        # Not the upstream engine: the real step is PyBullet (base_env.py:207-220; kuka.py:222-225).
+        "engine": "analytic:FakeKukaBlockStackEnv (pure Python stand-in; upstream KukaBlockStackEnv.step not called)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
             "notes": "reset(seed) reaches the legacy env.seed() path and cap.world.seed.v1 sets the seed of the next "
                      "reset; the fake draws its placeholder block positions with Python's random.Random while "
-                     "upstream seeds gym.utils.seeding.np_random, so one seed repeats on the fake but gives "
-                     "different numbers than upstream, and no trajectory of the two was compared",
+                     "upstream seeds gym.utils.seeding.np_random (base_env.py:120-122), so one seed repeats on the "
+                     "fake but gives different numbers than upstream, and no trajectory of the two was compared",
         },
         "timestep_ms": 40.0,
         "realtime_factor": 0,
@@ -171,9 +174,9 @@ class KukaBlockStack(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "no dynamics: the fake moves the end effector by a fixed placeholder displacement and has no PyBullet, "
-            "rigid-body, inverse-kinematics, contact, friction, actuator, sensor or noise model; the upstream "
-            "environment would be an F1 PyBullet model, not this",
+            "absence of dynamics: the fake moves the end effector by a fixed placeholder displacement and has no "
+            "PyBullet, rigid-body, inverse-kinematics, contact, friction, actuator, sensor or noise model; the "
+            "upstream environment is an F1 PyBullet model, not this",
             "only the default non-image BlockStack configuration is modelled (parallel jaw or robotiq85, no joint "
             "control, no task decomposition, no curriculum, no grip-informed goal); image observations, goal "
             "images, depth and point clouds are refused by the fake",
@@ -181,13 +184,84 @@ class KukaBlockStack(GymnasiumDriver):
             "reported lengths are the upstream composition for five blocks (83 state, 19 policy, 15 achieved and "
             "15 desired values), not measured runs",
             "the fake applies the 50-step time limit that make_env registers through max_episode_steps; the "
-            "upstream task's own step() always returns done False and the limit comes from gym's TimeLimit wrapper",
+            "upstream task's own step() always returns done False (base_env.py:138) and the limit comes from gym's "
+            "TimeLimit wrapper (__init__.py:6, :131)",
             "the fake draws the initial state with Python's random.Random and upstream with numpy's generator, so "
             "one seed gives different numbers on the two",
             "snapshot and restore are not offered: the environment exposes no get_state/set_state pair",
-            "the sim backend calls the upstream make_env and returns the real KukaBlockStackEnv through gym.make; it "
-            "was not run where this package was authored, and this F0 contract does not describe its PyBullet "
-            "dynamics",
+            "no wall-clock pacing: realtime_factor 0; a fake step advances placeholder state only",
+            "the fake was not compared with the PyBullet simulator; its F0 contract is separate from the sim "
+            "backend's F1 contract",
             "no physical device is modelled and the simulator was never validated against one",
         ],
+    }
+    #: The REAL simulator's complete contract (MHS-005 section 2.3 F1).  The sim backend is ``_build_sim_env``: it calls
+    #: the upstream make_env(task='block_stack') (__init__.py:33-35, :107-131, :178), which registers and builds
+    #: KukaBlockStackEnv with an in-process PyBullet BulletClient.  Every value below cites the upstream line that
+    #: states it; where the clone states nothing, the gaps say so instead of inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # Engine: the environment owns an in-process PyBullet BulletClient (base_env.py:203-220), and a step
+            # advances it with p.stepSimulation (kuka.py:222-225).
+            "engine": "pybullet:KukaBlockStackParallelGripSparseReward-v0 (bullet_client.BulletClient, "
+                      "p.stepSimulation)",
+            # F1: PyBullet integrates the URDF-loaded Kuka and the five block bodies with gravity and contacts
+            # (base_env.py:203-220; robot_bases.py:62-84; kuka.py:222-225).  No actuator, sensor or noise model is
+            # declared (the arm and gripper are position-controlled with fixed gains, kuka.py:282-301), so F2 is not
+            # claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The constructor seeds the environment's np_random with seed 0 (base_env.py:15-24) through self.seed
+                # (base_env.py:120-122), and the reset draws the block positions, block order and targets from it
+                # (kuka_multi_step_base_env.py:223-240; kuka_multi_step_envs.py:34-46).  reset(test=False) takes no
+                # seed (base_env.py:124-128), so the bridge calls the legacy env.seed(seed) before env.reset(), and
+                # cap.world.seed.v1 stores the seed for the next reset.
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "the constructor seeds the environment's np_random with seed 0 (base_env.py:15-24) through "
+                         "self.seed (base_env.py:120-122); reset draws the block positions "
+                         "(kuka_multi_step_base_env.py:223-240) and the block order and targets "
+                         "(kuka_multi_step_envs.py:34-46) from it. reset(test=False) takes no seed "
+                         "(base_env.py:124-128), so the bridge calls the legacy env.seed(seed) before env.reset(), "
+                         "and cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. "
+                         "The upstream states no bit-identical replay guarantee and no trajectory was compared here",
+            },
+            # dt = timestep * frame_skip = 0.002 * 20 = 0.04 s (base_env.py:112-118); the same product is PyBullet's
+            # fixedTimeStep with numSubSteps 20 (base_env.py:217-219).  One bridge tick is one env.step.
+            "timestep_ms": 40.0,
+            # Real-time simulation is off (base_env.py:38 and :220), and step runs p.stepSimulation without sleeping
+            # (kuka.py:222-225), so the simulator is not paced to the wall clock.
+            "realtime_factor": 0,
+            # Only step and reset advance the environment (base_env.py:124-138); there is no background clock.
+            "clock": "lockstep",
+            # reset resets the robot and the task and returns a fresh observation (base_env.py:124-128;
+            # kuka_multi_step_base_env.py:183-246).
+            "reset": "full",
+            # The served methods are reset (base_env.py:124), step (:130) and close (:197); there is no
+            # get_state/set_state pair.
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts: PyBullet integrates the URDF-loaded Kuka and the five block "
+                "bodies with gravity and contacts (base_env.py:203-220; kuka.py:222-225). The arm and gripper are "
+                "position-controlled with fixed gains (kuka.py:282-301) and no actuator, sensor or noise model is "
+                "declared, so F2 is not claimed",
+                "timestep_ms 40.0 is the upstream dt = timestep * frame_skip = 0.002 * 20 = 0.04 s "
+                "(base_env.py:112-118), which is also the PyBullet fixedTimeStep set with numSubSteps 20 "
+                "(base_env.py:217-219). The default non-joint-control action calls p.stepSimulation five times "
+                "(kuka.py:222-225), and the clone states no single per-action simulated duration, so this value is "
+                "the upstream dt rather than a measured step duration",
+                "no wall-clock pacing: realtime_factor 0; the simulation advances only when step calls "
+                "p.stepSimulation (kuka.py:222-225), and setRealTimeSimulation is False (base_env.py:38, :220)",
+                "the upstream states no wall-clock duration for a step or reset, so no wall-clock timing is claimed",
+                "the task's own step always returns done False (base_env.py:138); the registered 50-step horizon is "
+                "gym's TimeLimit wrapper (__init__.py:6, :131), not a done flag from KukaBlockStackEnv.step",
+                "only the deployed non-image, non-joint-control BlockStack configuration is served: image, depth and "
+                "point-cloud observations, joint control, task decomposition, curriculum and grip-informed goals are "
+                "not served (__init__.py:4-11, :107-131; kuka_multi_step_envs.py:7-11)",
+                "snapshot and restore are not offered: the environment exposes reset (base_env.py:124), step (:130) "
+                "and close (:197) and no get_state/set_state pair",
+                "no physical Kuka iiwa14 or gripper was compared with this simulator, so F3 is not claimed",
+                "the fake backend is a separate F0 stand-in and was not compared with this simulator",
+            ],
+        },
     }

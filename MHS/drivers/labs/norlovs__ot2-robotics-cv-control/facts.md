@@ -52,11 +52,30 @@ from the fake action space (`Box(-1, 1, shape (3,))`: every element of `action.v
 10000 by default). The device is simulated (R0), so no limit is `operator_required` and there is no site-limits
 overlay.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `pybullet:OT-2-digital-twin`, level F0 (kinematic: a direct
-position update per transition, no dynamics), determinism `seeded` with `seed_control` `parameter`, timestep
-0 ms (the fake has no simulated time base), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
-restore. The gaps say what is not modelled, that the fake was never compared with the upstream environment, and that
-the upstream reset accepts only `seed`.
+Fidelity contract: the class-level `fidelity` in `driver.py` is the FAKE backend's contract. Its engine is
+`analytic:FakeOT2Env (pure-Python kinematic stand-in, no PyBullet)`, level F0 because the stand-in does not integrate
+the upstream dynamics, determinism `seeded` with `seed_control` `parameter` (the fake reseeds Python's
+`random.Random`; the upstream seeds numpy's global generator at `src/ot2/ot2_gym_wrapper.py:38-40`), `timestep_ms`
+0 because the fake has no simulated time base, `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot or
+restore, and gaps that say the stand-in leaves out PyBullet rigid-body dynamics, gravity, contacts, friction, joint
+motors, droplets and the simulation clock.
+
+The real simulator's complete contract is `fidelity_by_backend["sim"]` in `driver.py`: engine `pybullet` (imported at
+`src/ot2/sim_class.py:1`, stepped by `p.stepSimulation()` at `src/ot2/sim_class.py:232`), level F1 (PyBullet
+rigid-body dynamics with gravity at `src/ot2/sim_class.py:25`, URDF bodies at `src/ot2/sim_class.py:109-111`, contact
+bookkeeping at `src/ot2/sim_class.py:261-263,389-438` and joint motor control at `src/ot2/sim_class.py:284-289`; no
+actuator, sensor or noise model, so F2 is not claimed), determinism `seeded` with `seed_control` `parameter`
+(`reset(seed)` calls `np.random.seed(seed)` and draws the goal with `np.random.uniform` at
+`src/ot2/ot2_gym_wrapper.py:38-49`; PyBullet is stepped at a fixed timestep with no random forces), `timestep_ms`
+4.1667 because PyBullet's default fixed timestep is 1/240 s (the clone never calls `setTimeStep`) and the source says
+"~0.25 sec at 240Hz" at `src/ot2/sim_class.py:342`, with one `p.stepSimulation()` per served step and no frame skip
+(`src/ot2/sim_class.py:226-232`; `src/ot2/ot2_gym_wrapper.py:56`), `realtime_factor` 0 because the served
+`render=False` deployment does not pace to the wall clock (the only sleep is the `render=True` slowdown of 1/900 s
+per step at `src/ot2/sim_class.py:279-280`), clock `lockstep`, reset `full`
+(`src/ot2/sim_class.py:190-223`), no snapshot or restore (`src/ot2/ot2_gym_wrapper.py:38,55,83,86`), and gaps for
+the simplified contact and actuator model, the unused droplet path, the PyBullet-default timestep, the visual-only
+unseeded texture choice, the non-rewound PyBullet clock, the absent snapshot/restore and the fact that no physical
+device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

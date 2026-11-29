@@ -116,7 +116,8 @@ class WorldCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("analytic:building-energy-storage-simulation", "F0"))
+                         ("analytic:FakeEnvironment (pure-Python re-implementation of Environment, "
+                          "BuildingSimulation and Battery; no upstream import)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (0.0, 0, "lockstep"))

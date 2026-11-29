@@ -22,10 +22,21 @@ Limits: the driver declares none. The only bound is the action space, which the 
 `gymnasium/envs/classic_control/cartpole.py:151`), and `ticks` (1 to `max_ticks`, 10000 by default). The device is
 simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:CartPole-v1`, level F1 (rigid-body equations of
-motion, no contacts, no actuator, sensor or noise model), determinism `seeded` with `seed_control` `parameter`, timestep
-20 ms (`tau = 0.02` s, `cartpole.py:132`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The
-gaps say what is not modelled and that this package's fake was not compared with the upstream environment.
+Fidelity contract (`driver.py`): the class-level `fidelity` is the FAKE backend's contract. The fake is a pure Python
+stand-in (`fake.py`); it re-implements the CartPole equations and euler step (`cartpole.py:177-195`) but never calls
+`CartPoleEnv.step` (`cartpole.py:165-227`), so its level is F0. Its start state comes from Python's `random.Random`;
+the upstream reset seeds numpy's generator (`cartpole.py:235`, `gymnasium/core.py:169-171`) and draws from it
+(`cartpole.py:243`). The fake gaps say what the stand-in leaves out and that it was not compared with the upstream
+environment.
+
+The real simulator's contract is `fidelity_by_backend["sim"]`: `gymnasium.make("CartPole-v1")` builds `CartPoleEnv`,
+which integrates the cart-pole equations with NumPy's euler step (`cartpole.py:133` and `:172-195`), so the engine is
+that class and the level is F1 (rigid-body equations of motion, no contacts). `timestep_ms` is 20 ms (`tau = 0.02` s,
+`cartpole.py:132`); `realtime_factor` is 0 and the clock is `lockstep` because only a step advances the state
+(`cartpole.py:186-197`; `metadata render_fps` 50 at `:115-117` is the human renderer's rate), reset is `full`
+(`cartpole.py:235-244`; `gymnasium/wrappers/common.py:150-151`), and snapshot/restore is false (`reset`/`step`/`close`
+at `cartpole.py:229`, `:165`, `:347`). The sim gaps say what the real simulator does not model and that no physical
+device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

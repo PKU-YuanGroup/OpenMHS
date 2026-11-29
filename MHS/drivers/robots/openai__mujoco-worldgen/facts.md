@@ -31,11 +31,23 @@ step without `action` keeps the controls as they are. `site-limits.example.json`
 (-10 to 10 for every control), not a bound of the model; the package invents none. The step input still requires exactly `model.nu` = 2 control values, which the
 bridge derives from the model.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `mujoco:worldgen-particle`, level F1, determinism `seeded`
-with `seed_control` `none`, timestep 5 ms (`main.xml:3`), `realtime_factor` 0, clock `lockstep`, reset `full`, snapshot
-and restore offered through the bridge's integration-state fallback. The gaps say that the fake is a placeholder
-integrator, that it resolves no contact or friction, that MuJoCo was never imported, that the upstream world builder
-and Env wrapper are not served, and that the card's second model is not served.
+Fidelity contract: the class-level `fidelity` in `driver.py` is the fake backend's F0 contract (engine
+`analytic:fake_mujoco`, placeholder joint motion, no MuJoCo; determinism exact/none; timestep 5 ms copied from
+`assets/xmls/particle/main.xml:3`; snapshot/restore through the bridge's basic checkpoint because the stand-in exposes
+no state codec). `fidelity_by_backend["sim"]` is the real simulator's F1 contract: engine MuJoCo (`README.md:13`,
+`requirements.txt:7`, stepped through `mujoco_worldgen/builder.py:80` and `mujoco_worldgen/env.py:354`), timestep 5 ms
+from `assets/xmls/particle/main.xml:3` with one substep per `Env.step`
+(`mujoco_worldgen/builder.py:80`, `mujoco_worldgen/core.py:20`, `README.md:37`), determinism none because the clone's
+seed (`mujoco_worldgen/env.py:97-108`, `:213-224`, `:306-310`; `mujoco_worldgen/builder.py:18-20`) selects generated
+worlds and this package serves the bare MJCF whose reset is `mj_resetData` and ignores the seed, clock lockstep, reset
+full, snapshot/restore through MuJoCo's integration state (`mujoco_worldgen/env.py:161-172` exposes
+`get_state`/`set_state` upstream). The gaps say that the fake is a placeholder integrator, that it is not wall-clock
+paced, that it resolves no contact
+or friction, that the fake snapshot is the bridge's basic checkpoint rather than full MuJoCo state, that the sim
+snapshot is MuJoCo's integration state without a callbacks/plugins/RNG guarantee, that the upstream world builder and
+Env wrapper are not served, that the card's second model is not served, that the clone states no determinism claim or
+snapshot contract for the bare model, that the recorded sim environment uses the modern `mujoco` wheel rather than
+mujoco-py 1.50, and that no physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware was attached and

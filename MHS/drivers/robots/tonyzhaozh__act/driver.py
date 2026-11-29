@@ -14,8 +14,10 @@ mocap bodies (``ee_sim_env.py:63-74``), which the bridge does not expose.
 
 The gate cannot import MuJoCo where it runs, so the ``fake`` backend is the package's own stand-in ``mujoco`` module
 (fake.py).  It reads the include-expanded MJCF for the actuator control ranges and the joint dimensions, but its
-integration is a placeholder, not MuJoCo's physics; the fidelity ``gaps`` say so.  A backend name that ``backends`` does
-not list (``sim``) imports the real ``mujoco`` module and loads the same file; that path was not run here.
+integration is a placeholder, not MuJoCo's physics.  The class-level ``fidelity`` is that stand-in's own F0 contract; a
+backend name that ``backends`` does not list (``sim``) imports the real ``mujoco`` module and loads the same file, and
+``fidelity_by_backend["sim"]`` is that simulator's own F1 contract.  ``sim.lock.json`` records a run of that path; the
+fake gate never imports MuJoCo.
 
 The model file is read from the read-only upstream clone at the pinned commit (it is never copied into this package and
 never imported).  Every Fact cites a line of the clone at commit 742c753c0d4a5d87076c8f69e5628c79a8cc5488.  This package
@@ -77,32 +79,139 @@ class ActBimanualViperX(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; the gaps below are this package's.
+    #: The fake backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, "Choosing the shape").  ``fake`` is
+    #: this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: its integration is a placeholder first-order
+    #: motion, so it has no rigid-body dynamics.  The real simulator's own contract is
+    #: ``fidelity_by_backend["sim"]`` below; it does not inherit this engine, level or gaps.
     fidelity = {
-        "engine": "mujoco:bimanual_viperx_insertion",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, placeholder first-order motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state; the bridge resets to the "
-                     "model defaults and its cap.world.reset.v1 seed input is not used, so a run repeats exactly on "
-                     "the same engine but no seed selects a different trajectory",
+            "notes": "the stand-in repeats the same first-order update for the same reset and ctrl sequence: fake.py "
+                     "draws no random numbers, its mj_resetData zeroes qpos, qvel and ctrl, and the bridge's reset "
+                     "does not use the cap.world.reset.v1 seed, so a run repeats exactly. That repeatability is the "
+                     "placeholder in fake.py, not MuJoCo's mj_step",
         },
+        # fake.py `_TIMESTEP_S`: a placeholder copy of MuJoCo's library default (2 ms); the model sets no
+        # <option timestep> (assets/scene.xml:2 is commented out), so no upstream line states it.
+        "timestep_ms": 2.0,
+        "realtime_factor": 0,
+        "clock": "lockstep",
+        "reset": "full",
+        "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it reads the include-expanded MJCF "
-            "for the actuator control ranges and the joint dimensions but integrates a placeholder first-order "
-            "motion of each actuated joint toward its control target, so contacts, mesh geometry, actuator "
-            "dynamics and the free peg and socket bodies are not MuJoCo's",
-            "the bridge exposes the raw 16-value actuator ctrl and the model's qpos/qvel; the upstream joint-space "
-            "task takes a 14-value action and expands each gripper to two finger positions (sim_env.py:58-71), sets "
-            "START_ARM_POSE and BOX_POSE on reset (sim_env.py:180-183), and adds the task reward, camera images and "
-            "20 s time limit (sim_env.py:48); that task layer is not served",
-            "the model sets no active <option timestep> (assets/scene.xml:2 is commented out), so the integration "
-            "step is the engine's default; the fake uses a placeholder step, not a model fact",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine",
-            "the fake does not load the STL meshes or resolve contacts, equality constraints or tendons",
-            "no physical ViperX or ALOHA robot is modelled and nothing was validated against hardware",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. Its mj_step "
+            "moves each actuated joint a placeholder fraction of the distance toward its control target and models "
+            "no inertia, gravity, force, contact, friction or actuator dynamics, so its trajectories and contacts "
+            "are not MuJoCo's",
+            "the stand-in loads no STL mesh and resolves no contact, equality or tendon constraint; the free peg "
+            "and socket bodies (assets/bimanual_viperx_insertion.xml:8-23) are not integrated as rigid bodies",
+            "timestep_ms 2.0 is the stand-in's placeholder copy of MuJoCo's library default (fake.py "
+            "_TIMESTEP_S); the model sets no timestep (assets/scene.xml:2 is commented out), so no upstream line "
+            "states it",
+            "the stand-in snapshot uses the bridge's basic checkpoint profile: it restores time, qpos, qvel, ctrl "
+            "and actuator activation, not MuJoCo's full integration state",
+            "no wall-clock pacing: realtime_factor 0; ticks advance simulated time by the placeholder 2 ms step only",
+            "the upstream task layer is not served: the bridge exposes the raw 16-value actuator ctrl and the "
+            "model's qpos/qvel, while the upstream joint-space task takes a 14-value action and expands each "
+            "gripper to two finger positions (sim_env.py:58-71), initialises START_ARM_POSE and BOX_POSE "
+            "(sim_env.py:180-183), and adds the reward, camera images and 20 s time limit (sim_env.py:48)",
+            "no physical ViperX or ALOHA robot is modelled, nothing was validated against hardware (F3 is not "
+            "claimed), and the fake was not compared with MuJoCo",
         ],
+    }
+    #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
+    #: MujocoBridge imports the real ``mujoco`` library (sim.lock.json resolves mujoco==3.17.0) and steps the same
+    #: model with ``mujoco.mj_step``.  Every value cites the upstream line that states it; where the clone states
+    #: nothing, the gaps say so rather than inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # MuJoCo: the clone imports dm_control.mujoco (sim_env.py:5), loads this MJCF through
+            # mujoco.Physics.from_xml_path (sim_env.py:45-46), and names the stack "Mujoco + DM_Control"
+            # (README.md:20); the environment pins mujoco=2.3.3 (conda_env.yaml:16) and the README installs
+            # mujoco==2.3.7 (README.md:38).  The served backend is the SDK MuJoCo bridge, whose step is
+            # mujoco.mj_step on the same file.
+            "engine": "mujoco:bimanual_viperx_insertion (mujoco.mj_step on assets/bimanual_viperx_insertion.xml)",
+            # F1: the MJCF is rigid-body dynamics with contacts: the peg and socket are free bodies with
+            # colliding box geoms and friction (assets/bimanual_viperx_insertion.xml:8-23), the arms are the
+            # included ViperX meshes with collision geoms, driven by 16 position actuators
+            # (assets/bimanual_viperx_insertion.xml:27-44).  Not F2: the model declares no sensor, actuator-noise
+            # or measurement model.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone's simulation entry point constructs the task with random=False (sim_env.py:41 and
+                # :47) and takes the object pose from BOX_POSE, which is set from outside (sim_env.py:18;
+                # record_sim_episodes.py:94).  The clone's set_seed seeds torch and numpy for policy training
+                # (utils.py:187-189, called from imitate_episodes.py:329), not this environment; the bridge's
+                # cap.world.reset.v1 restores the model defaults and does not use its seed.  So the clone states
+                # no seed control and no determinism guarantee for this model.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone's simulation entry point constructs the task with random=False "
+                         "(sim_env.py:41 and :47) and takes the object pose from BOX_POSE, which is set from "
+                         "outside (sim_env.py:18; record_sim_episodes.py:94). The clone's set_seed seeds torch "
+                         "and numpy for policy training (utils.py:187-189, called from imitate_episodes.py:329), "
+                         "not this environment; cap.world.reset.v1 restores the model defaults with mj_resetData "
+                         "and does not use the seed, so no seed selects or replays a trajectory. The clone states "
+                         "no determinism guarantee for the model itself",
+            },
+            # The model sets no active <option timestep> (assets/scene.xml:2 is commented out), so MuJoCo compiles
+            # its library default 0.002 s.  The clone's control period is DT = 0.02 s (constants.py:36), passed as
+            # control_timestep with n_sub_steps=None (sim_env.py:48-49), i.e. dm_control substeps inside each
+            # control step; the served bridge takes one mj_step per tick at the model timestep, so 2 ms is the
+            # physics timestep it actually serves.  The clone states no frame-skip constant and no timestep, so
+            # see the gaps.
+            "timestep_ms": 2.0,
+            # The served bridge calls mj_step as fast as the caller steps and does not sleep; the clone's only
+            # pause is the optional plotting pause (record_sim_episodes.py:64-65 and :109), and its environment
+            # does not pace wall-clock time (sim_env.py:48-49).
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step; the clone's environment also
+            # advances physics only in env.step (sim_env.py:48-49; record_sim_episodes.py:60-61 and :103-105).
+            "clock": "lockstep",
+            # The bridge's reset is mj_resetData + mj_forward, the full model defaults (qpos, qvel, ctrl, time); it
+            # is not the upstream task reset, which writes START_ARM_POSE and BOX_POSE (sim_env.py:180-183).
+            "reset": "full",
+            # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState, so the
+            # bridge restores mjSTATE_INTEGRATION.  The model file states nothing about snapshots.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics only: contacts and collision geoms "
+                "(assets/bimanual_viperx_insertion.xml:8-23) and the position servos "
+                "(assets/bimanual_viperx_insertion.xml:27-44) are the MJCF's; no actuator, sensor or noise model "
+                "beyond them is declared, so F2 is not claimed",
+                "contact, friction, inertia and actuator parameters are those of the model file "
+                "(assets/bimanual_viperx_insertion.xml:8-44 and the included vx300s arm files) and were not "
+                "compared with a physical ViperX or ALOHA; no physical device was measured, so F3 is not claimed",
+                "the clone states no timestep: the only <option> in the scene is commented out "
+                "(assets/scene.xml:2), so the declared 2 ms is MuJoCo's library default and not an upstream value. "
+                "The clone's control period is DT = 0.02 s (constants.py:36) with n_sub_steps=None "
+                "(sim_env.py:48-49), i.e. dm_control substeps inside each control step; the served bridge takes one "
+                "mj_step per tick at the model timestep, and the clone states no frame-skip constant",
+                "the clone states no seed control for this environment: the task is constructed with random=False "
+                "(sim_env.py:41 and :47) and BOX_POSE is set from outside (sim_env.py:18; "
+                "record_sim_episodes.py:94); set_seed (utils.py:187-189) is for policy training "
+                "(imitate_episodes.py:329), not the simulator. cap.world.reset.v1 does not use the seed, so no "
+                "seed selects or replays a trajectory",
+                "reset is full for the model defaults (mj_resetData + mj_forward), not the upstream task reset: "
+                "initialize_episode writes START_ARM_POSE into qpos[:16] and ctrl and reads BOX_POSE into the free "
+                "bodies (sim_env.py:180-183), and the reward, camera images and 20 s time limit (sim_env.py:48) "
+                "are not served",
+                "no wall-clock pacing: realtime_factor 0 and the served bridge steps as fast as it is called; the "
+                "clone's only pause is the optional plotting pause (record_sim_episodes.py:64-65 and :109)",
+                "snapshot and restore are the SDK bridge's integration-state codec (mj_getState/mj_setState), not "
+                "a model feature; the clone states no snapshot or restore API",
+                "the upstream task layer is not served: cap.world.step.v1 takes the raw 16-value actuator ctrl, "
+                "while the upstream joint-space task takes a 14-value action and expands each gripper to two "
+                "finger positions (sim_env.py:58-71). The end-effector scenes in the card are not served either: "
+                "their arms move through mocap bodies and their actuator section has only the four finger "
+                "actuators (ee_sim_env.py:63-74; assets/bimanual_viperx_ee_insertion.xml:45-50)",
+                "no rendering is served: the bridge exposes time, qpos, qvel and ctrl, not the scene's cameras or "
+                "a rendered image",
+                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",
+            ],
+        },
     }

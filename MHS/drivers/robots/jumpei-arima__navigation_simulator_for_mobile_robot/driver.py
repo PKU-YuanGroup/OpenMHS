@@ -14,8 +14,11 @@ legacy-gym ``register`` call at ``nsmr/envs/__init__.py:1-11``.  ``reset`` retur
 ``step`` returns the four-tuple (``nsmr/envs/NsmrGymEnv.py:53-72``).  That sim path was not run in this workspace.
 
 Every Fact and every fidelity constant cites a line of the clone at the pinned commit
-(4727fa696f363e88d757c0896f1c3f0dacc83af3).  This package is model-authored and unreviewed.  The checks run here
-use the fake backend only (the upstream environment itself was never run).
+(4727fa696f363e88d757c0896f1c3f0dacc83af3).  The class-level ``fidelity`` is the fake backend's contract (an F0
+pure-Python stand-in that copies the kinematic step but not the raycasting, noise, collision or renderer code);
+``fidelity_by_backend["sim"]`` is the real upstream simulator's own contract (F0: the kinematic ``NSMR`` unicycle
+with the Cython ``Raycasting`` extension).  This package is model-authored and unreviewed.  The checks run here use
+the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -86,38 +89,108 @@ class NsmrGym(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model this package serves (spec 05-fidelity section 2).  The upstream model is
-    #: kinematic: a unicycle pose integrated in closed form (nsmr.py:88-98) behind acceleration and velocity limits
-    #: (nsmr.py:79-86); it has no rigid-body dynamics or contact forces, so the level is F0.
+    #: The fake backend's contract (spec 05-fidelity section 2).  The stand-in copies the upstream's closed-form
+    #: kinematic step (fake.py:127-153; nsmr/envs/nsmr.py:88-98) but never calls the upstream NSMR, the Cython
+    #: Raycasting extension or the noise, collision and renderer code, so its engine and gaps say that.
     fidelity = {
-        "engine": "nsmr:2d-raycasting",
+        "engine": "analytic:FakeNsmrGymEnv (pure Python 2D kinematic stand-in; no Cython Raycasting)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "the fake draws its start pose and target from Python's random.Random(seed), so one seed "
-                     "repeats its trajectory; the upstream NsmrGymEnv.seed only assigns self.np_random while NSMR "
-                     "draws from numpy's global random module (nsmr.py:61-69, 107-108, 148-150, 168), so the "
-                     "upstream simulator itself is not reproducible from the seed",
+            "notes": "the fake draws its start pose and target from Python's random.Random(seed) (fake.py:191-196), "
+                     "so one seed repeats its trajectory; the upstream NsmrGymEnv.seed only assigns self.np_random "
+                     "while NSMR draws from numpy's global random module (NsmrGymEnv.py:113-115; nsmr.py:61-69, "
+                     "100-124, 139-152, 164-169), so the seeded control is the fake's and not the upstream "
+                     "simulator's",
         },
         "timestep_ms": 100.0,
         "realtime_factor": 0,
         "clock": "lockstep",
-        "reset": "full",
+        "reset": "partial",
         "snapshot_restore": False,
         "gaps": [
-            "kinematic 2D unicycle only: no rigid-body dynamics, contacts or collision forces; is_collision "
-            "(nsmr.py:129-137) is an occupancy lookup and outside the map it returns false",
-            "the fake does not raycast the 10 m x 10 m map (simple_map.json:2-3, 1000 cells at 0.01 m): it returns "
-            "the real 720 lidar values (robot.json:18) as placeholder readings all at max_range, so its "
-            "observations are not the upstream's",
-            "the fake does not model the upstream sensor and actuator noise, the stuck state or the lidar "
-            "oversight events (nsmr.py:100-124, 148-150); its trajectories are not compared with the upstream's",
-            "no rendering: the fake's render returns None and the upstream Renderer is not reimplemented",
-            "the reward follows the upstream default parameters, but the fake does not model collisions and "
-            "detects a goal only from the distance",
-            "snapshot and restore are not offered: the environment exposes no get_state or set_state",
+            "absence of dynamics: the fake copies the upstream's closed-form 2D unicycle step and its acceleration "
+            "and velocity clamps (fake.py:127-153; nsmr.py:79-98) but has no rigid-body dynamics, contacts, forces "
+            "or actuator model, and it never calls the upstream NSMR or the Cython Raycasting extension",
+            "the fake does not raycast the bundled 10 m x 10 m map; it returns the real 720 lidar values "
+            "(robot.json:18) as placeholder readings all at max_range (fake.py:160-165), so its observations are "
+            "not the upstream's occupancy raycast (nsmr/obs/raycasting.pyx:23-81)",
+            "the fake does not model the upstream sensor and actuator noise, the stuck state, the lidar oversight "
+            "events or collisions (fake.py:167-189; nsmr.py:100-152); its trajectories are not compared with the "
+            "upstream's",
+            "reset is partial: the fake clears t, pose, target, noise state and goal but keeps its previous velocity "
+            "command, which its acceleration limit reads (fake.py:117-149)",
+            "no rendering: the fake's render returns None (fake.py:156-158) while the upstream uses Renderer "
+            "(NsmrGymEnv.py:30-33, 74-75)",
             "no wall-clock pacing: realtime_factor 0, only commands advance simulated time (100 ms per tick)",
-            "no physical device is modelled and the model was never validated against one",
+            "snapshot and restore are not offered: the fake exposes no get_state or set_state",
+            "no physical device is modelled and the fake was not compared with the upstream simulator",
         ],
+    }
+    #: The sim backend is the family's default ``gym.make("Nsmr-v1")`` after ``env_module`` runs the registration
+    #: (nsmr/envs/__init__.py:1-11); this is the real upstream simulator's complete contract.  Every value cites the
+    #: clone at the pinned commit; a value the upstream does not state is recorded in ``gaps``.
+    fidelity_by_backend = {
+        "sim": {
+            # NSMR.update runs the closed-form 2D unicycle transition (nsmr.py:71-77, 88-98) and the lidar is the
+            # Cython Raycasting extension (nsmr/obs/raycasting.pyx:23-81); there is no external physics engine.
+            "engine": "custom:NSMR (2D kinematic unicycle; Cython nsmr.obs.Raycasting)",
+            # F0 from the level table: state_transition integrates the pose in closed form (nsmr.py:88-98) and
+            # is_collision is an occupancy lookup (nsmr.py:129-137); there are no rigid-body dynamics or contacts.
+            "fidelity_level": "F0",
+            "determinism": {
+                # NsmrGymEnv.seed assigns self.np_random (NsmrGymEnv.py:113-115); NSMR draws every random value from
+                # numpy's global module (nsmr.py:61-69, 100-124, 139-152, 164-169), which that seed does not control.
+                "kind": "statistical",
+                "seed_control": "none",
+                "notes": "NsmrGymEnv.seed assigns self.np_random and returns [seed] (NsmrGymEnv.py:113-115), but "
+                         "NSMR draws reset poses and targets, noise parameters, biases, stuck timing and lidar noise "
+                         "from numpy's global random module (nsmr.py:61-69, 100-124, 139-152, 164-169), which the "
+                         "seed does not control; a reset/seed value is recorded but the simulator is statistical "
+                         "and a run is not reproducible from it",
+            },
+            # NSMR is constructed without dt (NsmrGymEnv.py:25), so its default dt=0.1 s applies (nsmr.py:12-18) and
+            # every update integrates that DT (nsmr.py:79-98).  The clone states no frame-skip constant.
+            "timestep_ms": 100.0,
+            # step advances one update per call and never sleeps (NsmrGymEnv.py:62-72); the clone states no realtime
+            # factor, so 0 is the defined "not paced" value (MHS/spec/05-fidelity.md FID-013).
+            "realtime_factor": 0,
+            # Only a command advances simulated time: step increments t and calls NSMR.update once
+            # (NsmrGymEnv.py:62-72); there is no free-running loop or external clock.
+            "clock": "lockstep",
+            # reset clears t, pose, noise parameters and episode flags (NsmrGymEnv.py:53-60), but NSMR.pre_action,
+            # the acceleration-limit state, is initialized only in set_config (nsmr.py:35) and updated in update
+            # (nsmr.py:77); reset does not clear it or numpy's random stream, so the reset is partial.
+            "reset": "partial",
+            # NsmrGymEnv defines reset, step, render, close and seed (NsmrGymEnv.py:53-115) and no get_state/set_state.
+            "snapshot_restore": False,
+            "gaps": [
+                "absence of dynamics: NSMR.state_transition integrates the 2D unicycle pose in closed form "
+                "(nsmr.py:88-98) and is_collision is an occupancy-grid lookup (nsmr.py:129-137) that returns "
+                "false outside the map; no rigid-body dynamics, contacts, forces, actuators or 3D geometry are "
+                "modelled, so F1 is not claimed",
+                "the lidar is a 2D occupancy-map raycast through the Cython Raycasting extension "
+                "(raycasting.pyx:23-81) with range, position, heading and oversight noise (nsmr.py:139-152); it "
+                "models no beam divergence, reflectance, 3D scene, latency or a real lidar",
+                "the actuator is the commanded linear/angular velocity after acceleration and velocity clamps "
+                "(nsmr.py:79-86); velocity bias, heading drift and stuck/escape events are stochastic model terms "
+                "(nsmr.py:100-124), not measured actuator dynamics",
+                "NsmrGymEnv.seed only assigns self.np_random (NsmrGymEnv.py:113-115); NSMR draws from numpy's global "
+                "generator (nsmr.py:61-69, 100-124, 139-152, 164-169), so cap.world.seed.v1 and reset(seed) do not "
+                "make a run repeat; no seeded or exact determinism is claimed",
+                "reset is partial: NsmrGymEnv.reset clears t, pose, noise parameters and episode flags "
+                "(NsmrGymEnv.py:53-60) but not NSMR.pre_action (nsmr.py:35, 77), and it does not reset numpy's "
+                "random stream; the first post-reset step starts from the previous velocity command",
+                "the clone states no wall-clock duration, realtime factor or frame-skip constant; a step is one "
+                "100 ms update and the model is not paced (NsmrGymEnv.py:62-72; nsmr.py:71-98)",
+                "snapshot and restore are not offered: the environment defines reset, step, render, close and seed "
+                "(NsmrGymEnv.py:53-115) and no get_state/set_state",
+                "the served environment is the bundled default robot and simple_map (NsmrGymEnv.py:14-16) on a "
+                "10 m x 10 m occupancy grid (nsmr/layouts/simple_map.json:2-4); other robots and layouts are not "
+                "the deployed simulator",
+                "no physical mobile robot is modelled and the simulator was not validated against one; F3 is not "
+                "claimed",
+            ],
+        },
     }

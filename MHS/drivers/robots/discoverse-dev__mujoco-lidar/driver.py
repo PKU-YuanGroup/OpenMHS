@@ -18,11 +18,14 @@ simulated world the scan would be taken in, not the range image.
 The device is simulated (R0): there is no hardware backend, no e-stop path to a machine and no operator-required
 limit.  The gate cannot install MuJoCo where it runs, so the ``fake`` backend is this package's stand-in ``mujoco``
 module (fake.py); it reads the same model file for the model shape but its integration is a placeholder, not
-MuJoCo's physics, and the fidelity ``gaps`` say so.  A backend name that ``backends`` does not list (``sim``) imports
-the real ``mujoco`` module and loads the same file; that path was not run here.  The model file is read from the
-read-only clone at the pinned commit; the package copies neither the model nor its assets and never imports the
-upstream package.  Every Fact cites a line of the clone at commit e6b879df4b96daaed30ef10fe02650d29048fa9b.  This
-package is model-authored and unreviewed: it is checked on the fake backend only.
+MuJoCo's physics.  The class-level ``fidelity`` is that stand-in's F0 contract; ``fidelity_by_backend["sim"]`` is the
+real simulator's F1 contract (the real ``mujoco`` module loading the same scene with ``MjModel.from_xml_path`` and
+stepping it with ``mujoco.mj_step``).  A backend name that ``backends`` does not list (``sim``) imports the real
+``mujoco`` module and loads the same file; ``sim.lock.json`` records the orchestrator's run of that backend.  The
+model file is read from the read-only clone at the pinned commit; the package copies neither the model nor its assets
+and never imports the upstream package.  Every Fact cites a line of the clone at commit
+e6b879df4b96daaed30ef10fe02650d29048fa9b.  This package is model-authored and unreviewed: it is checked on the fake
+backend only.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -73,34 +76,134 @@ class LidarScene(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the timestep, the determinism kind and the lockstep clock; the gaps below are this package's.
+    #: The fake backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: it parses the same
+    #: MJCF for the model shape but integrates a placeholder first-order motion, so it has no rigid-body dynamics and
+    #: cannot claim the model's F1.  The real simulator's contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "mujoco:g1",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, placeholder first-order motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state; the bridge takes no seed "
-                     "input and a reset restores the model defaults, so a run repeats exactly on the same engine but "
-                     "no seed selects a different one",
+            "notes": "the stand-in draws no random numbers: mj_resetData restores its zero state and mj_step applies "
+                     "the same first-order update for the same ctrl sequence, so a run repeats exactly. The bridge's "
+                     "reset accepts a seed for the class contract but does not use it. That repeatability is the "
+                     "placeholder in fake.py, not MuJoCo's mj_step",
         },
+        # fake.py reads the model's <option timestep=".002"> (models/unitree_g1/g1_mjx_feetonly.xml:4) and advances
+        # data.time by it, so the stand-in's step is the model's 2 ms step, not a number of fake.py.
+        "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
+        "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it reads the model file for the "
-            "actuator count, the control ranges and the qpos/qvel layout but integrates a placeholder first-order "
-            "motion of each actuated joint toward its control target, so trajectories, contacts and actuator "
-            "dynamics are not MuJoCo's",
-            "no mesh or texture of the asset directory is loaded and no contact, equality, tendon or sensor "
-            "constraint is resolved by the stand-in",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. It reads the "
+            "model file for the 29 position actuators, their control ranges and the qpos/qvel layout "
+            "(models/unitree_g1/g1_mjx_feetonly.xml:13-27, :388-422) but integrates a placeholder first-order motion "
+            "of each actuated joint toward its control target, so it computes no inertia, torque, gravity, contact, "
+            "friction, equality or actuator dynamics and produces no MuJoCo trajectory",
+            "the stand-in loads no mesh or texture of the asset directory (models/scene_g1.xml:2-3) and resolves "
+            "no contact, equality, tendon, sensor or camera; the scene's ground plane and wall boxes "
+            "(models/scene.xml:19-23) are not part of its state",
             "NOT COVERED: the LiDAR range image (one distance per ray, the same shape as the theta and phi arrays) "
             "and the point cloud that MjLidarWrapper.trace_rays produces; cap.world.step.v1 and cap.world.reset.v1 "
             "carry the world state only, so the scan, the scan patterns, the cpu/taichi/jax/warp backends, the cutoff "
             "distance and the sensor pose are not exposed by this package",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared with "
-            "the real engine, and no LiDAR scan was produced",
-            "no physical LiDAR or robot is modelled and nothing was validated against hardware",
+            "the stand-in exposes no mj_getState/mj_setState/mj_stateSize, so the bridge uses its basic checkpoint "
+            "profile (time, qpos, qvel, act and ctrl), not MuJoCo's full integration state",
+            "the fake was not compared with the real engine, and no physical G1 robot or LiDAR was modelled or "
+            "validated: F3 is not claimed",
         ],
+    }
+    #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
+    #: MujocoBridge imports the real ``mujoco`` library, loads models/scene_g1.xml with MjModel.from_xml_path and
+    #: steps it with mujoco.mj_step; the upstream G1 example loads that scene (examples/unitree_g1.py:15), builds
+    #: the model (:126) and steps it (:171).  Each value cites the upstream line that states it; where the clone
+    #: states nothing, the gaps say so rather than inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # MuJoCo is the library the example imports and steps (examples/unitree_g1.py:5, :126, :171); the
+            # included G1 model selects the Euler integrator at .002 s (models/unitree_g1/g1_mjx_feetonly.xml:4).
+            "engine": "mujoco:scene_g1 (mujoco.mj_step on models/scene_g1.xml)",
+            # F1: mj_step integrates the G1 rigid bodies and the scene's ground and wall contacts
+            # (models/scene_g1.xml:2-3; models/scene.xml:19-23) with the model's 29 position actuators
+            # (models/unitree_g1/g1_mjx_feetonly.xml:388-422) and its joint damping, frictionloss, armature and
+            # actuatorfrcrange defaults (:13-27).  Not F2: the served state exposes no actuator, sensor or noise
+            # model; the model's sensors (:424-448) and site (:265) are not read by the bridge.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone calls no seed for the MJCF physics.  Its only np.random.seed is in a test that samples
+                # ray indices (examples/test/test_hfield.py:35), and terrain_generator's seed is commented out
+                # (examples/terrain_generator.py:127) with unseeded numpy draws at :132; neither runs in this
+                # bridge.  The served reset is mj_resetData and ignores cap.world.reset.v1's seed, so no seed
+                # selects or replays a trajectory.  The clone states no determinism claim, so this contract makes
+                # none.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone states no determinism claim or seed control for the MJCF physics: it calls no "
+                         "seed. Its only np.random.seed is in a test that samples ray indices "
+                         "(examples/test/test_hfield.py:35), and terrain_generator's seed is commented out "
+                         "(examples/terrain_generator.py:127) with unseeded numpy draws at :132; neither runs in this "
+                         "bridge. The bridge's reset restores the model defaults with mj_resetData and ignores "
+                         "cap.world.reset.v1's seed, so no seed selects or replays a trajectory. MuJoCo repeats a "
+                         "run from one state for a fixed build, model and options, but the clone does not state it",
+            },
+            # The model's <option timestep=".002"> (models/unitree_g1/g1_mjx_feetonly.xml:4) is the 2 ms physics
+            # step; the bridge reads the same model option.  The G1 example overrides it to 0.004
+            # (examples/unitree_g1.py:133) for its controller loop; that loop is not the served backend, and the
+            # gap below says so.
+            "timestep_ms": 2.0,
+            # The upstream example sleeps to hold near wall time (examples/unitree_g1.py:201-203), but the served
+            # backend is the bridge's lockstep step loop, which never sleeps.  The clone states no realtime_factor,
+            # so the contract says 0 and the gaps state that there is no wall-clock pacing.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served mj_step, as it advances in the upstream loop at
+            # examples/unitree_g1.py:171.
+            "clock": "lockstep",
+            # The bridge reset is mj_resetData + mj_forward and restores the model defaults.  The upstream example
+            # resets to the home keyframe with mj_resetDataKeyframe (examples/unitree_g1.py:129), which is not the
+            # served reset.
+            "reset": "full",
+            # The real mujoco module provides mj_getState/mj_setState/mj_stateSize, so the bridge restores
+            # mjSTATE_INTEGRATION.  The clone states nothing about snapshot/restore; see gaps.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics only: mj_step integrates the G1 rigid bodies and the scene's ground and "
+                "wall contacts (models/scene_g1.xml:2-3; models/scene.xml:19-23) with the model's 29 position "
+                "actuators (models/unitree_g1/g1_mjx_feetonly.xml:388-422) and joint damping, frictionloss, armature "
+                "and actuatorfrcrange defaults (:13-27). The served state exposes no sensor, camera or noise model, "
+                "so F2 is not claimed; the model's sensors (:424-448) and site (:265) are declared but the bridge "
+                "reads only time, qpos, qvel, ctrl and its checkpoint",
+                "the upstream G1 example's controller loop is NOT COVERED: it overrides mj_model.opt.timestep to "
+                "0.004 (examples/unitree_g1.py:133), uses ctrl_dt 0.02 (:131) and n_substeps 5 (:140), and drives "
+                "data.ctrl from an ONNX policy (:96-105); this package loads the model at its stated 0.002 s step "
+                "(models/unitree_g1/g1_mjx_feetonly.xml:4) and serves raw mj_step ticks with the caller's ctrl",
+                "NOT COVERED: the LiDAR range image (one distance per ray, the same shape as the theta and phi "
+                "arrays) and the point cloud that MjLidarWrapper.trace_rays produces; cap.world.step.v1 and "
+                "cap.world.reset.v1 carry the world state only, so the scan, the scan patterns, the "
+                "cpu/taichi/jax/warp backends, the cutoff distance and the sensor pose are not exposed by this "
+                "package",
+                "the served reset is mj_resetData + mj_forward and restores the model defaults, not the home "
+                "keyframe the upstream example installs with mj_resetDataKeyframe (examples/unitree_g1.py:129)",
+                "the clone states no determinism claim or seed control for the MJCF physics: it calls no seed. Its "
+                "only np.random.seed is in a test that samples ray indices (examples/test/test_hfield.py:35), and "
+                "terrain_generator's seed is commented out (examples/terrain_generator.py:127) with unseeded numpy "
+                "draws at :132; neither runs in this bridge. The served reset ignores cap.world.reset.v1's seed, so "
+                "no seed replays a trajectory; MuJoCo may repeat a fixed run but the clone does not state it",
+                "no wall-clock pacing: realtime_factor 0 is the SDK bridge's lockstep deployment. The upstream G1 "
+                "example sleeps to hold near wall time (examples/unitree_g1.py:201-203), but the served sim backend "
+                "does not run that loop; simulated time advances only by the model's 2 ms mj_step "
+                "(models/unitree_g1/g1_mjx_feetonly.xml:4)",
+                "the clone states nothing about snapshot/restore; the served snapshot is the SDK bridge's MuJoCo "
+                "integration-state codec (mj_getState/mj_setState), and it does not certify callbacks, plugins, RNG "
+                "or hardware fidelity",
+                "no physical G1 robot or LiDAR was compared or measured: the clone is a simulation and LiDAR "
+                "simulation library with no hardware record, and F3 is not claimed",
+                "this contract is the sim backend only; the fake backend is the separate F0 stand-in (fake.py) and "
+                "was not compared with this simulator",
+            ],
+        },
     }

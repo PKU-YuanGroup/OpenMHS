@@ -21,8 +21,12 @@ actuated robot arm rather than a simulated grid world.  The card's risk floor is
 The fake backend is a pure Python re-implementation of the upstream class (the gate never installs or imports the
 clone), with the same public members: ``reset``, ``step``, ``move_agent``, ``from_s``, ``to_s``, ``get_obs``,
 ``imagine_obs`` and ``compute_reward``.  It keeps the real observation size (a 10 x 10 x 1 grid flattened to 100
-floats).  The ``fidelity`` block below is the contract of the model as deployed and its ``gaps`` list what is not
-modelled.  The package is model-authored and unreviewed; it was checked on the fake backend only.
+floats).  The class-level ``fidelity`` block below is the FAKE backend's contract, because the gate and
+``reference.json`` are generated on that backend; ``fidelity_by_backend["sim"]`` is the REAL upstream
+simulator's own contract.  The family's ``sim`` backend builds the registered ``GoalGridworld-v0`` with
+``gym.make`` after importing ``env_module`` (``multiworld/envs/gridworlds/__init__.py:1-5``).  The two contracts
+are deliberately different: the fake is a stand-in and the sim backend is the upstream environment.  The package
+is model-authored and unreviewed; it was checked on the fake backend only here.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -74,9 +78,12 @@ class GoalGridworldDriver(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the grid state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).
+    #: The FAKE backend's contract (the gate and reference.json are generated on this backend; spec 05-fidelity
+    #: section 2).  The fake is a pure-Python stand-in and calls neither the upstream reset() nor the upstream step(),
+    #: so its level is F0 and its engine is the stand-in, not the upstream environment.  The real simulator's
+    #: contract is fidelity_by_backend["sim"] below and does not inherit these gaps.
     fidelity = {
-        "engine": "custom:multiworld:GoalGridworld-v0",
+        "engine": "analytic:FakeGoalGridworld (pure-Python stand-in; upstream GoalGridworld.step is not called)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
@@ -92,8 +99,9 @@ class GoalGridworldDriver(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "event-driven analytic grid model: one tick is one move on a 10 x 10 grid, so timestep_ms is 0 and "
-            "there are no dynamics, forces, contacts, actuator, sensor or noise models",
+            "the fake is an event-driven analytic grid stand-in, not the upstream environment: one tick is one "
+            "move on a 10 x 10 grid, so timestep_ms is 0 and there are no dynamics, forces, contacts, actuator, "
+            "sensor or noise models",
             "no wall-clock pacing: realtime_factor 0, only step commands advance the episode",
             "the fake re-implements the upstream class in pure Python and was not compared with the upstream "
             "environment; it uses Python's random.Random for the reset, upstream uses the unseeded global numpy "
@@ -101,4 +109,65 @@ class GoalGridworldDriver(GymnasiumDriver):
             "no rendering: the upstream render() method needs OpenCV and writes a PNG outside the package, so the "
             "fake omits render and the observation grid is the only visual output",
         ],
+    }
+    #: The REAL simulator's own contract.  Every value below is what the upstream states at the pinned commit; a
+    #: value it does not state is listed in gaps, not invented.  The sim backend is the family default: it imports
+    #: env_module and builds GoalGridworld-v0 with gym.make (multiworld/envs/gridworlds/__init__.py:1-5).
+    fidelity_by_backend = {
+        "sim": {
+            # The class is the environment: a pure-Python analytic grid over numpy arrays
+            # (goal_gridworld.py:22, :128-151).  Its step is its own Python code (goal_gridworld.py:104-125); no
+            # physics engine or library is stepped.
+            "engine": "custom:multiworld.envs.gridworlds.goal_gridworld:GoalGridworld (pure-Python analytic "
+                      "grid world; no physics engine)",
+            # F0: a step adds an action offset to one cell (goal_gridworld.py:88-102 and :104-115); no rigid-body
+            # dynamics, contacts, actuators or sensors.
+            "fidelity_level": "F0",
+            # reset() takes no seed argument (goal_gridworld.py:66) and draws from numpy's global generator
+            # (goal_gridworld.py:71 and :83), which gym's per-environment seed() does not control.  No upstream
+            # line states a seed control, so the honest claim is none.
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "upstream reset() takes no seed argument (goal_gridworld.py:66) and draws the agent and "
+                         "goal cells from numpy's global generator (goal_gridworld.py:71) and the episode number "
+                         "at goal_gridworld.py:83; gym's per-environment seed() is not used, so cap.world.seed.v1 "
+                         "and the reset seed are recorded but do not repeat a trajectory",
+            },
+            # The upstream states no physics timestep and no frame-skip constant: one step moves the agent one
+            # cell and increments the count (goal_gridworld.py:88-102 and :104-115).  0.0 is the event-driven
+            # value required for that model, not a measured or stated interval.
+            "timestep_ms": 0.0,
+            # step returns immediately (goal_gridworld.py:104-125); the class contains no sleep or wall clock.
+            "realtime_factor": 0,
+            # Only reset or step changes the state (goal_gridworld.py:69-86 and :104-125); no autonomous loop.
+            "clock": "lockstep",
+            # reset rebuilds state, count, agent, goal, init_state and lastaction and returns a fresh observation
+            # (goal_gridworld.py:69-86).
+            "reset": "full",
+            # The class defines reset (goal_gridworld.py:66) and step (:104) and no get_state/set_state pair; the
+            # Gymnasium family serves no snapshot route.
+            "snapshot_restore": False,
+            "gaps": [
+                "the upstream states no physics timestep or frame-skip constant: one step moves the agent one "
+                "cell and increments the count (goal_gridworld.py:88-102 and :104-115), so timestep_ms is 0.0 "
+                "for this event-driven model and ticks do not map to simulated seconds",
+                "no dynamics: positions are cell transitions (goal_gridworld.py:88-102 and :104-115); there are "
+                "no forces, contacts, actuators, sensors or noise models",
+                "no wall-clock pacing: realtime_factor 0; step returns immediately (goal_gridworld.py:104-125) "
+                "and the class contains no sleep or clock",
+                "the seed is not used: reset() takes no seed argument (goal_gridworld.py:66) and draws from "
+                "numpy's global generator (goal_gridworld.py:71 and :83), so a reset seed does not repeat a "
+                "trajectory",
+                "the observation space is a Dict of three Box members of shape (rows, columns, 1) "
+                "(goal_gridworld.py:46-50) while reset() and step() return each image flattened to 100 floats "
+                "(goal_gridworld.py:79-80, :118-119 and :124-125); no image artifact is served",
+                "render() needs OpenCV and writes a PNG to the hard-coded RENDER_DIR (goal_gridworld.py:19 and "
+                ":180-200), and this driver serves no render capability",
+                "snapshot and restore are not offered: the class defines reset (goal_gridworld.py:66) and step "
+                "(:104) and no get_state/set_state",
+                "no physical device is modelled or was compared: this is an F0 grid world, not F3, and no "
+                "measured robot was checked against it",
+            ],
+        },
     }

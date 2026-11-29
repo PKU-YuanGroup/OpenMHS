@@ -134,12 +134,14 @@ class FetchSlideCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
+        # The gate serves the fake backend: fake.py is a kinematic stand-in, not MuJoCo, so it publishes F0.
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium-robotics:FetchSlide-v4", "F1"))
+                         ("analytic:FakeFetchSlideEnv (pure Python kinematic stand-in, no MuJoCo)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (40.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
+        self.assertTrue(any("absence of dynamics" in gap for gap in fidelity["gaps"]))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:

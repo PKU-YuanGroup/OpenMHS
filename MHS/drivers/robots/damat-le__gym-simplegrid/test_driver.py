@@ -141,7 +141,9 @@ class SimpleGridCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("gymnasium:SimpleGrid-4x4-v0", "F0"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeSimpleGridEnv (pure Python stand-in; upstream SimpleGridEnv.step not "
+                          "called)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (0.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))

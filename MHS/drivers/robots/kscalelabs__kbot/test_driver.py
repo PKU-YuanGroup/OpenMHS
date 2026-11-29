@@ -97,7 +97,9 @@ class KbotCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:k-bot_v2_feet", "F1"))
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeMujoco"))
+        self.assertEqual(fidelity["timestep_ms"], 2.0)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 

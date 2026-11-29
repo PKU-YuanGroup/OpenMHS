@@ -13,6 +13,13 @@ written into `driver.py` (`facts = [...]`); the reference file is generated from
 | A viewer collection is created only when render_mode is not None | upstream_code | magbotsim/basic_magbot_env.py:313-314 |
 | reset calls render() after the forward step | upstream_code | magbotsim/rl_envs/basic_single_agent_env.py:156 |
 | step calls render() after the control cycles | upstream_code | magbotsim/rl_envs/basic_single_agent_env.py:256 |
+| A step runs one mujoco.mj_step per control cycle, num_cycles times | upstream_code | magbotsim/rl_envs/basic_single_agent_env.py:227-230 |
+| The MuJoCo model is built with MjModel.from_xml_string and MjData | upstream_code | magbotsim/basic_magbot_env.py:292-294 |
+| The pushing environment drives the movers through MoverImpedanceController instances | upstream_code | magbotsim/rl_envs/object_manipulation/pushing/state_based_global_pushing_env.py:300-311 |
+| Before each MuJoCo step the action's acceleration is written to data.ctrl and the impedance controllers update their actuator forces | upstream_code | magbotsim/rl_envs/object_manipulation/pushing/state_based_global_pushing_env.py:878-893 |
+| The reset samples the mover start, object start and object goal positions from the environment's numpy generator | upstream_code | magbotsim/rl_envs/object_manipulation/pushing/state_based_global_pushing_env.py:688-728 |
+| The observation requests noisy mover position and velocity and adds Gaussian noise to the object position | upstream_code | magbotsim/rl_envs/object_manipulation/pushing/state_based_global_pushing_env.py:1178-1212 |
+| get_mover_qpos and get_mover_qvel add Gaussian noise from rng_noise when add_noise is true | upstream_code | magbotsim/basic_magbot_env.py:945-965 |
 | The observation space is a Dict with the keys observation, achieved_goal and desired_goal | upstream_code | magbotsim/rl_envs/object_manipulation/pushing/state_based_global_pushing_env.py:272-286 |
 | With learn_jerk and learn_mover_c_rotation false, the observation array is num_movers*4 values: the (x,y) position and (x,y) velocity of each mover | upstream_code | magbotsim/rl_envs/object_manipulation/pushing/state_based_global_pushing_env.py:1157-1158 |
 | When learn_pose is false, achieved_goal is the object's (x,y) position (2 values) and desired_goal the desired (x,y) position (2 values) | upstream_code | magbotsim/rl_envs/object_manipulation/pushing/state_based_global_pushing_env.py:1162-1175 |
@@ -35,11 +42,30 @@ Limits: the driver declares none. The only bounds are derived by the bridge from
 (1 to the bridge's `max_ticks`, 10000 by default). The device is simulated (R0), so no limit is
 `operator_required` and no site overlay is needed.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `magbotsim:StateBasedPushBoxEnv-v0`, level F1 (a
-kinematic stand-in, no MuJoCo contact or actuator model), determinism `seeded` with `seed_control` `parameter`,
-timestep 40 ms (40 control cycles of the 0.001 s default MuJoCo timestep), `realtime_factor` 0, clock `lockstep`,
-reset `full`, no snapshot and restore. The gaps say what is not modelled and that this package's fake was not
-compared with the upstream environment.
+Fidelity contract (`driver.py`): the class-level `fidelity` is the FAKE backend's contract. `fake.py` is a pure
+Python kinematic stand-in, never calls MuJoCo and is F0; its engine is `analytic:FakeStateBasedPushBoxEnv (pure
+Python kinematic stand-in, no MuJoCo)`, determinism `seeded` with `seed_control` `parameter` (Python's
+`random.Random`, so one seed does not match the simulator), timestep 40 ms copied from the upstream control period
+(`basic_single_agent_env.py:85` and `:227`; `basic_magbot_env.py:1340`), `realtime_factor` 0, clock `lockstep`, reset
+`full`, no snapshot and restore, and gaps that say it has no dynamics, does not match the upstream RNG or observation
+noise, uses placeholder start positions and geometry, has no renderer and was not compared with the upstream
+environment.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's own complete contract: engine MuJoCo (`MjModel`/`MjData` at
+`basic_magbot_env.py:292-294`, `mujoco.mj_step` at `basic_single_agent_env.py:227-230`), fidelity level F1 (rigid-body
+dynamics with contacts; the impedance controller at `state_based_global_pushing_env.py:300-311` and `:878-893` and the
+Gaussian observation noise at `:1178-1179` and `:1211-1212` are not claimed as a validated F2 actuator/sensor model),
+determinism `seeded` with `seed_control` `parameter` (`reset(seed)` calls gymnasium `Env.reset` and reseeds
+`rng_noise` at `basic_single_agent_env.py:134-140`; the reset samples the mover start, object start and object goal
+from `np_random` at `state_based_global_pushing_env.py:688-728`), timestep 40 ms (one environment step runs
+`num_cycles` 40 at `state_based_push_box_env.py:96` and `basic_single_agent_env.py:227`, each a 0.001 s MuJoCo step at
+`basic_magbot_env.py:1340`; the physics timestep is 1 ms), `realtime_factor` 0 (the step loop calls `mj_step` and
+`render` without sleeping, `basic_single_agent_env.py:227-256`), clock `lockstep`, reset `full`
+(`basic_single_agent_env.py:134-159`; `state_based_global_pushing_env.py:688-740`), and no snapshot/restore (the
+served lifecycle is `reset` at `basic_single_agent_env.py:116`, `step` at `:181` and `close` at
+`basic_magbot_env.py:358`; the clone defines no `get_state`/`set_state` and the package configures no checkpoint
+profile). Its gaps say what the simulator does not model, that the source states no bit-exact replay guarantee or
+wall-clock duration, and that no physical MagBot was compared (so F3 is not claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

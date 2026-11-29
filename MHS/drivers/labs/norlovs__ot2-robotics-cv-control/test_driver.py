@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.driver.loader import driver_class
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -126,16 +127,32 @@ class OT2TwinCases(unittest.TestCase):
         self.assertEqual(info["target_position"], observation[3:])
         self.assertAlmostEqual(info["distance_to_goal"], math.dist(observation[:3], observation[3:]), places=12)
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("pybullet:OT-2-digital-twin", "F0"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeOT2Env (pure-Python kinematic stand-in, no PyBullet)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (0.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+
+    def test_the_sim_backend_has_its_own_contract(self) -> None:
+        # Read the class attribute only: the gate never opens the real simulator here.
+        driver = driver_class(HERE)
+        fake = driver.fidelity
+        sim = driver.fidelity_by_backend["sim"]
+        self.assertNotEqual(fake, sim)
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("pybullet", "F1"))
+        self.assertEqual(sim["determinism"]["kind"], "seeded")
+        self.assertAlmostEqual(sim["timestep_ms"], 1000.0 / 240.0)
+        self.assertEqual((sim["realtime_factor"], sim["clock"]), (0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        joined = " ".join(sim["gaps"])
+        self.assertIn("sim_class.py:232", joined)
+        self.assertIn("no physical device was compared", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

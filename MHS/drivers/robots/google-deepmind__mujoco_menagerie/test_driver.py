@@ -91,8 +91,13 @@ class MenageriePiperCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:piper_scene", "F1"))
-        self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
+        # The served backend is the package's F0 stand-in (fake.py), not the real MuJoCo simulator: its own
+        # contract says so, and the simulator's contract is declared separately as fidelity_by_backend["sim"].
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("analytic", fidelity["engine"])
+        self.assertTrue(any("absence of dynamics" in gap for gap in fidelity["gaps"]))
+        self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
+                         (2.0, 0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:

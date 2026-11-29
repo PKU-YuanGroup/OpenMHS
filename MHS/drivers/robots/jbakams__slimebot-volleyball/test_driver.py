@@ -95,8 +95,9 @@ class VolleyBotCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual(fidelity["engine"], "slimebot-volleyball:VolleyBotEnv (1_vs_1)")
-        self.assertEqual(fidelity["fidelity_level"], "F1")
+        self.assertEqual(fidelity["engine"],
+                         "analytic:FakeVolleyBotEnv (placeholder particle model, no upstream Game.step physics)")
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 30.0)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))

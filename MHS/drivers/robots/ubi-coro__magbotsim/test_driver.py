@@ -120,7 +120,7 @@ class PushBoxCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("magbotsim:StateBasedPushBoxEnv-v0", "F1"))
+                         ("analytic:FakeStateBasedPushBoxEnv (pure Python kinematic stand-in, no MuJoCo)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (40.0, 0, "lockstep"))

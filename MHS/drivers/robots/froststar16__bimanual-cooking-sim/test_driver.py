@@ -94,10 +94,12 @@ class BimanualKitchenCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:bimanual_kitchen", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:fake_mujoco (placeholder first-order joint motion, no MuJoCo)", "F0"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"]), (2.0, 0))
         self.assertEqual((fidelity["clock"], fidelity["reset"]), ("lockstep", "full"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+        self.assertTrue(any(gap.startswith("absence of dynamics:") for gap in fidelity["gaps"]))
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

@@ -14,16 +14,17 @@ chain has 24 hinge joints and 24 position actuators; the forearm is bolted to th
 mount`` body (the base free joint of ``resources/chain.xml`` is commented out) and the only free body is a
 small ball.  The 4-DOF arm of the README is therefore not part of this model.
 
-The device is simulated (R0): there is no hardware backend and no operator-required limit.  MuJoCo is not
-installed where the gate runs, so ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py).
-It reads the same model file for the model shape (joint dimensions, actuator count and per-actuator control
-ranges) but its integration is a placeholder, not MuJoCo's physics; the fidelity ``gaps`` say so.  A backend
-name that ``backends`` does not list (``sim``) imports the real ``mujoco`` module and loads the same file; that
-path was not run here.
+The device is simulated (R0): there is no hardware backend and no operator-required limit.  ``backends["fake"]``
+is this package's stand-in ``mujoco`` module (fake.py).  It reads the same model file for the model shape (joint
+dimensions, actuator count and per-actuator control ranges) but its integration is a placeholder, not MuJoCo's
+physics; the class-level ``fidelity`` is that stand-in's own F0 contract.  A backend name that ``backends``
+does not list (``sim``) imports the pinned real ``mujoco`` library and loads the same file; that backend's
+contract is ``fidelity_by_backend["sim"]`` (F1), and sim.lock.json records its 2026-11-28 run.
 
 The model file is read from the read-only clone at the pinned commit (it is never copied into this package and
 never imported).  Every Fact cites a line of the clone at commit c98c9c92fc9729e92a10c8db79588348897d8fe3.
-This package is model-authored and unreviewed: it is checked on the fake backend only.
+This package is model-authored and unreviewed: the acceptance gate checks the fake backend; sim.lock.json records
+the separate real-simulator run.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -80,37 +81,113 @@ class AdroitHand(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the
-    #: engine, the determinism kind, the time step and the lockstep clock; the gaps below are this package's.
+    #: The fake backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, "Choosing the shape").  ``fake``
+    #: is this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: it has no rigid-body dynamics.  The real
+    #: simulator's own contract is ``fidelity_by_backend["sim"]`` below; it does not inherit this engine or gaps.
     fidelity = {
-        "engine": "mujoco:Adroit_hand",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, placeholder first-order motion)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state; the bridge takes no "
-                     "seed input and cap.world.reset.v1 restores the model defaults, so a run repeats exactly on "
-                     "the same engine but no seed selects a different state",
+            "notes": "the stand-in repeats the same first-order update for the same reset and ctrl sequence; "
+                     "fake.py draws no random numbers and ignores the reset seed, and the bridge's reset restores "
+                     "the stand-in's zeroed state, so a run repeats exactly.  That repeatability is the placeholder "
+                     "in fake.py, not MuJoCo's mj_step",
         },
+        # fake.py reads the model's explicit <option timestep="0.002"/> (resources/assets.xml:22) into
+        # model.opt.timestep; 2 ms is the model's value, but the integration at that step is a placeholder.
         "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it reads the model file for the "
-            "joint dimensions, the actuator count and the control ranges but integrates a placeholder motion of "
-            "each actuated hinge toward its control value, so trajectories, contacts, tendons, the weld equality "
-            "and actuator dynamics are not MuJoCo's",
-            "the model comments out its base free joint (resources/chain.xml:14), so the 4-DOF arm described in "
-            "README.md:6 is not present in this scene: the hand is fixed to the world and the only free body is "
-            "the ball, whose free-joint dynamics the fake does not integrate",
-            "the mesh file paths in resources/assets.xml:34-44 point at ../Adroit/resources/meshes, which does not "
-            "resolve inside this clone; the fake loads no mesh and the real MuJoCo load of the clone was not run",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine",
-            "snapshot and restore use the bridge's fallback copy of time, qpos, qvel and ctrl (the stand-in has no "
-            "mj_getState), so they are not exact for the contact, tendon and warm-start state of the real engine",
-            "no physical Adroit hand or arm is modelled and nothing was validated against hardware",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo.  Its mj_step "
+            "moves each actuated hinge a placeholder fraction of the distance toward its control target "
+            "(fake.py _STEP_FRACTION 0.25) and models no inertia, gravity, force, contact, friction, tendon or "
+            "actuator dynamics, so its trajectories, contacts and tendon forces are not MuJoCo's",
+            "the stand-in parses the card's MJCF and its <include> elements for the joint dimensions, the actuator "
+            "count, the per-actuator control ranges and the 2 ms timestep (resources/assets.xml:22), but loads no "
+            "mesh or texture and resolves no contact, equality, tendon or sensor model",
+            "the stand-in's snapshot uses the bridge's basic checkpoint profile: it restores time, qpos, qvel, ctrl "
+            "and actuator activation, not MuJoCo's full integration state",
+            "no wall-clock pacing: realtime_factor 0; ticks advance simulated time by the model's 2 ms step only",
+            "the fake was not compared with MuJoCo or with a physical device; sim.lock.json records the separate "
+            "real-simulator run",
+            "the model comments out its base free joint (resources/chain.xml:14), so the hand is fixed to the world "
+            "and the only free body is the ball (Adroit_hand.xml:38-41), whose free-joint dynamics the fake does "
+            "not integrate",
+            "no physical Adroit hand or arm is modelled, and nothing was validated against hardware",
         ],
+    }
+    #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
+    #: MujocoBridge imports the pinned ``mujoco`` library and steps the same model with ``mujoco.mj_step``.  Each
+    #: value cites the upstream line that states it; where the clone states nothing, the gaps say so rather than
+    #: inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # MJCF for MuJoCo: Adroit_hand.xml:1 is <mujoco>, its header names MuJoCoV2.0 (Adroit_hand.xml:4), and
+            # the clone's README calls this the Mujoco Model (README.md:5-6).  The clone has no controller or step
+            # loop; the SDK bridge supplies the step, mujoco.mj_step, with pinned mujoco==3.3.3 (sim.lock.json).
+            "engine": "mujoco:Adroit_hand (mujoco.mj_step on Adroit_hand.xml)",
+            # F1: a rigid-body MJCF with collision geoms and explicit contact pairs (resources/assets.xml:92-119),
+            # the weld equality (Adroit_hand.xml:45-47) and 24 position servos
+            # (resources/joint_position_actuation.xml:14-37).  Not F2: the model declares joint-position and touch
+            # sensors (resources/assets.xml:293-350) but no noise model.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone is MJCF and README text only (Adroit_hand.xml:1, README.md:5-6) and has no seeding code
+                # or determinism statement.  The bridge's reset is mj_resetData + mj_forward and does not use the
+                # seed.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone states no seed control and no determinism claim for this model; "
+                         "cap.world.reset.v1 accepts a seed for the class contract but restores the model defaults "
+                         "with mj_resetData and mj_forward and does not use it, so no seed reproduces or selects a "
+                         "trajectory.  MuJoCo repeats a run from one state only for a fixed build, model and "
+                         "options, which this clone does not state",
+            },
+            # The model states the integration timestep explicitly: <option timestep="0.002"/>
+            # (resources/assets.xml:22).  No frame-skip, control-decimation or control-frequency constant appears in
+            # the clone, so the served step's ticks are physics ticks at 2 ms.
+            "timestep_ms": 2.0,
+            # The clone has no step loop or pacing; the SDK bridge calls mj_step as fast as the caller steps and does
+            # not sleep, so simulated seconds per wall-clock second are not modelled.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step; the model declares no clock.
+            "clock": "lockstep",
+            # The bridge's reset is mj_resetData + mj_forward: the full model defaults, not a keyframe (the model
+            # file declares no <keyframe>).
+            "reset": "full",
+            # The pinned mujoco (sim.lock.json resolves mujoco==3.3.3) provides mj_getState/mj_setState, so the
+            # bridge restores mjSTATE_INTEGRATION.  The model file states nothing about snapshots.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics: step calls mujoco.mj_step on the MJCF's rigid bodies, collision geoms and "
+                "explicit contact pairs (resources/assets.xml:92-119), the weld equality (Adroit_hand.xml:45-47) "
+                "and the 24 position servos (resources/joint_position_actuation.xml:14-37).  The model declares "
+                "joint-position and touch sensors (resources/assets.xml:293-350) but no noise model, so F2 is not "
+                "claimed",
+                "contact, friction, inertia and actuator parameters are those of the model file "
+                "(resources/assets.xml:57-60 and :92-119; kp at resources/joint_position_actuation.xml:14-37) and "
+                "were not compared with a physical Adroit; no physical device was measured",
+                "the clone states no seed control or determinism claim; the served reset restores the model "
+                "defaults with mj_resetData/mj_forward and takes no seed that changes a trajectory",
+                "the clone states no frame-skip, control decimation, realtime factor or wall-clock pacing; "
+                "realtime_factor 0 and clock lockstep are the SDK bridge's synchronous step, not upstream "
+                "constants",
+                "the model comments out its base free joint (resources/chain.xml:14), so the 4-DOF arm described "
+                "in README.md:6 is not present in this scene: the hand is fixed to the world and the only free body "
+                "is the ball (Adroit_hand.xml:38-41)",
+                "snapshot/restore is the SDK bridge's integration-state codec, not a model feature; it does not "
+                "certify callbacks, plugins, RNG or hardware fidelity",
+                "the bridge exposes time, qpos, qvel and ctrl, not the model's joint-position or touch sensors, "
+                "cameras or a rendered image",
+                "the upstream is a model description with no controller, environment or reward; this package serves "
+                "the bare MJCF through the MuJoCo bridge, whose step is mujoco.mj_step",
+                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",
+            ],
+        },
     }

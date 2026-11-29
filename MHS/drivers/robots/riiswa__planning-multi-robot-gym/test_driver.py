@@ -151,8 +151,11 @@ class PlanningMultiRobotCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium:PlanningMultiRobot-v0", "F1"))
+        # The gate serves the fake backend, so this is the fake's contract (the sim contract is
+        # fidelity_by_backend["sim"]): a pure-Python stand-in, therefore F0.
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakePlanningMultiRobotEnv"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("absence of dynamics", " ".join(fidelity["gaps"]))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (100.0, 0, "lockstep"))

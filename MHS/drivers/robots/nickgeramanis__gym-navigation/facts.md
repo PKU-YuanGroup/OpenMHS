@@ -37,11 +37,25 @@ runs `register(id='NavigationTrack-v0', ...)` (`gym_navigation/__init__.py:4-6`)
 point, so nothing else loads the registration. The constructor defaults `track_id` to 1 and `render_mode` to None
 (`gym_navigation/envs/navigation_track.py:39-42`), so no `env_kwargs` are set and no display is opened.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:NavigationTrack-v0`, level F0 (kinematic
-geometry, no dynamics or contacts), determinism `seeded` with `seed_control` `parameter`, `timestep_ms` 0 (the
-environment declares no step interval; a tick is one transition), `realtime_factor` 0, clock `lockstep`, reset
-`full`, no snapshot and restore. The gaps say what is not modelled and that this package's fake was not compared
-with the upstream environment.
+Fidelity contract, split by backend (`driver.py`): the class-level `fidelity` is the fake backend's own contract:
+engine `analytic:FakeNavigationTrack` (pure Python, no gymnasium, numpy or pygame), level F0, determinism `seeded`
+with `seed_control` `parameter` (Python `random.Random`), `timestep_ms` 0, `realtime_factor` 0, clock `lockstep`,
+reset `full`, no snapshot and restore. Its gaps say the fake restates track 1 only, has no dynamics, rendering or
+snapshot, and was not compared with the upstream environment.
+
+`fidelity_by_backend["sim"]` is the real simulator's complete contract: engine
+`custom:gym_navigation.envs.navigation_track.NavigationTrack` (Python/NumPy analytic kinematics, no physics engine;
+`navigation_track.py:55-59`, `:62-77`), level F0 (positions and transitions are modelled directly), determinism
+`seeded` with `seed_control` `parameter` (`reset(seed)` calls gymnasium's `Env.reset` at `navigation.py:93`, which
+seeds `self.np_random`; spawn, action noise and sensor noise use it at `navigation_track.py:126-130`, `:55-58` and
+`:75-77`). `timestep_ms` is 0 because the upstream states no step interval: `step` performs one transition
+(`navigation.py:53-67`) and `render_fps` 30 is a rendering constant only (`navigation.py:36`, `:123`).
+`realtime_factor` 0 and clock `lockstep`: nothing sleeps; only the human renderer calls `Clock.tick`
+(`navigation.py:64-65`, `:123`), and the served `render_mode` is None (`navigation_track.py:39-42`). Reset is `full`
+(`navigation.py:93-97`, `navigation_track.py:118-131`), and no snapshot/restore is offered (the class defines
+`step`, `reset` and `close` only, `navigation.py:53`, `:89`, `:129`). Its gaps also say only track 1 is served, the
+scan is not clamped to its Box, no rendering is opened with `render_mode` None, no physical device was compared and
+F3 is not claimed.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

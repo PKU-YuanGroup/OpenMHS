@@ -14,10 +14,12 @@ FetchSlide stand-in (fake.py).  A backend name that ``backends`` does not list (
 (gymnasium_robotics/__init__.py:1264), which registers FetchSlide-v4 at :33-38.  That path needs the upstream
 package and was not run here.
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002):
-every member of ``device.schema.json`` that applies to a simulator without a physical counterpart.  Every constant
-and rule cites a line of the clone at the pinned commit (b8da02a89191daf8f004e7f7510ff655f7a90100).  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is this package's FAKE backend's contract (spec 05-fidelity FID-002): fake.py is a pure
+Python kinematic stand-in, so its level is F0.  ``fidelity_by_backend["sim"]`` is the real simulator's own contract:
+``gymnasium.make`` builds FetchSlide-v4, whose MuJoCo model (gymnasium_robotics/envs/assets/fetch/slide.xml:4, physics
+timestep 0.002 s) is stepped with ``mujoco.mj_step(nstep=20)`` (gymnasium_robotics/envs/robot_env.py:341), so F1.
+Every constant and rule cites a line of the clone at the pinned commit (b8da02a89191daf8f004e7f7510ff655f7a90100).
+This package is model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -26,6 +28,7 @@ SLIDE = "gymnasium_robotics/envs/fetch/slide.py"
 FETCH = "gymnasium_robotics/envs/fetch/fetch_env.py"
 ROBOT = "gymnasium_robotics/envs/robot_env.py"
 REGISTRY = "gymnasium_robotics/__init__.py"
+MODEL = "gymnasium_robotics/envs/assets/fetch/slide.xml"
 
 
 class FetchSlide(GymnasiumDriver):
@@ -79,18 +82,21 @@ class FetchSlide(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (spec 05-fidelity FID-002/FID-005).  fake.py is the pure Python kinematic
+    #: stand-in: it applies the documented position scale (fetch_env.py:92) and a placeholder puck push, and it
+    #: never calls mujoco.mj_step (robot_env.py:341), so its level is F0 (kinematic/analytic, no dynamics).
+    #: The real simulator's contract is ``fidelity_by_backend["sim"]`` and does not inherit these gaps.
     fidelity = {
-        "engine": "gymnasium-robotics:FetchSlide-v4",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeFetchSlideEnv (pure Python kinematic stand-in, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) or cap.world.seed.v1 fixes the initial puck and target and the fake's motion is "
-                     "deterministic, so one implementation repeats a trajectory for the same seed and actions; "
-                     "the fake draws with Python's random.Random while upstream uses numpy's generator, so a seed "
-                     "gives different trajectories on the two",
+            "notes": "reset(seed) or cap.world.seed.v1 seeds the fake's Python random.Random and fixes the initial "
+                     "puck and target, so the fake repeats a trajectory for the same seed and actions; upstream "
+                     "seeds numpy's generator through gymnasium Env.reset (robot_env.py:177) and draws the object "
+                     "and target from it (fetch_env.py:389-391 and :155-159), so one seed gives different "
+                     "trajectories on the fake and the simulator",
         },
         "timestep_ms": 40.0,
         "realtime_factor": 0,
@@ -98,8 +104,10 @@ class FetchSlide(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "kinematic stand-in: no MuJoCo contact solver, friction, actuator, sensor or noise model; the puck "
-            "push is a placeholder rule, so contact and sliding behaviour are not modelled",
+            "absence of dynamics: the fake has no MuJoCo contact solver, friction, actuator, sensor or noise model; "
+            "the puck push is a placeholder rule, so contacts and sliding are not modelled",
+            "the fake's step is one 40 ms control period copied from slide.py:49 (20 x 0.002 s); it does not run "
+            "MuJoCo substeps or use the model's timestep (slide.xml:4)",
             "the fake draws the initial puck and the target with Python's random.Random while upstream uses "
             "numpy's generator: one seed does not repeat the same trajectory on the two implementations",
             "observations are Python lists of floats; the upstream environment returns numpy arrays (float64)",
@@ -108,4 +116,58 @@ class FetchSlide(GymnasiumDriver):
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
             "no physical device is modelled and the model was never validated against one",
         ],
+    }
+    #: The sim backend's own contract.  Each value cites the upstream line that states it at the pinned commit.
+    #: engine: MuJoCo loads the FetchSlide model with mujoco.MjModel.from_xml_path (robot_env.py:293), allocates
+    #: mjData (:294) and advances it with mujoco.mj_step(nstep=self.n_substeps) (robot_env.py:341); the model is
+    #: fetch/slide.xml (slide.py:8-9).
+    #: fidelity_level F1: the scene is rigid-body dynamics with contacts; the table and puck geoms carry contact
+    #: friction (slide.xml:19 and :24, slide.py:45).  No actuator, sensor or noise model beyond MuJoCo's defaults is
+    #: served, so F2 is not claimed (spec 05-fidelity section 2.3).
+    #: determinism seeded: reset(seed) calls Gymnasium Env.reset (robot_env.py:177) and the object start
+    #: (fetch_env.py:389-391) and the target (fetch_env.py:155-159) are drawn from self.np_random;
+    #: cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+    #: timestep_ms 2.0 is the model's physics timestep <option timestep="0.002"> (slide.xml:4).  The control period
+    #: is 40 ms: n_substeps=20 (slide.py:178) is applied as mj_step(nstep=20) (robot_env.py:341), and dt is
+    #: model.opt.timestep * n_substeps (robot_env.py:338); slide.py:49 states 25 Hz and dt=0.002 s.
+    #: realtime_factor 0: step does not sleep; render_fps 25 (robot_env.py:39) is metadata, not pacing.  clock
+    #: lockstep: simulated time advances only inside step (robot_env.py:341).
+    #: reset full: reset calls mj_resetData and restores the initial qpos/qvel (robot_env.py:305-315) and then
+    #: resamples the object and the goal (fetch_env.py:375-402, robot_env.py:181).
+    #: snapshot_restore false: the served lifecycle is step (robot_env.py:114), reset (:154) and close (:327);
+    #: there is no get_state or set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls gymnasium Env.reset (robot_env.py:177), which seeds np_random, and the "
+                         "object start (fetch_env.py:389-391) and the target (fetch_env.py:155-159) are drawn from "
+                         "that generator; cap.world.seed.v1 stores the seed for the next reset.  MuJoCo repeats a "
+                         "trajectory for the same build, seed and actions; the fake backend is a separate F0 "
+                         "stand-in drawing from Python's random.Random, so one seed does not replay both.",
+            },
+            "timestep_ms": 2.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics: the server steps the MuJoCo model with mujoco.mj_step(nstep=20) "
+                "(robot_env.py:341) at the model's 0.002 s physics timestep (slide.xml:4) for a 40 ms control "
+                "period (20 x 0.002 s, slide.py:49 and :178); contacts and friction are MuJoCo's (slide.xml:19 "
+                "and :24)",
+                "no actuator, sensor or noise model beyond the model's defaults is claimed, so F2 is not claimed; "
+                "the gripper is blocked closed (block_gripper=True, slide.py:177), so grasping is not modelled",
+                "the physics, contact, friction and actuator parameters are those of "
+                "gymnasium_robotics/envs/assets/fetch/slide.xml; no physical Fetch manipulator was compared and "
+                "no F3 validation is claimed",
+                "no wall-clock pacing: realtime_factor 0; a step advances simulated time only (robot_env.py:341), "
+                "and the source states no wall-clock duration for one step",
+                "snapshot and restore are not offered: the environment defines reset (robot_env.py:154), step "
+                "(:114) and close (:327), not get_state or set_state",
+            ],
+        },
     }

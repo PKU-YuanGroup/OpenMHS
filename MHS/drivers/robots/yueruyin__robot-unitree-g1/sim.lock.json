@@ -48,15 +48,16 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:fda29ae6b1ff6468723d5f7b420b39f7e3fbd7565c8c0210961c111250f499f3",
+  "digest": "sha256:612f5f3b01c4baf28f3d97538200fb0bbd5e7a5259a114fa26549539ed472c7c",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:c96a0c9e61b18415bd0ee7284bcff28fed5fcc92b4175f9d06bafde6dfb47151",
- "checked_at": "2026-11-17",
- "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it)"
+ "checked_at": "2026-11-28",
+ "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): OpenHomie"
 }

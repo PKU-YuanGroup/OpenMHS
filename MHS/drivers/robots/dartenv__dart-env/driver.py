@@ -12,10 +12,13 @@ The gate cannot import the clone (it is a legacy gym package and package code ne
 does not list (``sim``) is served by ``gym.make(env_id)`` (GymnasiumDriver.open_native); that path needs the
 upstream package and its numpy/six dependencies and was not run here.
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002):
-the model is an event-driven analytic tape and write head, not a physical system, so it is F0.  Every constant and
-rule cites a line of the clone at the pinned commit 43e5f8c17b534e180e2340ec2ef405950ad7f542.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is the FAKE backend's contract (spec 05-fidelity FID-002): the fake is a pure Python
+event-driven analytic tape and write head that never integrates the upstream step, so it is F0.
+``fidelity_by_backend["sim"]`` is the REAL simulator's complete contract: the legacy gym
+``gym.envs.algorithmic.copy_:CopyEnv`` (Copy-v0), also F0 because its step is a discrete analytic transition
+(``algorithmic_env.py:162-196``), seeded by ``gym.utils.seeding.np_random`` (``algorithmic_env.py:91-93``).  Every
+constant and rule cites a line of the clone at the pinned commit 43e5f8c17b534e180e2340ec2ef405950ad7f542.  This
+package is model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -67,10 +70,10 @@ class DartEnvCopy(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (spec 05-fidelity section 2; the gate serves this backend).  F0: a pure Python
+    #: stand-in that re-implements the tape and write head and never imports or steps the upstream environment.
     fidelity = {
-        "engine": "gym:Copy-v0",
+        "engine": "analytic:FakeCopyEnv (pure Python tape and write head, no gym or numpy)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
@@ -86,8 +89,11 @@ class DartEnvCopy(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the model is an algorithmic input tape and write head, not a physical device: no rigid-body "
+            "the fake is an algorithmic input tape and write head, not a physical device: no rigid-body "
             "dynamics, contacts, actuators, sensors or noise are modelled",
+            "the fake copies the upstream class-level curriculum: reset reinitializes the episode state, but "
+            "AlgorithmicEnv.min_length and reward_shortfalls persist across resets (algorithmic_env.py:64, :73, "
+            ":205-217), so a replay must start from the same curriculum state",
             "event-driven analytic model: timestep_ms 0 means no wall-clock or simulated duration advances; one "
             "step is one discrete transition, and only commands advance the world",
             "the fake draws tapes with Python's random.Random while upstream draws them with numpy's RandomState "
@@ -104,4 +110,77 @@ class DartEnvCopy(GymnasiumDriver):
             "autoreset is enabled: after terminated or truncated, the next step starts a new episode, while the "
             "output still reports the terminal flags of the last tick",
         ],
+    }
+    #: The REAL upstream simulator's contract: the legacy gym ``Copy-v0`` environment that the ``sim`` backend
+    #: opens with ``gym.make``.  It is F0 like the fake, but it is a different implementation with its own seeding,
+    #: step and gaps.  Every value cites the clone at the pinned commit.
+    fidelity_by_backend = {
+        "sim": {
+            # CopyEnv (copy_.py:8) inherits TapeAlgorithmicEnv and AlgorithmicEnv (algorithmic_env.py:242, :42);
+            # the served step is the Python analytic transition of algorithmic_env.py:162-196.  It steps no physics
+            # engine or physics library; numpy.RandomState is only the tape RNG (gym/utils/seeding.py:17-18,
+            # algorithmic_env.py:227-228 and :263-264).
+            "engine": "gym:gym.envs.algorithmic.copy_:CopyEnv (Copy-v0; pure Python analytic tape, no physics engine)",
+            # F0 (spec 05-fidelity section 2.3): positions and state transitions are modelled directly.  step()
+            # changes only the read head, write head, time and reward (algorithmic_env.py:162-196), and reset() only
+            # the episode state (algorithmic_env.py:219-230); there is no force, contact, actuator or sensor
+            # integration.
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                # AlgorithmicEnv.seed calls seeding.np_random(seed) and stores the returned RandomState
+                # (algorithmic_env.py:91-93); seeding.np_random builds numpy.random.RandomState and seeds it
+                # (gym/utils/seeding.py:11-19).  reset() draws the tape length with self.np_random.randint(3)
+                # (algorithmic_env.py:227), and generate_input_data draws each character with
+                # self.np_random.randint(base) (algorithmic_env.py:263-264).  cap.world.seed.v1 stores the seed for
+                # the next reset, so seed_control is parameter; one seed and the same actions replay the tape.
+                "notes": "AlgorithmicEnv.seed calls gym.utils.seeding.np_random(seed) and stores the returned "
+                         "numpy.random.RandomState (algorithmic_env.py:91-93; gym/utils/seeding.py:11-19). reset "
+                         "draws the tape length with self.np_random.randint(3) (algorithmic_env.py:227) and each "
+                         "character with self.np_random.randint(base) (algorithmic_env.py:263-264). "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter, and "
+                         "one seed with the same actions and the same starting curriculum state repeats the served "
+                         "trajectory.",
+            },
+            # The upstream states no physics timestep and no frame-skip constant: one step is one discrete
+            # transition, and self.time increments by one per step (algorithmic_env.py:162-196, :168, :190).  0 is
+            # the spec's event-driven analytic value (MHS-005 section 2.1 / FID-013), not a measured duration.
+            "timestep_ms": 0,
+            # step() and reset() never sleep or pace to the wall clock (algorithmic_env.py:162-196, :219-230), so
+            # the simulator is not wall-clock paced: realtime_factor 0 (MHS-005 section 2.1 / FID-013).
+            "realtime_factor": 0,
+            # Only commands advance the world: self.time is reset to 0 (algorithmic_env.py:226) and advances only
+            # inside step (algorithmic_env.py:168); there is no background clock.
+            "clock": "lockstep",
+            # reset reinitializes the episode variables: last_action, last_reward, both heads, episode total reward,
+            # time, input_data and target (algorithmic_env.py:219-230).  The class-level curriculum counters persist
+            # (algorithmic_env.py:64, :73, :205-217), which is named in gaps.
+            "reset": "full",
+            # CopyEnv and its bases define reset (algorithmic_env.py:219), step (:162) and seed (:91) and no
+            # get_state/set_state, so the served backend offers no snapshot or restore.
+            "snapshot_restore": False,
+            "gaps": [
+                "the sim backend is the legacy gym Copy-v0 algorithmic tape and write head, not a physical device: "
+                "no rigid-body dynamics, contacts, actuators, sensors or noise are modelled "
+                "(algorithmic_env.py:162-196, :219-230)",
+                "no physical device was compared with this model and the upstream states no such validation: F3 "
+                "is not claimed",
+                "the upstream states no physics timestep or frame-skip constant: step is one discrete transition "
+                "that increments self.time by one (algorithmic_env.py:162-196, :168), reset sets self.time to 0 "
+                "(:226), and neither sleeps, so timestep_ms 0 (event-driven analytic) and realtime_factor 0 are "
+                "not upstream wall-clock constants",
+                "no wall-clock pacing: neither step nor reset sleeps (algorithmic_env.py:162-196, :219-230); "
+                "realtime_factor 0 and clock lockstep are what this driver serves",
+                "reset reinitializes the episode state (algorithmic_env.py:220-230) but the class-level curriculum "
+                "counters AlgorithmicEnv.min_length and reward_shortfalls persist across resets "
+                "(algorithmic_env.py:64, :73, :205-217), so a replay must start from the same curriculum state",
+                "the registered Copy-v0 TimeLimit wrapper (max_episode_steps=200, gym/envs/__init__.py:6-11) is "
+                "present on this backend but cannot fire before the environment's own time limit "
+                "(input_width + len(target) + 4, algorithmic_env.py:198-203), which is at most 68 with the "
+                "30-character cap (algorithmic_env.py:205-217)",
+                "snapshot and restore are not offered: CopyEnv defines reset (algorithmic_env.py:219), step (:162) "
+                "and seed (:91) and no get_state or set_state",
+            ],
+        },
     }

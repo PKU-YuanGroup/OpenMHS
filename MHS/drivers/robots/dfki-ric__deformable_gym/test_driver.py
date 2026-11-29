@@ -97,8 +97,9 @@ class FloatingMiaCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
+        # The class-level contract is the FAKE backend's; the real simulator's contract is fidelity_by_backend["sim"].
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium:FloatingMiaGraspInsole-v0", "F1"))
+                         ("analytic:FakeFloatingMiaGraspEnv (pure Python, no PyBullet)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (10.0, 0, "lockstep"))

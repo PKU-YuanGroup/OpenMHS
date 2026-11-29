@@ -91,7 +91,9 @@ class LecasaSo101Cases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:so101_simplified", "F1"))
+        # The fake backend publishes its own F0 stand-in contract, not the real simulator's F1 contract.
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("FakeMujoco", fidelity["engine"])
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
 

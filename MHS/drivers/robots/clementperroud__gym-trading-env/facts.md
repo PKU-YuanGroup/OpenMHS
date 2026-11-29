@@ -29,11 +29,27 @@ Limits: the driver declares none. The only bound is the action space, which the 
 of positions is a constructor argument, not a fixed bound of a device, so it is not written into a Limit here: the
 bridge reads it from the live environment. The device is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:TradingEnv`, level F0 (the row of the supplied
-dataset is the state transition; no device dynamics), determinism `seeded` with `seed_control` `parameter`, timestep
-0 ms because the dataset fixes the interval between rows (not declared by the environment), `realtime_factor` 0,
-clock `lockstep`, reset `full`, no snapshot and restore. The gaps say that no order book, slippage, latency or market
-impact is modelled, that the fake replays a canned series, and that nothing was validated against a market.
+Fidelity contract. The class-level `fidelity` (`driver.py`) is the **fake** backend's contract: engine
+`analytic:FakeTradingEnv` (a pure-Python stand-in over a canned 120-row price series, with no pandas, numpy or
+upstream `TradingEnv` code), level F0 (the fake integrates none of the upstream's dynamics), determinism `seeded`
+with `seed_control` `parameter` (fake.py reseeds Python's `random.Random(seed)`), timestep 0 ms, `realtime_factor`
+0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps say that no order book, slippage, latency or
+market impact is modelled, that the fake replays a canned series and was never compared with the upstream
+environment, and that nothing was validated against a market or a device. `fake.py` is the only implementation this
+contract describes.
+
+`fidelity_by_backend["sim"]` is the **real upstream simulator**'s complete contract (the family factory is
+`gymnasium.make("TradingEnv", **env_kwargs)`). Engine `analytic:gym_trading_env.TradingEnv` (numpy/pandas market
+replay over the supplied DataFrame; no physics engine: `src/gym_trading_env/environments.py:26`, `:140-143` and
+`:233-272`), level F0 (a step trades to a position and advances one row directly: `environments.py:233-272`),
+determinism `none` with `seed_control` `none`: `reset(seed)` calls gymnasium's `Env.reset` (`environments.py:164`),
+but the initial position is `np.random.choice` (`:167`) and a random start is `np.random.randint` (`:174-177`) from
+numpy's global RNG, and the clone calls no `np.random.seed`; timestep 0 ms and `realtime_factor` 0 because one step
+advances one row (`:235`), the `DatetimeIndex` value is only recorded as history (`:189` and `:256`), and `step`
+never sleeps (`:233-272`); clock `lockstep`, reset `full` (`:163-199`), no snapshot and restore (`:163` and `:233`).
+Its gaps say that no order book, slippage, latency or market impact is modelled, that the supplied 120-row OHLC
+frame is test data, that the upstream states no step interval or wall-clock pacing, that the seed does not control
+replay, that no physical device and no market were compared, and that the fake is a separate stand-in.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state
@@ -53,5 +69,6 @@ one becomes a Python datetime, which the bridge's `jsonable()` refuses as info, 
 The driver does not modify the upstream class, its data handling, observations or rewards.
 
 The `fake` backend is a pure Python re-implementation of the class's public `reset`/`step` behaviour over a synthetic
-price series. It is not the upstream environment: it was not compared with a real run, and its series, starting
-value and feature count are test data (marked `# placeholder` in `fake.py`), not facts or limits.
+price series, published as level F0 under the class-level `fidelity`. It is not the upstream environment: it was not
+compared with a real run, and its series, starting value and feature count are test data (marked `# placeholder` in
+`fake.py`), not facts or limits.

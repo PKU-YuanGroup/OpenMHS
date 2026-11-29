@@ -15,12 +15,16 @@ commit does not contain (``.gitignore:38``), and the README ships that pickle in
 (``README.md:846-848``).  The loader reads an existing path with ``pd.read_pickle``
 (``simulation/cluster_manager.py:358-362``), so the factory passes the absolute path of that zip, which is already
 in the clone.  It does not extract the archive, rewrite a config, or write any file.  The ``fake`` backend remains
-the package's pure Python stand-in (``fake.py``).  This package is model-authored and unreviewed.  The upstream
-stack was not installed or run in the workspace that wrote this file.
+the package's pure Python stand-in (``fake.py``).  This package is model-authored and unreviewed.  The original
+workspace did not install or run the upstream stack; the sim contract below is read from the pinned code.
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002):
-every member of ``device.schema.json`` that applies to this analytic simulator.  Every constant and rule cites a line
-of the clone at the pinned commit (3f6ea95cb835b89ba50b0ef76d66d14b8037643e).
+The class-level ``fidelity`` attribute is the FAKE backend's contract (F0: the pure-Python stand-in of ``fake.py``,
+which never runs the upstream's step at ``envs/task_scheduling_env.py:255-386``).  ``fidelity_by_backend["sim"]`` is
+the real upstream simulator's own contract (F0: the analytic ``TaskSchedulingEnv -> DatacenterClusterManager ->
+SustainDC`` stack).  The two backends are different implementations, so their contracts differ
+(``envs/task_scheduling_env.py:255-386``, ``simulation/cluster_manager.py:186-346``,
+``envs/sustaindc/sustaindc_env.py:362``).  Every constant and rule cites a
+line of the clone at the pinned commit (3f6ea95cb835b89ba50b0ef76d66d14b8037643e).
 """
 
 from pathlib import Path
@@ -173,36 +177,142 @@ class SustainClusterTaskSchedulingEnv(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (spec 05-fidelity section 2; FID-002).  The stand-in of fake.py replays a
+    #: placeholder scheduler: it never runs TaskSchedulingEnv.step (envs/task_scheduling_env.py:255-386),
+    #: DatacenterClusterManager.step (simulation/cluster_manager.py:186) or SustainDC.step
+    #: (envs/sustaindc/sustaindc_env.py:362), so its level is F0 (MHS/spec/05-fidelity.md section 2.3).
     fidelity = {
-        "engine": "sustain-cluster:TaskSchedulingEnv",
+        "engine": "analytic:FakeTaskSchedulingEnv (pure-Python stand-in; no DatacenterClusterManager, SustainDC, "
+                  "pandas, torch or workload trace)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) reseeds the environment's task generator (envs/task_scheduling_env.py:239-241) "
-                     "and the cluster manager (simulation/cluster_manager.py:103-106).  The fake repeats a "
-                     "trajectory for the same seed and actions.  It does not share the upstream random stream, "
-                     "and it was not compared with the sim backend in the workspace that wrote this file",
+            # fake.py:106-114 reseeds Python's random.Random on reset, so one fake repeats its placeholder
+            # trajectory for the same seed and actions.  The real simulator seeds different generators (see the
+            # sim contract below), so one seed does not replay both backends.
+            "notes": "the fake's reset(seed) reseeds Python's random.Random (fake.py:106-114), so the same seed and "
+                     "actions repeat a fake trajectory.  The simulator seeds gymnasium's env.np_random, Python's "
+                     "random and the cluster manager (envs/task_scheduling_env.py:239-242), which seeds numpy and "
+                     "each SustainDC (simulation/cluster_manager.py:103-113, :122; "
+                     "envs/sustaindc/sustaindc_env.py:246-256), so one seed does not replay both backends.  "
+                     "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.",
         },
-        # envs/task_scheduling_env.py:37: one step advances the clock by 15 minutes.
+        # fake.py:24-25 copies the upstream 15-minute time step (envs/task_scheduling_env.py:37;
+        # configs/env/sim_config.yaml:7); the fake's step advances it.
         "timestep_ms": 900000.0,
+        # fake.py:165-193 never sleeps; simulated time advances only inside step (fake.py:179).
         "realtime_factor": 0,
+        # Only step advances current_time (fake.py:179); reset restores it (fake.py:115).
         "clock": "lockstep",
+        # fake.py:106-121 rewrites the episode from its fixed scenario.
         "reset": "full",
+        # fake.py exposes reset (fake.py:106) and step (fake.py:165) only: no get_state/set_state.
         "snapshot_restore": False,
         "gaps": [
-            "kinematic/analytic model (F0): the environment advances a scheduler clock and state transitions, not "
-            "rigid-body dynamics, contacts, actuators or sensors",
-            "the fake backend models one fixed five-datacenter test configuration and generates placeholder tasks; "
-            "it does not run DatacenterClusterManager, SustainDC, the workload trace, the reward engine or the "
-            "energy, carbon and thermal models",
-            "the sim backend builds that stack through the same constructors as train_SAC_agent.make_env "
-            "(train_SAC_agent.py:63-95), reading the workload zip in place (simulation/cluster_manager.py:358-362, "
-            "README.md:846-848).  This workspace did not install or run the upstream, so the fake was not compared "
-            "with it",
-            "no rendering, no snapshot and no restore: the environment exposes no get_state/set_state",
-            "wall-clock time is not paced: realtime_factor 0, and simulated time advances 15 minutes per step",
+            "absence of dynamics: the fake is a pure-Python stand-in (fake.py) that advances a placeholder "
+            "scheduler clock and state; it never runs DatacenterClusterManager or SustainDC and models no "
+            "rigid-body dynamics, contacts, actuators, sensors, energy, battery, carbon, weather or thermal model",
+            "the fake models one fixed five-datacenter test configuration and generates placeholder tasks with "
+            "Python's random.Random (fake.py:27-31, :78-104); its datacenter totals, prices, carbon intensities, "
+            "start time and task sizes are placeholders, not the workload trace, reward engine or upstream "
+            "managers",
+            "the fake's reset(seed) reseeds Python's random.Random, while the simulator seeds gymnasium's "
+            "env.np_random, Python's random, numpy and torch through TaskSchedulingEnv "
+            "(envs/task_scheduling_env.py:239-242), DatacenterClusterManager (simulation/cluster_manager.py:103-113) "
+            "and SustainDC (envs/sustaindc/sustaindc_env.py:246-256); one seed does not replay both backends",
+            "timestep_ms 900000 copies the simulator's 15-minute step (envs/task_scheduling_env.py:37; "
+            "configs/env/sim_config.yaml:7); the fake's step is a placeholder transition, not the upstream clock "
+            "and data path",
+            "no wall-clock pacing: realtime_factor 0; the fake never sleeps and its step advances simulated time "
+            "only",
+            "snapshot_restore is false: the fake exposes reset and step only (fake.py:106 and :165)",
+            "no physical device is modelled, and the fake was not compared with the upstream simulator or a "
+            "physical device: F3 is not claimed",
         ],
+    }
+    #: The REAL simulator's own contract, selected on ``--backend sim``.  It is the upstream stack this package
+    #: builds in ``_build_sim_env``: TaskSchedulingEnv.step calls DatacenterClusterManager.step
+    #: (envs/task_scheduling_env.py:359; simulation/cluster_manager.py:186), which steps each SustainDC
+    #: (simulation/cluster_manager.py:248-251; envs/sustaindc/sustaindc_env.py:362).  The workload is a pandas
+    #: pickle (simulation/cluster_manager.py:358-362) and one step advances 15 minutes of simulated time
+    #: (envs/task_scheduling_env.py:37, :372).  No physics library is stepped, so the engine is the repository's
+    #: own name, not an invented engine.  The override is a top-level merge, so every field is set here and none
+    #: is inherited from the fake gaps above.
+    fidelity_by_backend = {
+        "sim": {
+            # TaskSchedulingEnv (envs/task_scheduling_env.py:18) is the served class; its step delegates to
+            # DatacenterClusterManager.step (envs/task_scheduling_env.py:359; simulation/cluster_manager.py:186)
+            # and each SustainDC.step (simulation/cluster_manager.py:248-251;
+            # envs/sustaindc/sustaindc_env.py:362).  The workload is replayed with pandas
+            # (simulation/cluster_manager.py:358-362); no physics engine is stepped.
+            "engine": "custom:sustain-cluster:DatacenterClusterManager/SustainDC (pandas workload replay and "
+                      "analytic energy/battery/carbon models; no physics engine)",
+            # F0 (MHS/spec/05-fidelity.md section 2.3): positions, durations and state transitions are modelled
+            # directly.  Step assigns tasks and updates datacenter state (envs/task_scheduling_env.py:255-386;
+            # simulation/cluster_manager.py:186-346; envs/sustaindc/sustaindc_env.py:362); there is no force,
+            # contact, actuator or sensor dynamics.
+            "fidelity_level": "F0",
+            "determinism": {
+                # reset(seed) seeds gymnasium's env.np_random and Python's random
+                # (envs/task_scheduling_env.py:239-240), passes the seed to DatacenterClusterManager.reset
+                # (envs/task_scheduling_env.py:242), which seeds numpy's global generator and draws the episode
+                # start from default_rng(seed) (simulation/cluster_manager.py:103-113) and seeds each SustainDC
+                # (simulation/cluster_manager.py:122); SustainDC.reset seeds numpy, Python and torch
+                # (envs/sustaindc/sustaindc_env.py:246-256, :277) and passes the seed to its managers and
+                # sub-environments (envs/sustaindc/sustaindc_env.py:307-316).
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) seeds gymnasium's env.np_random and Python's random "
+                         "(envs/task_scheduling_env.py:239-240) and passes the seed to "
+                         "DatacenterClusterManager.reset (envs/task_scheduling_env.py:242), which seeds numpy and "
+                         "draws the episode start from default_rng(seed) (simulation/cluster_manager.py:103-113) "
+                         "and seeds each SustainDC (simulation/cluster_manager.py:122).  SustainDC.reset seeds "
+                         "numpy, Python and torch (envs/sustaindc/sustaindc_env.py:246-256, :277) and passes the "
+                         "seed to its managers and sub-environments (envs/sustaindc/sustaindc_env.py:307-316).  "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter; "
+                         "with the recorded seed and actions one build repeats a trajectory.",
+            },
+            # One step advances the environment clock by pd.Timedelta(minutes=15)
+            # (envs/task_scheduling_env.py:37, :372); the shipped simulation config also states timestep_minutes
+            # 15 (configs/env/sim_config.yaml:7).
+            "timestep_ms": 900000.0,
+            # Step never sleeps (envs/task_scheduling_env.py:255-386); simulated time advances only at line 372.
+            # The source states no wall-clock duration for reset or step.
+            "realtime_factor": 0,
+            # Only a reset or step changes current_time (envs/task_scheduling_env.py:241 and :372); there is no
+            # background clock.
+            "clock": "lockstep",
+            # reset rewrites the clock, queues and cluster: TaskSchedulingEnv.reset
+            # (envs/task_scheduling_env.py:226-252) calls DatacenterClusterManager.reset
+            # (envs/task_scheduling_env.py:242; simulation/cluster_manager.py:93-122), which resets every
+            # SustainDC (simulation/cluster_manager.py:122; envs/sustaindc/sustaindc_env.py:265-320).
+            "reset": "full",
+            # The served lifecycle is reset and step (envs/task_scheduling_env.py:226 and :255); the clone has no
+            # get_state/set_state, so the driver serves no snapshot or restore.
+            "snapshot_restore": False,
+            "gaps": [
+                "absence of dynamics: step is an analytic scheduler and state transition, not rigid-body "
+                "physics: TaskSchedulingEnv.step assigns tasks and calls DatacenterClusterManager.step "
+                "(envs/task_scheduling_env.py:255-386; simulation/cluster_manager.py:186-346), which steps "
+                "analytic SustainDC datacenter, energy, battery and carbon models "
+                "(envs/sustaindc/sustaindc_env.py:362); there are no contacts, forces, actuators, sensors or "
+                "noise dynamics",
+                "the datacenter plant, battery, HVAC, weather, carbon-intensity and price models are the "
+                "repository's analytic tables and models (envs/sustaindc/sustaindc_env.py:362-497; "
+                "utils/managers.py:118-180, :267-287, :411-450, :547-565); they are not a physical facility, and "
+                "no thermal or electrical fidelity is claimed",
+                "the workload is replayed from the pinned Alibaba 2020 pandas pickle "
+                "(configs/env/sim_config.yaml:9; simulation/cluster_manager.py:358-362), and task origins and "
+                "sizes are drawn from numpy's global generator after reset seeds it "
+                "(utils/workload_utils.py:41, :91-94); it is not a live cluster trace",
+                "no wall-clock pacing: realtime_factor 0.  step advances 15 minutes of simulated time "
+                "(envs/task_scheduling_env.py:37, :372) and never sleeps (envs/task_scheduling_env.py:255-386); "
+                "the source states no wall-clock duration for reset or a step, so none is claimed",
+                "snapshot_restore is false: TaskSchedulingEnv exposes reset (envs/task_scheduling_env.py:226) "
+                "and step (envs/task_scheduling_env.py:255) only, with no get_state or set_state, so the driver "
+                "serves no snapshot or restore",
+                "no physical device is modelled or compared, and no rendering is exposed: F3 is not claimed",
+            ],
+        },
     }

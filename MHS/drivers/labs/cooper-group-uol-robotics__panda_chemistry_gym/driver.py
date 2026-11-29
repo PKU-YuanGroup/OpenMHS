@@ -18,10 +18,11 @@ files. The package's tests exercise only the fake backend.
 The upstream class is the old Gym API: ``RobotTaskEnv.reset(seed)`` returns an observation, not a
 ``(observation, info)`` pair, and ``step`` returns a four-tuple ``(observation, reward, done, info)`` with ``done``
 always False (``core.py:269-298``).  The bridge accepts both shapes; the fake applies the registration's 100-step
-limit through ``done``, so the bridge reports the time-limit step as ``terminated``.  The ``fidelity`` attribute is
-the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002).  Every fact cites a line of the
-clone at the pinned commit 10e82317010f662f5f8f0602e068447d170d9bb0.  This package is model-authored and
-unreviewed: it is checked on the fake backend only.
+limit through ``done``, so the bridge reports the time-limit step as ``terminated``.  The class-level ``fidelity``
+is the fake stand-in's own F0 contract; ``fidelity_by_backend["sim"]`` is the real PyBullet simulator's complete F1
+contract (spec 05-fidelity FID-002).  Every fact cites a line of the clone at the pinned commit
+10e82317010f662f5f8f0602e068447d170d9bb0.  This package is model-authored and unreviewed: it is checked on the fake
+backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -130,40 +131,117 @@ class Capping(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The class-level contract is the FAKE backend's (fake.py: a pure Python kinematic stand-in).  It is F0 because
+    #: the fake never calls PyBullet: its step moves the end-effector and finger width by fixed scales and keeps the
+    #: cap fixed (fake.py EE_SCALE, FINGER_SCALE and CAP_POSITION), so it does not integrate the upstream's dynamics.
+    #: The real simulator's complete contract is ``fidelity_by_backend["sim"]`` below.  The bridge derives the
+    #: lockstep clock; the whole fake contract is written out so it reads in one place.
     fidelity = {
-        "engine": "pybullet:panda_chemistry_gym/Capping-v1",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeCappingEnv (pure Python kinematic stand-in, no PyBullet)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "the package's fake seeds random.Random from reset(seed) or cap.world.seed.v1, so one seed "
-                     "and one action sequence give the same state hashes on the fake; upstream reset(seed) seeds "
-                     "the task's np_random generator but Capping.reset draws its offsets from Python's global "
-                     "random (Capping_Task.py:172-173), so the upstream path is not reproducible from the seed "
-                     "alone; neither path was compared with the other",
+            "notes": "the fake's reset(seed) reseeds Python's random.Random and draws its placement jitter from it; "
+                     "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. The "
+                     "upstream simulator's reset(seed) does not control Capping's global-random offsets "
+                     "(Capping_Task.py:172-173), so this seeded claim is the fake's only and no trajectory was "
+                     "compared with the upstream environment",
         },
+        # Placeholder: 2.0 ms copies the upstream physics timestep (pybullet.py:39-40); the fake integrates no
+        # physics and its one discrete kinematic update per tick does not model that step or the 100 ms control
+        # interval (pybullet.py:38,49-54).
         "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the fake backend is a kinematic stand-in: it moves the end-effector and finger width and keeps the cap "
-            "fixed, without PyBullet contact dynamics, collision response, mass, friction or the mesh scene, so it "
-            "cannot reproduce the cap-holder contact reward or a physical insertion; the cap and goal are "
-            "placeholders",
-            "the upstream physics timestep is 2 ms and one environment step runs 50 substeps (a 100 ms control "
-            "interval, pybullet.py:25-54); the fake advances one placeholder kinematic step per tick and does not "
-            "integrate physics, so it does not model that interval",
+            "absence of dynamics: the fake backend is a kinematic stand-in: it moves the end-effector and finger "
+            "width and keeps the cap fixed, without PyBullet contact dynamics, collision response, mass, friction or "
+            "the mesh scene, so it cannot reproduce the cap-holder contact reward or a physical insertion; the cap "
+            "and goal are placeholders",
+            "timestep_ms 2.0 is the upstream physics timestep (pybullet.py:39-40) copied as a placeholder; the fake "
+            "advances one discrete kinematic step per tick, integrates no physics and does not model the upstream "
+            "2 ms step or the 100 ms control interval of 50 substeps (pybullet.py:38,49-54)",
             "the fake follows the old Gym API of the upstream class (reset returns an observation, step a "
             "four-tuple with done always False) and applies the registration's 100-step limit through done, so the "
             "bridge reports the 100th tick as terminated rather than truncated",
             "no wall-clock pacing (realtime_factor 0); the fake was not compared with the upstream PyBullet "
             "environment, and the model was never validated against a physical Panda or a laboratory task",
-            "snapshot and restore are not offered: the environment exposes save_state/restore_state over PyBullet "
-            "but no get_state/set_state that the bridge requires, so cap.world.snapshot.v1 is not bound",
-            "rendering (human or rgb_array at 720 x 480, core.py:303-343) is not exposed by the cap.world.* classes",
+            "snapshot and restore are not offered: the fake exposes reset, step and close only, so "
+            "cap.world.snapshot.v1 is not bound",
+            "the fake has no render method, so upstream rendering (human or rgb_array at 720 x 480, core.py:303-345) "
+            "is not exposed by the cap.world.* classes",
         ],
+    }
+    #: The sim backend's own contract: the REAL upstream simulator built by ``_build_sim_capping``, not the
+    #: stand-in above.  Each value cites the pinned clone.
+    #: engine pybullet: PyBullet.step runs n_substeps stepSimulation calls on a pybullet BulletClient
+    #: (pybullet.py:34,38,51-54).
+    #: fidelity_level F1: PyBullet rigid-body dynamics with contacts (Capping_Task.py:206-209 reads contact points;
+    #: pybullet.py:25-44 loads bodies and sets gravity).  No actuator, sensor or noise dynamics are modelled.
+    #: determinism statistical/none: reset(seed) seeds task.np_random (core.py:269-274), but Capping.reset draws its
+    #: placement offsets from Python's global random (Capping_Task.py:11,172-173) and the constructor calls reset()
+    #: without a seed (core.py:232), so the same seed does not repeat a reset; the offsets are uniform in [0, 0.05).
+    #: timestep_ms 2.0: self.timestep = 1.0/500 s, passed to setTimeStep (pybullet.py:39-40); one env step runs 50
+    #: substeps (pybullet.py:38,51-54), a 100 ms control interval (pybullet.py:46-49).
+    #: realtime_factor 0: step has no sleep (pybullet.py:51-54); only render(mode="human") sleeps self.dt
+    #: (pybullet.py:117-119), and the served constructor defaults render=False (Capping_PandaTask.py:15-16).
+    #: clock lockstep: the served step calls sim.step() (core.py:289-298), so time advances only inside step.
+    #: reset full: reset seeds task.np_random, resets the robot joints to neutral and repositions the task objects
+    #: (core.py:269-274; panda.py:95-99; Capping_Task.py:169-188).
+    #: snapshot_restore false: the upstream defines save_state/restore_state over PyBullet state ids
+    #: (core.py:276-287; pybullet.py:60-75), not the get_state/set_state JSON checkpoint the bridge serves, and the
+    #: package configures no checkpoint profile.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "statistical",
+                "seed_control": "none",
+                "notes": "reset(seed) seeds task.np_random through gym.utils.seeding.np_random (core.py:269-274), "
+                         "but Capping.reset draws its placement offsets from Python's global random module "
+                         "(Capping_Task.py:11 and :172-173), and the constructor calls reset() without a seed "
+                         "(core.py:232). The same seed therefore does not repeat a reset; the offsets are uniform "
+                         "in [0, 0.05) (Capping_Task.py:172-175). No upstream trajectory was run or compared here.",
+            },
+            "timestep_ms": 2.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts: step applies position-control targets to the Panda joints and "
+                "runs 50 PyBullet stepSimulation calls (panda.py:44-62; core.py:139-148; pybullet.py:51-54), and the "
+                "reward reads PyBullet contact points between cap and cap holder (Capping_Task.py:206-209). Actuator "
+                "and sensor dynamics are not modelled: joints are position-controlled with fixed forces "
+                "(panda.py:31-32) and there is no sensor or noise model, so F2 is not claimed",
+                "timestep_ms 2.0 is the physics timestep 1/500 s (pybullet.py:39-40); one environment step is 50 "
+                "substeps and therefore a 100 ms control interval (pybullet.py:38,46-54), and timestep_ms names the "
+                "physics step (FID-015)",
+                "determinism is statistical, not seeded: reset(seed) seeds task.np_random (core.py:269-274) but "
+                "Capping.reset draws its placement offsets from Python's global random (Capping_Task.py:11,172-173), "
+                "and the constructor calls reset() without a seed (core.py:232), so the same seed does not repeat a "
+                "trajectory; the upstream states no seed control for those offsets",
+                "reset repositions the robot joints and the task object base poses (core.py:269-274; panda.py:95-99; "
+                "Capping_Task.py:169-188); it does not call resetSimulation or rebuild the PyBullet client, and the "
+                "upstream states no full-state checkpoint",
+                "no wall-clock pacing: realtime_factor 0; step contains no sleep (pybullet.py:51-54). The only sleep "
+                "is render(mode='human') waiting self.dt (pybullet.py:117-119), and the served constructor defaults "
+                "render=False (Capping_PandaTask.py:15-16). The upstream states no wall-clock duration for a step",
+                "snapshot and restore are not offered: the upstream defines save_state/restore_state over PyBullet "
+                "state ids (core.py:276-287; pybullet.py:60-75), not the get_state/set_state JSON checkpoint the "
+                "bridge serves, and the package configures no checkpoint profile",
+                "the environment uses the old Gym API: step returns (observation, reward, done, info) with done always "
+                "False (core.py:289-298), and the registration wraps Capping-v1 with max_episode_steps=100 "
+                "(custom_envs/__init__.py:14-19), so the bridge reports the 100th tick as terminated rather than "
+                "truncated",
+                "rendering (human or rgb_array at 720 x 480, core.py:303-345) is not exposed by the cap.world.* "
+                "classes",
+                "no physical device is modelled or compared: the upstream is a PyBullet simulation of a Franka Panda "
+                "and a capping task, not a measured laboratory device, so F3 is not claimed",
+            ],
+        },
     }

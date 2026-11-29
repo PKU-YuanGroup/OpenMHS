@@ -100,10 +100,15 @@ class UnitreeA1Cases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:unitree_a1", "F1"))
+        # The gate serves the fake backend: its contract is the stand-in's F0, not the real simulator's F1
+        # (driver.py fidelity_by_backend["sim"]).
+        self.assertTrue(fidelity["engine"].startswith("analytic:"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual(fidelity["timestep_ms"], 2.0)
+        self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+        self.assertIn("absence of dynamics", fidelity["gaps"][0])
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

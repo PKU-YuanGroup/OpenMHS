@@ -26,9 +26,10 @@ the derived ctrl limit stays ``src/robot/so101_simplified.xml:actuator_ctrlrange
 
 The gate cannot install MuJoCo where it runs, so the ``fake`` backend is this package's stand-in ``mujoco`` module
 (fake.py).  It parses the same model text for the joint count, the actuator count and the per-actuator control ranges,
-but its integration is a placeholder, not MuJoCo's physics; the fidelity ``gaps`` say so.  A backend name that
-``backends`` does not list (``sim``) imports the real ``mujoco`` module and loads ``model_xml`` with
-``MjModel.from_xml_string``.
+but its integration is a placeholder, not MuJoCo's physics; the class-level ``fidelity`` is therefore the fake's F0
+contract and its ``gaps`` say what the stand-in leaves out.  A backend name that ``backends`` does not list (``sim``)
+imports the real ``mujoco`` module and loads ``model_xml`` with ``MjModel.from_xml_string``; its separate F1 contract
+is ``fidelity_by_backend["sim"]``.
 
 The model file is read from the read-only upstream clone at the pinned commit (it is never copied into this package
 and never imported).  Every Fact cites a line of the clone at commit 7dc0f63c0fc1519226262f0cc8cf48c6343043c0.  This
@@ -52,6 +53,8 @@ MAIN = "src/main.py"
 README = "README.md"
 XML_PY = "src/mujoco_utils/mujoco_xml.py"
 TELEOP = "src/tasks/teleoperator.py"
+MJSIM = "src/mujoco_utils/mujoco_sim.py"
+KITCHEN = "src/tasks/kitchen_simple.py"
 #: so101_simplified.xml:127-139 names one STL per mesh element.
 _MESH_COUNT = 13
 
@@ -142,6 +145,22 @@ class LecasaSo101(MujocoDriver):
              "wrist_roll and gripper; each sets kp 17.8, forcerange -3.35 to 3.35 and a ctrlrange that rounds its "
              "joint range to five decimals", source="upstream_code", ref=f"{ROBOT_XML}:157-162"),
         Fact("The model's equality section is empty", source="upstream_code", ref=f"{ROBOT_XML}:165"),
+        Fact("Eight collision geoms override the default contype 0/conaffinity 0 with contype 1 and conaffinity 1, "
+             "from the under_arm mesh through the moving jaw", source="upstream_code", ref=f"{ROBOT_XML}:64-116"),
+        Fact("The model file has no <option> element, so it states no timestep and MuJoCo's library default applies",
+             source="upstream_code", ref=f"{ROBOT_XML}:1-165"),
+        Fact("The teleoperator constructor takes port, calibration_file, robot_xml_path, layout_id, style_id, "
+             "task_name and fps=30, and derives control_freq and control_period from fps",
+             source="upstream_code", ref=f"{TELEOP}:39-56"),
+        Fact("Each teleoperation loop applies the mapped ctrl, calls mujoco.mj_step ten times per control step and "
+             "then sleeps to the control period", source="upstream_code", ref=f"{TELEOP}:655-672"),
+        Fact("reset_environment calls mj_resetData, reapplies object placements and sets the initial robot pose",
+             source="upstream_code", ref=f"{TELEOP}:472-483"),
+        Fact("MjSim.step calls mujoco.mj_step", source="upstream_code", ref=f"{MJSIM}:251-253"),
+        Fact("MjSim.get_state and set_state capture and restore time, qpos and qvel", source="upstream_code",
+             ref=f"{MJSIM}:263-277"),
+        Fact("The kitchen environment takes seed=None by default and constructs np.random.RandomState(seed)",
+             source="upstream_code", ref=f"{KITCHEN}:47-61"),
     ]
     def _model_name(self) -> str:
         """The clone names the model ``src/robot/so101_simplified.xml``.  The base reads ``model_path``, which is unset."""
@@ -150,34 +169,130 @@ class LecasaSo101(MujocoDriver):
 
     safe_state = ("an e-stop latches the runtime and no further step or reset reaches the model until "
                   "mhs.safety.reset clears the latch; time, qpos, qvel and ctrl remain readable and unchanged")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the time step and the lockstep clock; the values below are this package's.
+    #: The fake backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  ``fake`` is this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: its step is a
+    #: placeholder first-order motion, so its level is F0.  The real simulator's own contract is
+    #: ``fidelity_by_backend["sim"]`` below; it does not inherit this engine, level or gaps.
     fidelity = {
-        "engine": "mujoco:so101_simplified",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, no physics)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state; the bridge takes no "
-                     "seed that selects a state (the reset input seed is accepted for the class contract, but the "
-                     "reset restores the model defaults), so a run repeats on the same engine and no seed selects "
-                     "a different state.  The fake stand-in is not MuJoCo and is not claimed to reproduce a MuJoCo "
-                     "trajectory.",
+            "notes": "the stand-in repeats the same first-order update for the same reset and ctrl sequence; "
+                     "fake.py draws no random numbers and the bridge's reset restores the zeroed data with no seed, "
+                     "so a run repeats exactly.  That repeatability is the placeholder in fake.py, not MuJoCo's "
+                     "mj_step",
         },
+        # fake.py:24-25 ``_TIMESTEP_S`` 0.002 is a placeholder copy of MuJoCo's library default, used because the
+        # model file has no <option> element (src/robot/so101_simplified.xml:1-165).  The value is the stand-in's,
+        # not the model's.
+        "timestep_ms": 2.0,
+        "realtime_factor": 0,
+        "clock": "lockstep",
+        "reset": "full",
+        "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it reads the model file for the "
-            "joint count, the actuator count and the control ranges but integrates a placeholder first-order motion "
-            "of each actuated joint toward its control target, so trajectories, contacts, actuator dynamics and "
-            "the model's damping, frictionloss and armature are not MuJoCo's",
-            "no mesh or texture of src/robot/assets is loaded and no contact, equality or tendon constraint is "
-            "resolved by the stand-in; the model's equality section is empty, and the stand-in does not use the "
-            "collision geoms (contype/conaffinity 1) either",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. Its mj_step "
+            "moves each actuated joint a placeholder fraction of the distance toward its control target and models "
+            "no inertia, gravity, force, contact, friction or actuator dynamics, so its trajectories, contacts and "
+            "actuator dynamics are not MuJoCo's",
+            "the stand-in loads no mesh or texture of src/robot/assets and resolves no contact, equality or tendon "
+            "constraint: the model's equality section is empty (src/robot/so101_simplified.xml:165) and the stand-in "
+            "does not use the eight collision geoms that set contype/conaffinity 1 "
+            "(src/robot/so101_simplified.xml:64-116)",
+            "timestep_ms 2.0 is the stand-in's placeholder copy of MuJoCo's library default (fake.py:24-25); the "
+            "model states no <option timestep> (src/robot/so101_simplified.xml:1-165), so no upstream line states it",
+            "the stand-in snapshot uses the bridge's basic checkpoint profile: it restores time, qpos, qvel, ctrl "
+            "and actuator activation, not MuJoCo's full integration state",
+            "no wall-clock pacing: realtime_factor 0; ticks advance simulated time by the placeholder 2 ms step only",
+            "the fake was not compared with MuJoCo, and no physical SO101 robot is modelled",
             "the card's scene model configs/kitchen_configs/kitchen_robot_scene.xml is not served: its mesh and "
             "texture files are absolute Windows paths outside the clone, so the self-contained robot model is "
             "served; the kitchen objects and fixtures of that scene are not modelled",
-            "no rendering is offered and no physical SO101 robot is modelled; nothing was validated against the "
-            "LeRobot or hardware stack",
+            "no rendering is offered, so the model's wrist_camera (src/robot/so101_simplified.xml:96) and the "
+            "scene's cameras are not served",
         ],
+    }
+    #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
+    #: MujocoBridge imports the pinned ``mujoco`` library and steps the same model with ``mujoco.mj_step``.  Each
+    #: value cites the upstream line that states it; where the clone states nothing, the gaps say so rather than
+    #: inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # The model is MJCF for MuJoCo (src/robot/so101_simplified.xml:2); the teleoperator imports mujoco and
+            # calls mujoco.mj_step ten times per control step (src/tasks/teleoperator.py:660-661), and MjSim.step
+            # calls mujoco.mj_step (src/mujoco_utils/mujoco_sim.py:251-253).  The SDK bridge supplies the same
+            # step for the served backend (mhs.bridge.mujoco: mujoco.mj_step).
+            "engine": "mujoco:so101_simplified (mujoco.mj_step on src/robot/so101_simplified.xml)",
+            # F1: the model has rigid bodies with mass/inertia (src/robot/so101_simplified.xml:13-112), seven
+            # collision geoms with contype/conaffinity 1 (:64-116) and six position actuators with kp and
+            # forcerange (:157-162).  Not F2: the model declares no sensor or noise model.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone states no seed control for the robot path: the teleoperator constructor takes no seed
+                # (src/tasks/teleoperator.py:39) and its reset calls mj_resetData without one
+                # (src/tasks/teleoperator.py:472-483).  The kitchen environment's seed defaults to None
+                # (src/tasks/kitchen_simple.py:47, :56) and is not part of the served robot model.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone states no seed control for the robot simulation: the teleoperator constructor "
+                         "takes no seed (src/tasks/teleoperator.py:39) and reset_environment calls mj_resetData "
+                         "without one (src/tasks/teleoperator.py:472-483); the kitchen environment's seed defaults "
+                         "to None (src/tasks/kitchen_simple.py:47, :56) and that scene is not served. "
+                         "cap.world.reset.v1 accepts a seed for the class contract but restores the model defaults "
+                         "with mj_resetData and does not use it, so no seed reproduces or selects a trajectory. "
+                         "MuJoCo repeats a run from one state only for a fixed build, model and options, which this "
+                         "clone does not state",
+            },
+            # The model file has no <option> element, so MuJoCo compiles its library default 0.002 s.  The upstream
+            # teleoperator calls mj_step ten times per control step at the default 30 Hz
+            # (src/tasks/teleoperator.py:39, :55-56, :660-661), but the model itself states no timestep (see gaps).
+            "timestep_ms": 2.0,
+            # The served bridge calls mj_step as the caller requests ticks and does not sleep.  The upstream
+            # teleoperator sleeps to its control period (src/tasks/teleoperator.py:670-672), but this driver does
+            # not run that loop, so the model is not wall-clock paced.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step; the upstream loop likewise advances it
+            # only in mj_step (src/tasks/teleoperator.py:660-661).
+            "clock": "lockstep",
+            # The bridge's reset is mj_resetData + mj_forward: the full model defaults (qpos, qvel, ctrl, time), not
+            # the upstream reset's extra object placements and initial robot pose (src/tasks/teleoperator.py:472-483).
+            "reset": "full",
+            # The bridge's integration-state codec is available on the pinned mujoco (sim.lock.json resolves
+            # mujoco==3.17.0); the clone's MjSim.get_state/set_state capture time, qpos and qvel
+            # (src/mujoco_utils/mujoco_sim.py:263-277), and the model file states nothing about snapshots.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics and contacts only: the model has mass/inertia "
+                "(src/robot/so101_simplified.xml:13-112), eight collision geoms with contype/conaffinity 1 "
+                "(:64-116) and six position actuators with kp and forcerange (:157-162); it declares no sensor or "
+                "noise model, so F2 is not claimed",
+                "contact, friction, damping, frictionloss and armature parameters are those of the model file "
+                "(src/robot/so101_simplified.xml:6-7, :64-116, :157-162) and were not compared with a physical "
+                "SO101; no physical device was measured, so F3 is not claimed",
+                "the model states no <option timestep> (src/robot/so101_simplified.xml:1-165 has no <option> "
+                "element), so the declared 2 ms is MuJoCo's library default and not an upstream value.  The "
+                "upstream teleoperator calls mj_step ten times per control step at the default 30 Hz "
+                "(src/tasks/teleoperator.py:39, :55-56, :660-661), a nominal 20 ms of simulated time per 1/30 s "
+                "wall period; the served driver applies ticks directly and does not run that loop",
+                "no wall-clock pacing: realtime_factor 0.  The served bridge calls mj_step as the caller requests "
+                "ticks and does not sleep; the upstream teleoperation loop's time.sleep(control_period) "
+                "(src/tasks/teleoperator.py:670-672) is not the served step, so its pacing is not reproduced",
+                "the upstream reset also reapplies object placements and sets the initial robot pose "
+                "(src/tasks/teleoperator.py:480-483); the served reset is mj_resetData + mj_forward to the model "
+                "defaults, not that initial pose, and the kitchen scene is not served",
+                "snapshot/restore is the SDK bridge's integration-state codec on the pinned mujoco, not a model "
+                "feature; the clone's MjSim.get_state/set_state cover time, qpos and qvel "
+                "(src/mujoco_utils/mujoco_sim.py:263-277), and the bridge codec does not certify callbacks, "
+                "plugins, RNG or hardware fidelity",
+                "no rendering is served: the bridge exposes time, qpos, qvel and ctrl, not the model's wrist_camera "
+                "(src/robot/so101_simplified.xml:96) or the scene's overhead camera; the card's scene model "
+                "configs/kitchen_configs/kitchen_robot_scene.xml is not served (its meshes and textures are absolute "
+                "Windows paths outside the clone), so the kitchen objects and fixtures are not modelled",
+                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with the real "
+                "simulator",
+            ],
+        },
     }

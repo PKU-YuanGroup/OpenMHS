@@ -91,8 +91,11 @@ class LimxHumanoidCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:HU_D03_03", "F1"))
+        # The fake gate serves the package stand-in, so the published contract is its F0 contract, not MuJoCo's.
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:fake_mujoco (placeholder integration, no MuJoCo)", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
+        self.assertEqual(fidelity["determinism"]["kind"], "none")
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 
     def test_the_estop_latches_the_simulation(self) -> None:

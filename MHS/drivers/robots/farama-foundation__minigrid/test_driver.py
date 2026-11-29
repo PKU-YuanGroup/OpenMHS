@@ -93,7 +93,8 @@ class MinigridCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium:MiniGrid-BlockedUnlockPickup-v0", "F1"))
+                         ("analytic:FakeBlockedUnlockPickupEnv (pure Python stand-in; upstream MiniGridEnv.step "
+                          "not called)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (0, 0, "lockstep"))

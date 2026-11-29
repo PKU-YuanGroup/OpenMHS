@@ -31,7 +31,7 @@
   "constraints": [],
   "resolved": [
    "absl-py==2.5.1",
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "farama-notifications==0.0.6",
    "glfw==2.11.0",
    "gymnasium==0.28.1",
@@ -46,7 +46,7 @@
    "pillow==12.3.0",
    "pygame==2.1.0",
    "pyopengl==3.1.10",
-   "pyyaml==6.0.3",
+   "pyyaml==6.0.4",
    "typing-extensions==4.16.0",
    "xmltodict==1.0.4"
   ]
@@ -56,7 +56,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:71c8135992d87d99aeab6b4cd6ce035f5daa04a15c842a4040603cffebce5fc7",
+  "digest": "sha256:b0de77af8b482ec91749bce7b6beb8deb37ebb8e9c72c293d4cf92d806144f8c",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -66,5 +66,5 @@
   ]
  },
  "fake_gate_digest": "sha256:98026f426672cbcadeb942a6051f60fb5e3055841609e549607b0d24f2288ca4",
- "checked_at": "2026-11-18"
+ "checked_at": "2026-11-28"
 }

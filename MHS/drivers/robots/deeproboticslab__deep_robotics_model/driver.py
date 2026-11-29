@@ -13,9 +13,15 @@ no operator-required limit; the model file is the system of record for the contr
 
 MuJoCo is not installed where the acceptance gate runs (no network, no pip), so ``backends["fake"]`` is this
 package's stand-in ``mujoco`` module (fake.py).  It parses the same MJCF for the integration step, the coordinate
-counts and the per-actuator control ranges, but its integration is a placeholder, not MuJoCo's physics; the fidelity
-``gaps`` below state every difference.  A backend name that ``backends`` does not list (``sim``) imports the real
-``mujoco`` module and loads the same file; that path was not run here.
+counts and the per-actuator control ranges, but its integration is a placeholder, not MuJoCo's physics.  A backend
+name that ``backends`` does not list (``sim``) imports the real ``mujoco`` library and loads the same file; that is
+the real simulator this package models.
+
+The two backends publish two contracts, because they are different implementations.  The class-level ``fidelity``
+below is the FAKE backend's contract: F0, an analytic stand-in that never calls MuJoCo.  ``fidelity_by_backend["sim"]``
+is the REAL simulator's contract: MuJoCo rigid-body dynamics (F1) on the same MJCF.  The fake's ``gaps`` say what the
+stand-in leaves out and the sim's ``gaps`` say what the engine does not model and that no physical Lite3 was compared.
+``reference.json`` is generated on the fake backend, so it publishes the class-level fake contract.
 
 The model file is read from the read-only clone at the pinned commit (it is never copied into this package and never
 imported).  Every Fact cites a line of the clone at commit 75824b516ecc8fa3f8f7ce5d6577e1e86d6b614f.  This package
@@ -71,36 +77,43 @@ class Lite3(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the world state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the time step and the lockstep clock; the gaps below are this package's.
+    #: The FAKE backend's contract (the gate and ``reference.json`` serve this backend).  F0: ``fake.py`` is an
+    #: analytic stand-in ``mujoco`` module, not MuJoCo, and its step is a placeholder acceleration, so it integrates
+    #: none of the model's dynamics (MHS/spec/05-fidelity.md section 2.3).  The real simulator's own contract is
+    #: ``fidelity_by_backend["sim"]``.
     fidelity = {
-        "engine": "mujoco:Lite3",
-        "fidelity_level": "F1",
+        "engine": "analytic:fake mujoco stand-in (no MuJoCo; placeholder joint acceleration)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates the MJCF deterministically from the reset state and the model has no "
-                     "random element, so one ctrl sequence and tick count repeat a trajectory; the bridge takes no "
-                     "seed input and a reset restores the model defaults, so no seed selects a different state.  "
-                     "The package's fake backend is deterministic too, but its placeholder motion is not the "
-                     "engine's physics.",
+            # fake.py: zeroes the state on reset, has no random element and takes no seed.  This is the stand-in's
+            # determinism, not MuJoCo's.
+            "notes": "The stand-in is a deterministic placeholder: the same ctrl sequence and tick count repeat "
+                     "its state, reset zeroes qpos/qvel/ctrl and takes no seed, and no seed selects a different "
+                     "state.  This says nothing about MuJoCo's determinism; the real simulator's contract is "
+                     "fidelity_by_backend['sim'].",
         },
+        # Placeholder: Lite3.xml states no <option timestep> (Lite3.xml:18-19 are its only compiler elements); the
+        # real mujoco library's default is 0.002 s and the stand-in copies that number.
+        "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
+        "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses Lite3/mjcf/Lite3.xml for "
-            "the 19 qpos and 18 dof coordinates and the 12 motor ctrlranges, then treats each control as a direct "
-            "joint acceleration; it computes no inertias, contacts, friction, joint limits, gear or actuator "
-            "dynamics, so no trajectory here is a MuJoCo result",
-            "the MJCF states no option timestep (Lite3.xml:18-19 carry only compiler settings), so the 0.002 s "
-            "step is MuJoCo's library default; the bridge publishes the stand-in value, and no trajectory was "
-            "compared with the engine",
+            "absence of dynamics: fake.py never calls MuJoCo (the real step is mujoco.mj_step in the SDK's "
+            "MHS/sdk/src/mhs/bridge/mujoco.py); it parses Lite3/mjcf/Lite3.xml for the 19 qpos and 18 dof "
+            "coordinates and the 12 motor ctrlranges, then treats each control as a direct joint acceleration; "
+            "it computes no inertias, contacts, friction, joint limits, gear or actuator dynamics, so no trajectory "
+            "here is a MuJoCo result",
+            "the MJCF states no <option timestep> (Lite3.xml:18-19 carry only compiler settings), so timestep_ms "
+            "2.0 is a placeholder copied from MuJoCo's library default, not a value the model states",
             "the stand-in loads no STL mesh or texture: the torso, hip, thigh and shank meshes under "
-            "Lite3/mjcf/meshes are not loaded and the contacts of Lite3.xml:168-185 are not resolved",
-            "the bridge's reset calls mj_resetData and starts from the model defaults (zero qpos in the stand-in), "
-            "not from the floating-base pose at Lite3.xml:48-49; the model declares no keyframe",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the step only",
+            "Lite3/mjcf/meshes are not loaded and the contact exclusions of Lite3.xml:168-185 are not resolved",
+            "the stand-in's reset zeroes qpos and starts from no model pose, not from the floating-base pose at "
+            "Lite3.xml:48-49; the model declares no keyframe",
+            "no wall-clock pacing: realtime_factor 0, ticks advance the stand-in's time by its placeholder step only",
             "no rendering, cameras or sensor publication: the front_camera and side_camera of Lite3.xml:148-149 "
             "and the seven sensors of Lite3.xml:187-195 are not exposed, only the bridge's time, qpos, qvel and "
             "ctrl state is served",
@@ -108,5 +121,68 @@ class Lite3(MujocoDriver):
             "M20, M20S, M20_Piper, S10, X30 and two DR02 models are not served",
             "the bundled model is a low-resolution simulation asset: no physical Lite3 is modelled or controlled "
             "and nothing here was validated against the hardware",
+            "the fake was not compared with the real MuJoCo simulator; this F0 contract is not the simulator's",
         ],
+    }
+    #: The REAL simulator's contract for the implicit ``sim`` backend: it imports the real ``mujoco`` library and
+    #: loads the same ``Lite3/mjcf/Lite3.xml`` with MjModel.from_xml_path; the step is mujoco.mj_step and the reset
+    #: is mj_resetData.  Model evidence at the pinned commit: ``<mujoco model="Lite3">`` (Lite3.xml:1), compiler
+    #: settings (:18-19), four legs with inertials and collision geoms (:48-146), 12 motor actuators with gear 1 and
+    #: ctrlrange -30..30 (:153-166), contact exclusions (:168-185), cameras (:148-149) and sensors (:187-195).
+    fidelity_by_backend = {
+        "sim": {
+            # MuJoCo is the library that parses and steps the MJCF (<mujoco model="Lite3">, Lite3.xml:1).
+            "engine": "mujoco",
+            # F1: rigid bodies and inertials (Lite3.xml:48-146), collision geoms and contact exclusions
+            # (Lite3.xml:168-185); direct motor torque (Lite3.xml:153-166) is the only actuator model and no sensor
+            # or noise model is published, so F2 is not claimed (MHS/spec/05-fidelity.md section 2.3).
+            "fidelity_level": "F1",
+            "determinism": {
+                # The MJCF declares no random element, noise model or keyframe (Lite3.xml:1-195); MuJoCo therefore
+                # repeats a trajectory from the same state and ctrl sequence.  There is no upstream seeding code.
+                "kind": "exact",
+                "seed_control": "none",
+                "notes": "The MJCF (Lite3.xml:1-195) declares no random element, noise model or keyframe, so the "
+                         "same state, ctrl sequence and tick count repeat a trajectory.  The upstream has no "
+                         "seeding code: cap.world.reset.v1 accepts a seed for the class contract, but the reset "
+                         "calls mj_resetData on the model defaults and no seed selects a different state, so "
+                         "seed_control is none.",
+            },
+            # The model states no <option timestep> (Lite3.xml:18-19 are its only compiler elements).  2.0 ms is the
+            # real mujoco library's default, not a value of the upstream; the gap below says so.
+            "timestep_ms": 2.0,
+            # Neither the clone nor the MJCF states a frame-skip or realtime constant; the bridge does not pace.
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            # The SDK MuJoCo bridge serves mj_stateSize/mj_getState/mj_setState; this is not an upstream feature.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics: MuJoCo integrates the bodies and inertials of Lite3.xml:48-146 with the "
+                "collision geoms and contact exclusions of Lite3.xml:168-185; the only actuator model is a direct "
+                "motor torque with gear 1 and ctrlrange -30 to 30 (Lite3.xml:153-166), and no sensor or noise model "
+                "is published, so F2 is not claimed",
+                "the MJCF states no <option timestep> and no <keyframe>: Lite3.xml:18-19 are its only compiler "
+                "elements and Lite3.xml:1-195 contains neither element.  timestep_ms 2.0 is MuJoCo's library "
+                "default, not a value the upstream states, so the step rate is not model-authored",
+                "no wall-clock pacing: the bridge steps synchronously when cap.world.step.v1 asks for ticks and "
+                "realtime_factor is 0; the upstream states no frame-skip or realtime constant and the model declares "
+                "no clock",
+                "clock is lockstep and reset is full for the served bridge, not for the model: the model declares no "
+                "clock and no keyframe (Lite3.xml:1-195), and reset calls mj_resetData to the model defaults",
+                "snapshot_restore is the SDK bridge's mujoco.mj_getState/mj_setState integration checkpoint "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py), not an upstream feature; external callbacks, plugins, RNG and "
+                "hardware fidelity are not covered",
+                "no rendering, cameras or sensor publication: the two track cameras of Lite3.xml:148-149 and the "
+                "seven sensors of Lite3.xml:187-195 are declared in the model, but the bridge serves only time, "
+                "qpos, qvel and ctrl",
+                "one package serves one model: the clone's M20, M20S, M20_Piper, S10, X30 and two DR02 models are "
+                "not served",
+                "no physical Lite3 was modelled, controlled or compared: the bundled model is a low-resolution "
+                "simulation asset (README.md:5), no hardware run exists and no validation record is claimed, so F3 "
+                "is not claimed",
+                "the fake backend is a separate F0 stand-in and was not compared with this simulator; its contract "
+                "is the class-level fidelity",
+            ],
+        },
     }

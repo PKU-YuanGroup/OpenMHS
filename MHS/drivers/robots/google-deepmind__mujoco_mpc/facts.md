@@ -30,12 +30,22 @@ Limits: the driver declares none. The bridge derives the `cap.world.step.v1` inp
 file at the pinned commit), so no `operator_required` bound is needed and no number is copied into a `Limit`. The
 model's own step is 0.001 s (`task.xml:4`), and `ticks` is the class input (1 to 10000).
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `mujoco:Free-Floating Fingers`, level F1, realtime factor
-0, lockstep clock, full reset. The gaps say what is not modelled: the fake backend is a stand-in for the `mujoco`
-library with a placeholder first-order integration, no contacts, friction, inertia, actuator or sensor dynamics, no
-free-body motion, meshes or textures; MuJoCo was not importable where the gate ran, so no trajectory was compared
-with the engine; the MJPC residual, planners and GUI are not served; the home keyframe is not applied by the bridge's
-reset; snapshots use the bridge's fallback copy; there is no rendering and no physical device.
+Fidelity contracts (`driver.py`): the class-level `fidelity` is the FAKE backend's own F0 contract, and
+`fidelity_by_backend["sim"]` is the real simulator's F1 contract. The fake is `analytic:fake_mujoco`, a stand-in for
+the `mujoco` library with a placeholder first-order integration, no contacts, friction, inertia, actuator or sensor
+dynamics, no free-body motion, meshes or textures, and a basic fallback checkpoint; it is exact because it draws no
+random numbers. The sim backend is MuJoCo stepped by `mujoco.mj_step` on the same MJCF (`mjpc/app.cc:330`, `:356`;
+`README.md:14-16`, `:173-175`): F1 because it integrates the free bodies, contacts and the six intvelocity actuators
+(`task.xml:4`, `:43-100`), with no sensor or noise model served, so F2 is not claimed. Its determinism is `none`
+because the clone states no seed control for the physics; the planner's unseeded `absl::BitGen`
+(`mjpc/trajectory.cc:139-153`, `mjpc/planners/sampling/planner.cc:331-345`) and the app's optional control noise
+(`mjpc/app.cc:292-300`) are not served. The physics step is the model's 0.001 s (`task.xml:4`), not the planner's
+0.005 s `agent_timestep` (`task.xml:11`; `mjpc/agent.cc:104`, `:288`). `realtime_factor` is 0 and the clock is
+lockstep because the bridge steps `mj_step` and never sleeps, while the upstream MJPC app's `sim_percent_realtime`
+pacing and `syncMisalign`/`simRefreshFraction` loop (`mjpc/app.cc:44-45`, `:59-64`, `:306-312`) is not served. The
+reset is full (`mj_resetData` + `mj_forward`), not the upstream home keyframe (`mjpc/app.cc:421-423`;
+`task.xml:20-34`); snapshot/restore is the bridge's MuJoCo integration-state codec; there is no rendering, camera or
+image, the MJPC residual/planners/GUI are not served, and no physical device was modelled or compared.
 
 Safety: simulated R0 device (`world.sim`). The e-stop is the runtime's software latch; no native stop exists and no
 physical stop is claimed. After the latch no step or reset is accepted until `mhs.safety.reset` clears it, and the

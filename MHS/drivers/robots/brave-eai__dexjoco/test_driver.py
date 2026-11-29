@@ -93,8 +93,9 @@ class DexJoCoCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
+        # The fake backend's own contract: an analytic stand-in, not the real MuJoCo simulator.
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:Arena_Allegro_Bimanual_Assembly", "F1"))
+                         ("analytic:FakeMujoco (placeholder first-order motion, no MuJoCo)", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertTrue(fidelity["snapshot_restore"])
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)

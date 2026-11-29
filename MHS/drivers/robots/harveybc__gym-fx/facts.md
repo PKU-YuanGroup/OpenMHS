@@ -44,13 +44,29 @@ The factory imports those upstream modules and passes the smoke test's config (`
 space, observation, reward or physics value and adds no wrapper; `env_id` remains a package label, not a
 registration.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gym-fx:backtrader`, level F0 (an analytic price walk
-with no dynamics), determinism `seeded` with `seed_control` `parameter`, `timestep_ms` 0 because a bar has no fixed
-duration (`app/env.py:666-684`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The
-gaps say what the fake does not model: the backtrader fill engine, commissions, slippage, margin, solvency,
-stop-loss/take-profit orders, the continuous action mode and the optional observation blocks. The fidelity contract
-describes the fake only: it was not compared with the sim backend, and this workspace never imported or executed the
-upstream. The sim backend is the upstream environment itself.
+Fidelity contracts (`driver.py`). The class-level `fidelity` is the FAKE backend's contract: engine
+`analytic:FakeGymFxEnv (pure Python stand-in; upstream backtrader Cerebro not called)`, level F0 (an analytic price
+walk with no dynamics), determinism `seeded` with `seed_control` `parameter` (the fake reseeds Python's
+`random.Random`; upstream `reset(seed)` reseeds `_np_random`, `app/env.py:311-314`), `timestep_ms` 0 because a bar
+has no fixed duration (`app/env.py:666-684`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
+restore. Its gaps say what the fake does not model: the backtrader fill engine, commissions, slippage, margin,
+solvency, stop-loss/take-profit orders, the continuous action mode and the optional observation blocks; the fake was
+not compared with the upstream.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's complete contract. The sim factory builds the pinned
+`GymFxEnv` with the six default plugins; the environment runs a backtrader Cerebro (`app/env.py:1-6`, `:326-338`,
+`:591-594`; `app/bt_bridge.py:425-447`) over a pandas CSV feed (`data_feed_plugins/default_data_feed.py:36-45`), so
+the engine is `backtrader:Cerebro`. The level is F0: the served simulation has no rigid-body, contact, actuator or
+sensor model. Determinism is `seeded`/`parameter`: `reset(seed)` reseeds `_np_random` (`app/env.py:311-314`) and
+`cap.world.seed.v1` stores the seed for the next reset, but no code path reads `_np_random` and only the optional
+random strategy driver uses its own RNG, so the seed does not change the served trajectory. `timestep_ms` is 0
+because the clone states no fixed bar duration for this deployment (the default `timeframe` `M1`,
+`app/config.py:20`, is not parsed by `_infer_timeframe_hours`, `app/env.py:666-684`); `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot and restore. The sim gaps disclose the fixed CSV market data, the simplified
+BackBroker fills (commission 0.0, slippage 0.0), the absence of order-book and market-impact modelling, the
+inactive seed, no wall-clock pacing, no physical device comparison (F3 not claimed) and no `get_state`/`set_state`.
+The values cite the pinned clone; this workspace did not import or execute the upstream while writing them, and
+only a run on the real simulator can confirm what the served backend does.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step,
 reset or seed is accepted until `mhs.safety.reset` clears the latch, and the last observation stays readable.

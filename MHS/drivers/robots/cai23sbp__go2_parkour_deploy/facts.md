@@ -38,11 +38,18 @@ actuator (`actuator_ctrlrange`; the class source is `upstream_code` and the refe
 declares no limit of its own and no `operator_required` bound, because the model file is the system of record for the
 control envelope. The runtime refuses an out-of-range element before writing `data.ctrl`.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo. It expands the scene's
-`go2.xml` include, resolves the MJCF default classes, and derives the twelve actuator control ranges, the nineteen
-qpos and eighteen qvel dimensions and the option time step from the same text. Its integration is a placeholder joint
-motion, not the engine's dynamics, and it resolves no mesh, contact, equality or sensor constraint. MuJoCo was not
-importable where the gate ran (no network, no pip), so no trajectory was compared with the real engine. The gaps are
-listed in the `fidelity` attribute of `driver.py`.
+Fidelity: the package publishes two contracts. The class-level `fidelity` describes the fake backend (`fake.py`), a
+stand-in for the `mujoco` library, not MuJoCo: it expands the scene's `go2.xml` include, resolves the MJCF default
+classes, and derives the twelve actuator control ranges, the nineteen qpos and eighteen qvel dimensions and the
+option time step from the same text. Its integration is a placeholder joint motion, not the engine's dynamics, and
+it resolves no mesh, contact, equality or sensor constraint, so its level is F0 because it does not run MuJoCo's
+`mj_step`. `fidelity_by_backend["sim"]` describes the real simulator: MuJoCo (`mujoco_deploy/mujoco_env.py:1`,
+`:53`, `:93`), F1 rigid-body dynamics with contacts (`core/go2/scene.xml:19-21`, `core/go2/go2.xml:76-78`), no seed
+control or determinism claim in the upstream path (`mujoco_deploy/mujoco_env.py:71-74`, `:86-93`), a physics
+timestep that the upstream assigns from `env_cfg.sim.dt` but the clone does not state
+(`mujoco_deploy/mujoco_env.py:67`, `scripts/go2_deploy.py:15-17`, `core/go2/go2.xml:4`), and one `mj_step` per bridge
+tick rather than the wrapper's `decimation` loop (`mujoco_deploy/mujoco_wrapper.py:32`, `:272`). The gaps in both
+contracts say what each backend leaves out. No physical GO2 is modelled and no trajectory was compared with the real
+engine where the gate ran.
 
 Tags: unitree, go2, quadruped, parkour, mujoco, simulation, robot

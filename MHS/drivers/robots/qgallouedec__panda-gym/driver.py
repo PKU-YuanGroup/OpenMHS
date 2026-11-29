@@ -10,13 +10,14 @@ PandaReach-v3 is a PyBullet simulation of a Franka Panda arm that must move its 
 gate cannot import panda-gym (it needs gymnasium, pybullet, numpy and scipy, setup.py:23), so the ``fake`` backend is
 the package's own pure Python stand-in (fake.py).  A backend name that ``backends`` does not list (``sim``) is served
 by ``gymnasium.make("PandaReach-v3")`` (GymnasiumDriver.open_native) after the bridge imports ``env_module``.
-Importing ``panda_gym`` runs the module-level ``register(...)`` calls (panda_gym/__init__.py:10-22).  The upstream
-package was not run here.
+Importing ``panda_gym`` runs the module-level ``register(...)`` calls (panda_gym/__init__.py:10-22).  This package is
+checked here on the fake backend only; ``sim.lock.json`` records the separate run of the real simulator.
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002):
-every member of ``device.schema.json`` that applies to a simulator without a physical counterpart.  Every constant
-and rule cites a line of the clone at the pinned commit (10c4d8adaab07d8a29b2f8dc0aa85f8edd8532ae).  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is the FAKE backend's contract (spec 05-fidelity FID-002): ``fake.py`` is a pure Python
+kinematic stand-in, never calls PyBullet and is F0.  ``fidelity_by_backend["sim"]`` is the REAL simulator's complete
+contract: ``RobotTaskEnv.step`` advances a PyBullet rigid-body model (panda_gym/pybullet.py:49-70), so it is F1.
+Every value and rule cites a line of the clone at the pinned commit (10c4d8adaab07d8a29b2f8dc0aa85f8edd8532ae).
+This package is model-authored and unreviewed.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -93,38 +94,113 @@ class PandaReach(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine
-    #: and the lockstep clock; the values are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the ``fidelity_by_backend``
+    #: paragraph).  ``fake.py`` is a pure Python kinematic stand-in: it never calls PyBullet, inverse kinematics or
+    #: the upstream environment, and moves the end-effector by the clipped action times 0.05 (fake.py:121-135).  The
+    #: REAL simulator's complete contract is ``fidelity_by_backend["sim"]`` below and does not inherit this engine,
+    #: determinism note or these gaps.
     fidelity = {
-        "engine": "gymnasium:PandaReach-v3",
-        "fidelity_level": "F1",
+        # Not the upstream engine: the real step is PyBullet (panda_gym/pybullet.py:49-70).
+        "engine": "analytic:FakePandaReachEnv (pure Python kinematic stand-in, no PyBullet)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) reseeds gym.Env and the task shares that generator (core.py:276-286), so one "
-                     "implementation repeats a trajectory for the same seed and actions; this package's fake "
-                     "samples goals with Python's random.Random and upstream with numpy's generator, so one seed "
-                     "gives different goals on the two",
+            "notes": "the fake's reset(seed) reseeds Python's random.Random and samples its goal from it "
+                     "(fake.py:111-115); cap.world.seed.v1 stores the seed for the next reset, so seed_control is "
+                     "parameter. Upstream draws the goal from numpy's generator (reach.py:50-53), so one seed "
+                     "repeats on the fake but gives different goals and trajectories than the simulator",
         },
+        # Placeholder: 40.0 ms copies the upstream control period dt = (1/500 s) * 20 (pybullet.py:28 and :53-64);
+        # the fake integrates no physics and its one discrete kinematic update per tick does not model that step.
         "timestep_ms": 40.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "rigid-body PyBullet model of a Franka Panda arm, a table and a target sphere; the fake moves the "
-            "end-effector by the clipped action times 0.05 and models neither inverse kinematics nor contacts, "
-            "friction, actuators or sensor noise",
-            "no rendering: render_mode is not served and the fake has no renderer",
-            "the fake samples goals with Python's random.Random while upstream draws them from numpy's generator, "
-            "so one seed can give different goals and trajectories",
-            "the fake applies the 50-step TimeLimit that gymnasium.make adds to PandaReach-v3; RobotTaskEnv.step "
-            "itself never truncates",
-            "no snapshot and restore through get_state/set_state; the upstream environment has save_state, "
-            "restore_state and remove_state, which the bridge does not use",
+            "absence of dynamics: the fake moves the end-effector directly by the clipped action times 0.05 "
+            "(fake.py:121-135); it never calls PyBullet and has no rigid bodies, inverse kinematics, contacts, "
+            "friction, actuator, sensor or noise model, so it cannot reproduce the simulator's trajectories",
+            "the fake draws goals with Python's random.Random while upstream draws them from numpy's generator "
+            "(reach.py:50-53), so one seed gives different goals and trajectories on the two",
+            "the fake applies the 50-step TimeLimit that gymnasium.make adds to PandaReach-v3 "
+            "(panda_gym/__init__.py:17-22); RobotTaskEnv.step itself sets truncated=False (core.py:316-325)",
             "the fake's start end-effector position is test data, not a calibrated model, so its trajectories were "
             "not compared with a PyBullet run",
             "observations are Python float lists; upstream returns float32 numpy arrays of the same six (robot) and "
-            "three (goal) values",
+            "three (goal) values (core.py:265-274)",
+            "no rendering: render_mode is not served and the fake has no renderer",
+            "no snapshot and restore through get_state/set_state; the fake has no checkpoint methods",
+            "no wall-clock pacing: realtime_factor 0; a fake step advances placeholder state only",
+            "no physical device is modelled and the stand-in was not validated against one: F3 is not claimed",
         ],
+    }
+    #: The REAL simulator's complete contract (MHS-005 section 2.3 F1).  The ``sim`` backend is the Gymnasium family
+    #: default: ``gymnasium.make("PandaReach-v3")`` after ``env_module`` imports ``panda_gym`` (__init__.py:10-22).
+    #: Every value below cites the upstream line that states it; where the clone states nothing, the gaps say so.
+    #: ``engine``: PyBullet through pybullet_utils' BulletClient (pybullet.py:6-8 and :49), gravity set at :58 and
+    #: advanced by ``stepSimulation`` at :66-69.
+    #: ``fidelity_level`` F1: PyBullet integrates the URDF-loaded Panda, the table and the target sphere with
+    #: gravity and contacts (core.py:41-53; reach.py:27-37; pybullet.py:49-58 and :66-69).  The arm joints are
+    #: position-controlled with fixed forces (panda.py:31-41 and :52-70; pybullet.py:333-348); no actuator, sensor
+    #: or noise model is declared, so F2 is not claimed.
+    #: ``determinism``: reset(seed) calls gymnasium Env.reset and gives the task the same numpy generator
+    #: (core.py:276-280), and Reach._sample_goal draws uniformly from it (reach.py:50-53);
+    #: cap.world.seed.v1 stores the seed for the next reset.  The upstream states no bit-exact replay guarantee for
+    #: the PyBullet solver.
+    #: ``timestep_ms`` 40.0: physics timestep 1/500 s (pybullet.py:54) times n_substeps 20 (pybullet.py:28),
+    #: exposed as dt (pybullet.py:61-64); one RobotTaskEnv.step is one PyBullet.step of 20 substeps
+    #: (core.py:316-318; pybullet.py:66-69).
+    #: ``realtime_factor`` 0: PyBullet.step loops stepSimulation without sleeping (pybullet.py:66-69).
+    #: ``clock`` lockstep: simulated time advances only inside step (core.py:316-318; pybullet.py:66-69).
+    #: ``reset`` full: reset seeds the environment, resets the robot to its neutral joint values and re-samples and
+    #: places the goal (core.py:276-286; panda.py:121-126; reach.py:46-53).
+    #: ``snapshot_restore`` false: the bridge serves no checkpoint profile, and the upstream save_state,
+    #: restore_state and remove_state use PyBullet state ids (core.py:288-314; pybullet.py:76-99), not the
+    #: get_state/set_state pair the bridge needs.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls gymnasium Env.reset, then gives the task the same numpy generator "
+                         "(core.py:276-280), and Reach._sample_goal draws uniformly from it (reach.py:50-53). "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. The "
+                         "upstream states no bit-exact replay guarantee for the PyBullet solver, and no trajectory "
+                         "was repeated here",
+            },
+            "timestep_ms": 40.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts: PyBullet integrates the URDF-loaded Panda, the table and the "
+                "target sphere with gravity and contacts (core.py:41-53; reach.py:27-37; pybullet.py:49-58 and "
+                ":66-69). The arm is position-controlled with fixed joint forces and no actuator, sensor or noise "
+                "model is declared, so F2 is not claimed (panda.py:52-70; pybullet.py:333-348)",
+                "timestep_ms 40.0 is the control period dt = (1/500 s) * 20 substeps (pybullet.py:28 and :53-64): "
+                "one bridge tick is one environment step (core.py:316-318), which calls PyBullet.step and runs 20 "
+                "physics steps of 1/500 s each (pybullet.py:66-69). The physics timestep itself is 1/500 s",
+                "no wall-clock pacing: realtime_factor 0; PyBullet.step runs stepSimulation without sleeping "
+                "(pybullet.py:66-69), and neither reset nor step paces to the wall clock",
+                "reset is the upstream's robot-and-task reset, not a PyBullet resetSimulation: Panda.reset sets the "
+                "neutral joint values (panda.py:121-126) and Reach.reset re-samples and places the goal "
+                "(reach.py:46-53), but the PyBullet client itself is not rebuilt (core.py:276-286)",
+                "snapshot and restore are not offered: the upstream save_state, restore_state and remove_state use "
+                "PyBullet state ids (core.py:288-314; pybullet.py:76-99), not the get_state/set_state JSON "
+                "checkpoint the bridge serves, and the package configures no checkpoint profile",
+                "rendering (render_mode 'human' or 'rgb_array') is not served by the world capabilities, and "
+                "cap.world.render.v1 is unbound (pybullet.py:101-153; core.py:330-345)",
+                "the upstream states no bit-exact replay guarantee for the PyBullet solver; determinism is seeded "
+                "for the goal draw only (core.py:276-280; reach.py:50-53), and no trajectory was compared with "
+                "another build",
+                "the source states no wall-clock duration for a step or reset, so no wall-clock timing is claimed",
+                "no physical Panda or workspace was compared with this simulator: F3 is not claimed",
+                "the fake backend is a separate F0 stand-in and was not compared with this simulator",
+            ],
+        },
     }

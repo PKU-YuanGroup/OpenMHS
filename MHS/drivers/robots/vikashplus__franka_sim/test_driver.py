@@ -105,15 +105,31 @@ class FrankaSimCases(unittest.TestCase):
         self.assertEqual(output["observation"]["time"], 0.0)
         self.assertEqual(output["seed"], 0)                  # the bridge's configured seed, not the class input
 
+    def test_a_snapshot_restores_the_advertised_state(self) -> None:
+        client = self.serve()
+        before = self.state(client)
+        saved = client.snapshot(**self.ids)
+        self.assertEqual(saved["state"]["world"], before)
+        self.assertEqual(self.step(client, TARGET)["status"], "completed")
+        restored = client.restore(saved, **self.ids)
+        self.assertEqual(restored["status"], "completed", restored)
+        self.assertEqual(self.state(client), before)
+
     def test_the_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:bi-franka_panda v200", "F1"))
-        self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
-        self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+        # The served backend is the package's F0 stand-in (fake.py), not the real MuJoCo simulator: its own
+        # contract says so, and the simulator's contract is declared separately as fidelity_by_backend["sim"].
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeMujoco"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
+        self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
+                         (2.0, 0, "lockstep"))
+        self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
+        self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+        self.assertTrue(any("absence of dynamics" in gap for gap in fidelity["gaps"]), fidelity["gaps"])
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

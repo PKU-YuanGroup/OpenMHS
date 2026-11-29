@@ -17,10 +17,13 @@ the clone is never imported or run.
 
 The gate cannot install MuJoCo where it runs, so the ``fake`` backend is this package's stand-in ``mujoco`` module
 (fake.py).  It reads the same model file for the model shape (actuator count, control ranges, joint count, time step)
-but its integration is a placeholder, not MuJoCo's physics; the fidelity ``gaps`` say so.  A backend name that
-``backends`` does not list (``sim``) imports the real ``mujoco`` module and loads the same file; that path was not run
-here.  Every Fact cites a line of the clone at commit cf588fe60c0c7282174fe979f5913170cfe69017.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+but its integration is a placeholder, not MuJoCo's physics.  The class-level ``fidelity`` is that stand-in's F0
+contract; ``fidelity_by_backend["sim"]`` is the real simulator's F1 contract (the real ``mujoco`` module stepping the
+same scene with ``mujoco.mj_step``).  A backend name that ``backends`` does not list (``sim``) imports the real
+``mujoco`` module and loads the same file; the orchestrator's recorded run of that backend is in ``sim.lock.json``.
+The author's gate could not import MuJoCo, so the sim contract cites the clone's lines and says in its gaps where the
+clone states nothing.  Every Fact cites a line of the clone at commit cf588fe60c0c7282174fe979f5913170cfe69017.  This
+package is model-authored and unreviewed: it is checked on the fake backend only, and no hardware run is claimed.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -72,31 +75,130 @@ class VLABenchXArm7(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the model integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind, the step and the lockstep clock; the gaps below are this package's.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: it
+    #: parses the MJCF text for the eight actuator control ranges (xarm7.xml:30-33, :171-180), the 13 hinge joints
+    #: (:64-136) and the model step, then integrates a placeholder first-order motion of each actuated joint toward
+    #: its control target.  The real simulator's contract is ``fidelity_by_backend["sim"]`` below; it does not
+    #: inherit this engine, level or gaps.
     fidelity = {
-        "engine": "mujoco:xarm7",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, placeholder first-order joint motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            # fake.py draws no random number: mj_resetData restores its zero arrays and mj_step applies the same
+            # fixed first-order update for the same ctrl sequence.
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state, but the bridge takes no "
-                     "seed input and a reset restores the model defaults, so no seed selects a different initial "
-                     "state; the fake's placeholder integration was not compared with the engine",
+            "notes": "the stand-in has no RNG and no seed: its mj_resetData restores its zero arrays and its mj_step "
+                     "applies the same fixed first-order update for the same ctrl sequence, so a reset repeats the "
+                     "placeholder. The bridge's reset accepts a seed for the class contract but does not use it. That "
+                     "repeatability is fake.py's placeholder update, not MuJoCo's mj_step",
         },
+        # fake.py reads the model's step: the model sets no <option timestep> (xarm7.xml:4), so fake.py uses the
+        # 0.002 s MuJoCo library default as a placeholder.
+        "timestep_ms": 2.0,
+        "realtime_factor": 0,
+        "clock": "lockstep",
+        "reset": "full",
+        # fake.py has no mj_getState/mj_setState; the bridge falls back to its time/qpos/qvel/act/ctrl checkpoint.
+        "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the MJCF text for the "
-            "actuator control ranges, the joint count and the time step, but integrates a placeholder first-order "
-            "motion of each actuated joint toward its control target; no contact, tendon, equality or actuator "
-            "dynamics and no mesh or texture is loaded",
-            "the model sets no option timestep (xarm7.xml:4); the stand-in uses 0.002 s as a placeholder for the "
-            "library default, so the reference's timestep_ms is a stand-in value, not a measurement",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. It parses the "
+            "MJCF for the eight actuator control ranges (xarm7.xml:30-33, :171-180), the 13 hinge joints (:64-136) "
+            "and the tendon (:158-161), then integrates a placeholder first-order motion of each actuated joint "
+            "toward its control target; it resolves no contact, friction, inertia, equality, tendon, actuator or "
+            "sensor dynamics and produces no MuJoCo trajectory",
+            "the stand-in loads no mesh or texture (xarm7.xml:11-26) and resolves neither the scene's floor and "
+            "cylinder (scene.xml:19-22) nor the model's equality constraints (xarm7.xml:165-169)",
+            "timestep_ms 2.0 is the stand-in's placeholder fallback: the model sets no <option timestep> "
+            "(xarm7.xml:4), so no upstream line states the step",
+            "the stand-in has no keyframe and no scene: reset restores the parsed model defaults (zero qpos and "
+            "qvel), not the upstream environment's start state; the upstream reset applies reset_wait_step steps "
+            "and disables gravity and fluid during them (dm_env.py:19-30)",
+            "the stand-in exposes no mj_getState/mj_setState/mj_stateSize, so the bridge uses its basic checkpoint "
+            "profile (time, qpos, qvel, act and ctrl), not MuJoCo's full integration state",
             "the package serves the xarm7 MuJoCo model, not the dm_control environment LM4ManipDMEnv or a task "
-            "scene: rendering, the environment's rgb/depth/segmentation/point-cloud observations, the reset wait "
-            "steps and the random layout of the environment are not modelled",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
-            "no physical robot is modelled and nothing was validated against the xArm hardware",
+            "scene: rendering, the environment's rgb/depth/segmentation/point-cloud observations (dm_env.py:118-160), "
+            "the reset wait steps and the random layout of the environment are not modelled",
+            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the placeholder 2 ms only",
+            "the fake was not compared with MuJoCo, which is not installed where the fake gate runs, and no physical "
+            "robot is modelled or was validated",
         ],
+    }
+    #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  ``backends`` does not name ``sim``, so that backend leaves ``native`` None and the SDK MuJoCo
+    #: bridge imports the real ``mujoco`` library, loads the card's xarm7 scene with ``MjModel.from_xml_path`` and
+    #: steps it with ``mujoco.mj_step``.  Every value cites the upstream line that states it; where the clone states
+    #: nothing, the gaps say so instead of inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # Engine: the clone's package declares mujoco as a core requirement (setup.py:7-13) and the entry symbol
+            # is a dm_control composer.Environment (dm_env.py:3, :7) whose step calls the physics step
+            # (dm_env.py:35-41); the served model is the MJCF scene at scene.xml:1-2 and xarm7.xml:1.
+            "engine": "mujoco:VLABench xarm7 scene (mujoco.mj_step on VLABench/assets/robots/xarm7/scene.xml)",
+            # F1 (MHS-005 section 2.3): the MJCF declares rigid bodies, 13 hinge joints, collision geoms, a tendon
+            # and eight actuators (xarm7.xml:1-2, :30-33, :64-136, :158-161, :171-180), with a floor and a cylinder
+            # in the scene (scene.xml:19-22); mujoco.mj_step integrates them.  F2 is not claimed because the served
+            # state exposes no sensor, actuator or noise model beyond the model's direct actuators, and F3 is not
+            # claimed because no physical device was compared.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone's only seeding code is the evaluation loop's np.random.seed(seed) and random.seed(seed)
+                # with seed default 42 (VLABench/evaluation/evaluator/base.py:111, :122-124); the environment's
+                # reset takes no seed (dm_env.py:19-30) and the served MuJoCo bridge reset is mj_resetData, which
+                # also takes no seed.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone states no determinism or seed claim for the served MJCF physics. Its seeding code "
+                         "is the evaluation loop's np.random.seed(seed) and random.seed(seed) with seed default 42 "
+                         "(VLABench/evaluation/evaluator/base.py:111, :122-124), which seeds the task layout and the "
+                         "global Python/numpy RNGs; the environment reset takes no seed (VLABench/envs/dm_env.py:19-30). "
+                         "The served MuJoCo bridge reset restores the model defaults with mj_resetData + mj_forward and "
+                         "never uses cap.world.reset.v1's seed, so no seed selects or replays a trajectory. MuJoCo may "
+                         "repeat a fixed run, but the clone states no such claim",
+            },
+            # xarm7.xml:4 carries only integrator="implicitfast" and no <option timestep>, so the bridge reads
+            # MuJoCo's library default 0.002 s.  2.0 is that engine default, not a value the clone states (see
+            # gaps).  The upstream task sets control_timestep = physics_timestep * NUM_SUBSTEPS with
+            # NUM_SUBSTEPS = 100 (VLABench/tasks/dm_task.py:25, :62); that 200 ms control period is not the served
+            # step, whose tick is one 2 ms physics step.
+            "timestep_ms": 2.0,
+            # The served bridge calls mj_step as fast as the caller steps and never sleeps; the upstream step
+            # (dm_env.py:35-41) and the evaluation loop state no wall-clock pacing, so realtime_factor is 0.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served mj_step; the clone declares no independent clock.
+            "clock": "lockstep",
+            # The bridge reset is mj_resetData + mj_forward: the full model defaults.  The upstream reset
+            # (dm_env.py:19-30) additionally runs reset_wait_step steps and changes gravity and fluid, which is not
+            # the served reset; see gaps.
+            "reset": "full",
+            # The real mujoco module provides mj_getState/mj_setState/mj_stateSize, so the bridge restores
+            # mjSTATE_INTEGRATION.  The upstream environment exposes no snapshot API, and no physical device was
+            # compared; see gaps.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics only: mj_step integrates the xarm7 MJCF (xarm7.xml:1-2, :64-136, :171-180) "
+                "and the scene's floor and cylinder (scene.xml:19-22), but the served state exposes no sensor, "
+                "actuator or noise model beyond the model's direct actuators; the environment's rgb, depth, "
+                "segmentation and point-cloud observations (dm_env.py:118-160) are not served, so F2 is not claimed",
+                "the served model is the raw MJCF scene (scene.xml:1-2 and xarm7.xml:1), not the upstream dm_control "
+                "environment LM4ManipDMEnv or a task scene: the environment's reset_wait_step, gravity and fluid "
+                "changes (dm_env.py:19-30, :153-169), task layout, distractors and random initialization "
+                "(envs/__init__.py:42-54) are not modelled",
+                "the model sets no <option timestep> (xarm7.xml:4), so timestep_ms 2.0 is MuJoCo's library default that "
+                "the bridge reads from model.opt.timestep, not a value the clone states; the upstream task sets "
+                "control_timestep = physics_timestep * NUM_SUBSTEPS with NUM_SUBSTEPS = 100 "
+                "(VLABench/tasks/dm_task.py:25, :62), a 200 ms control period the 2 ms served step does not match",
+                "no seed controls the served reset: the environment reset takes no seed (dm_env.py:19-30) and the "
+                "bridge reset is mj_resetData; the clone's only seeding code seeds the evaluation task layout and the "
+                "global Python/numpy RNGs (VLABench/evaluation/evaluator/base.py:111, :122-124), not this physics",
+                "no wall-clock pacing: realtime_factor 0; the served mj_step advances simulated time by 2 ms per tick "
+                "and never sleeps, and the clone states no wall-clock factor for the model",
+                "snapshot/restore is the SDK MuJoCo bridge's integration-state checkpoint, not an upstream feature: "
+                "the environment exposes no get_state/set_state, and restoring a checkpoint is not a physical replay "
+                "claim",
+                "no physical xArm hardware is modelled or was compared, so F3 is not claimed; the fake backend is the "
+                "separate F0 stand-in and was not compared with this simulator",
+            ],
+        },
     }

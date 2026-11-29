@@ -31,11 +31,19 @@ module body runs the registration at `fancy_gym/envs/__init__.py:38-46`; the `fa
 
 Limits: The checked fake keeps two default-link torque action values in -1000..1000. The Gymnasium bridge derives these unchanged action bounds with source `upstream_code` and ref `fancy_gym/envs/classic_control/base_reacher/base_reacher_torque.py:16-18`, where the same-span ones assignment and Box construction state the bounds. The selected environment and width were source-reviewed separately; symbolic shapes alone do not prove a width. `ticks` remains the SDK bridge budget (1 to max_ticks, 10000 by default), not a device limit. This simulated R0 package declares no operator-required hardware limit.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:fancy/SimpleReacher-v0`, level F1 (a
-torque-integrated kinematic arm, no contacts or actuator model), determinism `seeded` with `seed_control`
-`parameter`, timestep 10 ms (`dt = 0.01` s, `base_reacher.py:21`), `realtime_factor` 0, clock `lockstep`, reset
-`full`, no snapshot and restore. The gaps say what is not modelled, that the fake was not compared with the upstream
-environment, and that the 200-step episode limit is the registration's TimeLimit.
+Fidelity contracts (`driver.py`): the class-level `fidelity` is the fake backend's contract (engine
+`analytic:FakeSimpleReacherEnv (pure Python stand-in; upstream BaseReacherTorqueEnv.step not called)`, level F0
+because the stand-in never calls the upstream step), determinism `seeded` with `seed_control` `parameter` (Python
+`random.Random`), timestep 10 ms, `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.
+`fidelity_by_backend["sim"]` is the real upstream contract: engine
+`custom:fancy_gym.envs.classic_control.base_reacher.base_reacher_torque:BaseReacherTorqueEnv.step (Python/NumPy
+torque integration; no physics engine)`, level F0 (kinematic/analytic state transitions, no rigid-body dynamics or
+contacts), determinism `seeded` with `seed_control` `parameter` through `gymnasium.Env.reset` at
+`base_reacher.py:76`, the random start at `:82` and the goal at `simple_reacher.py:91-92`, timestep 10 ms
+(`dt = 0.01` s, `base_reacher.py:21`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.
+The sim gaps name what the real simulator does not model (link inertias, gravity, friction, contact forces,
+actuator dynamics or contact response) and that no physical device was compared; the fake gaps additionally name
+the Python stand-in's differences.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. There is no hardware

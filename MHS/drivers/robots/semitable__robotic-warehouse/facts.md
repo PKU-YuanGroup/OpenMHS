@@ -39,12 +39,20 @@ docstring calls this a simulation-only residual), so the fake validates the acti
 0..4 fails instead of being refused with `MHS.SAFETY.ENVELOPE_VIOLATION`. The `ticks` input keeps the bridge's
 schema bound 1..10000. No bound is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:rware-tiny-1ag-v2`, level F0 (a discrete grid
-world with no continuous dynamics), determinism `seeded` with `seed_control` `parameter`, timestep 0 (the
-environment has no physical timestep; one tick is one discrete transition), `realtime_factor` 0, clock `lockstep`,
-reset `full`, no snapshot and restore. The gaps say what is not modelled, that the fake and the sim adapter return
-the one-agent scalar reward where upstream returns a per-agent list, and that the fake was not compared with the
-upstream environment.
+Fidelity contract (`driver.py`): the class-level `fidelity` is the **fake** backend's own contract. Engine
+`analytic:FakeWarehouse` is a pure Python stand-in that never calls `Warehouse.step` (`rware/warehouse.py:804-946`);
+the level is F0 (no continuous dynamics), determinism is `seeded` with `seed_control` `parameter` (the fake reseeds
+Python's `random.Random`, `fake.py:148-174`, while upstream reset seeds numpy's `np_random`,
+`rware/warehouse.py:758-760`, and samples at `:781-800`), timestep 0 (upstream states no simulated timestep; one tick
+is one discrete transition, `rware/warehouse.py:933-946`), `realtime_factor` 0, clock `lockstep`, reset `full`, no
+snapshot and restore. Its gaps say what the stand-in leaves out. `fidelity_by_backend["sim"]` is the **real
+simulator's** complete contract: engine `custom:rware.warehouse:Warehouse` (pure Python/NumPy discrete grid world, no
+physics engine; class at `rware/warehouse.py:140`, step at `:804-946`), level F0, determinism `seeded`/`parameter`
+(reset seeds `np_random`, `rware/warehouse.py:758-760`, `:781-800`, `:916`), timestep 0 (`:933-946`; `render_fps` 10 at
+`:141-143` is the render rate only), `realtime_factor` 0 (no sleep or pacing, `:804-946`; the only `time.sleep` is
+commented out at `:1051`), clock `lockstep`, reset `full` (`:757-802`), no snapshot and restore (the lifecycle is
+reset, step, render, close and seed at `:757`, `:804`, `:948`, `:958` and `:962`; no `get_state`/`set_state`). Both
+gap lists state that no physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (the environment has no native stop); after
 it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

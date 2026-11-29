@@ -41,12 +41,25 @@ Limits: the driver declares none. The only bound is the action space, which the 
 bridge's `ticks` input is bounded by `max_ticks` (10000 by default). The device is simulated (R0), so no limit is
 `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `mujoco:HoverAviary`, level F1 (rigid-body MuJoCo dynamics
-with contacts and an RPM-to-thrust/torque actuator), determinism `seeded` with `seed_control` `parameter` (the hover
-start pose is fixed, so an action sequence repeats from a reset), `timestep_ms` 4.1667 ms (the physics step, 1/240 s,
-`base_aviary.py:354`; one `cap.world.step.v1` tick is one control step of 5 physics sub-steps, 1/48 s,
-`base_aviary.py:352-353` and `:585`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The
-gaps say what is not modelled and that the fake was not compared with the upstream environment.
+Fidelity contract (`driver.py`): the class-level `fidelity` is the **fake** backend's contract (F0). `fake.py` is a
+pure Python kinematic stand-in, not MuJoCo: engine `analytic:FakeHoverAviary (pure Python kinematic stand-in, no
+MuJoCo)`, `timestep_ms` 4.1667 ms copied from the upstream physics step (1/240 s, `base_aviary.py:354`; one fake tick
+integrates with the 1/48 s control period, `fake.py`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
+and restore, and `seeded`/`parameter` determinism (the fake stores the seed and draws no random number). Its gaps say
+what the stand-in leaves out: no rigid-body contacts, thrust/torque actuator, ground effect, drag, downwash, wind,
+obstacles or sensors; placeholder gains; and no comparison with the upstream simulator.
+
+`fidelity_by_backend["sim"]` is the **real simulator's** complete contract (F1). Engine `mujoco:HoverAviary
+(Physics.MJC, mujoco.mj_step)` (`hover_aviary.py:21`, `base_aviary.py:550-551` and `:579`), determinism `seeded` with
+`seed_control` `parameter` (`reset(seed)` delegates to Gymnasium at `base_aviary.py:490-492`; the start pose is fixed
+at `hover_aviary.py:33-34` and neither reset nor step draws a random number), `timestep_ms` 4.1667 ms (physics step
+1/240 s, `base_aviary.py:354`, `hover_aviary.py:22`; one `cap.world.step.v1` tick is one control step of 5 physics
+sub-steps, 1/48 s, `base_aviary.py:352-353`, `:540`, `:585`), `realtime_factor` 0 (no wall-clock pacing; step never
+sleeps, and the upstream states no realtime factor), clock `lockstep` (`base_aviary.py:579`), reset `full`
+(`base_aviary.py:490-524`), no snapshot and restore (no `get_state`/`set_state`; `base_aviary.py:490`, `:528`,
+`:1139`). Its gaps say what the real simulator does not model: the served `Physics.MJC`/no-obstacles defaults leave out
+ground effect, drag, downwash and wind; the observation is kinematic with no camera, lidar or IMU; the start pose is
+fixed; and no physical device was compared, so F3 is not claimed.
 
 The envs package re-exports the environment classes (`multi_drone_mujoco/envs/__init__.py:1-7`) and the upstream
 README constructs `HoverAviary` directly (`README.md:67`). Nothing in the clone calls `register`, so `env_id` stays

@@ -104,7 +104,9 @@ class NavigationTrackCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("gymnasium:NavigationTrack-v0", "F0"))
+        # The fake backend's own contract; the real simulator's contract is fidelity_by_backend["sim"].
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeNavigationTrack"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (0, 0, "lockstep"))

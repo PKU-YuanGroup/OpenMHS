@@ -105,17 +105,22 @@ class RoboMimicG1Cases(unittest.TestCase):
         self.assertEqual(self.reset(client)["output"]["observation"], output["observation"])
         self.assertEqual(self.state(client)["tick"], 0)
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
+        # The default/fake backend publishes the stand-in's F0 contract.  The real simulator's F1 contract is
+        # fidelity_by_backend["sim"] in driver.py, which this fake run does not serve and cannot open without MuJoCo.
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:g1_scene", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertTrue(fidelity["engine"].startswith("analytic:"), fidelity["engine"])
+        self.assertIn("no MuJoCo", fidelity["engine"])
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (2.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+        self.assertIn("absence of dynamics", " ".join(fidelity["gaps"]))
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

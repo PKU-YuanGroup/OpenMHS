@@ -13,9 +13,11 @@ the bridge imports ``env_module``.  Importing ``gym_quadrotor`` runs ``register(
 (``gym_quadrotor/__init__.py:5``, ``:19-23``) in the legacy ``gym`` registry, and the bridge makes the id in whichever
 registry holds it.  That path needs the upstream package and was not run here.
 
-The ``fidelity`` attribute is the complete contract of the model as deployed (spec 05-fidelity FID-002).  Every
-constant and rule below cites a line of the clone at the pinned commit (f7eb2fecaad5fcfbf2b8a5b9ef3062b809b64b99).
-This package is model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is the fake backend's contract (F0: a pure-Python stand-in, not the upstream step).
+``fidelity_by_backend["sim"]`` is the real simulator's contract (F1: the clone's own numpy integration
+``gym_quadrotor.dynamics.simulate_quadrotor``).  Every value in both contracts cites a line of the clone at the
+pinned commit (f7eb2fecaad5fcfbf2b8a5b9ef3062b809b64b99).  This package is model-authored and unreviewed: it is
+checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -39,7 +41,7 @@ class QuadrotorAttitude(GymnasiumDriver):
     display_name = "Quadgym QuadrotorStabilizeAttitude-MotorCommands-v0"
     vendor, model = "ngc92", "QuadrotorStabilizeAttitude-MotorCommands-v0"
     tags = ["quadrotor", "attitude-control", "flight-dynamics", "reinforcement-learning", "simulation", "gymnasium"]
-    fidelity_level = "F1"
+    fidelity_level = "F0"
     facts = [
         Fact("The action space is Box(0, 1, (4,)): four motor commands between zero and one",
              source="upstream_code", ref=f"{BASE}:18"),
@@ -83,15 +85,23 @@ class QuadrotorAttitude(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
+    #: The fake backend's contract (spec 05-fidelity FID-002/FID-005).  The fake re-implements the equations in
+    #: pure Python; it never calls the upstream step ``simulate_quadrotor`` (dynamics.py:76-100), so it is an F0
+    #: stand-in (driver-authoring.md, "Fakes and backends").  ``timestep_ms`` 20.0 copies base.py:49; it is the
+    #: upstream integration constant, not a claim that the fake runs the upstream code.
     fidelity = {
-        "engine": "custom:gym_quadrotor attitude dynamics",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeCopterStabilizeAttitudeEnv (pure-Python reimplementation; not the upstream "
+                  "simulate_quadrotor)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "cap.world.reset.v1 with a seed, or a seed set by cap.world.seed.v1, makes the fake repeat a "
-                     "trajectory for the same actions; the fake draws initial states with Python's random.Random "
-                     "and upstream with numpy's generator, so a seed gives different trajectories on the two",
+            "notes": "the bridge's reset seed, or a seed stored by cap.world.seed.v1 for the next reset, makes the "
+                     "fake repeat a trajectory for the same actions: the fake seeds Python's random.Random and "
+                     "draws its initial state from it. The upstream simulator seeds a numpy RandomState through "
+                     "gym.utils.seeding.np_random (base.py:39-41) and draws its reset state from it "
+                     "(attitude_env.py:49-55), so one seed gives different trajectories on the fake and the "
+                     "simulator",
         },
         "timestep_ms": 20.0,
         "realtime_factor": 0,
@@ -99,21 +109,91 @@ class QuadrotorAttitude(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "rotational rigid-body dynamics only: positions and linear velocities are not simulated (the upstream "
-            "environment fixes them each step, attitude_env.py:27); there are no contacts, no aerodynamic model and "
-            "no ground or collision model",
-            "the rotor speeds approach the desired speed with a first-order lag (dynamics.py:86-90); no sensor or "
-            "noise model is present, and the physical parameters are the upstream CopterParams defaults "
-            "(copter.py:8-20)",
-            "the fake backend re-implements the equations in pure Python floats and draws initial states with "
-            "Python's random.Random, not numpy's generator; it was not compared with the upstream environment "
-            "(gym and numpy were not installed where the gate ran), so trajectories can differ",
-            "no wall-clock pacing: realtime_factor 0 and clock lockstep, so only step calls advance simulated time "
-            "by the 20 ms integration step",
-            "snapshot and restore are not offered: the environment exposes no get_state or set_state",
-            "the observation space is the upstream Box(0, 1, (6,)), which does not bound the actual state (the "
-            "upstream TODO at attitude_env.py:8); observations are published as numbers, not checked against it",
-            "the 500-step truncation comes from the registration's TimeLimit and is applied directly by the fake; "
-            "the upstream TimeLimit wrapper is not present when the fake object is served",
+            "absence of the upstream's own dynamics step: the fake re-implements the rotational equations in pure "
+            "Python and never calls gym_quadrotor.dynamics.simulate_quadrotor (dynamics.py:76-100); it is an F0 "
+            "stand-in and its Euler integration can diverge from the upstream numpy step",
+            "timestep_ms 20.0 copies the upstream integration constant (base.py:49) as the fake's fixed step; the "
+            "fake does not integrate through the upstream step",
+            "no contacts, collision, ground, aerodynamic or wind model: the upstream models none either "
+            "(README.md:3-6), positions and linear velocity are fixed and absent from the fake's state "
+            "(attitude_env.py:27), and there is no sensor or noise model",
+            "the fake draws initial states with Python's random.Random; the upstream simulator uses a numpy "
+            "RandomState from gym.utils.seeding.np_random (base.py:39-41), so one seed does not replay both",
+            "the fake applies the registration's 500-step truncation directly (__init__.py:19-23); the upstream "
+            "TimeLimit wrapper is not present when the fake object is served",
+            "the observation space is the upstream Box(0, 1, (6,)), which does not bound the actual state (TODO at "
+            "attitude_env.py:8); the fake copies it and observations are published as numbers, not checked "
+            "against it",
+            "the fake has no renderer; the upstream environment constructs an OpenGL renderer (base.py:20-26)",
+            "no wall-clock pacing: realtime_factor 0 and clock lockstep, so only step calls advance simulated "
+            "time by the 20 ms integration step; the upstream states no wall-clock rate",
+            "snapshot and restore are not offered: the fake has reset and step and no get_state/set_state, and "
+            "the package declares no checkpoint profile",
+            "the fake was not compared with the upstream environment (gym and numpy are not installed where the "
+            "gate runs), so trajectories can differ, and no physical device is modelled",
         ],
+    }
+    #: The real simulator's contract, selected by ``--backend sim``: an omitted ``backends["sim"]`` is the
+    #: Gymnasium family's own ``gym.make(env_id)`` backend, and ``env_module`` registers the id
+    #: (``__init__.py:5`` and ``:19-23``).  Each value cites the upstream line at the pinned commit; the
+    #: class-level ``fidelity`` above is the fake's and is not inherited into this complete entry.
+    #:
+    #: engine: the clone's custom numpy step ``simulate_quadrotor`` (dynamics.py:76-100), called with dt 0.02 at
+    #: base.py:49.  fidelity_level: F1, rigid-body rotational dynamics with a rotor-speed lag and no contacts
+    #: (README.md:3-6); contact fidelity is a gap and F2 is not claimed because no sensor or noise model exists.
+    #: determinism: ``seed()`` seeds a numpy RandomState through ``gym.utils.seeding.np_random`` (base.py:39-41)
+    #: and reset draws roll, pitch, angular velocity and yaw from it (attitude_env.py:49-55); seed_control is
+    #: parameter because a seed can be set for the next reset.
+    #: timestep_ms: one ``simulate_quadrotor(..., 0.02)`` per step call (base.py:49); the metadata's
+    #: video.frames_per_second 50 (base.py:13-16) is the rendering rate, not the physics step.
+    #: realtime_factor 0, clock lockstep: the step calls the integrator and returns without sleeping
+    #: (base.py:43-52); no background clock advances the state.  reset full: reset replaces DynamicsState and
+    #: draws a new initial state (base.py:66-71; attitude_env.py:49-55).  snapshot_restore false: the upstream
+    #: has reset and step and no set_state, and no checkpoint profile is declared.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "custom:gym_quadrotor.dynamics.simulate_quadrotor (numpy Euler integration)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "seed(seed) calls gym.utils.seeding.np_random and stores the resulting numpy RandomState "
+                         "(base.py:39-41); reset draws roll and pitch, the angular velocity and the yaw from that "
+                         "state (attitude_env.py:49-55), so the same seed and actions repeat the trajectory. "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. The "
+                         "fake backend uses Python's random.Random and is a different contract",
+            },
+            "timestep_ms": 20.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "contact, collision, ground and aerodynamic/wind effects are not modelled: README.md:3-6 restricts "
+                "the simulation to flight physics and says no environment (obstacles, wind) is considered; the "
+                "step integrates only the rotor and rigid-body equations (dynamics.py:76-100), so contact "
+                "fidelity is not claimed",
+                "the linear position and velocity are integrated (dynamics.py:96-97) but immediately reset to "
+                "(0, 0, 1) and zero by ensure_fixed_position (attitude_env.py:27; base.py:154-163); the served "
+                "observation is angular only (attitude_env.py:42-47), so translational and contact dynamics are "
+                "not observable",
+                "the actuator model is the first-order rotor-speed lag (dynamics.py:86-90) with the CopterParams "
+                "defaults (copter.py:8-20); there is no motor voltage/current, battery, blade-flapping or "
+                "aerodynamic model, and no sensor or noise model is present because _get_state returns the state "
+                "directly (attitude_env.py:42-47), so F2 is not claimed",
+                "no physical device was compared or validated: the physical parameters are the upstream defaults "
+                "(copter.py:8-20) and there is no F3 validation record",
+                "the upstream states no clock mode or realtime factor: step calls simulate_quadrotor and returns "
+                "without sleeping (base.py:43-52), and metadata's video.frames_per_second 50 (base.py:13-16) is "
+                "a rendering rate, not wall-clock pacing; clock lockstep and realtime_factor 0 describe the served "
+                "call pattern ('not paced'), not a measured rate",
+                "snapshot and restore are not offered: the upstream exposes reset (base.py:66-71) and step "
+                "(base.py:43-52) and no set_state method, and the package declares no checkpoint profile",
+                "the observation space is Box(0, 1, (6,)) (attitude_env.py:12), which does not bound the actual "
+                "state (TODO at attitude_env.py:8); observations are published as numbers, not checked against it",
+                "the served environment is gym.make(env_id) with the registration's 500-step TimeLimit "
+                "(__init__.py:19-23); the environment step itself never signals done (attitude_env.py:29), so "
+                "truncation is the wrapper's",
+            ],
+        },
     }

@@ -41,13 +41,29 @@ the served action space (`action.values`), and `ticks` (1 to `max_ticks`, 10000 
 | The attitude action is clipped to the action space bounds before it is applied | upstream_code | crazyflow/envs/drone_env.py:132-150 |
 | The default simulation state has an identity quaternion [0, 0, 0, 1] and zero position, velocity and angular velocity | upstream_code | crazyflow/sim/data.py:44-52 |
 | seed sets the JAX rng key of the simulation | upstream_code | crazyflow/sim/sim.py:276-282 |
+| Sim.seed replaces the simulation's JAX rng key with jax.random.key(seed) | upstream_code | crazyflow/sim/sim.py:760-764 |
+| ReachPosEnv creates its goal jax_key once at construction from np_random and splits it on every reset, so reset(seed) does not reset the goal key | upstream_code | crazyflow/envs/reach_pos_env.py:45-60 |
+| The step pipeline selects so_rpy_dynamics for Dynamics.so_rpy and the default explicit Euler integrator | upstream_code | crazyflow/sim/sim.py:652-681 |
+| The explicit Euler integrator advances the state by dt = 1 / freq | upstream_code | crazyflow/sim/integration.py:23-33 |
+| The default so_rpy dynamics are a fitted second-order RPY model; motor spin-up dynamics are not modelled | upstream_code | crazyflow/dynamics/so_rpy/dynamics.py:1-6 |
+| MuJoCo/MJX supplies collision queries, forward kinematics and rendering; the JAX dynamics pipeline writes sim.data and never touches sim.mjx_data | vendor_doc | docs/user-guide/mujoco.md:3-16 |
+| Sim.reset with no mask restores the default data for every world and keeps the rng key | upstream_code | crazyflow/sim/sim.py:684-692 |
+| Sim.step advances n_steps through the jit step pipeline | upstream_code | crazyflow/sim/sim.py:413-417 |
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `crazyflow:DroneReachPos-v0`, level F0 (a single-world
-kinematic stand-in, not the batched JAX/MuJoCo simulator), determinism `seeded` with `seed_control` `parameter`,
-timestep 2 ms (500 Hz, `crazyflow/envs/drone_env.py:69`), `realtime_factor` 0, clock `lockstep`, reset `full`, no
-snapshot and restore. The gaps say what the fake does not model, that the fake was not compared with a JAX/MuJoCo run
-or any device, and that the sim backend serves the real `ReachPosEnv` (one world, device cpu) while these gaps
-describe the fake stand-in.
+Fidelity contract. The class-level `fidelity` (`driver.py`) is the fake backend's contract: engine
+`analytic:FakeReachPosEnv`, level F0 (a single-world pure-Python stand-in, not the JAX dynamics step), determinism
+`seeded` with `seed_control` `parameter` (the fake's Python `random.Random`), timestep 2 ms (500 Hz,
+`crazyflow/envs/drone_env.py:69`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot or restore. Its
+gaps say what the fake does not model and that the fake was not compared with a JAX/MuJoCo run or any device. The sim
+backend's own contract is `fidelity_by_backend["sim"]` in `driver.py`: engine `jax:crazyflow.dynamics.so_rpy` (the
+fitted `so_rpy` dynamics integrated by crazyflow's explicit Euler step, `crazyflow/sim/sim.py:652-681` and
+`crazyflow/sim/integration.py:23-33`), level F1, determinism `statistical` with `seed_control` `parameter`;
+`reset(seed)` seeds the simulation's JAX rng key at `crazyflow/envs/drone_env.py:157-163` and
+`crazyflow/sim/sim.py:276-282`, but the goal key is separate at `crazyflow/envs/reach_pos_env.py:45-60`. The timestep
+is 2 ms (`crazyflow/sim/sim.py:293`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot or restore. Its
+gaps say contact and actuator fidelity are not claimed, the served simulator is one world, there is no wall-clock
+pacing, snapshot/restore are not offered, the source states no wall-clock step or reset duration, and no physical
+device was compared.
 
 Configuration: `env_id = "DroneReachPos-v0"`, `env_module = "crazyflow.envs"` (importing the module runs
 `register(id="DroneReachPos-v0", vector_entry_point=ReachPosEnv)` at `crazyflow/envs/__init__.py:11`), and no

@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.driver.loader import driver_class
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -107,12 +108,29 @@ class PcGymCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("pcgym:cstr", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakePcGymEnv (pure-Python RK4 stand-in; no pc-gym, CasADi or JAX)", "F0"))
+        self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
+                         ("exact", "none"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (250.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+        self.assertTrue(any("integrator.py:181-187" in gap for gap in fidelity["gaps"]))
+
+    def test_the_sim_backend_has_its_own_contract(self) -> None:
+        # Read the class attributes only: the gate never opens the real simulator here.
+        driver = driver_class(HERE)
+        fake = driver.fidelity
+        sim = driver.fidelity_by_backend["sim"]
+        self.assertNotEqual(fake, sim)
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("casadi:cvodes", "F1"))
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("exact", "none"))
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (250.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        joined = " ".join(sim["gaps"])
+        self.assertIn("pcgym.py:274-359", joined)
+        self.assertIn("no physical CSTR", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

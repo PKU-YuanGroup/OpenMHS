@@ -41,7 +41,7 @@
    "imageio==2.38.2",
    "mujoco==3.3.0",
    "numpy==2.4.6",
-   "packaging==26.3",
+   "packaging==26.4",
    "pillow==13.0.0",
    "pyopengl==3.1.10",
    "scipy==1.17.1",
@@ -54,14 +54,15 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:bdea08e139c65087a8280b53693876e4e3917af5333a74fd18f5fdeb5cb6d4a4",
+  "digest": "sha256:b008c0d8e1e7b451e2d3822ff7a80f1e9cb0d211fd33ea1809a419ff9d3930b3",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:0cd30900c56e83d6709ddf1e361adf5d22486ab72be0f3de30f3d8991108303e",
- "checked_at": "2026-11-18"
+ "checked_at": "2026-11-28"
 }

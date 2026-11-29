@@ -41,12 +41,18 @@ fake's `Box(-1, 1, shape=(3,))` (`action.values` per element, with the source `u
 (R0), so no limit is `operator_required`. The fake's `Box` is the one the clone states (`xarm6.py:34`;
 `block_gripper=True` makes the three dimensions, `xarm6_tasks.py:202` and `xarm6.py:32-33`).
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:XArm6Reach-v3`, level F0 (the checked
-deployment is the analytic kinematic fake, not the upstream PyBullet dynamics), determinism `seeded` with
-`seed_control` `parameter`, timestep 0 ms (the clone states no PyBullet physics timestep; the fake models discrete
-transitions), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not
-modelled: no rigid-body dynamics, contacts or actuators; no wall-clock pacing; a flat placeholder observation; a
-placeholder reward, goal range and success radius; and no validation against hardware.
+Fidelity contract (`driver.py`): the class-level `fidelity = {...}` is the FAKE backend's contract: engine
+`analytic:FakeXArm6ReachEnv` (pure Python kinematic stand-in, no PyBullet), level F0, determinism `seeded` with
+`seed_control` `parameter`, timestep 0 ms (one discrete transition per tick), `realtime_factor` 0, clock `lockstep`,
+reset `full`, no snapshot and restore. Its gaps say what the stand-in leaves out: no rigid-body dynamics, contacts or
+actuators; no wall-clock pacing; a flat placeholder observation; a placeholder reward, goal range and success radius;
+and no validation against hardware. `fidelity_by_backend["sim"]` is the REAL simulator's contract: engine `pybullet`,
+level F1, determinism `seeded` with `seed_control` `parameter` (the seed controls the goal draw and the upstream states
+no bit-exact PyBullet replay guarantee), timestep 40 ms (panda-gym 3.0.7 control period `dt` = 1/500 s times 20
+substeps, `panda_gym/pybullet.py:28`, `:54` and `:61-69`; the clone states neither constant), `realtime_factor` 0,
+clock `lockstep`, reset `full`, no snapshot and restore. The sim gaps say what the PyBullet deployment does not model
+(no actuator, sensor or noise model beyond the position-controlled joints) and that no physical xArm device was
+compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

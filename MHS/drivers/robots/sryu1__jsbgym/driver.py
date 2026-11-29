@@ -17,11 +17,12 @@ imports ``env_module`` ``jsbgym``.  That import runs the module-level ``register
 (jsbgym/__init__.py:18-29), which places ``C172-HeadingControlTask-Shaping.STANDARD-NoFG-v0`` in the gymnasium
 registry.  The upstream environment was not executed in this workspace.
 
-The ``fidelity`` attribute describes the model actually deployed by this package (spec 05-fidelity FID-002): F0
-kinematics of the fake backend, not the JSBSim aerodynamics of the upstream environment.  The gaps state that
-difference.  Every fact cites a line of the clone at the pinned commit
-(80adc75514ac2cf2d7120cc436a1cbfa49ba0bc8).  This package is model-authored and unreviewed; it is checked on the
-fake backend only.
+The class-level ``fidelity`` attribute describes the fake backend actually deployed by this package (spec
+05-fidelity FID-002): F0 kinematics of the pure-Python stand-in, not the JSBSim aerodynamics of the upstream
+environment.  ``fidelity_by_backend["sim"]`` is the real simulator's separate contract: ``NoFGJsbSimEnv`` steps
+``jsbsim.FGFDMExec`` (F1 flight dynamics).  Each contract's gaps state what that backend does not model.  Every
+cited line is in the clone at the pinned commit (80adc75514ac2cf2d7120cc436a1cbfa49ba0bc8).  This package is
+model-authored and unreviewed; it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -107,19 +108,21 @@ class JsbGym(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: step, reset and seed are refused after an e-stop until "
                   "mhs.safety.reset clears the latch; the last observation stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge would derive the
-    #: engine, determinism kind and lockstep clock from the backend; they are written out so the whole contract
-    #: reads in one place.  F0 is claimed because the package ships a kinematic stand-in, not the JSBSim FDM.
+    #: The FAKE backend's contract (spec 05-fidelity FID-002): a pure-Python kinematic stand-in.  The bridge would
+    #: derive the engine, determinism kind and lockstep clock from the backend; they are written out so the fake's
+    #: whole contract reads in one place.  F0 is claimed because the stand-in integrates its own kinematic equations
+    #: and never runs the JSBSim FDM.  The REAL simulator's contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "jsbgym:JSBSim flight dynamics (C172-HeadingControlTask-Shaping.STANDARD-NoFG-v0)",
+        "engine": "analytic:FakeNoFGJsbSimEnv (pure-Python kinematic stand-in, no JSBSim)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
             "notes": "reset(seed) or cap.world.seed.v1 selects the seed the next reset records; the default "
                      "HeadingControlTask initial conditions are fixed and the fake's transition is deterministic, "
-                     "so the same actions repeat the same trajectory.  The seed does not reproduce a JSBSim run: "
-                     "the fake backend is a separate kinematic stand-in and was not compared with JSBSim.",
+                     "so the same seed and actions repeat the same trajectory.  The seed does not reproduce a JSBSim "
+                     "run: the fake backend is a separate kinematic stand-in and was not compared with JSBSim or a "
+                     "physical Cessna 172.",
         },
         "timestep_ms": 200.0,
         "realtime_factor": 0,
@@ -136,11 +139,73 @@ class JsbGym(GymnasiumDriver):
             "assessors and potential-based shaping rewards are not reproduced",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only; JSBSim "
             "has an optional set_simulation_time_factor (simulation.py:209-224) that the fake does not implement",
-            "timestep_ms 200 is the agent interaction interval: 12 integration steps of 1/60 s each, not the "
-            "16.67 ms integration step itself",
+            "timestep_ms 200 is one stand-in agent step, matching the upstream agent interaction period of 12 "
+            "JSBSim integration steps of 1/60 s each (environment.py:25-57); the fake does not integrate 12 physics "
+            "steps, so its own step is the whole 200 ms",
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
             "the seed is accepted and recorded, but the default HeadingControlTask initial conditions are fixed, "
             "so the seed alone does not change the first observation",
             "the fake has no rendering, no FlightGear output and none of the upstream visualisers",
         ],
+    }
+    #: The REAL simulator's contract (``--backend sim``), shallow-merged over the fake contract by
+    #: ``_SimDriver.fidelity_for``.  Every value cites the pinned clone in the comment above it; a value the upstream
+    #: does not state is named as unstated in ``gaps`` instead of being invented.
+    fidelity_by_backend = {
+        "sim": {
+            # Simulation constructs jsbsim.FGFDMExec (simulation.py:39) and Simulation.run calls jsbsim.run()
+            # (simulation.py:193); task_step calls sim.run() once per integration step (tasks.py:150-152).
+            "engine": "jsbsim:FGFDMExec (JSBSim flight dynamics model)",
+            # F1: JSBSim integrates the aircraft's flight dynamics (README.md:8; simulation.py:39 and :193), while
+            # the package adds no actuator, sensor or observation-noise model (tasks.py:147-155 and :212).  Contact
+            # is not exercised because every episode raises the landing gear (tasks.py:216-226); F2/F3 are not
+            # claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) passes the seed to gymnasium's Env.reset (environment.py:108), and "
+                         "cap.world.seed.v1 stores that seed for the next reset.  The served HeadingControlTask "
+                         "returns fixed initial conditions (tasks.py:387-398) and draws no random numbers, so the "
+                         "seed does not change its start state; the JSBSim run repeats for the same actions.  The "
+                         "fake backend is a different, separate contract.",
+            },
+            # JSBSIM_DT_HZ is 60 (environment.py:25 and :234); Simulation sets sim_dt = 1/sim_frequency_hz
+            # (simulation.py:46) and jsbsim.set_dt(dt) (simulation.py:151), so the integration step is 1000/60 ms.
+            # One agent step is JSBSIM_DT_HZ // agent_interaction_freq = 12 of those steps, 200 ms
+            # (environment.py:35 and :57; tasks.py:150-152).
+            "timestep_ms": 1000.0 / 60.0,
+            # Unpaced by default: wall_clock_dt starts None (simulation.py:50) and run() sleeps only when it is set
+            # (simulation.py:194-195); NoFGJsbSimEnv never calls set_simulation_time_factor (simulation.py:209-224).
+            "realtime_factor": 0,
+            # Simulated time advances only inside task_step's sim.run() calls (tasks.py:150-152).
+            "clock": "lockstep",
+            # reset creates or reinitialises the Simulation from the task's initial conditions (environment.py:110)
+            # and resets the episode state (tasks.py:450-454).
+            "reset": "full",
+            # The environment defines step, reset and close but no get_state/set_state (environment.py:70, :102 and
+            # :209), and no checkpoint backend is configured for this driver.
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 flight dynamics, not F2: the three normalized control commands are written directly into JSBSim "
+                "properties (tasks.py:147-148; properties.py:93-101) and the state is read directly from JSBSim "
+                "properties (tasks.py:155 and :212); the package adds no actuator, sensor or observation-noise model",
+                "contact fidelity is not claimed: _new_episode_init raises the landing gear at every episode start "
+                "(tasks.py:216-226; simulation.py:246-249), so the served episodes exercise no ground contact",
+                "timestep_ms 16.6667 is the JSBSim integration step 1/60 s (environment.py:25 and :234; "
+                "simulation.py:46 and :151); one cap.world.step.v1 tick is one agent interaction of 12 such steps, "
+                "200 ms (environment.py:35 and :57; tasks.py:150-152).  The upstream states no wall-clock duration "
+                "for a step or reset, so none is declared",
+                "no wall-clock pacing by default: Simulation.wall_clock_dt starts None (simulation.py:50) and run() "
+                "sleeps only when it is set (simulation.py:194-195); set_simulation_time_factor "
+                "(simulation.py:209-224) is optional and NoFGJsbSimEnv does not call it, so realtime_factor is 0",
+                "snapshot and restore are not offered: the environment defines step (environment.py:70), reset "
+                "(environment.py:102) and close (environment.py:209) and no get_state/set_state; no checkpoint "
+                "backend is configured",
+                "the Cessna 172 is a JSBSim model, not a measured aircraft: it was not validated against a physical "
+                "Cessna 172, F3 is not claimed, and no physical device was compared with this simulator",
+                "this contract is the sim backend only: the fake backend is the separate F0 stand-in and was not "
+                "compared with this simulator",
+            ],
+        },
     }

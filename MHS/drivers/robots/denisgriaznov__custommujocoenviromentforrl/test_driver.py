@@ -108,7 +108,10 @@ class BallBalanceCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:ball_balance", "F1"))
+        # The class-level contract is the fake backend's (F0, stand-in engine); the sim contract lives in
+        # fidelity_by_backend["sim"] and is not served by this fake endpoint.
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeMujoco (pure-Python MJCF stand-in, no MuJoCo physics)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual(fidelity["determinism"]["seed_control"], "none")
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))

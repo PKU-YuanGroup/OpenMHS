@@ -36,11 +36,23 @@ passes no constructor kwargs, so `gym.make("PandaSkillAware-v3")` uses `PandaPus
 (`skill_aware_panda_gym/envs/__init__.py:92-95`, `:104-107`). Those match the documented call (`README.md:15-20`).
 The `fake` backend does not use `env_module`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `python:skill_aware_panda_gym.fake:FakePandaPushEnv`, level
-F0 (analytic kinematics, no dynamics), determinism `seeded` with `seed_control` `parameter`, `timestep_ms` 0 because
-the clone states no timestep, `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps
-say what is not modelled, that the action and observation shapes come from the external panda-gym and are test data
-in the fake, and that the fake was never compared with an installed upstream or a PyBullet run.
+Fidelity contracts (`driver.py`): the class-level `fidelity` is the FAKE backend's contract. `fake.py` is a pure
+Python kinematic stand-in that never calls PyBullet and is F0; its engine is
+`analytic:skill_aware_panda_gym.fake:FakePandaPushEnv`, determinism `seeded` with `seed_control` `parameter`
+(Python's `random.Random`, so one seed does not match the simulator), `timestep_ms` 0 because it models no simulated
+time, `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore, and gaps that say it has no
+dynamics and was never compared with the upstream environment. `fidelity_by_backend["sim"]` is the REAL simulator's
+own complete contract: the clone constructs panda-gym's PyBullet simulation (`skill_aware_panda_gym/envs/__init__.py:16`,
+`:107`) and advances it once per step (`:157`), so engine `pybullet` and level F1 (rigid-body dynamics with contacts;
+the arm is position-controlled with fixed joint forces, and no actuator, sensor or noise model is declared, so F2 is
+not claimed). Determinism is `seeded`/`parameter`: `reset(seed)` reseeds the task's numpy generator (panda-gym 3.0.7
+`panda_gym/envs/core.py:276-280`) and the clone's object and goal draws use it
+(`skill_aware_panda_gym/envs/__init__.py:59`, `:66`). `timestep_ms` is 40 ms, the control period of 20 substeps of
+1/500 s (panda-gym 3.0.7 `panda_gym/pybullet.py:28`, `:54`, `:61-69`); the physics timestep itself is 2 ms.
+`realtime_factor` 0 (the step loop does not sleep), clock `lockstep`, reset `full` (the robot and task reset, not a
+PyBullet `resetSimulation`), and no snapshot/restore (the clone's `get_state` returns a skill label, and panda-gym's
+save/restore use PyBullet state ids). The sim gaps say the source states no wall-clock duration or exact replay
+guarantee, no physical Panda was compared (so F3 is not claimed), and the fake is a separate F0 stand-in.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (the upstream environment exposes no native
 stop); after it no step or reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no

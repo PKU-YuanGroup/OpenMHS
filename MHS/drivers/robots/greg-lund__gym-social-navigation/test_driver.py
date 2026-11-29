@@ -98,12 +98,34 @@ class SocialNavCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("gym:social-nav-train-env-v0", "F0"))
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("FakeSocialNavEnv", fidelity["engine"])
+        self.assertIn("SocialNavEnv.step not called", fidelity["engine"])
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (400.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+
+    def test_the_fake_and_sim_fidelity_contracts_are_distinct(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("social_nav_driver_contract", HERE / "driver.py")
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        fake = module.SocialNav.fidelity
+        sim = module.SocialNav.fidelity_by_backend["sim"]
+        self.assertNotEqual(fake, sim)
+        self.assertEqual(fake["fidelity_level"], "F0")
+        self.assertEqual(sim["fidelity_level"], "F0")
+        self.assertIn("FakeSocialNavEnv", fake["engine"])
+        self.assertIn("SocialNavEnv", sim["engine"])
+        self.assertEqual(sim["determinism"]["kind"], "none")
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]),
+                         (400.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

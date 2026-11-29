@@ -9,8 +9,10 @@ is the integration state of the model (``time``, ``qpos``, ``qvel``, ``ctrl``) p
 The device is simulated (R0): there is no hardware backend and no operator-required limit.  The gate cannot install
 MuJoCo where it runs, so the ``fake`` backend is this package's stand-in ``mujoco`` module (fake.py).  It reads the
 same model file for the model shape (joint count, actuator count, per-actuator control ranges) but its integration is
-a placeholder, not MuJoCo's physics; the fidelity ``gaps`` say so.  A backend name that ``backends`` does not list
-(``sim``) imports the real ``mujoco`` module and loads the same file; that path was not run here.
+a placeholder, not MuJoCo's physics.  The class-level ``fidelity`` is that stand-in's own F0 contract; the real
+simulator's contract is ``fidelity_by_backend["sim"]`` (F1, the pinned ``mujoco`` library stepping the same file), so
+an agent can tell the stand-in from the simulator.  A backend name that ``backends`` does not list (``sim``) imports
+the real ``mujoco`` module and loads the same file.
 
 The model file is read from the read-only upstream clone at the pinned commit (it is never copied into this package
 and never imported).  Every Fact cites a line of the clone at commit 0059d4335f8156206f63a35662313385f7ad6d74.  This
@@ -76,28 +78,101 @@ class MenageriePiper(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the time step and the lockstep clock; the values below are this package's.
+    #: The fake backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, "Choosing the shape").  ``fake`` is
+    #: this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: it has no rigid-body dynamics.  The real
+    #: simulator's own contract is ``fidelity_by_backend["sim"]`` below; it does not inherit this engine or gaps.
     fidelity = {
-        "engine": "mujoco:piper_scene",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, no physics)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state; the bridge takes no "
-                     "seed input and cap.world.reset.v1 restores the model defaults, so a run repeats exactly on the "
-                     "same engine but no seed selects a different state",
+            "notes": "the stand-in repeats the same first-order update for the same reset and ctrl sequence; fake.py "
+                     "draws no random numbers, and the bridge's reset restores the zeroed data with no seed, so a "
+                     "run repeats exactly. That repeatability is the placeholder in fake.py, not MuJoCo's mj_step",
         },
+        # fake.py `_TIMESTEP_S`: a placeholder copy of MuJoCo's library default (2 ms), used because the model's
+        # <option> element sets no timestep (agilex_piper/piper.xml:4). The value is the stand-in's, not the model's.
+        "timestep_ms": 2.0,
+        "realtime_factor": 0,
+        "clock": "lockstep",
+        "reset": "full",
+        "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it reads the model file for the "
-            "actuator control ranges and the joint count but integrates a placeholder first-order motion of each "
-            "actuated joint toward its control target, so trajectories, contacts and actuator dynamics are not "
-            "MuJoCo's",
-            "no mesh or texture of the asset directory is loaded and no contact, equality or tendon constraint is "
-            "resolved by the stand-in; the joint7/joint8 finger equality of the model is not applied",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine",
-            "no rendering is offered and no physical PiPER robot is modelled; nothing was validated against the "
-            "AgileX hardware",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. Its mj_step "
+            "moves each actuated joint a placeholder fraction of the distance toward its control target and models "
+            "no inertia, gravity, force, contact, friction or actuator dynamics, so its trajectories, contacts and "
+            "actuator dynamics are not MuJoCo's",
+            "the stand-in loads no mesh or texture of the asset directory and resolves no contact, equality or "
+            "tendon constraint; the joint7/joint8 finger equality (agilex_piper/piper.xml:258-259) is not applied",
+            "timestep_ms 2.0 is the stand-in's placeholder copy of MuJoCo's library default (fake.py "
+            "_TIMESTEP_S); the model states no timestep (agilex_piper/piper.xml:4), so no upstream line states it",
+            "the stand-in snapshot uses the bridge's basic checkpoint profile: it restores time, qpos, qvel, ctrl "
+            "and actuator activation, not MuJoCo's full integration state",
+            "no wall-clock pacing: realtime_factor 0; ticks advance simulated time by the placeholder 2 ms step only",
+            "no rendering is offered, no physical PiPER robot is modelled, and the fake was not compared with "
+            "MuJoCo or with the AgileX hardware",
         ],
+    }
+    #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
+    #: MujocoBridge imports the pinned ``mujoco`` library and steps the same model with ``mujoco.mj_step``.  Each
+    #: value cites the upstream line that states it; where the clone states nothing, the gaps say so rather than
+    #: inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # The model is MJCF for MuJoCo: piper.xml:1 is <mujoco model="piper_description">, scene.xml:1-2 is
+            # <mujoco model="piper_scene"> including it, and README.md:4 requires MuJoCo 2.3.4 or later. The clone
+            # has no controller or step loop; the SDK bridge supplies the step, mujoco.mj_step.
+            "engine": "mujoco:piper_scene (mujoco.mj_step on agilex_piper/scene.xml)",
+            # F1: a rigid-body MJCF whose collision geoms (piper.xml:124 and below) meet the scene's floor
+            # (scene.xml:19), with position servos (piper.xml:262-269). Not F2: the model declares no sensor or
+            # noise model.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone states no seed control and no determinism claim. The bridge's reset is mj_resetData +
+                # mj_forward and takes no seed, so no seed selects or replays a trajectory.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone states no seed control and no determinism claim for this model; "
+                         "cap.world.reset.v1 accepts a seed for the class contract but restores the model defaults "
+                         "with mj_resetData and does not use it, so no seed reproduces or selects a trajectory. "
+                         "MuJoCo repeats a run from one state only for a fixed build, model and options, which this "
+                         "clone does not state",
+            },
+            # piper.xml:4 is <option integrator="implicitfast" cone="elliptic" impratio="10"/> with no timestep;
+            # MuJoCo then compiles its library default 0.002 s. The clone does not state the number (see gaps).
+            "timestep_ms": 2.0,
+            # The clone has no step loop or pacing; the SDK bridge calls mj_step as fast as the caller steps and
+            # does not sleep, so simulated seconds per wall-clock second are not modelled.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step; the model declares no clock.
+            "clock": "lockstep",
+            # The bridge's reset is mj_resetData + mj_forward: the full model defaults (qpos, qvel, ctrl, time), not
+            # the home keyframe at piper.xml:272-273.
+            "reset": "full",
+            # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState, so the
+            # bridge restores mjSTATE_INTEGRATION. The model file states nothing about snapshots.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics only: contacts and the position servos are the MJCF's (collision geoms and "
+                "floor at piper.xml:124 and scene.xml:19; kp/kv at piper.xml:263-269), and no actuator, sensor or "
+                "noise model beyond them is declared, so F2 is not claimed",
+                "contact, friction, inertia and actuator parameters are those of the model file (piper.xml:8-13, "
+                ":258-259, :262-269) and were not compared with a physical PiPER; no physical device was measured",
+                "the clone states no timestep: piper.xml:4 sets the integrator, cone and impratio but no timestep, "
+                "so the declared 2 ms is MuJoCo's library default and not an upstream value",
+                "the clone states no seed control or determinism claim; the served reset restores the model "
+                "defaults with mj_resetData/mj_forward, not the home keyframe (piper.xml:272-273), and takes no seed "
+                "that changes a trajectory",
+                "no wall-clock pacing: realtime_factor 0, and the clone has no step loop or timing statement",
+                "snapshot/restore is the SDK bridge's integration-state codec, not a model feature; it does not "
+                "certify callbacks, plugins, RNG or hardware fidelity",
+                "the upstream is a model description with no controller, environment or reward; this package serves "
+                "the bare MJCF through the MuJoCo bridge, whose step is mujoco.mj_step",
+                "no rendering is served: the bridge exposes time, qpos, qvel and ctrl, not the scene's textures, "
+                "cameras or a rendered image",
+                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with the real simulator",
+            ],
+        },
     }

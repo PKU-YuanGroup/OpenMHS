@@ -24,6 +24,16 @@ documented below but is not served by this driver.
 | The joint actuator control ranges are +-2.0944, -0.0872665 to 3.14159, -0.0872665 to 4.71239, -1.95 to 1.5708, +-1.5708 and +-2.0944 on both arms, and the four gripper actuators have ctrlrange -0.045 to 0.001 | upstream_code | assets/trlc_dk1/scene_blocks.xml:300-315 |
 | The left gripper actuators are force-limited to -20 to 20 and carry a gain of 300 | upstream_code | assets/trlc_dk1/scene_blocks.xml:306-307 |
 | The right gripper actuators are force-limited to -20 to 20 and carry a gain of 300 | upstream_code | assets/trlc_dk1/scene_blocks.xml:314-315 |
+| The upstream imports the mujoco module | upstream_code | sim/teleop.py:38 |
+| The upstream teleop loads the selected scene with mujoco.MjModel.from_xml_path and constructs mujoco.MjData | upstream_code | sim/teleop.py:195-196 |
+| The upstream main loop steps the model with mujoco.mj_step physics_substeps times per tick | upstream_code | sim/teleop.py:366-367 |
+| The upstream teleop runs a 100 Hz RateLimiter and computes physics_substeps = max(1, round(rate.dt / model.opt.timestep)) so each tick covers a full control period | upstream_code | sim/teleop.py:264-268 |
+| Each teleop tick ends with rate.sleep(), so the upstream loop is paced to the wall clock | upstream_code | sim/teleop.py:385-386 |
+| The upstream reset calls mujoco.mj_resetData; with --randomize it scatters the task objects from a per-episode seed and then calls mujoco.mj_forward | upstream_code | sim/teleop.py:250-262 |
+| The upstream master seed defaults to a fresh OS-entropy SeedSequence and np.random.default_rng(seed) is the master generator | upstream_code | sim/teleop.py:183-190 |
+| draw_episode_seed returns a per-episode seed from rng.integers(0, 2**63 - 1) | upstream_code | sim/teleop.py:244-249 |
+| The scene generator add_standard_environment sets the implicitfast integrator and no timestep | upstream_code | sim/scene.py:463-473 |
+| The README says 30 Hz actions drive the 100 Hz sim | vendor_doc | README.md:299 |
 | The dishes scene, the card's second model, has a static dish_rack body with no joint and six free-jointed pieces: dish_plate, dish_bowl, dish_cup, utensil_fork, utensil_knife and utensil_spoon | upstream_code | assets/trlc_dk1/scene_dishes.xml:330-516 |
 
 Limits: the driver declares none and there is no `site-limits.example.json`. The only action bound is the control
@@ -31,12 +41,28 @@ vector, which the MuJoCo bridge derives at run time from the model's `actuator_c
 joint ranges and the gripper range `-0.045` to `0.001` of each arm, from `scene_blocks.xml:300-315`. `ticks` is
 bounded by the class input schema (1 to 10000). The device is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `mujoco:scene_blocks`, level F1, `realtime_factor` 0,
-clock `lockstep`, reset `full`; determinism and `snapshot_restore` are derived by the bridge. The gaps say that the
-fake backend is a stand-in for the MuJoCo library rather than MuJoCo (placeholder first-order integration, no
-meshes, contacts or constraints), that the model states no timestep so the published step comes from the stand-in's
-placeholder default, that the stand-in resets qpos to zero rather than model `qpos0`, and that no trajectory was
-compared with the real engine.
+Fidelity contract (`driver.py`): the class-level `fidelity` describes the fake backend: engine
+`analytic:FakeMujoco (placeholder first-order motion, no MuJoCo)`, level F0, determinism `exact` with
+`seed_control` `none` (the stand-in has no RNG), `timestep_ms` 2.0 (the stand-in's placeholder library default,
+because `scene_blocks.xml:4` states no timestep), `realtime_factor` 0, clock `lockstep`, reset `full` and
+`snapshot_restore` true through the bridge's basic time/qpos/qvel/ctrl checkpoint. Its gaps say that the fake is a
+stand-in for the MuJoCo library rather than MuJoCo (placeholder first-order integration, no meshes, contacts or
+constraints), that the stand-in resets qpos to zero rather than model `qpos0`, that the published step is its
+placeholder default, and that the fake was not compared with the real engine.
+
+`fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco` (the upstream imports and steps
+it with `mujoco.mj_step`, `sim/teleop.py:38`, `:195-196`, `:366-367`), level F1, determinism `exact` with
+`seed_control` `none` (the upstream's `--randomize` scatter is seeded at `sim/teleop.py:183-190` and `:244-257`
+but is not served; the bridge reset is `mj_resetData` + `mj_forward` and draws no random number), `timestep_ms`
+2.0 (MuJoCo's library default; neither `scene_blocks.xml:4` nor `sim/scene.py:473` states a timestep, and the
+upstream teleop reads `model.opt.timestep` at `sim/teleop.py:268`), `realtime_factor` 0 and clock `lockstep` (the
+bridge runs one `mj_step` per tick and never sleeps, unlike the upstream 100 Hz loop with
+`physics_substeps = max(1, round(rate.dt / model.opt.timestep))` at `sim/teleop.py:264-268` and `rate.sleep()` at
+`:385-386`), reset `full` (`mj_resetData` + `mj_forward`) and `snapshot_restore` true through the bridge's
+`mj_getState`/`mj_setState` codec. Its gaps say that no sensor or noise model is present (F2 is not claimed), that
+the upstream teleop/IK/controller/capture stack and the dishes scene are not served, that the model's cameras and
+rendering are not exposed, that the MJCF contact/friction/actuator/mesh/inertia parameters were not validated
+against a physical TRLC DK1, and that no physical device was compared (F3 is not claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the

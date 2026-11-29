@@ -33,13 +33,29 @@ The device is simulated (R0), so no limit is `operator_required` and there is no
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `mujoco:Lite3`, level F1 (rigid-body MJCF, no rendering or sensor publication),
-determinism `exact` with seed control `none`, `realtime_factor` 0, clock `lockstep`, reset `full`.  The integration
-step and the snapshot support are derived by the bridge from the loaded model; the Lite3 MJCF states no `<option
-timestep>` (`Lite3.xml:18-19` are compiler settings), so the 2 ms value is MuJoCo's library default, published from
-the stand-in.  The gaps say that the fake backend is not the engine, that the STL meshes are not loaded, that reset
-does not apply a keyframe, that nothing paces wall-clock time, that no rendering or sensor stream is served, that one
-package serves one model of the eight in the clone, and that no physical Lite3 is modelled.
+The package has two backends that are different implementations, so `driver.py` publishes two contracts.
+
+- **Fake backend (class-level `fidelity`, the contract `reference.json` publishes).** Engine
+  `analytic:fake mujoco stand-in (no MuJoCo; placeholder joint acceleration)`, level **F0**: `fake.py` parses the MJCF
+  for the 19 qpos and 18 dof coordinates and the 12 motor ctrlranges, then integrates each control as a direct joint
+  acceleration and never calls MuJoCo.  Determinism `exact` with seed control `none` (the stand-in is deterministic and
+  its reset zeroes the state).  `timestep_ms` 2.0 is a placeholder: the MJCF states no `<option timestep>`
+  (`Lite3.xml:18-19` are its only compiler elements), so the number copies MuJoCo's library default.  `realtime_factor`
+  0, clock `lockstep`, reset `full`, `snapshot_restore` true.  Its gaps say the stand-in has no dynamics, loads no STL
+  mesh, resolves no contacts, inertias, friction, joint limits, gear or actuator dynamics, serves no camera or sensor
+  data, was not compared with MuJoCo, and that no physical Lite3 was modelled.
+- **Real simulator (`fidelity_by_backend["sim"]`, the implicit `sim` backend).** The backend imports the real `mujoco`
+  library and loads `Lite3/mjcf/Lite3.xml` (`<mujoco model="Lite3">`, `Lite3.xml:1`); the step is `mujoco.mj_step`.
+  Engine `mujoco`, level **F1**: the model gives rigid bodies and inertials (`Lite3.xml:48-146`), collision geoms and
+  contact exclusions (`Lite3.xml:168-185`), and direct motor torque with gear 1 and ctrlrange -30 to 30
+  (`Lite3.xml:153-166`); no sensor or noise model is published, so F2 is not claimed.  Determinism `exact` with seed
+  control `none`: the MJCF declares no random element, noise model or keyframe (`Lite3.xml:1-195`) and there is no
+  upstream seeding code, while reset calls `mj_resetData`.  `timestep_ms` 2.0 is MuJoCo's library default because the
+  upstream states no timestep; `realtime_factor` 0, clock `lockstep`, reset `full`, `snapshot_restore` true (the SDK
+  bridge's `mj_getState`/`mj_setState` checkpoint).  Its gaps say the timestep, clock and pacing are not model-authored
+  values, that nothing is rendered or published from the cameras (`Lite3.xml:148-149`) or sensors
+  (`Lite3.xml:187-195`), that one model of eight is served, that the fake is a separate F0 stand-in, and that no
+  physical Lite3 was compared, so F3 is not claimed.
 
 ## Safety
 

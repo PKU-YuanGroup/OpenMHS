@@ -43,12 +43,31 @@ Limits: the driver declares none. The only bound is the action space, which the 
 10000 by default). The device is simulated (R0), so no limit is `operator_required` and there is no
 site-limits.example.json.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `custom:simgan-hopper-kinematic`, level F0, because the
-deployed backend is the package's kinematic fake, not the upstream PyBullet rigid-body model. Determinism `seeded`
-with `seed_control` `parameter`, timestep 20 ms (the upstream default control_skip=10 at 1/500 s; `hopper_env_v3.py:40`
-and `:60`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not
-modelled, that the fake was never compared with the upstream environment, and that the registration
-`max_episode_steps=500` is a `gym.make` wrapper, not the environment class.
+Fidelity contract (`driver.py`): the class-level `fidelity` is the FAKE backend's contract, engine
+`custom:simgan-hopper-kinematic`, level F0, because the fake is a kinematic stand-in and not the upstream PyBullet
+rigid-body model. Determinism `seeded` with `seed_control` `parameter`, timestep 20 ms (the upstream default
+control_skip=10 at 1/500 s; `hopper_env_v3.py:40` and `:60`), `realtime_factor` 0, clock `lockstep`, reset `full`, no
+snapshot and restore. Its gaps say what the fake leaves out, that the fake was never compared with the upstream
+environment, and that the registration `max_episode_steps=500` is a `gym.make` wrapper, not the environment class.
+
+The REAL simulator's contract is `fidelity_by_backend["sim"]`; the `sim` backend is `gym.make` of the registered
+environment (`my_pybullet_envs/__init__.py:34-38`):
+
+| field | value | upstream evidence |
+|---|---|---|
+| engine | `pybullet:BulletClient (p.stepSimulation)` | `BulletClient()` at `hopper_env_v3.py:78-80`; `self._p.stepSimulation()` at `:247` |
+| fidelity_level | F1 | PyBullet rigid-body dynamics with gravity (`hopper_env_v3.py:115`), plane contacts (`:165-177`) and substeps (`:243-250`); the direct torque cap (`hopper.py:48-49`, `:124-132`) and uniform noise (`hopper_env_v3.py:233-234`, `:301-302`; `utils.py:102-106`) are modelled, but there is no actuator or sensor dynamics model, so F2 is not claimed |
+| determinism | `seeded`, `seed_control` `parameter` | `seed(seed)` replaces `np_random` (`hopper_env_v3.py:312-315`); reset takes no seed (`:108`), so on a seeded reset the bridge falls back to `env.seed(seed)` and then `env.reset()`; the reset perturbation (`hopper.py:91-96`), action noise (`hopper_env_v3.py:233-234`) and observation noise (`:301-302`) draw from it (`utils.py:102-106`) |
+| timestep_ms | 20.0 | `control_skip=10` (`hopper_env_v3.py:40`) times `_ts = 1/500` s (`:60`) over the loop at `:243-250`; the physics substep is 2 ms |
+| realtime_factor | 0 | `step` sleeps only under `render` (`hopper_env_v3.py:248-249`) and the served constructor is `render=False` (`:77-80`); the clone states no realtime factor or wall-clock step duration |
+| clock | `lockstep` | reset sets `timer = 0` (`hopper_env_v3.py:116`) and step increments it inside the substep loop (`:243-250`); there is no background clock |
+| reset | `full` | `resetSimulation`, `setTimeStep`, gravity, robot/floor rebuild and one settling step (`hopper_env_v3.py:108-121`, `:165-177`, `:184`) |
+| snapshot_restore | false | the class serves `reset` (`hopper_env_v3.py:108`), `step` (`:218`) and `seed` (`:312`) and defines no `get_state`/`set_state` |
+
+The sim `gaps` list the 2 ms physics substep versus the 20 ms bridge tick, the absence of actuator or sensor
+dynamics, no wall-clock pacing, the un-reseeded reset, no snapshot or restore, the `gym.make` truncation wrapper, the
+eleven-value joint observation, and that no physical hopper was compared (F3 not claimed) and the fake was not
+compared with the simulator.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the fake

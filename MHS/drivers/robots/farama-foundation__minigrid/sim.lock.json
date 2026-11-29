@@ -30,7 +30,7 @@
   ],
   "constraints": [],
   "resolved": [
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "farama-notifications==0.0.6",
    "gymnasium==1.4.0",
    "numpy==2.4.6",
@@ -43,7 +43,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:829c18be80bde578bc4161ec95e5b2b0304d381c72d3e8b2ea1428c7a069a2d8",
+  "digest": "sha256:c2e0586fcd7d9c78afb3a9888d3a0323f506da072b8b392792c9cd6bddbbf7da",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -53,5 +53,5 @@
   ]
  },
  "fake_gate_digest": "sha256:008f8606c44aed874119d08d552319a182ca6a3be445080ddb560b0b415bc093",
- "checked_at": "2026-11-17"
+ "checked_at": "2026-11-28"
 }

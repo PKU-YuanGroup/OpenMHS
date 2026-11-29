@@ -49,15 +49,16 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:91d58a31b4877060927257dc8230bab5e6be0fbfb8cfda76ef9a8838c6639d4b",
+  "digest": "sha256:a1f6c5f65a6344b8af97499902f8ad0f2d00464b1d095bcf8f17b5533585536b",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:2faacc83ddb635e5b268fa4e9c2863f4bb1915c3331359569cf15dc26e7aa17d",
- "checked_at": "2026-11-18",
+ "checked_at": "2026-11-28",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); mujoco added as the mujoco family runtime (the upstream does not declare it)"
 }

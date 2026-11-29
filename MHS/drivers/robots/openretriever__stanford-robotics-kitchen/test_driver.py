@@ -91,9 +91,12 @@ class StanfordRoboticsKitchenCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:panda", "F1"))
+        # The served backend is fake.py's stand-in, so the published contract must be its F0 contract, not MuJoCo's.
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:fake_mujoco (placeholder velocity integration, no MuJoCo)", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+        self.assertTrue(any(gap.startswith("absence of dynamics") for gap in fidelity["gaps"]))
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

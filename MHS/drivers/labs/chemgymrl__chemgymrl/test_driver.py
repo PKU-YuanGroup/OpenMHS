@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.driver.loader import driver_class
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -117,12 +118,28 @@ class GenWurtzExtractCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("analytic:GenWurtzExtract-v2", "F0"))
+                         ("analytic:FakeGeneralWurtzExtract (stand-in, no chemistrylab dynamics)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (0.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+
+    def test_the_sim_backend_has_its_own_contract(self) -> None:
+        # Read the class attribute only: the gate never opens the real simulator here.
+        driver = driver_class(HERE)
+        fake = driver.fidelity
+        sim = driver.fidelity_by_backend["sim"]
+        self.assertNotEqual(fake, sim)
+        self.assertEqual((sim["engine"], sim["fidelity_level"]),
+                         ("chemistrylab:GenWurtzExtract-v2 (numba layer-separation kernels)", "F0"))
+        self.assertEqual(sim["determinism"]["kind"], "seeded")
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]),
+                         (0.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        joined = " ".join(sim["gaps"])
+        self.assertIn("general_bench.py:201-222", joined)
+        self.assertIn("no physical device", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

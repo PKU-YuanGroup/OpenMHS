@@ -98,7 +98,10 @@ class AdamLiteCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:adam_lite", "F1"))
+        # The served backend is the fake stand-in, so the class-level contract is its F0 contract; the real
+        # simulator's F1 contract is fidelity_by_backend["sim"] and is not published by this backend.
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertTrue(fidelity["engine"].startswith("analytic:"), fidelity["engine"])
         self.assertEqual(fidelity["timestep_ms"], TIMESTEP_MS)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)

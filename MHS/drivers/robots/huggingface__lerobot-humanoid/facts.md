@@ -30,11 +30,28 @@ actuator (`actuator_ctrlrange`; the bridge's source is `upstream_code` and its r
 package declares no limit of its own and no `operator_required` bound, because the model file is the system of
 record for the control envelope. The runtime refuses an out-of-range element before writing `data.ctrl`.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo. It reads the scene for the
-actuator count, the control ranges, the joint dimensions and the option time step, but its integration is a
-placeholder velocity proportional to each control value and it resolves no mesh, contact, equality, tendon or
-actuator constraint. MuJoCo was not importable where the gate ran (no network, no pip), so no trajectory was
-compared with the real engine. The gaps are listed in the `fidelity` attribute of `driver.py`.
+Fidelity is split by backend. The class-level `fidelity` in `driver.py` is the fake backend's contract: `fake.py` is
+a stand-in for the MuJoCo library, not MuJoCo. It reads the scene for the actuator count, the control ranges, the
+joint dimensions and the option time step (`scene.xml:3`), but its integration is a placeholder velocity
+proportional to each control value and it resolves no mesh, contact, equality, tendon or actuator constraint
+(`scene.xml:8`, `:25`; `robot.xml:13-14`, `:21`, `:196`, `:392-397`, `:505`, `:725-730`, `:773`, `:788`). Its level
+is therefore F0, its engine names the analytic stand-in, and its gaps say what it leaves out.
+
+`fidelity_by_backend["sim"]` is the real simulator's complete contract: the `mujoco` library loads the same MJCF
+(`scene.xml:1`; `robot.xml:4`; the model helper calls `mujoco.MjSpec.from_file` at
+`lerobot-humanoid-model/src/lerobot_humanoid_models/bipedal_plateform/constants.py:22-24`, and the model README:25
+says that helper requires `mujoco`) and steps it with `mj_step`. Gravity and the 2 ms physics timestep are
+`scene.xml:3`; the floor plane is `scene.xml:25`; the free root joint and collision geoms are `robot.xml:21` and
+`:13-14` (also `:196`, `:392-397`, `:505`, `:725-730`, `:773`, `:788`); the position actuators with kp/kv and
+ctrlrange -1..1 are `scene.xml:10-21`. That is F1 rigid-body dynamics with contacts. The model's sensors
+(`robot.xml:936-941`) are not exposed and there is no noise model, so F2 is not claimed; no physical device was
+compared, so F3 is not claimed. The model states no seeding code or RNG, no wall-clock realtime factor, no reset
+procedure and no snapshot procedure: the served reset (`mj_resetData` + `mj_forward`), the lockstep clock,
+`realtime_factor` 0 and the native checkpoint are the driver's deployment, and the gaps say so. These model files
+live in the `lerobot-humanoid-model` git submodule (gitlink `ea23cbac9b79833eff974d9196a7edb8043effb6`), so the
+citations here and in `driver.py` are comments, not formal Fact refs (gate G4 reads the superproject tree). MuJoCo
+was not importable where the fake gate ran (no network, no pip), so no trajectory was compared with the real
+engine; the real-simulator run recorded in `sim.lock.json` is separate.
 
 The card's other models (the no-arms and lerobot_humanoide MJCF scenes, the fixed-base scene and the identification
 copies) are not served: one package serves one device, and the driver and fake use `models[0]`.

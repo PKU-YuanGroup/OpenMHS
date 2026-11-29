@@ -11,9 +11,10 @@ The upstream ``NESEnv`` is not registered with Gymnasium: callers construct ``NE
 the package's own pure Python stand-in (see fake.py) and does not import the clone.  This workspace checks the fake
 backend; the sim factory runs only when that backend is opened.
 
-The ``fidelity`` attribute is the fidelity contract of the model as deployed (spec 05-fidelity FID-002).  Every
-fact cites a line of the clone at the pinned commit (8d27b099f24a57afaac7339fab7ec0f1f96a59c8).  This package is
-model-authored and unreviewed.
+The class-level ``fidelity`` attribute is the FAKE backend's contract (spec 05-fidelity FID-002): a pure Python
+stand-in, not the emulator.  ``fidelity_by_backend["sim"]`` is the real simulator's complete contract, served by
+``make_sim_env``: the clone's C++ emulator core.  Every fact and every contract value cites a line of the clone at
+the pinned commit (8d27b099f24a57afaac7339fab7ec0f1f96a59c8).  This package is model-authored and unreviewed.
 """
 
 from pathlib import Path
@@ -104,38 +105,110 @@ class NESPy(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the frame state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (spec 05-fidelity section 2): a pure Python stand-in, not the upstream emulator.
+    #: Its engine and gaps say what it is and what it leaves out.  The real simulator's complete contract is
+    #: ``fidelity_by_backend["sim"]`` below; this mapping is what the default (fake) reference publishes.
     fidelity = {
-        "engine": "nes-py:NESEnv",
+        # The fake is a direct kinematic stand-in (fake.py) and never calls the upstream emulator core
+        # (nes_emu/src/nes_emu/emulator.cpp:115-122).
+        "engine": "analytic:FakeNESEnv (pure Python stand-in, no NES emulator core)",
         "fidelity_level": "F0",
         "determinism": {
+            # FakeNESEnv.reset accepts a seed at any time, stores it and always returns the same start frame.
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed=...) seeds the Gymnasium random generator (nes_env.py:278); the base NESEnv does "
-                     "not use that seed to reset the native emulator (nes_env.py:285), so every reset of the base "
-                     "class starts from the same reset frame and a seed repeats a trajectory. The fake backend "
-                     "also resets to the same start frame.",
+            "notes": "FakeNESEnv.reset(seed=...) stores the seed and returns the same blank start frame, then the "
+                     "fake advances deterministically. The upstream reset also accepts a seed at any time "
+                     "(nes_env.py:264-278) but its native reset ignores it (nes_env.py:285); the fake does not "
+                     "emulate that emulator.",
         },
+        # One fake tick is one placeholder frame.  1000/60 copies the upstream metadata's declared render_fps 60
+        # (nes_env.py:52-54) as test data; the fake does not emulate a frame or its duration (fake.py:16-18).
         "timestep_ms": 1000.0 / 60.0,
+        # The fake never sleeps or paces against the wall clock.
         "realtime_factor": 0,
+        # Only reset and step change the fake state.
         "clock": "lockstep",
+        # FakeNESEnv.reset returns the blank start frame.
         "reset": "full",
+        # The bridge publishes snapshots only for an explicit checkpoint profile; the fake declares none.
         "snapshot_restore": False,
         "gaps": [
-            "the fake is a pure Python stand-in for the native C++ emulator core: it does not emulate the CPU, "
-            "PPU, mappers, RAM, controllers or audio, and it returns reward 0 with terminated and truncated false "
-            "like the base NESEnv hooks; it was not compared with the upstream environment",
+            "absence of dynamics: the fake is a pure Python stand-in, not the upstream C++ emulator core; it does "
+            "not emulate the CPU, PPU, mappers, RAM, controllers or audio, and it returns reward 0 with terminated "
+            "and truncated false like the base NESEnv hooks (nes_env.py:336-351); it was not compared with the "
+            "upstream environment",
             "the fake returns a 24 x 32 x 3 uint8 stand-in for the real 240 x 256 x 3 NES frame "
             "(docs/ml-observation-fast-paths.md:5-6); the resolution is scaled down to keep receipts small",
-            "one tick advances one emulator frame; the declared render_fps is 60 (nes_env.py:54), so timestep_ms "
-            "is 1000/60; no wall-clock pacing is applied (realtime_factor 0)",
-            "snapshot and restore are not offered: NESEnv has dump_state/load_state (nes_env.py:214-225), but the "
-            "gymnasium bridge publishes a snapshot only for get_state/set_state, which NESEnv does not have",
+            "one fake tick advances one placeholder frame; timestep_ms copies the upstream metadata's render_fps 60 "
+            "(nes_env.py:54) as test data and is not a measured or emulated frame duration; no wall-clock pacing is "
+            "applied (realtime_factor 0)",
+            "snapshot and restore are not offered: the bridge needs an explicit checkpoint profile or "
+            "get_state/set_state, and the fake declares neither; the upstream NESEnv has dump_state/load_state "
+            "(nes_env.py:214-225), but the bridge does not use them",
             "the upstream constructor requires a .nes ROM (nes_env.py:71); the fake accepts an optional path and "
-            "does not read it, while the sim backend passes the absolute path of the clone's test ROM "
-            "super-mario-bros-1.nes (nes_py/tests/test_nes_env.py:42-45), which the installed wheel omits "
-            "(pyproject.toml:64)",
+            "does not read it",
             "no physical device is modelled and nothing was validated against one",
         ],
+    }
+    #: The REAL simulator's complete contract, served by ``make_sim_env`` (the upstream ``NESEnv``).  It replaces
+    #: the fake contract for that backend (shallow merge).  Every value cites the clone at the pinned commit.
+    fidelity_by_backend = {
+        "sim": {
+            # NESEnv.step calls NativeEmulator.frame_advance (nes_env.py:317), which calls NES::Emulator::step
+            # (nes_py/_native.pyx:440-445; nes_emu/src/nes_emu/emulator.cpp:115-122); the class is Emulator in
+            # namespace NES (nes_emu/include/nes_emu/emulator.hpp:23-26).
+            "engine": "nes_emu:NES::Emulator",
+            # F0: step advances digital CPU and PPU cycles (nes_emu/src/nes_emu/emulator.cpp:80-90 and :115-122);
+            # no forces, contacts, actuators or sensors are modelled.
+            "fidelity_level": "F0",
+            "determinism": {
+                # reset accepts a seed at any time (nes_env.py:264 and :278); seed() also seeds Gymnasium's
+                # generator (nes_env.py:243-262).  The emulator itself has no random source.
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. "
+                         "reset(seed=...) seeds Gymnasium's generator through super().reset (nes_env.py:278); the "
+                         "native emulator reset (nes_env.py:285; emulator.hpp:132) does not read that seed and has "
+                         "no random source, so a reset re-enters the ROM's reset vector rather than selecting a "
+                         "different start state. A wrapper's use of self.np_random is outside this base class.",
+            },
+            # step calls frame_advance once (nes_env.py:313-317), which runs one emulator frame
+            # (nes_py/_native.pyx:440-445; emulator.cpp:115-122); the core fixes 29781 CPU cycles per frame
+            # (nes_emu/include/nes_emu/emulator.hpp:30-31), and metadata.render_fps is 60 (nes_env.py:52-54), so
+            # one step is 1000/60 ms.  NESEnv.step applies no frame skip.
+            "timestep_ms": 1000.0 / 60.0,
+            # Nothing in step or the emulator sleeps or paces to the wall clock (nes_env.py:313-334;
+            # emulator.cpp:115-122).
+            "realtime_factor": 0,
+            # Only reset (nes_env.py:264-291) and step (nes_env.py:297-317) advance the emulator; there is no
+            # background thread.
+            "clock": "lockstep",
+            # A fresh served NESEnv initializes _has_backup to false (nes_env.py:117), so reset calls the native
+            # reset (nes_env.py:282-285), which resets the CPU and PPU (nes_emu/include/nes_emu/emulator.hpp:131-132).
+            "reset": "full",
+            # The gymnasium bridge serves snapshots only with an explicit checkpoint profile; the served NESEnv
+            # exposes dump_state/load_state (nes_env.py:214-225), not the bridge's get_state/set_state.
+            "snapshot_restore": False,
+            "gaps": [
+                "absence of dynamics (F0): the emulator advances the 6502 CPU and PPU cycle by cycle "
+                "(nes_emu/src/nes_emu/emulator.cpp:80-90 and :115-122); it models digital console state, not "
+                "forces, contacts, actuators, sensors or noise",
+                "the base NESEnv is not a game: _get_reward returns 0 and _get_terminated/_get_truncated return "
+                "False unless a subclass overrides them (nes_env.py:336-351), so a step carries no game reward or "
+                "terminal signal",
+                "no wall-clock pacing: step calls frame_advance once and returns (nes_env.py:313-334); "
+                "realtime_factor 0 and clock lockstep describe this deployment, and one step is one frame at the "
+                "declared 60 fps (nes_env.py:54; emulator.hpp:30-31). The source states no wall-clock duration for "
+                "a step",
+                "the seed does not reset the emulator: reset(seed=...) seeds Gymnasium's generator "
+                "(nes_env.py:278) while the native reset at nes_env.py:285 ignores it; the emulator has no random "
+                "source, so a seed repeats the same reset frame rather than selecting a different start state",
+                "snapshot and restore are not served: the bridge publishes a snapshot only for an explicit "
+                "checkpoint profile or get_state/set_state, while NESEnv exposes dump_state/load_state "
+                "(nes_env.py:214-225)",
+                "no physical NES console, cartridge or other device is modelled or compared, and F3 validation "
+                "against a physical device was not performed",
+            ],
+        },
     }

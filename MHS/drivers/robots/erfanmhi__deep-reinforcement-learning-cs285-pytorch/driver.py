@@ -18,9 +18,11 @@ runs ``cs285/envs/__init__.py``, which imports the MuJoCo environments first (``
 ``__init__.py``, so installing the homework does not put ``cs285.envs`` on the import path either.  This workspace
 did not run the sim backend.
 
-The ``fidelity`` attribute is the complete contract of the model as deployed (spec 05-fidelity FID-002).  Every
-constant and rule cites a line of the clone at commit 6da04f367e52a451c202ae7e5477994c1d149baf.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is the fake backend's contract (F0: the pure Python stand-in, not the upstream
+simulator).  ``fidelity_by_backend["sim"]`` is the real simulator's own complete contract: the pinned
+``obstacles_env.py`` is a numpy kinematic point world, not a physics engine, and the source states no timestep or
+wall-clock pacing.  Every value cites a line of the clone at commit 6da04f367e52a451c202ae7e5477994c1d149baf.
+This package is model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 import importlib.util
@@ -165,10 +167,11 @@ class CS285Obstacles(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step, seed or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine, the
-    #: determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's contract (spec 05-fidelity section 2).  The fake is a pure Python stand-in: it does not
+    #: execute the upstream ``obstacles_env.py`` and does not use numpy.  The bridge derives the determinism kind and
+    #: the lockstep clock; they are written out so the whole contract reads in one place.
     fidelity = {
-        "engine": "analytic:cs285.envs.obstacles",
+        "engine": "analytic:FakeObstacles (pure Python stand-in, no numpy or matplotlib)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
@@ -184,6 +187,8 @@ class CS285Obstacles(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
+            "the fake re-implements the obstacle environment in pure Python; it never executes the upstream "
+            "obstacles_env.py and does not use numpy",
             "kinematic navigation only: no forces, contacts, friction, actuator, sensor or noise model; a step "
             "applies the clipped action divided by 10 directly to the current position",
             "no timestep: the model is event-driven, timestep_ms is 0 and ticks count discrete moves, not "
@@ -199,4 +204,76 @@ class CS285Obstacles(GymnasiumDriver):
             "no physical device is modelled and the model was never validated against one",
             "snapshot and restore are not offered: the class exposes no get_state or set_state",
         ],
+    }
+    #: The sim backend's own complete contract (``_build_sim_env``): the pinned ``Obstacles`` class from
+    #: ``hw4/cs285/envs/obstacles/obstacles_env.py:5-6``, wrapped in the registration's 500-step TimeLimit
+    #: (``hw4/cs285/envs/obstacles/__init__.py:3-7``).  This is not the fake's contract.
+    #:
+    #: ``engine``: the upstream steps with numpy arithmetic only; there is no physics engine or library beyond numpy.
+    #: ``step`` clips the action to [-1, 1], divides it by 10 and adds it to ``current`` (``obstacles_env.py:139-147``);
+    #: positions are the state (``obstacles_env.py:82-83``).
+    #: ``fidelity_level`` F0: kinematic/analytic positions are modelled directly, with no forces, contacts, friction,
+    #: actuator, sensor or noise model (spec 05-fidelity section 2.3; ``obstacles_env.py:139-156`` and :194-221).  This
+    #: is the level the upstream actually simulates.
+    #: ``determinism`` seeded and ``seed_control`` parameter: ``seed(seed)`` calls ``np.random.seed(seed)``
+    #: (``obstacles_env.py:43-44``), ``reset(seed)`` calls it only when ``seed`` is truthy (``obstacles_env.py:59-61``)
+    #: and ``pick_start_pos`` draws the start from numpy's global generator (``obstacles_env.py:48-55``).  A nonzero
+    #: seed plus the same action sequence repeats; seed 0 does not reseed.  The step itself is deterministic arithmetic
+    #: (``obstacles_env.py:139-147``).
+    #: ``timestep_ms`` 0 and ``realtime_factor`` 0: the source states no timestep, frame-skip or wall-clock pacing
+    #: constant.  ``step`` applies the action directly and returns (``obstacles_env.py:139-156``); spec 05-fidelity
+    #: allows 0 for an event-driven analytic model, and the gaps say the source states none.
+    #: ``clock`` lockstep: only ``reset`` and ``step`` change the state (``obstacles_env.py:59-66`` and :139-156); there
+    #: is no background clock.  ``reset`` full: ``reset`` draws a new start and ``do_reset`` replaces current, end and
+    #: the counter (``obstacles_env.py:59-78``).  ``snapshot_restore`` false: the class exposes ``reset`` and ``step``
+    #: (``obstacles_env.py:59`` and :139) and no get_state/set_state; the served TimeLimit adds no snapshot route.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "analytic:cs285.envs.obstacles.Obstacles (numpy kinematic point navigation, no physics engine)",
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls np.random.seed only for a truthy seed (obstacles_env.py:43-44 and "
+                         ":59-61) and pick_start_pos draws the start from numpy's global generator "
+                         "(obstacles_env.py:48-55), so a nonzero seed plus the same action sequence repeats the "
+                         "start and trajectory while seed 0 does not reseed. cap.world.seed.v1 stores the seed for "
+                         "the next reset. Step is deterministic arithmetic on the current position "
+                         "(obstacles_env.py:139-147).",
+            },
+            "timestep_ms": 0.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "absence of dynamics: kinematic point navigation only. step clips the action to [-1, 1], divides "
+                "it by 10 and adds it to the current position when the new point is valid "
+                "(hw4/cs285/envs/obstacles/obstacles_env.py:139-147); obstacles are rectangular exclusion tests "
+                "(:194-221). There are no forces, contacts, friction, actuators, sensors or noise",
+                "no timestep: the model is event-driven and the source states no physics timestep, control period "
+                "or frame skip (obstacles_env.py:139-156), so timestep_ms is 0 and ticks count discrete moves, not "
+                "simulated seconds",
+                "no wall-clock pacing: the source states no realtime factor and step does not sleep "
+                "(obstacles_env.py:139-156), so realtime_factor is 0 and no wall-clock timing or control-loop "
+                "latency can be reasoned about",
+                "the served constructor is Obstacles() with the defaults start [-0.5, 0.75], end [0.7, -0.8] and "
+                "random_starts True (obstacles_env.py:6); reset draws the start uniformly from numpy's global "
+                "generator (obstacles_env.py:48-55)",
+                "reset applies a seed only when it is truthy (obstacles_env.py:59-61), so seed 0 does not reseed "
+                "numpy; a nonzero seed repeats the start sequence, seed 0 does not",
+                "the registration wraps the served Obstacles() in a 500-step TimeLimit "
+                "(hw4/cs285/envs/obstacles/__init__.py:3-7); the upstream step itself returns no truncated flag "
+                "(obstacles_env.py:149-156), so the episode limit is served through the wrapper",
+                "the render() matplotlib RGB image array (obstacles_env.py:162-192) is not published: "
+                "cap.world.render.v1 is not bound and observations stay the four-float vector "
+                "(obstacles_env.py:82-83)",
+                "only obstacles-cs285-v0 is served; the card's MuJoCo AntEnv, HalfCheetahEnv and Reacher7DOFEnv "
+                "are not modelled by this backend",
+                "no physical device is modelled and the simulator was never validated against one: F3 is not "
+                "claimed and no physical device was compared",
+                "snapshot and restore are not offered: Obstacles exposes reset (obstacles_env.py:59) and step "
+                "(obstacles_env.py:139) and no get_state or set_state",
+            ],
+        },
     }

@@ -90,7 +90,9 @@ class Iiwa7MuJoCoCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:iiwa7_tuned", "F1"))
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("analytic:FakeMujoco", fidelity["engine"])
+        self.assertNotEqual(fidelity["engine"], "mujoco")
         self.assertEqual(fidelity["timestep_ms"], 2.0)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)

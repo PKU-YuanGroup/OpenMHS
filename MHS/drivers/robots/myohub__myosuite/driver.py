@@ -17,9 +17,11 @@ Importing ``myosuite.envs.myo.tasks.challenge`` runs the module-level ``_reg`` c
 ``register_all_envs`` imports that module (``myosuite/__init__.py:83``, called at ``myosuite/__init__.py:123``).  That
 path needs the upstream package and its MuJoCo assets and was not run here.
 
-The ``fidelity`` attribute describes the model as deployed on the fake backend (spec 05-fidelity FID-002).  It is F0:
-the fake is a kinematic stand-in with no dynamics, and the gaps say so.  This package is model-authored and
-unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` describes the fake backend (spec 05-fidelity FID-002): it is F0, a kinematic stand-in
+with no dynamics, and its gaps say so.  ``fidelity_by_backend["sim"]`` is the real simulator's own contract: MuJoCo
+rigid-body dynamics with contacts and the hand's muscle actuators (F1).  Every fidelity value cites a line of the
+clone at the pinned commit.  This package is model-authored and unreviewed: the acceptance gate checks the fake
+backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -28,6 +30,7 @@ BAODING = "myosuite/envs/myo/tasks/challenge/baoding.py"
 GYM_ENV = "myosuite/envs/gymnasium_env.py"
 REGISTRY = "myosuite/envs/myo/tasks/challenge/__init__.py"
 MODEL = "myosuite/envs/myo/assets/hand/myohand_baoding.xml"
+HAND_ASSETS = "myosuite/envs/myo/assets/hand/assets/myohand_assets.xml"
 
 
 class Baoding(GymnasiumDriver):
@@ -78,9 +81,10 @@ class Baoding(GymnasiumDriver):
     safe_state = ("the simulation stops advancing: after an e-stop the runtime latches and refuses step and reset "
                   "until mhs.safety.reset clears it; the last observation stays readable and no native stop exists "
                   "because the device is simulated")
-    #: The fidelity contract of the deployed fake (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind, the lockstep clock and the step time from the environment; the override states the
-    #: kinematic F0 model of this package and records what it does not model.
+    #: The fake backend's contract (spec 05-fidelity section 2).  The bridge derives the engine, the determinism
+    #: kind, the lockstep clock and the step time from the environment; the override states the kinematic F0 model
+    #: of this package and records what it does not model.  The sim backend is a different implementation and
+    #: publishes its own contract below; the two are deliberately not the same.
     fidelity = {
         "engine": "analytic:myosuite-baoding-stand-in",
         "fidelity_level": "F0",
@@ -106,9 +110,74 @@ class Baoding(GymnasiumDriver):
             "overrides frame_skip changes it",
             "the fake was never compared with the upstream environment; MyoSuite, MuJoCo and gymnasium were not "
             "importable where the gate ran",
-            "the sim backend (gymnasium.make of the registered environment) was not run: it needs the upstream "
-            "package, MuJoCo and its assets",
+            "the sim backend is the separate real implementation: gymnasium.make builds the registered MyoSuite "
+            "environment in MuJoCo, not this stand-in, and publishes its own contract in fidelity_by_backend['sim']",
             "no rendering and no snapshot or restore: the bridge leaves cap.world.render.v1 unbound and the fake "
             "exposes no get_state or set_state",
         ],
+    }
+    #: The real simulator's own contract, for the ``sim`` backend that ``gymnasium.make`` builds after importing
+    #: ``env_module``.  It does not inherit the fake contract above: the two are different implementations.  Every
+    #: value cites a line of the clone at the pinned commit (2d08f42dfec85278566c95b1d09f5bd67662b3d6).
+    fidelity_by_backend = {
+        "sim": {
+            # myosuite/envs/myo/tasks/challenge/baoding.py:12 imports mujoco, :139 builds the model, and
+            # myosuite/envs/gymnasium_env.py:510 advances it with mujoco.mj_step.  The engine by its real name is
+            # MuJoCo.
+            "engine": "mujoco",
+            # F1: mj_step integrates the hand and the two free-joint balls with rigid contacts, and the hand's 39
+            # actuators are MuJoCo muscle actuators (myosuite/envs/myo/assets/hand/assets/myohand_assets.xml:499-538).
+            # No sensor or noise model is active, so F2 is not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                # myosuite/envs/myo/tasks/challenge/baoding.py:502 calls gymnasium.Env.reset(self, seed=seed);
+                # :509 then passes the seeded np_random to reset_task, which draws the goal parameters at :348-415.
+                # The bridge's cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+                "notes": f"reset(seed) calls gymnasium.Env.reset(self, seed=seed) ({BAODING}:502), and reset_task "
+                         f"then draws the goal radius and time period from that seeded np_random ({BAODING}:509 and "
+                         f":348-415).  cap.world.seed.v1 stores the seed for the next reset, so seed_control is "
+                         "parameter; one MuJoCo build repeats a trajectory for the same seed and actions.",
+            },
+            # myosuite/envs/myo/tasks/challenge/baoding.py:141 sets _ctrl_dt = model.opt.timestep * frame_skip.  The
+            # model timestep is 0.0025 s (myosuite/envs/myo/assets/hand/myohand_baoding.xml:14) and frame_skip
+            # defaults to 10 (baoding.py:93), so one control interval is 25 ms.  gymnasium_env.py:509-510 advances
+            # frame_skip physics substeps per step, so the physics timestep is 2.5 ms (stated in the gaps below).
+            "timestep_ms": 25.0,
+            # Step calls mujoco.mj_step synchronously (myosuite/envs/gymnasium_env.py:510); the environment never
+            # sleeps or paces to a wall clock.
+            "realtime_factor": 0,
+            # Only a command advances data.time, through mj_step (baoding.py:456, gymnasium_env.py:510); there is no
+            # background simulator thread.
+            "clock": "lockstep",
+            # reset calls mj_resetData and restores the initial qpos and qvel (baoding.py:505-507).
+            "reset": "full",
+            # The served environment defines step (baoding.py:438), reset (baoding.py:485) and close
+            # (gymnasium_env.py:594), not a get_state; the driver declares no checkpoint_by_backend, so the bridge
+            # serves no protocol snapshot or restore.
+            "snapshot_restore": False,
+            "gaps": [
+                f"contacts are MuJoCo rigid contacts: the two balls are rigid spheres with condim 4 ({MODEL}:23-31) "
+                "and the hand is the fixed musculoskeletal model; soft-tissue and skin deformation, adhesion, wear "
+                "and contact parameters calibrated against a human hand are not modelled",
+                f"the 39 hand actuators are MuJoCo muscle actuators ({HAND_ASSETS}:499-538) driven through the "
+                f"sigmoid activation map ({BAODING}:251-254); the muscle model is not validated against a measured "
+                "human hand, and the registered myoChallengeBaodingP1-v1 adds no noise, fatigue or sarcopenia "
+                f"wrapper ({REGISTRY}:500-511)",
+                f"no sensor or noise model: the observations are MuJoCo state quantities read directly ({BAODING}:"
+                "277-289) with no observation noise, delay or sensor calibration, so F2 is not claimed",
+                "no physical device was compared: the hand and ball model is a biomechanical simulation, not a "
+                "validated hardware twin, so F3 is not claimed",
+                f"no wall-clock pacing: step calls mujoco.mj_step synchronously and never sleeps ({GYM_ENV}:510), "
+                "so realtime_factor is 0; the upstream states no realtime factor and no wall-clock duration for a "
+                "step",
+                f"timestep_ms 25.0 is the control period (model timestep 0.0025 s at {MODEL}:14 times frame_skip 10 "
+                f"at {BAODING}:93, computed at {BAODING}:141); one step advances 10 physics substeps ({GYM_ENV}:"
+                "509-510), so the physics timestep is 2.5 ms.  The driver declares no timing_by_backend physics-tick "
+                "accounting, so ticks are control steps",
+                f"snapshot and restore are not offered: the environment has no get_state; set_state ({GYM_ENV}:639) "
+                "only writes qpos and qvel, and the driver declares no checkpoint_by_backend",
+            ],
+        },
     }

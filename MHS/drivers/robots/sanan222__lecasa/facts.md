@@ -50,6 +50,14 @@ derived ctrl limit stays `src/robot/so101_simplified.xml:actuator_ctrlrange`.
 | gripper is a hinge joint with range -0.17453297762778586 to 1.7453291995659765 rad and damping 0.60 | upstream_code | src/robot/so101_simplified.xml:111 |
 | The model has six position actuators named shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll and gripper; each sets kp 17.8, forcerange -3.35 to 3.35 and a ctrlrange that rounds its joint range to five decimals | upstream_code | src/robot/so101_simplified.xml:157-162 |
 | The model's equality section is empty | upstream_code | src/robot/so101_simplified.xml:165 |
+| Eight collision geoms override the default contype 0/conaffinity 0 with contype 1 and conaffinity 1, from the under_arm mesh through the moving jaw | upstream_code | src/robot/so101_simplified.xml:64-116 |
+| The model file has no <option> element, so it states no timestep and MuJoCo's library default applies | upstream_code | src/robot/so101_simplified.xml:1-165 |
+| The teleoperator constructor takes port, calibration_file, robot_xml_path, layout_id, style_id, task_name and fps=30, and derives control_freq and control_period from fps | upstream_code | src/tasks/teleoperator.py:39-56 |
+| Each teleoperation loop applies the mapped ctrl, calls mujoco.mj_step ten times per control step and then sleeps to the control period | upstream_code | src/tasks/teleoperator.py:655-672 |
+| reset_environment calls mj_resetData, reapplies object placements and sets the initial robot pose | upstream_code | src/tasks/teleoperator.py:472-483 |
+| MjSim.step calls mujoco.mj_step | upstream_code | src/mujoco_utils/mujoco_sim.py:251-253 |
+| MjSim.get_state and set_state capture and restore time, qpos and qvel | upstream_code | src/mujoco_utils/mujoco_sim.py:263-277 |
+| The kitchen environment takes seed=None by default and constructs np.random.RandomState(seed) | upstream_code | src/tasks/kitchen_simple.py:47-61 |
 
 ## Limits
 
@@ -71,12 +79,20 @@ The class source is `upstream_code` and the reference is the model file, so no d
 
 ## Fidelity and the fake
 
-The fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo. It parses the model file for the joint
-count, the actuator count and the control ranges, but its integration is a placeholder first-order motion and it
-resolves no mesh, contact, equality or tendon constraint. The model sets no `<option timestep>`, so the stand-in uses
-MuJoCo's 2 ms library default; that number is test data in `fake.py` (marked `placeholder`), not a device bound.
-MuJoCo was not importable where the gate ran, so no trajectory was compared with the real engine. The gaps are listed
-in the `fidelity` attribute of `driver.py`; a site that needs MuJoCo's physics runs the driver with a backend that
-imports MuJoCo (`sim`), which loads `model_xml` and the absolute `src/robot/assets` mesh paths.
+The package publishes two contracts. The class-level `fidelity` is the fake backend's: `fake.py` is a stand-in
+`mujoco` module with no rigid-body dynamics, so the level is F0 and the engine is `analytic:FakeMujoco`. Its gaps say
+that it models no inertia, contact, friction or actuator dynamics; it parses the MJCF for joint and actuator shape and
+uses MuJoCo's 2 ms library default as a placeholder because the model states no timestep. The fake uses the bridge's
+basic snapshot profile and was never compared with MuJoCo.
+
+`fidelity_by_backend["sim"]` is the real simulator's own contract: `mujoco.mj_step` on the same MJCF, F1 (rigid-body
+dynamics with contacts), no seed control (the robot path states none), a 2 ms physics step (MuJoCo's library default;
+the model states no timestep), `realtime_factor` 0 and lockstep because the served bridge steps on request and does
+not run the upstream 30 Hz / ten-step teleoperation loop, full reset to the model defaults, and integration-state
+snapshot/restore through the bridge. Its gaps list what the real simulator does not model (no sensor or noise model,
+no rendering, the kitchen scene not served, no physical SO101 compared) and where the upstream states no value.
+MuJoCo was not importable where the gate ran, so no trajectory was compared with the real engine; a site that needs
+MuJoCo's physics runs the driver with the `sim` backend, which loads `model_xml` and the absolute
+`src/robot/assets` mesh paths.
 
 Tags: arm, lecasa, manipulator, mujoco, robot, robocasa, simulation, so101

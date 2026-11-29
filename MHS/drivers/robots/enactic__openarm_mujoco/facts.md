@@ -37,12 +37,31 @@ The device is simulated (R0), so no limit is `operator_required` and there is no
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `mujoco:openarm_bimanual`, level F1 (rigid-body MJCF, no rendering or sensor
-publication), determinism `exact` with seed control `none`, timestep 1 ms (`v1/openarm_bimanual.xml:19`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, snapshot and restore supported through the bridge's integration
-state.  The gaps say that the fake backend is not the engine, that the meshes are not loaded, that reset does not
-apply the home keyframe, that nothing paces wall-clock time, that no rendering or sensor stream is served, and that
-no physical arm is modelled.
+The package publishes two contracts.  The class-level `fidelity` in `driver.py` is the fake backend's contract:
+`fake.py` is a stand-in `mujoco` module, not the engine, so the level is F0 and the engine is
+`analytic:fake_mujoco`.  It parses the same MJCF for the 1 ms step (`v1/openarm_bimanual.xml:19`), the 18 qpos and
+18 dof coordinates and the 16 actuator ctrlranges, and integrates a placeholder first-order motion toward each
+control target.  Its determinism is `exact` with seed control `none` (no random element), `realtime_factor` 0, clock
+`lockstep`, reset `full`, and snapshot/restore through the bridge's integration state.  Its gaps say that it computes
+no dynamics, contacts, tendons, finger equalities or actuator dynamics; it loads no mesh or texture and publishes no
+camera or sensor; reset does not apply the home keyframe; there is no wall-clock pacing; and it was not compared with
+the upstream MuJoCo engine or a physical arm.
+
+`fidelity_by_backend["sim"]` is the real simulator's contract.  Engine `mujoco`: the launcher imports MuJoCo and
+hands the loaded model and data to `mujoco.viewer.launch` (`src/openarm_mujoco/v2/launch.py:21-22`, `:72-73`,
+`:114-116`).  Level F1: the MJCF declares rigid-body contacts, equalities and position actuators
+(`v1/openarm_bimanual.xml:539-543`, `:547-563`), and the bridge exposes no sensor or noise model, so F2 is not
+claimed.  Determinism `exact` with seed control `none`: the launcher has no seeding code
+(`src/openarm_mujoco/v2/launch.py:30-132`) and the model has no random element (`v1/openarm_bimanual.xml:18-19`);
+the upstream states no determinism guarantee, which the gaps say.  Timestep 1 ms comes from
+`v1/openarm_bimanual.xml:19`; the upstream states no frame-skip or control-decimation constant.  `realtime_factor`
+0 and clock `lockstep` because the driver advances time only inside `cap.world.step.v1`, not on the launcher's
+viewer clock (`src/openarm_mujoco/v2/launch.py:114-116`).  Reset `full` restores the model defaults with
+`mj_resetData` + `mj_forward`; the launcher's home-keyframe reset (`src/openarm_mujoco/v2/launch.py:83-90`) is not
+applied, which is a gap.  Snapshot/restore is the SDK bridge's integration-state feature; the upstream states no
+snapshot API.  The sim gaps also record that the clone has no direct `mj_step` call (the managed viewer steps, the
+static mode calls only `mj_forward`, `src/openarm_mujoco/v2/launch.py:119-131`), that the five model sensors
+(`v1/openarm_bimanual.xml:606-612`) are not published, and that no physical OpenArm was compared.
 
 ## Safety
 

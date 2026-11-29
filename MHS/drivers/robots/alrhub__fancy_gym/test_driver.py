@@ -129,7 +129,8 @@ class SimpleReacherCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium:fancy/SimpleReacher-v0", "F1"))
+                         ("analytic:FakeSimpleReacherEnv (pure Python stand-in; upstream "
+                          "BaseReacherTorqueEnv.step not called)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (10.0, 0, "lockstep"))

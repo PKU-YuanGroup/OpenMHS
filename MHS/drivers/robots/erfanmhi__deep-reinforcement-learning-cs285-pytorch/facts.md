@@ -35,11 +35,23 @@ Limits: the driver declares none. The only bound is the action space, which the 
 `action_space of the fake backend .fake:FakeObstacles`), plus `ticks` (1 to `max_ticks`, 10000 by default). The
 device is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `analytic:cs285.envs.obstacles`, level F0 (kinematic
-navigation, no forces or contacts), determinism `seeded` with `seed_control` `parameter`, timestep 0 (event-driven,
-`ticks` count discrete moves), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps
-say what is not modelled (including the 500-step gym TimeLimit and the render image array) and that this package's
-fake was not compared with the upstream environment.
+Fidelity contract (`driver.py`): the class-level `fidelity = {...}` is the fake backend's own contract. Its engine is
+`analytic:FakeObstacles`, a pure Python stand-in that never executes the upstream file or numpy; level F0 (kinematic
+navigation, no forces or contacts); determinism `seeded` with `seed_control` `parameter`; timestep 0 (event-driven,
+`ticks` count discrete moves); `realtime_factor` 0; clock `lockstep`; reset `full`; no snapshot and restore. Its gaps
+say what the stand-in omits (including the 500-step gym TimeLimit, the render image array and the fake's own
+`random.Random` seed) and that the fake was not compared with the upstream environment.
+
+`fidelity_by_backend = {"sim": {...}}` is the real simulator's complete contract: engine
+`analytic:cs285.envs.obstacles.Obstacles` (numpy kinematic point navigation, no physics engine;
+`hw4/cs285/envs/obstacles/obstacles_env.py:139-147`), level F0 for the kinematic world
+(`obstacles_env.py:139-156` and `:194-221`), determinism `seeded` with `seed_control` `parameter`
+(`np.random.seed` at `:43-44`, applied only for a truthy seed at `:59-61`, start drawn at `:48-55`), timestep 0 and
+`realtime_factor` 0 because the source states no timestep or wall-clock pacing constant (`:139-156`), clock
+`lockstep` (only reset and step change state, `:59-66` and `:139-156`), reset `full` (`:59-78`), no snapshot and
+restore (the class has no get_state/set_state; `:59` and `:139`). Its gaps say the simulator has no dynamics,
+timestep or pacing, that the 500-step TimeLimit (`hw4/cs285/envs/obstacles/__init__.py:3-7`) wraps it, that render is
+not published, that only obstacles-cs285-v0 is covered, and that no physical device was compared.
 
 Sim path (`driver.py`): `backends["sim"]` is `_build_sim_env`. It executes the pinned
 `hw4/cs285/envs/obstacles/obstacles_env.py` and wraps `Obstacles()` from that file (`obstacles_env.py:5-6`)

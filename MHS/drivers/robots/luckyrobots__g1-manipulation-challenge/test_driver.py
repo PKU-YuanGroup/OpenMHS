@@ -9,7 +9,7 @@ include.  The numbers below are test inputs, not device facts.
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -155,13 +155,27 @@ class LuckyRobotsG1Cases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:g1_table_red_block", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        # The fake backend publishes its own F0 contract; fidelity_by_backend["sim"] is the separate F1
+        # simulator contract and is not visible through the fake endpoint.
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeMujoco"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
+                         ("exact", "none"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (5.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
-        self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+        self.assertTrue(any("absence of dynamics" in gap for gap in fidelity["gaps"]))
+        self.assertTrue(any("run.py:637-645" in gap for gap in fidelity["gaps"]))
+        driver = load_driver(HERE, backend="fake")
+        self.addCleanup(driver.close)
+        sim = driver.fidelity_for("sim")
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("mujoco:g1_table_red_block", "F1"))
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("none", "none"))
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (5.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", True))
+        self.assertNotEqual(sim["gaps"], fidelity["gaps"])
+        self.assertTrue(any("run.py:623" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("run.py:485-505" in gap for gap in sim["gaps"]))
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

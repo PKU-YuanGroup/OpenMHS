@@ -21,10 +21,11 @@ imports ``env_module`` (GymnasiumDriver.open_native).  ``spotmicro.spot_gym_env`
 (``:103``, ``:264-268``).  The clone has no setup.py; the sim run puts the pinned tree on ``PYTHONPATH`` and installs
 the legacy ``gym``, PyBullet and ``pkg_resources`` that module imports.  That sim path was not run in this workspace.
 
-The ``fidelity`` attribute is the contract of the model as deployed (spec 05-fidelity FID-002), with the fake's
-limitations in ``gaps``.  Every constant and rule cites a line of the clone at the pinned commit
-(c7e4905be176c63fa0e68a09c177b937e916fa60).  This package is model-authored and unreviewed: it is checked on the fake
-backend only.
+``fidelity`` is the fake backend's contract (F0: a pure Python kinematic stand-in, no PyBullet).
+``fidelity_by_backend["sim"]`` is the real simulator's own contract (F1: PyBullet rigid-body dynamics with contacts)
+and does not inherit the fake's gaps.  Every value of the sim contract cites a line of the clone at the pinned commit
+(c7e4905be176c63fa0e68a09c177b937e916fa60) in a comment; a value the source does not state is called out in ``gaps``.
+This package is model-authored and unreviewed: the acceptance gate checks the fake backend.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -113,18 +114,22 @@ class SpotMicro(GymnasiumDriver):
     safe_state = ("the simulated spot world stops advancing: after an e-stop every step and reset is refused and the "
                   "last observation stays readable until mhs.safety.reset clears the latch; there is no hardware to "
                   "stop")
-    #: The contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine, the
-    #: determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: ``fake.py`` is a pure Python kinematic stand-in: it integrates a placeholder tilt, gait phase and acceleration
+    #: and never calls PyBullet's stepSimulation (the real step is spotmicro/spot.py:821-826), so its level is F0.
+    #: The real simulator's complete contract is ``fidelity_by_backend["sim"]`` below and does not inherit these gaps.
     fidelity = {
-        "engine": "pybullet:SpotMicroEnv-v0",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeSpotGymEnv (placeholder kinematic integration, no PyBullet)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) or cap.world.seed.v1 seeds the fake and its placeholder initial tilt and gait "
-                     "phase; upstream seeds gym.utils.seeding.np_random and the default SpotEnvRandomizer then draws "
-                     "physical properties from numpy's global generator, so one seed does not give the same "
-                     "trajectory on the two implementations",
+            "notes": "reset(seed) reseeds the fake's Python random.Random, and cap.world.seed.v1 stores the seed for "
+                     "the next reset; that generator draws the placeholder initial tilt and gait phase "
+                     "(fake.py:95-116), so the fake repeats for one seed. "
+                     "Upstream seed(seed) calls gym.utils.seeding.np_random (spotmicro/spot_gym_env.py:382-384), but "
+                     "the randomizer draws from numpy's global generator (spotmicro/spot_env_randomizer.py:37, "
+                     ":42-81), so the same seed does not repeat the simulator's trajectory",
         },
         "timestep_ms": 10.0,
         "realtime_factor": 0,
@@ -132,19 +137,109 @@ class SpotMicro(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the fake is a pure Python kinematic stand-in with placeholder tilt, gait-phase, acceleration and reward "
-            "values; it does not run PyBullet and models no rigid bodies, contacts, motor model or actuator "
-            "fidelity, so trajectories differ from the clone",
-            "the fake models no sensor noise, control or observation latency, observation history, height field or "
-            "environment randomizer; upstream SpotEnvRandomizer randomizes mass, inertia, friction, battery voltage "
-            "and motor damping at every reset",
+            "absence of dynamics: the fake is a pure Python kinematic stand-in with placeholder tilt, gait-phase, "
+            "acceleration and reward values; it never calls PyBullet's stepSimulation (the real step is "
+            "spotmicro/spot.py:821-826) and models no rigid bodies, contacts, gravity, motor model or actuator "
+            "fidelity",
+            "timestep_ms 10.0 copies the upstream _time_step 0.01 s (spotmicro/spot_gym_env.py:198) as a placeholder "
+            "step; the fake integrates no physics at that timestep",
+            "the fake models no friction, self-collision, terrain or height field, observation history, sensor noise, "
+            "control or observation latency; upstream SpotEnvRandomizer randomizes mass, inertia, foot friction, "
+            "battery voltage and motor damping at every reset (spotmicro/spot_env_randomizer.py:42-81)",
             "the fake reset returns (observation, info) and its step returns a five-tuple with the registered "
             "1000-step limit applied by the fake; upstream reset returns the observation only and step returns a "
-            "four-tuple, and gym.make adds the TimeLimit wrapper",
-            "the fake seeds Python's random.Random; upstream seeds gym.utils.seeding.np_random and the randomizer "
-            "uses numpy's global generator, so the same seed gives different trajectories",
+            "four-tuple, and gym.make adds the TimeLimit wrapper (spotmicro/spot_gym_env.py:47-51, :380, :440)",
+            "the fake seeds Python's random.Random; upstream seed(seed) seeds gym.utils.seeding.np_random "
+            "(spotmicro/spot_gym_env.py:382-384) while the default SpotEnvRandomizer draws from numpy's global "
+            "generator (spotmicro/spot_env_randomizer.py:37), so the same seed gives different trajectories",
             "no rendering, camera adjustment or GUI pacing is modelled; realtime_factor 0 and ticks advance "
             "simulated time by timestep_ms only",
-            "no physical device is modelled and the model was never validated against one",
+            "no physical device is modelled and the fake was never validated against one",
         ],
+    }
+    #: The REAL simulator's complete contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  The ``sim`` backend is ``gym.make("SpotMicroEnv-v0", render=False)``: the registration is at
+    #: spotmicro/spot_gym_env.py:47-51 and the constructor builds a pybullet_utils BulletClient at :264-268, whose
+    #: missing connection mode tries SHARED_MEMORY and then DIRECT (spotmicro/util/bullet_client.py:25-31).
+    #: * engine ``pybullet``: the module imports pybullet and pybullet_utils.bullet_client
+    #:   (spotmicro/spot_gym_env.py:17-23), the constructor creates the client (:264-268), and every Spot.Step calls
+    #:   stepSimulation (spotmicro/spot.py:824).
+    #: * fidelity_level F1: PyBullet rigid-body dynamics with gravity, a ground plane, self-collision and contacts;
+    #:   the motors are PyBullet's default position controller, not an actuator or sensor model, so F2 is not
+    #:   claimed (spotmicro/spot_gym_env.py:89, :91, :93, :327, :339; spotmicro/spot.py:441-457).
+    #: * determinism statistical: seed(seed) seeds gym.utils.seeding.np_random only
+    #:   (spotmicro/spot_gym_env.py:382-384) and the constructor's reset passes it to Spot (:353), but the served path
+    #:   never draws from it (Spot stores it at spotmicro/spot.py:228 and _AddSensorNoise is a no-op at :1080-1084).
+    #:   Every reset randomizes physical properties from numpy's global generator, seeded once with 0 in the default
+    #:   randomizer's constructor (spotmicro/spot_gym_env.py:107; spotmicro/spot_env_randomizer.py:37) and not
+    #:   reseeded from the environment seed, so a seed does not repeat a trajectory.
+    #: * timestep_ms 10.0: _time_step is 0.01 s (spotmicro/spot_gym_env.py:198), set with setTimeStep (:318), and
+    #:   action_repeat defaults to 1 (:105) so the control period is 0.01 s (:211); Spot.Step runs stepSimulation
+    #:   once per action_repeat (spotmicro/spot.py:821-826).
+    #: * realtime_factor 0 and clock lockstep: the only sleep is the GUI branch in step, and the served render=False
+    #:   path skips it (spotmicro/spot_gym_env.py:416-423); only step calls stepSimulation (spotmicro/spot.py:824).
+    #: * reset full: the served reset snaps the robot to its initial pose, clears the observation history and resets
+    #:   the episode counters (spotmicro/spot_gym_env.py:355-360, :372-380; spotmicro/spot.py:390-408); hard_reset
+    #:   defaults to False (:101, :285), so later resets do not recreate the PyBullet world (see gaps).
+    #: * snapshot_restore false: spotGymEnv defines reset, seed, step and render
+    #:   (spotmicro/spot_gym_env.py:301, :382, :396, :442) and no get_state or set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "statistical",
+                "seed_control": "parameter",
+                "notes": "seed(seed) calls gym.utils.seeding.np_random and returns [seed] "
+                         "(spotmicro/spot_gym_env.py:382-384), and the constructor's reset passes that np_random to "
+                         "Spot (spotmicro/spot_gym_env.py:353); the served path never draws from it: Spot stores it "
+                         "(spotmicro/spot.py:228) and _AddSensorNoise returns the observation unchanged "
+                         "(spotmicro/spot.py:1080-1084), while SENSOR_NOISE_STDDEV is five zeros (spotmicro/spot.py:87). "
+                         "Every reset calls SpotEnvRandomizer.randomize_env (spotmicro/spot_gym_env.py:359-360), which "
+                         "draws base and leg mass, battery voltage, motor damping and foot friction from numpy's global "
+                         "generator (spotmicro/spot_env_randomizer.py:42-81). That generator is seeded once with 0 in "
+                         "the default randomizer's constructor (spotmicro/spot_gym_env.py:107; "
+                         "spotmicro/spot_env_randomizer.py:37) and is not reseeded from the environment seed, so a "
+                         "seed does not repeat a trajectory and successive resets draw new physical properties; no "
+                         "seeded or exact replay is claimed",
+            },
+            "timestep_ms": 10.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts, not F2: Spot.Step calls PyBullet's stepSimulation "
+                "(spotmicro/spot.py:824) on spot.urdf (spotmicro/spot.py:375-376) with gravity -9.81 "
+                "(spotmicro/spot_gym_env.py:327), self-collision enabled (spotmicro/spot_gym_env.py:89, :339) and the "
+                "plane (spotmicro/spot_gym_env.py:319-320). The motors use PyBullet's default position controller "
+                "(spotmicro/spot.py:441-457) because pd_control_enabled and accurate_motor_model_enabled default to "
+                "False (spotmicro/spot_gym_env.py:91, :93); no actuator or motor model is claimed",
+                "no sensor, actuator or process noise is modelled: SENSOR_NOISE_STDDEV is five zeros "
+                "(spotmicro/spot.py:87), observation_noise_stdev defaults to it (spotmicro/spot_gym_env.py:88) and "
+                "Spot._AddSensorNoise returns the observation unchanged (spotmicro/spot.py:1080-1084)",
+                "SpotEnvRandomizer randomizes base and leg mass, battery voltage, motor damping and foot friction at "
+                "every reset (spotmicro/spot_gym_env.py:359-360; spotmicro/spot_env_randomizer.py:42-81). It draws "
+                "from numpy's global generator, seeded 0 when the default instance is constructed "
+                "(spotmicro/spot_env_randomizer.py:37), not from the environment seed, so physical parameters change "
+                "between resets and a seed does not control them",
+                "reset is full for the episode state but does not recreate the PyBullet world: hard_reset defaults to "
+                "False (spotmicro/spot_gym_env.py:101) and is assigned only after the constructor's initial reset "
+                "(spotmicro/spot_gym_env.py:254, :285); later resets snap the robot to its initial pose, clear the "
+                "observation history and reset the episode counters (spotmicro/spot_gym_env.py:355-360, :372-380; "
+                "spotmicro/spot.py:390-408) but do not call resetSimulation",
+                "snapshot_restore is false: spotGymEnv defines reset, seed, step and render "
+                "(spotmicro/spot_gym_env.py:301, :382, :396, :442) but no get_state or set_state, and no checkpoint "
+                "profile is declared",
+                "the served render=False path selects BulletClient with no connection mode, which tries "
+                "SHARED_MEMORY and then DIRECT (spotmicro/spot_gym_env.py:264-268; "
+                "spotmicro/util/bullet_client.py:25-31); there is no GUI camera, and step sleeps only in the "
+                "rendering branch (spotmicro/spot_gym_env.py:416-423), so realtime_factor 0 and clock lockstep",
+                "the source states no wall-clock duration for one step or for reset; no duration is claimed",
+                "height_field defaults to False (spotmicro/spot_gym_env.py:115) and AutoStepper defaults to False "
+                "(:117), so no terrain or open-loop gait state machine is part of the served deployment",
+                "no physical device was compared with the simulator: F3 is not claimed and no validation record "
+                "exists",
+            ],
+        },
     }

@@ -18,11 +18,13 @@ by ``gymnasium.make(env_id)`` through ``GymnasiumDriver.open_native`` after impo
 upstream integration test imports the package for exactly that reason before ``gym.make``
 (``tests/test_integration.py:3-7``).  That path needs the upstream package and was not run here (README.md).
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002):
-every member of ``device.schema.json`` that applies to a simulator without a physical counterpart.  The environment
-is a discrete state machine with no time base, so ``timestep_ms`` is 0.  Every constant and rule cites a line of the
-clone at the pinned commit (6ded2fcf684727b27b5569688cad6f92bc3bc52b).  This package is model-authored and
-unreviewed; the fake-backend gate is the check that ran in this workspace.
+The class-level ``fidelity`` attribute is the fake backend's own contract (F0): ``fake.py`` is a pure Python
+stand-in that never calls the upstream transition.  The real simulator's complete contract is
+``fidelity_by_backend["sim"]`` (F0): ``SimpleGridEnv`` steps a discrete grid state machine in Python/NumPy and no
+physics engine is involved.  The two backends therefore publish different contracts even though both model the same
+grid world.  Every constant and rule cites a line of the clone at the pinned commit
+(6ded2fcf684727b27b5569688cad6f92bc3bc52b).  This package is model-authored and unreviewed; the fake-backend gate is
+the check that ran in this workspace.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -85,41 +87,104 @@ class SimpleGrid(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's own contract (FID-002).  fake.py re-implements the clone's discrete state machine and
+    #: never calls the upstream SimpleGridEnv.step (simple_grid.py:82-114), so the level is F0 and the gaps say what
+    #: the stand-in leaves out.  The real simulator's complete contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "gymnasium:SimpleGrid-4x4-v0",
+        # Not the upstream environment: upstream steps SimpleGridEnv.step (simple_grid.py:82-114).
+        "engine": "analytic:FakeSimpleGridEnv (pure Python stand-in; upstream SimpleGridEnv.step not called)",
         "fidelity_level": "F0",
         "determinism": {
+            # The fake reseeds Python's random.Random (fake.py:151-156).  Upstream reset(seed) calls
+            # gymnasium.Env.reset(seed=seed) (simple_grid.py:68) and samples from numpy's generator
+            # (simple_grid.py:167-168, grid.py:160).  cap.world.seed.v1 stores the seed for the next reset.
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) seeds the environment's numpy generator (simple_grid.py:68) and the sampled start "
-                     "and goal (simple_grid.py:167-168); after that the grid transition is deterministic, and "
-                     "cap.world.seed.v1 supplies the seed of the next reset.  The fake draws those positions with "
-                     "Python's random.Random instead of numpy's Generator, so one seed gives different positions on "
-                     "the two.  The environment has no time base: timestep_ms is 0 and every cap.world.step.v1 tick "
-                     "is one state transition.",
+            "notes": "the fake reseeds Python's random.Random from reset(seed); upstream reset(seed) seeds numpy's "
+                     "generator through gymnasium.Env.reset (simple_grid.py:68) and samples the start and goal from "
+                     "it (simple_grid.py:167-168, grid.py:160), so one seed gives different positions on the two. "
+                     "After reset the transition is deterministic, and cap.world.seed.v1 stores the seed for the "
+                     "next reset, so seed_control is parameter",
         },
+        # A tick is one cell transition.  Upstream states no simulated duration: the only timing constant is
+        # render_fps 8 for the renderer (simple_grid.py:20).
         "timestep_ms": 0.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "F0: the environment is a discrete grid state machine with no dynamics: no forces, contacts, friction, "
-            "actuator, sensor or noise model, and a step changes the cell directly",
-            "no wall-clock pacing: realtime_factor 0 and timestep_ms 0, so only commands advance the state and no "
-            "simulated time passes",
-            "no physical device is modelled and the model was never validated against one",
-            "the fake backend is a pure-Python re-implementation of the clone's state machine; it samples the start "
-            "and goal with Python's random.Random while upstream samples them from numpy's generator "
-            "(simple_grid.py:68 and :167-168), so one seed gives different positions on the two, and it was not "
-            "compared with the upstream environment",
+            "absence of dynamics: the fake re-implements the clone's discrete grid transition in plain Python and "
+            "never calls the upstream SimpleGridEnv.step (simple_grid.py:82-114); no forces, contacts, friction, "
+            "actuators, sensors or noise are modelled, and a step changes the cell directly",
+            "the fake samples the start and goal with Python's random.Random while upstream samples them from "
+            "numpy's generator (simple_grid.py:68, :167-168 and grid.py:160), so one seed gives different positions "
+            "on the two, and the fake was not compared with the upstream environment",
             "the fake models the 200-step TimeLimit that gymnasium.make adds to SimpleGrid-4x4-v0 "
-            "(gym_simplegrid/__init__.py:31) itself, because the bridge drives an environment object and does not "
-            "call gymnasium.make; the upstream SimpleGridEnv class alone does not truncate when max_steps is None",
-            "snapshot and restore are not offered: SimpleGridEnv exposes no get_state or set_state",
-            "rendering is not exposed: the environment's human, rgb_array and ansi modes (simple_grid.py:20 and "
-            ":116-128) need matplotlib, and cap.world.render.v1 is unbound",
+            "(gym_simplegrid/__init__.py:28-33) itself, because the bridge drives an environment object and does not "
+            "call gymnasium.make; the upstream SimpleGridEnv class alone does not truncate when max_steps is None "
+            "(simple_grid.py:108-112)",
+            "no simulated timestep is modelled: a tick is one cell transition, timestep_ms is 0, and no wall-clock "
+            "pacing is claimed (realtime_factor 0)",
+            "rendering is not modelled: the fake has no renderer and the upstream render modes "
+            "(simple_grid.py:20 and :116-128) need matplotlib; cap.world.render.v1 is unbound",
+            "the clone exposes no get_state/set_state (the served surface is reset, step, render and close, "
+            "simple_grid.py:57-131), so snapshot and restore are not offered",
+            "no physical device is modelled and the fake was not validated against one",
         ],
+    }
+    #: The sim backend's complete contract.  ``gymnasium.make("SimpleGrid-4x4-v0")`` imports ``env_module`` and builds
+    #: the real ``SimpleGridEnv`` (gym_simplegrid/__init__.py:28-33), which steps itself in ``SimpleGridEnv.step``
+    #: (simple_grid.py:82-114): a discrete grid state machine with no physics engine (the class documents itself as a
+    #: pure state-machine implementation, simple_grid.py:14, and a step sets the cell directly, :90-96).  F0:
+    #: positions and state transitions are modelled directly, so the level table claims no rigid-body dynamics or
+    #: contacts (MHS/spec/05-fidelity.md section 2.3).
+    #: determinism seeded: reset calls gymnasium.Env.reset(seed=seed) (simple_grid.py:68), which seeds
+    #: self.np_random, and the start and goal are sampled from it (simple_grid.py:167-168, grid.py:160); the step has
+    #: no randomness.  cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+    #: timestep_ms 0: upstream states no simulated timestep; a tick is one state transition and the only timing
+    #: constant is metadata render_fps 8 for the renderer (simple_grid.py:20).  realtime_factor 0 and clock lockstep:
+    #: only a step command advances the state (simple_grid.py:82-114); nothing sleeps.
+    #: reset full: reset sets start, goal, agent, step_count, reward and last_action (simple_grid.py:68-80).
+    #: snapshot_restore false: the clone defines reset (simple_grid.py:57), step (:82), render (:116) and close
+    #: (:130), and no get_state/set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "custom:gym_simplegrid.SimpleGridEnv (Python/NumPy discrete grid state machine; no physics "
+                      "engine)",
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset calls gymnasium.Env.reset(seed=seed) (simple_grid.py:68), which seeds "
+                         "self.np_random; _parse_loc_option samples the start and goal from that generator with "
+                         "GridModel.sample_valid_xy (simple_grid.py:167-168, grid.py:160). The step has no "
+                         "randomness, so one seed and one action sequence repeat a trajectory; cap.world.seed.v1 "
+                         "stores the seed for the next reset, so seed_control is parameter",
+            },
+            "timestep_ms": 0.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "no physics: SimpleGridEnv.step is a discrete cell transition (simple_grid.py:82-114) and models "
+                "no forces, contacts, friction, gravity, actuators, sensors or noise; positions and state "
+                "transitions are set directly (simple_grid.py:14 and :90-96)",
+                "no simulated timestep is stated: a tick is one state transition and timestep_ms is 0; the only "
+                "timing constant is metadata render_fps 8 for the renderer (simple_grid.py:20), which does not "
+                "define simulated time",
+                "no wall-clock pacing (realtime_factor 0): only cap.world.step.v1 advances the state "
+                "(simple_grid.py:82-114)",
+                "rendering (human, rgb_array or ansi, simple_grid.py:20 and :116-128) is not part of the served "
+                "step; cap.world.render.v1 is unbound and no camera or display is modelled",
+                "snapshot_restore is false: the clone defines reset (simple_grid.py:57), step (:82), render (:116) "
+                "and close (:130), and no get_state/set_state",
+                "the served environment is the 200-step TimeLimit wrapper gymnasium.make adds for "
+                "SimpleGrid-4x4-v0 (gym_simplegrid/__init__.py:28-33); the unwrapped SimpleGridEnv alone does not "
+                "truncate when max_steps is None (simple_grid.py:108-112)",
+                "no physical device is modelled or was compared: the simulator has no hardware counterpart, so F3 "
+                "is not claimed",
+            ],
+        },
     }

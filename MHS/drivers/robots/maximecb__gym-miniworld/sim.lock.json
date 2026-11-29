@@ -54,7 +54,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:9de2892034de8cf09775f475bd6d3f382902e90b1be3ef96e132769d2795c6c3",
+  "digest": "sha256:a336c9ec9d08f50fa8f71520d0b785713a55e8b061220bb429e2318019384281",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -64,6 +64,6 @@
   ]
  },
  "fake_gate_digest": "sha256:7d4fee74f7e80c00b2c2f9b8cb629a6e38c549d58ed496235691ebe0f2430d9b",
- "checked_at": "2026-11-18",
+ "checked_at": "2026-11-28",
  "notes": "the gate ran under Xvfb, a virtual X display with Mesa software OpenGL, because the upstream opens a window (nothing was shown on a screen)"
 }

@@ -15,8 +15,12 @@ it (``MHS.SAFETY.LIMITS_UNSET``, before any native call) until the site's ``site
 The device is simulated (R0): there is no hardware backend, no physical UR5 or Robotiq gripper is driven, and there is
 no operator-required bound.  MuJoCo and mujoco-py are not installed where the acceptance gate runs, so
 ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py): it parses the same MJCF file for the joint
-and actuator shape but integrates a placeholder motion, not MuJoCo's physics.  A backend name that ``backends`` does
-not list (``sim``) imports the real ``mujoco`` module and loads the same file; that path was not run here.
+and actuator shape but integrates a placeholder motion, not MuJoCo's physics.  The class-level ``fidelity`` is that
+stand-in's F0 contract; ``fidelity_by_backend["sim"]`` is the real simulator's F1 contract (the real ``mujoco`` module
+stepping the same file with ``mujoco.mj_step``).  A backend name that ``backends`` does not list (``sim``) imports the
+real ``mujoco`` module and loads the same file; the orchestrator's recorded run of that backend is in
+``sim.lock.json``.  The author's gate could not import MuJoCo, so the sim contract cites the upstream lines that state
+its values and says where the clone states nothing.
 
 The model file is read from the read-only upstream clone at the pinned commit (it is never copied into this package
 and never imported).  The upstream ``environment.py`` is a task environment around the model: its reset applies
@@ -94,38 +98,138 @@ class RobotiqUR5(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch, and the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity FID-002).  The bridge derives the timestep
-    #: from the model and the lockstep clock; the values are written out so the whole contract reads in one place.
+    #: The fake backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, "Choosing the shape").
+    #: ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: it parses the same
+    #: MJCF for the joint and actuator shape but integrates a placeholder first-order motion, so it has no
+    #: rigid-body dynamics and cannot claim the model's F1.  The real simulator's contract is
+    #: ``fidelity_by_backend["sim"]`` below; it does not inherit this engine, level or gaps.
     fidelity = {
-        "engine": "mujoco:ur5",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, placeholder first-order motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state; the bridge takes no "
-                     "working seed input and cap.world.reset.v1 restores the model defaults, so a run repeats on the "
-                     "same engine but no seed selects a different state.  The package's fake is deterministic too, "
-                     "but its placeholder motion is not the engine's physics",
+            "notes": "the stand-in draws no random numbers: its mj_resetData restores its zero state and its mj_step "
+                     "applies the same first-order update for the same ctrl sequence, so a run repeats exactly. The "
+                     "bridge's reset accepts a seed for the class contract but does not use it. That repeatability is "
+                     "the placeholder in fake.py, not MuJoCo's mj_step",
         },
+        # fake.py reads the model's <option timestep="0.02"> (xmls/lab_env.xml:4) and advances data.time by it.
         "timestep_ms": 20.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the model for the joint "
-            "dimensions, the actuator count, the control targets and the absent ctrlrange, but integrates a "
-            "placeholder first-order motion and resolves no contact, equality, tendon, mesh, texture, sensor or "
-            "camera",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. It parses the "
+            "model for the 14 one-DOF joints, the four target bodies, the twelve actuators and the absent ctrlrange "
+            "(xmls/lab_env.xml:74-207, :232-243), then moves each actuated joint by a placeholder fraction of the "
+            "remaining distance to its control target; it computes no inertia, torque, gravity, contact, friction, "
+            "equality or actuator dynamics, so it produces no MuJoCo trajectory",
+            "the stand-in loads no STL mesh or texture and resolves no contact, equality, tendon, sensor or camera; "
+            "the model's four ball joints and four target bodies keep their placeholder zero qpos, not the model's "
+            "qpos0 (a ball joint's MuJoCo default is the identity quaternion), and its touch sensors "
+            "(xmls/lab_env.xml:247-251) and cameras (:42-49) are not read",
+            "the stand-in exposes no mj_getState/mj_setState/mj_stateSize, so the bridge uses its basic checkpoint "
+            "profile (time, qpos, qvel, act and ctrl), not MuJoCo's full integration state",
             "the upstream environment.py task interface is NOT COVERED: its reset applies initial_pos (:16-23) and "
             "joint_pos (:24-27, :89-92), its step maps a four-element action to three joint angles and a gripper "
             "sequence (:103-141), and get_state returns two cropped noisy 214 by 214 camera images plus the "
             "grasp/danger vector (:170-188); the MuJoCo bridge instead exposes mj_resetData/mj_step and the model "
             "integration state, so the camera arrays and the task-level outputs are not served",
-            "the model declares no actuator ctrlrange (xmls/lab_env.xml:232-243), "
-            "so the bridge publishes action.ctrl operator_required: a step that sets it is refused until the site's site-limits.json bounds it, and site-limits.example.json is operator example data, not a model bound; the values are simulated controls in the model's units and nothing was validated "
-            "against a real UR5 or Robotiq gripper",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine, and the sim backend that imports mujoco was not run",
+            "the model declares no actuator ctrlrange (xmls/lab_env.xml:232-243), so the bridge publishes "
+            "action.ctrl operator_required: a step that sets it is refused until the site's site-limits.json bounds "
+            "it, and site-limits.example.json is operator example data, not a model bound; the values are simulated "
+            "controls in the model's units",
+            "the published timestep_ms 20 ms is read from the model option, but the fake's state advance is a "
+            "placeholder and does not establish MuJoCo timing or determinism; no wall-clock pacing is modelled",
+            "the fake was not compared with MuJoCo or a measured UR5 or Robotiq 85; no physical device is modelled, "
+            "and this author's gate could not import MuJoCo (the recorded run of the sim backend is sim.lock.json)",
         ],
+    }
+    #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
+    #: MujocoBridge imports the real ``mujoco`` library and steps the same model with ``mujoco.mj_step``; the
+    #: upstream lab_env steps its MuJoCo MjSim the same way (environment.py:2, :75-76, :121).  Each value cites the
+    #: upstream line that states it; where the clone states nothing, the gaps say so rather than inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # MuJoCo is the library the upstream imports through mujoco_py (environment.py:2, :75-76) and steps
+            # (environment.py:121, :193); the model is '<mujoco model="ur5">' (xmls/lab_env.xml:1).  The recorded
+            # sim environment installs the modern ``mujoco`` wheel (sim.lock.json), not the README's MuJoCo 1.5.0
+            # and mujoco-py (README.md:5-6); see gaps.
+            "engine": "mujoco:ur5 (mujoco.mj_step on xmls/lab_env.xml)",
+            # F1: mj_step integrates the model's rigid bodies and contacts (xmls/lab_env.xml:1, :21-207) with
+            # direct-torque motors (:232-243).  Not F2: the served state has no actuator, sensor or noise model;
+            # the model's touch sensors (:247-251) and cameras (:42-49) are not exposed by the bridge.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone calls no seed for the MJCF physics; its only random draw is np.random.randn in the
+                # task-level image noise (environment.py:236-241, called at :184-185), which this bridge does not run.
+                # The served reset is mj_resetData and ignores cap.world.reset.v1's seed.  The clone states no
+                # determinism claim, so the contract makes none.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone states no determinism claim or seed control for the MJCF physics: it calls no "
+                         "seed, and its only random draw is np.random.randn in the task-level image noise "
+                         "(environment.py:236-241, called at :184-185), which the served MuJoCo bridge does not run. "
+                         "The bridge's reset restores the model defaults with mj_resetData and ignores "
+                         "cap.world.reset.v1's seed, so no seed selects or replays a trajectory. MuJoCo repeats a "
+                         "run from one state for a fixed build, model and options, but the clone does not state it",
+            },
+            # The model's <option timestep="0.02"> (xmls/lab_env.xml:4) is the 20 ms physics step; the bridge reads
+            # the same model option.
+            "timestep_ms": 20.0,
+            # The upstream advances MuJoCo with self.sim.step and calls no sleep (environment.py:121, :193); the
+            # clone states no realtime factor, and 0 is the SDK bridge's lockstep deployment, not an upstream constant.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served mj_step; the upstream lab_env advances it inside
+            # self.sim.step (environment.py:121, :193) and the model declares no clock.
+            "clock": "lockstep",
+            # The bridge reset is mj_resetData + mj_forward and restores the full model defaults (qpos, qvel, ctrl,
+            # time).  The upstream lab_env.reset writes qpos from initial_pos/joint_pos and ctrl[0:4] but does not
+            # reset qvel or time (environment.py:81-94), so it is not the served full reset.
+            "reset": "full",
+            # The real mujoco module provides mj_getState/mj_setState/mj_stateSize, so the bridge restores
+            # mjSTATE_INTEGRATION.  The clone states nothing about snapshot/restore; see gaps.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics only: mj_step integrates the model's rigid bodies and contacts "
+                "(xmls/lab_env.xml:1, :21-207) with direct-torque motors (:232-243) and the joint damping, "
+                "frictionloss and gear defaults (:12-19). The model sets gravity 0 0 0 (:4), and the served state "
+                "exposes no actuator, sensor or noise model, so F2 is not claimed; the touch sensors (:247-251) "
+                "and cameras (:42-49) are declared but the bridge exposes only time, qpos, qvel, ctrl and the "
+                "checkpoint, not sensor or image arrays",
+                "the upstream environment.py task interface is NOT COVERED: its reset applies initial_pos (:16-23) "
+                "and joint_pos (:24-27, :89-92), its step maps a four-element action to three joint angles and a "
+                "gripper sequence (:103-141), and get_state renders 960 by 720 camera images, crops two 214 by 214 "
+                "windows, adds unseeded Gaussian noise and returns them with the grasp/danger vector (:170-188, "
+                ":236-241); the MuJoCo bridge instead exposes mj_resetData/mj_step and the model integration "
+                "state, so the camera arrays and task-level outputs are not served",
+                "the served reset is the SDK bridge's mj_resetData + mj_forward and is full; upstream lab_env.reset "
+                "writes qpos from initial_pos/joint_pos and ctrl[0:4] but does not reset qvel or time "
+                "(environment.py:81-94), so the upstream task reset is not the served full reset",
+                "the clone states no determinism claim or seed control for the MJCF physics: it calls no seed, and "
+                "its only random draw is np.random.randn in the task-level image noise (environment.py:236-241, "
+                "called at :184-185), which the served bridge does not run. The served reset ignores "
+                "cap.world.reset.v1's seed, so no seed replays a trajectory; MuJoCo may repeat a fixed run but the "
+                "clone does not state it",
+                "no wall-clock pacing: realtime_factor 0 is the SDK bridge's lockstep deployment; the clone states "
+                "no realtime factor and calls no sleep (the time import at environment.py:5 is not used for pacing), "
+                "and simulated time advances only by the model's 20 ms mj_step (xmls/lab_env.xml:4)",
+                "the clone states nothing about snapshot/restore; the served snapshot is the SDK bridge's MuJoCo "
+                "integration-state codec (mj_getState/mj_setState), and it does not certify callbacks, plugins, "
+                "RNG or hardware fidelity",
+                "the served model declares no actuator ctrlrange (xmls/lab_env.xml:232-243), so action.ctrl is "
+                "operator_required and site-limits.example.json is operator example data, not a model bound; the "
+                "values are simulated controls and nothing was validated against a physical UR5 or Robotiq 85",
+                "the upstream requires MuJoCo 1.5.0 and mujoco-py (README.md:5-6; environment.py:2), while the "
+                "recorded sim environment installs the modern mujoco wheel (sim.lock.json: pip install mujoco, "
+                "mujoco 3.17.0); the engine is MuJoCo, but not the upstream's exact build",
+                "no physical UR5 or Robotiq 85 was compared or measured: the upstream is a simulator repository "
+                "(README.md:2) with no hardware record, and F3 is not claimed",
+                "this contract is the sim backend only; the fake backend is the separate F0 stand-in (fake.py) and "
+                "was not compared with this simulator",
+            ],
+        },
     }

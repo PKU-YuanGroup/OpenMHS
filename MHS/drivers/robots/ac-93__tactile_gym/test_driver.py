@@ -100,7 +100,7 @@ class EdgeFollowCases(unittest.TestCase):
         self.assertEqual(device["safety"]["risk_class"], "R0")
         self.assertEqual(device["safety"]["estop"]["kind"], "software")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("analytic:tactile_gym/edge_follow-v0", "F0"))
+                         ("analytic:FakeEdgeFollowEnv (pure Python 2-D kinematic stand-in, no PyBullet)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (100.0, 0, "lockstep"))

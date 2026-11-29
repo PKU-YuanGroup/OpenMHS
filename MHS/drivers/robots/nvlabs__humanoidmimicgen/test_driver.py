@@ -7,7 +7,7 @@ installed where the gate runs, so nothing here compares the stand-in with the re
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -94,17 +94,33 @@ class G1Cases(unittest.TestCase):
         self.assertEqual(output["observation"]["qpos"], FREE_QPOS + [0.0] * 29)
         self.assertEqual(output["observation"]["time"], 0.0)
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:g1_29dof_with_hand_rev_1_0", "F1"))
+        # The fake backend is the stand-in mujoco module, not MuJoCo: F0, with its own engine and gaps.
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("FakeMujoco", fidelity["engine"])
         self.assertEqual(fidelity["timestep_ms"], 2.0)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
-        self.assertEqual(fidelity["reset"], "full")
+        self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
+        self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
+                         ("exact", "none"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 8)
+
+    def test_the_sim_backend_has_its_own_fidelity_contract(self) -> None:
+        driver = load_driver(HERE, backend="fake")
+        self.addCleanup(driver.close)
+        fake = driver.fidelity_for("fake")
+        sim = driver.fidelity_for("sim")
+        self.assertNotEqual(sim, fake)
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("mujoco", "F1"))
+        self.assertEqual(sim["timestep_ms"], 2.0)
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("none", "none"))
+        self.assertEqual((sim["realtime_factor"], sim["clock"]), (0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", True))
+        self.assertTrue(any("no physical" in gap for gap in sim["gaps"]))
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

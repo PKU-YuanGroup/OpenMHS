@@ -30,6 +30,18 @@ Safety: a simulator has no hardware stop; the family serves an e-stop as a latch
 resets until `mhs.safety.reset`, and `safe_state` says that. The package declares no `estop_physical_ref` (it is an
 R2+ hardware requirement).
 
+Fidelity: `driver.py` publishes two contracts. The class-level `fidelity` is the fake backend's F0 contract (a pure
+Python vertical force-balance stand-in that never calls PyBullet; `fake.py:86-100`). `fidelity_by_backend["sim"]` is
+the real simulator's F1 contract: PyBullet (imported at `gym_pybullet_drones/envs/BaseAviary.py:12`, stepped at
+`:368-370`, default `Physics.PYB` at `gym_pybullet_drones/envs/CtrlAviary.py:18`) integrates the ground plane and the
+CF2X URDF under gravity (`BaseAviary.py:478-491`) at the 1/240 s physics timestep (`BaseAviary.py:77-83`, `:481`).
+The reset accepts a seed and re-creates the simulation at the fixed initial poses (`BaseAviary.py:220-255`); the
+served methods are reset, step and close (`BaseAviary.py:220-258`, `:259-383`, `:416-421`), so snapshot/restore is
+false. The served defaults do not include the optional ground-effect, drag, downwash or DYN physics
+(`CtrlAviary.py:18`, `BaseAviary.py:343-370`), the commanded RPM is applied directly as forces and a yaw torque
+without actuator dynamics (`BaseAviary.py:693-711`), the observation has no sensor noise or camera output
+(`BaseAviary.py:38`, `:133-140`), and no physical drone was compared (no F3).
+
 Tags: quadrotor, drone, ctrl-aviary, pybullet, reinforcement-learning, simulation, gymnasium
 
 Sim path: `env_module = "gym_pybullet_drones"` names the module whose import runs the module-level registration at

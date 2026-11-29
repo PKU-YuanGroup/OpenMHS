@@ -44,10 +44,14 @@ actuator, `actuator_ctrlrange`). The class source is `upstream_code` and the ref
 `operator_required` bound is needed. The ranges above are the model's actuator control ranges, not a claim about a
 physical robot.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not MuJoCo. It parses the scene and its
-includes for the actuator count and control ranges, the free-joint layout and the qpos/qvel dimensions, but its
-integration is a placeholder first-order motion, and it resolves no mesh, contact, equality, tendon or actuator
-constraint. MuJoCo was not importable where the gate ran (no network, no pip), so no trajectory was compared with the
-real engine. The gaps are listed in the `fidelity` attribute of `driver.py`.
+Fidelity: the class-level `fidelity` in `driver.py` is the fake backend's own contract (F0): `fake.py` is a stand-in
+for the MuJoCo library, not MuJoCo. It parses the scene and its includes for the actuator count and control ranges,
+the free-joint layout and the qpos/qvel dimensions, but its integration is a placeholder first-order motion, and it
+resolves no mesh, contact, equality, tendon or actuator constraint. Its gaps are in that object. The real simulator
+is the `sim` backend (the family's real `mujoco` import, loaded from the same scene and stepped with `mujoco.mj_step`,
+`panda_bimanual_assembly_env.py:523`); its complete contract is `fidelity_by_backend["sim"]` in `driver.py` (F1, a
+2.0 ms physics step from `arena_arm_hand_bimanual_assembly.xml:7`, no wall-clock pacing). No physical Panda or
+Allegro hardware is modelled and no physical device was compared. The upstream environment file pins `mujoco=3.4.0`
+(`environment-dexjoco.yaml:11`), while `sim.lock.json` records `mujoco==3.17.0` for the recorded container run.
 
 Tags: dexjoco, bimanual, dexterous-manipulation, panda, allegro, mujoco, simulation

@@ -89,7 +89,10 @@ class ActCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:bimanual_viperx_insertion", "F1"))
+        # The fake backend publishes its own F0 stand-in contract; the real MuJoCo simulator's F1 contract is
+        # selected by fidelity_by_backend["sim"] and is not visible on this backend.
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("FakeMujoco", fidelity["engine"])
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
 

@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.driver.loader import driver_class
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -90,12 +91,24 @@ class FfwBg2Cases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:ffw_bg2", "F1"))
-        # MuJoCo reset has no seed-control contract; state API presence proves no determinism.
-        self.assertEqual(fidelity["determinism"]["kind"], "none")
-        self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (2.0, 0, "lockstep"))
+        # The served backend is the package's F0 stand-in (fake.py), not the real MuJoCo simulator: its own
+        # contract says so, and the simulator's contract is declared separately as fidelity_by_backend["sim"].
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeMujoco"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
+                         ("exact", "none"))
+        self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
+                         (2.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_sim_backend_publishes_its_own_contract(self) -> None:
+        cls = driver_class(HERE)
+        fake, sim = cls.fidelity, cls.fidelity_by_backend["sim"]
+        self.assertEqual(fake["fidelity_level"], "F0")      # the stand-in, not the engine
+        self.assertEqual(sim["fidelity_level"], "F1")       # the real MuJoCo mj_step
+        self.assertTrue(sim["engine"].startswith("mujoco:"), sim["engine"])
+        self.assertNotEqual(fake, sim)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

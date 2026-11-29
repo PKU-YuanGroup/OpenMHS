@@ -46,11 +46,27 @@ model facts, not limits declared by this driver.
 
 ## Fidelity and safety
 
-The fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo.  It reads the scene and its `g1.xml`
-include for the two free joints, the 43 hinge joints, the 43 position actuators and the 29 inherited control ranges
-(the 14 finger actuators have none), and the 0.005 s option step, but its integration is a placeholder first-order
-motion and it resolves no contact, gravity, damping, joint limit, force limit, sensor or camera.  MuJoCo was not importable where the gate ran, so no trajectory
-was compared with the real engine.  The gaps are listed in the `fidelity` attribute of `driver.py`.
+Fidelity is split by backend.  The class-level `fidelity` in `driver.py` is the fake backend's F0 contract:
+`fake.py` is a stand-in for the MuJoCo library, not MuJoCo.  It reads the scene and its `g1.xml` include for the two
+free joints, the 43 hinge joints, the 43 position actuators, the 29 inherited control ranges (the 14 finger
+actuators have none) and the 0.005 s option step, but its integration is a placeholder first-order motion and it
+resolves no contact, gravity, damping, joint limit, force limit, sensor or camera.  Its engine names the analytic
+stand-in, its level is F0, and its gaps say what it leaves out.  MuJoCo was not importable where the fake gate ran,
+so no trajectory of the stand-in was compared with the real engine.
+
+`fidelity_by_backend["sim"]` is the real simulator's complete F1 contract: the `mujoco` library loads `scene.xml`
+(`run.py:42`, `:524-526`) and steps it with `mujoco.mj_step` (`run.py:667`) at the model's 0.005 s timestep
+(`g1.xml:4`; `run.py:527`).  The runner decimates the policy by 4 (`run.py:623`, `:664-669`), a 20 ms control period,
+while the served `cap.world.step.v1` applies the action every 5 ms tick.  F1 is rigid-body dynamics with contacts
+(`g1.xml:1-6`; `scene.xml:1`, `:8`, `:38-39`, `:49-92`); F2 is not claimed because no actuator, sensor or noise
+model is exposed beyond the MJCF's own kp/kv, armature and force-range values (`g1.xml:93-382`, `:401-449`), and F3
+is not claimed because no physical G1 was compared.  The clone contains no seed or RNG code and its loop advances by
+wall time (`run.py:659-669`), so the sim contract makes no determinism claim; the served reset restores the model
+defaults with `mj_resetData` and ignores the reset seed.  The served reset is full, the clock is lockstep and
+`realtime_factor` is 0 because the synchronous bridge does not run the runner's wall-clock loop.  The upstream
+runner also overwrites `model.dof_armature` (`run.py:485-505`, called at `:528`), writes a custom reset pose and
+clears its controller state (`run.py:637-655`); those task steps are not served, and the gaps say so.  `sim.lock.json`
+records the separate orchestrator run of this sim backend; the fake gate above does not import MuJoCo.
 
 The device is simulated (R0): there is no hardware backend and no e-stop path to a machine.  The e-stop is the runtime's software latch; after it no step or reset is accepted until `mhs.safety.reset`
 clears the latch, and the state stays readable.

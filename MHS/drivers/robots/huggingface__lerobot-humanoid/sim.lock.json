@@ -48,15 +48,16 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:8e1b1194b1c67c103f37cc310564f24de29de70b3b0de3bae2e1042582d8cabf",
+  "digest": "sha256:8ab252a0907870a0a231a0718565cc9a3ee04e0be8db9813bf2f2a5055ba730a",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:7c887bce306fe6be6a817777102134003570b9431526b18aa7d873b9ff71ba96",
- "checked_at": "2026-11-17",
- "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it)"
+ "checked_at": "2026-11-28",
+ "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): lerobot-humanoid-design, lerobot-humanoid-hardware, lerobot-humanoid-identification, lerobot-humanoid-identification/lerobot-humanoid-models, lerobot-humanoid-model, lerobot-humanoid-runtime, lerobot-humanoid-runtime/lerobot, lerobot-humanoid-runtime/robot/lerobot-humanoid-model"
 }

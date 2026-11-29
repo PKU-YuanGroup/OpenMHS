@@ -33,7 +33,7 @@
    "numpy<2"
   ],
   "resolved": [
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "gym==0.23.1",
    "gym-notices==0.1.0",
    "numpy==1.26.4",
@@ -45,7 +45,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:c3e76b8760fdcc43aff17491d638f11dbf0f307a27e2d3efc9f3c854578de1a6",
+  "digest": "sha256:240c0b30f775da3717c52341db078fc7f9354e0c9ecd91f8b80162b042308024",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -55,5 +55,5 @@
   ]
  },
  "fake_gate_digest": "sha256:f92b22ca4ec245810d266e9bc00df69433eb414918e6fdf403719a723fdd0a90",
- "checked_at": "2026-11-18"
+ "checked_at": "2026-11-28"
 }

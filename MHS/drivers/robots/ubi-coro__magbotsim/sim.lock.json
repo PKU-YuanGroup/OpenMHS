@@ -33,12 +33,12 @@
   ],
   "resolved": [
    "absl-py==2.5.1",
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "contourpy==1.3.3",
    "cycler==0.12.1",
    "etils==1.15.0",
    "farama-notifications==0.0.6",
-   "fonttools==4.68.0",
+   "fonttools==4.69.1",
    "fsspec==2026.9.0",
    "glfw==2.11.0",
    "gymnasium==1.4.0",
@@ -47,7 +47,7 @@
    "matplotlib==3.11.2",
    "mujoco==3.13.0",
    "numpy==2.4.6",
-   "packaging==26.3",
+   "packaging==26.4",
    "pettingzoo==1.27.0",
    "pillow==13.0.0",
    "pyopengl==3.1.10",
@@ -65,7 +65,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:6f4f19f4eb5aff68ca21ca03f215bcb77adcd6b0c0871f751dbf7d2c03452bab",
+  "digest": "sha256:ef8dee95bca6ce0a25dee4be34ed4ea700abda0724f0d8984eac7b9b934e51a3",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -75,5 +75,5 @@
   ]
  },
  "fake_gate_digest": "sha256:6794248dda8610ede5f47737f5d3b2b453331bafbe829fb3749edd385f6bb9ff",
- "checked_at": "2026-11-18"
+ "checked_at": "2026-11-28"
 }

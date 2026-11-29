@@ -23,6 +23,22 @@ generated from the driver, not from this page.
 | dt is the model timestep multiplied by frame_skip | upstream_code | robohive/envs/env_base.py:521-522 |
 | The observation vector is built by concatenating the declared observation keys, so its width is the sum of the key lengths | upstream_code | robohive/envs/env_base.py:334 |
 | A reset samples the target site position uniformly from target_xyz_range with the environment random generator | upstream_code | robohive/envs/arms/reach_base_v0.py:100-103 |
+| The default simulation backend is MuJoCo: SimBackend.get_sim_backend returns MUJOCO when sim_backend is unset or 'MUJOCO', and only an explicit 'MUJOCO_PY' requests mujoco_py | upstream_code | robohive/physics/sim_scene.py:26-33 |
+| SimScene.get_sim builds DMSimScene for the MUJOCO backend | upstream_code | robohive/physics/sim_scene.py:64-69 |
+| DMSimScene loads the scene as a dm_control.mujoco.Physics and advances it with Physics.step(substeps) | upstream_code | robohive/physics/mj_sim_scene.py:37-54 |
+| The FrankaReachFixed-v0 scene is a MuJoCo rigid-body model of a Franka arm, a table and a target site | upstream_code | robohive/envs/arms/franka/assets/franka_reach_v0.xml:20-40 |
+| The environment loads that scene into MuJoCo with SimScene.get_sim in its constructor | upstream_code | robohive/envs/env_base.py:58-62 |
+| MujocoEnv.step clips the action, then calls robot.step with step_duration=self.dt and realTimeSim=self.mujoco_render_frames | upstream_code | robohive/envs/env_base.py:260-265 |
+| mujoco_render_frames defaults to False, so the served environment does not request realTimeSim | upstream_code | robohive/envs/env_base.py:84 |
+| robot.step advances the simulation with sim.advance over int(step_duration/sim.step_duration) frames and sleeps only when the robot is hardware or realTimeSim is true | upstream_code | robohive/robot/robot.py:682-700 |
+| A reset calls sim.reset(), writes the feasible qpos and qvel and runs sim.forward | upstream_code | robohive/robot/robot.py:755-761 |
+| MujocoEnv exposes get_env_state and set_env_state for the full environment state | upstream_code | robohive/envs/env_base.py:546-599 |
+| MujocoEnv.__init__ calls self.seed(seed) | upstream_code | robohive/envs/env_base.py:56 |
+| MujocoEnv.seed stores the input seed and creates np_random with gym.utils.seeding.np_random(seed) | upstream_code | robohive/envs/env_base.py:483-489 |
+| The FrankaReachFixed-v0 registration passes model_path, config_path, the site names and target_xyz_range, not seed | upstream_code | robohive/envs/arms/__init__.py:25-31 |
+| The fixed variant's target_xyz_range has low and high both [0.2, 0.3, 1.2], so its target sample is constant | upstream_code | robohive/envs/arms/__init__.py:30 |
+| MujocoEnv._reset forwards the reset seed to robot.reset | upstream_code | robohive/envs/env_base.py:496-504 |
+| Robot.reset accepts **kwargs, including the seed, and its body never reseeds np_random | upstream_code | robohive/robot/robot.py:713-780 |
 
 Limits: the driver declares none. The action bound is the environment action space, which the Gymnasium bridge derives
 from the live environment (`Box(-1, 1)` over `sim.model.nu` elements, `robohive/envs/env_base.py:97-99`, with no
@@ -30,13 +46,31 @@ source and the reference `action_space of the fake backend .fake:FakeReachBaseV0
 (1 to `max_ticks`, 10000 by default). The device is simulated (R0), so no limit is `operator_required` and no operator
 overlay is needed.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `robohive:FrankaReachFixed-v0 (MuJoCo)`, level F1
-(rigid-body dynamics with contacts in the upstream model), determinism `seeded` with `seed_control` `parameter`,
-timestep 80 ms (the registration comment's 2 ms at `robohive/envs/arms/__init__.py:24` times `frame_skip` 40 at
-`reach_base_v0.py:53`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say
-that the fake is a kinematic stand-in, that upstream MuJoCo was never run here and that no physical device was
-attached. The fake's array dimensions are test data, not device facts: the scene model lives in a git submodule of
-the clone, so G4 cannot cite it from the pinned commit.
+Fidelity contract (`driver.py`): the class-level `fidelity = {...}` is the FAKE backend's contract: engine
+`analytic:FakeReachBaseV0 (placeholder kinematics, no MuJoCo)`, level F0 (no dynamics: the fake moves joints by a
+fixed gain and never calls MuJoCo), determinism `seeded` with `seed_control` `parameter` (the fake reseeds Python's
+`random.Random`), timestep 80 ms (the registration comment's 2 ms at `robohive/envs/arms/__init__.py:24` times
+`frame_skip` 40 at `reach_base_v0.py:53`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
+restore. Its gaps say that the fake is a kinematic stand-in with placeholder dimensions, that it uses Python's random
+generator instead of upstream's `np_random`, that no wall-clock pacing is claimed, that this package does not wire the
+environment's state methods and that no physical device was compared.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's complete contract: engine
+`mujoco:dm_control.mujoco.Physics (robohive DMSimScene)` (the default MUJOCO backend at
+`robohive/physics/sim_scene.py:26-33`, built as DMSimScene over `dm_control.mujoco.Physics` at
+`robohive/physics/mj_sim_scene.py:37-54` and advanced with `Physics.step` at `:50-54`), level F1 (rigid-body
+dynamics with contacts in the Franka scene), determinism `none` because the registration passes no seed and
+`reset(seed)` reaches `robot.reset`, which never reseeds `np_random` (`robohive/envs/arms/__init__.py:25-31`,
+`robohive/envs/env_base.py:512-513`, `robohive/robot/robot.py:713-780`), timestep 80 ms (one environment step: 40
+frames of 2 ms; the MuJoCo physics step inside it is 2 ms), `realtime_factor` 0, clock `lockstep`, reset `full`, no
+snapshot and restore. Its gaps say that contact and actuator fidelity are model defaults,
+that this contract declares no actuator, sensor or noise model so F2 is not claimed, that the observation carries no
+images or contact forces, that the served target is fixed,
+that no seed-controlled replay or wall-clock pacing is claimed, that this package does not wire the environment's
+`get_env_state`/`set_env_state`, that the backend selection follows the `sim_backend` environment variable, that the
+50-step episode limit is the `TimeLimit` wrapper, and that no physical arm was compared (F3 not claimed). The fake's
+array dimensions are test data, not device facts: the scene model lives in a git submodule of the clone, so G4 cannot
+cite its widths from the pinned commit.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

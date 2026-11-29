@@ -27,11 +27,27 @@ this environment. The device is simulated at R0, so no limit is `operator_requir
 
 ## Fidelity contract
 
-`driver.py` publishes engine `custom:multiworld:GoalGridworld-v0`, level F0 (kinematic/analytic: one tick is one
-move on a grid, no dynamics), determinism `seeded` with `seed_control` `parameter`, `timestep_ms` 0 (event-driven
-model), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot/restore. The `gaps` say that the fake uses
-Python's `random.Random` while upstream's `reset()` draws from the unseeded global numpy generator, that no
-rendering is offered, and that the fake was not compared with the upstream environment.
+Two backends are served and they are different implementations, so `driver.py` publishes two contracts.
+
+The class-level `fidelity` is the **fake** backend's contract (the gate and `reference.json` are generated on that
+backend). It is F0: the pure-Python stand-in is an event-driven analytic grid, `timestep_ms` 0, `realtime_factor` 0,
+clock `lockstep`, reset `full`, no snapshot/restore. Its engine names the stand-in, not the upstream environment. Its
+determinism is `seeded` with `seed_control` `parameter` because the fake seeds Python's `random.Random` from
+`reset(seed)`. Its `gaps` say that the fake re-implements the upstream class and was not compared with it, that it
+uses `random.Random` while upstream uses numpy's global generator, and that it offers no rendering.
+
+`fidelity_by_backend["sim"]` is the **real upstream simulator's** contract (the family's default `gym.make` after
+`env_module` is imported). It is F0: `GoalGridworld` is a pure-Python analytic grid over numpy arrays
+(`goal_gridworld.py:22`, `:128-151`) whose step is its own code (`:104-125`), with cell transitions and no forces or
+contacts (`:88-102`). Determinism is `none` with `seed_control` `none`: `reset()` takes no seed argument
+(`goal_gridworld.py:66`) and draws from numpy's global generator (`:71` and `:83`), which gym's per-environment
+`seed()` does not control. `timestep_ms` is 0.0 because the upstream states no physics timestep or frame-skip
+constant, one step being one cell move (`:88-102`, `:104-115`); `realtime_factor` is 0 because `step` returns
+immediately and the class has no wall clock (`:104-125`); clock is `lockstep`; reset is `full` (`:69-86`); and
+`snapshot_restore` is false because the class has reset and step and no `get_state`/`set_state`. The `gaps` state
+those unstated timing values, the absence of dynamics, the unseeded RNG, the observation-space shape versus the
+flattened 100-float arrays returned by reset and step (`:46-50`, `:79-80`, `:118-119`, `:124-125`), the unserved
+OpenCV renderer (`:19`, `:180-200`), the absence of snapshot/restore, and that no physical device was compared.
 
 ## Entry symbols
 

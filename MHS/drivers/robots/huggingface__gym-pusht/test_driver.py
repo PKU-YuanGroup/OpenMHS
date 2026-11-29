@@ -141,12 +141,20 @@ class PushTCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("gymnasium:gym_pusht/PushT-v0", "F1"))
+        # the inspected endpoint is the fake backend: its own F0 contract, not the real simulator's F1 one
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("analytic:FakePushTEnv", fidelity["engine"])
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (100.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+        # the real simulator's contract is published separately and is not the fake's (G5.FIDELITY_SHARED)
+        from mhs.driver.loader import driver_class
+        simulator = driver_class(HERE).fidelity_by_backend["sim"]
+        self.assertEqual((simulator["engine"], simulator["fidelity_level"]),
+                         ("pymunk:Chipmunk2D (Space.step)", "F1"))
+        self.assertNotEqual(simulator, fidelity)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

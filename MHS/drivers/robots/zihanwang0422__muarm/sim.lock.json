@@ -32,7 +32,7 @@
   "resolved": [
    "absl-py==2.5.1",
    "casadi==3.8.2",
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "cmeel==0.62.0",
    "cmeel-assimp==6.0.5",
    "cmeel-boost==1.90.0",
@@ -85,7 +85,7 @@
    "nvidia-nvshmem-cu13==3.4.5",
    "nvidia-nvtx==13.0.85",
    "opencv-python==5.1.0.95",
-   "packaging==26.3",
+   "packaging==26.4",
    "pillow==12.3.0",
    "pin==4.1.0",
    "pygments==2.21.0",
@@ -113,14 +113,15 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:bfcca264a0667efeca4ae1af990b37dde236931c97dddddc458c5a6165a89df1",
+  "digest": "sha256:cd348d34e8101cca1671e5ab5105bf5c0a4fbbc4860a8f92f28568c4c65d7dae",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:55bca6bcbacc3209b69c9d39b009a1de12849ed184bcd0ad22b1cd2a6a6845ce",
- "checked_at": "2026-11-17"
+ "checked_at": "2026-11-28"
 }

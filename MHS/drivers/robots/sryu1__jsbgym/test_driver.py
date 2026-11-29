@@ -8,7 +8,7 @@ import math
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -119,7 +119,10 @@ class JsbGymCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertIn("jsbgym", fidelity["engine"])
+        # The fake backend publishes its own F0 contract; the real simulator's F1 contract is declared separately
+        # as fidelity_by_backend["sim"] and is checked by a run on that backend.
+        self.assertEqual(fidelity["engine"],
+                         "analytic:FakeNoFGJsbSimEnv (pure-Python kinematic stand-in, no JSBSim)")
         self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
@@ -127,6 +130,25 @@ class JsbGymCases(unittest.TestCase):
                          (200.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_sim_backend_has_its_own_contract(self) -> None:
+        # Read the merged declaration through the opened fake driver; this never opens the real simulator.
+        driver = load_driver(HERE, backend="fake")
+        self.addCleanup(driver.close)
+        fake = driver.fidelity_for("fake")
+        sim = driver.fidelity_for("sim")
+        self.assertNotEqual(fake, sim)
+        self.assertEqual(sim["engine"], "jsbsim:FGFDMExec (JSBSim flight dynamics model)")
+        self.assertEqual(sim["fidelity_level"], "F1")
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]),
+                         ("seeded", "parameter"))
+        self.assertAlmostEqual(sim["timestep_ms"], 1000.0 / 60.0, places=9)
+        self.assertEqual((sim["realtime_factor"], sim["clock"], sim["reset"], sim["snapshot_restore"]),
+                         (0, "lockstep", "full", False))
+        joined = " ".join(sim["gaps"])
+        self.assertIn("simulation.py:194-195", joined)
+        self.assertIn("no ground contact", joined)
+        self.assertIn("no physical device was compared", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

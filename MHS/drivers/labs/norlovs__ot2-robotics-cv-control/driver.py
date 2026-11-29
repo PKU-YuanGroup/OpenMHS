@@ -17,9 +17,10 @@ does not install it as a package, so the factory loads the clone's own ``src`` p
 then imports the wrapper and its ``src.ot2`` package as the real modules (whose relative simulation import,
 ot2_gym_wrapper.py:4, is how the upstream packages it).  That is the upstream's own layout, used from the repository
 root by its scripts (README.md:219; src/integration/test_wrapper.py:1); no module is aliased or replaced and
-``sys.path`` is not changed.  The upstream environment was not run here.  The fidelity contract is the contract of the
-model as deployed (spec 05-fidelity FID-002): the fake is kinematic (F0), has no simulated clock and no physics, and
-its gaps say what is not modelled.
+``sys.path`` is not changed.  The upstream environment was not run here.  The class-level ``fidelity`` is the fake
+backend's contract (F0: a kinematic stand-in with no PyBullet, no simulated clock and no physics), and
+``fidelity_by_backend["sim"]`` is the real simulator's own contract (F1: PyBullet stepped at its 1/240 s default).
+Each entry says what that backend leaves out (spec 05-fidelity FID-002 and FID-041).
 
 Every Fact cites a line of the clone at the pinned commit (a0a621e5a79c32e70c8c97864d256693d3b3eac0).  This package
 is model-authored and unreviewed: it is checked on the fake backend here.
@@ -171,17 +172,20 @@ class OT2DigitalTwin(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: determinism kind and lockstep clock; they are written out so the whole contract reads in one place.
+    #: The class-level contract is the FAKE backend's (fake.py: a pure-Python kinematic stand-in).  The real
+    #: simulator's complete contract is ``fidelity_by_backend["sim"]`` below.  The bridge derives the lockstep clock;
+    #: the whole fake contract is written out so it reads in one place.
     fidelity = {
-        "engine": "pybullet:OT-2-digital-twin",
+        "engine": "analytic:FakeOT2Env (pure-Python kinematic stand-in, no PyBullet)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) fixes the goal draw and the fake's position update is deterministic, so one seed "
-                     "and one action sequence repeat a trajectory; upstream seeds numpy's global generator and runs "
-                     "PyBullet on its own clock, so a seed does not repeat a trajectory across the two",
+            "notes": "the fake's reset(seed) reseeds Python's random.Random; upstream reset(seed) calls "
+                     "np.random.seed(seed) and draws the goal with np.random.uniform (ot2_gym_wrapper.py:38-49). "
+                     "One seed therefore does not repeat on both backends, and no fake trajectory was compared "
+                     "with the upstream environment. cap.world.seed.v1 stores the seed for the next reset, so "
+                     "seed_control is parameter.",
         },
         "timestep_ms": 0.0,
         "realtime_factor": 0,
@@ -189,17 +193,92 @@ class OT2DigitalTwin(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the fake is kinematic: one direct position update per transition, not PyBullet rigid-body dynamics, "
-            "contacts, friction, forces or the simulation clock; no actuator, sensor or noise model",
-            "no simulated time base: timestep_ms is 0 and a step is one discrete transition, not a physical duration",
+            "absence of dynamics: the fake adds the action times a placeholder displacement to its pipette "
+            "position (fake.py); it has no PyBullet, rigid-body integration, gravity, contacts, friction, joint "
+            "motors, droplets or simulated clock",
+            "no simulated time base: timestep_ms is 0.0 and a step is one discrete transition, not a physical "
+            "duration; upstream steps PyBullet once per served step (sim_class.py:226-232)",
             "the PyBullet GUI/DIRECT renderer is not modelled: render() is a no-op",
-            "the upstream environment was not run (gymnasium and pybullet are not installed where the gate ran), so "
-            "the fake was never compared with it; the goal draw uses random.Random, upstream numpy's global generator",
-            "observations are Python lists of floats, upstream returns float32 numpy arrays and rounds the pipette "
-            "position to four decimals",
-            "reset accepts only seed, like the upstream signature; cap.world.reset.v1 options are not supported and "
-            "the bridge falls back to a seedless reset when options are supplied",
-            "no droplet, specimen or plate physics is modelled",
+            "the fake was never compared with the upstream environment (gymnasium and pybullet are not installed "
+            "where the gate ran); the goal draw uses random.Random, upstream numpy's global generator "
+            "(ot2_gym_wrapper.py:38-49)",
+            "observations are Python lists of floats; upstream returns float32 numpy arrays "
+            "(ot2_gym_wrapper.py:52,61) and rounds the pipette position to four decimals (sim_class.py:376-377)",
+            "reset accepts only seed, like the upstream signature (ot2_gym_wrapper.py:38); cap.world.reset.v1 "
+            "options are not supported and the bridge falls back to a seedless reset when options are supplied",
+            "no droplet, specimen or plate physics is modelled; upstream step always passes drop flag 0 "
+            "(ot2_gym_wrapper.py:56), so the served environment does not drop either",
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
         ],
+    }
+    #: The sim backend's own contract: the REAL upstream simulator, not the stand-in above.  Each value is read
+    #: from the pinned source at a0a621e5a79c32e70c8c97864d256693d3b3eac0.
+    #: engine pybullet: ``import pybullet as p`` (sim_class.py:1) and one ``p.stepSimulation()`` per served step
+    #: (sim_class.py:232; OT2Env.step calls ``self.sim.run([...])`` with the default num_steps=1 at
+    #: ot2_gym_wrapper.py:56 and sim_class.py:226).
+    #: fidelity_level F1: PyBullet rigid-body dynamics with gravity (sim_class.py:25), URDF bodies
+    #: (sim_class.py:109-111), contacts (sim_class.py:261-263, :389-438) and joint motor control
+    #: (sim_class.py:284-289).  No actuator, sensor or noise model, so F2 is not claimed.
+    #: determinism seeded/parameter: reset(seed) calls np.random.seed(seed) before drawing the goal with
+    #: np.random.uniform (ot2_gym_wrapper.py:38-49); PyBullet is stepped at a fixed timestep with no random
+    #: forces.  The texture chosen in Simulation.__init__ uses Python's unseeded random (sim_class.py:47) and is
+    #: visual only; cap.world.seed.v1 stores the seed for the next reset.
+    #: timestep_ms 4.1667: PyBullet's default fixed timestep is 1/240 s (the clone never calls setTimeStep) and
+    #: the source's own timing statement is "~0.25 sec at 240Hz" (sim_class.py:342); each served step runs one
+    #: p.stepSimulation (sim_class.py:232) with no frame skip.
+    #: realtime_factor 0: no wall-clock pacing in the served render=False deployment; the only sleep is the
+    #: render=True slowdown of 1/900 s per step (sim_class.py:279-280), and OT2Env defaults render=False
+    #: (ot2_gym_wrapper.py:19-24).
+    #: clock lockstep: only p.stepSimulation advances the state (sim_class.py:226-232); the clone never calls
+    #: p.setRealTimeSimulation.
+    #: reset full: reset removes the robots, specimens and spheres and rebuilds the scene
+    #: (sim_class.py:190-223), called from ot2_gym_wrapper.py:42.
+    #: snapshot_restore false: the served class defines reset, step, render and close
+    #: (ot2_gym_wrapper.py:38,55,83,86) and sim_class.py defines close (:487); no get_state/set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls np.random.seed(seed) and draws the goal with np.random.uniform "
+                         "(ot2_gym_wrapper.py:38-49); PyBullet is stepped at a fixed timestep with no random "
+                         "forces (sim_class.py:226-232), so the seed controls the goal draw. The texture chosen in "
+                         "Simulation.__init__ uses Python's unseeded random (sim_class.py:47) and is visual only. "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. No "
+                         "upstream trajectory was run or compared here; this is the upstream's seeding code.",
+            },
+            "timestep_ms": 1000.0 / 240.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics only, not F2: the joints are driven by PyBullet velocity motors with "
+                "fixed forces 500/500/800 (sim_class.py:284-289); there is no actuator, sensor or noise model",
+                "contact and geometry fidelity is simplified: the robot is fixed to the world by a constraint "
+                "(sim_class.py:113-121), the specimen is fixed by a constraint (sim_class.py:149-157), "
+                "robot-specimen collision is disabled (sim_class.py:134), droplets are spheres whose collision "
+                "with the robot is disabled for 60 steps (sim_class.py:313-342), and contact is resolved by "
+                "getContactPoints bookkeeping (sim_class.py:389-438)",
+                "the served step always passes drop flag 0 (ot2_gym_wrapper.py:56), so the droplet spawn, fall "
+                "and contact path (sim_class.py:294-345) is not exercised by this environment",
+                "the clone never calls p.setTimeStep: timestep_ms 4.1667 is PyBullet's default 1/240 s, and the "
+                "source's only timing statement is the 240 Hz comment at sim_class.py:342. One served step runs "
+                "one p.stepSimulation (sim_class.py:232) with no frame skip",
+                "no wall-clock pacing: realtime_factor 0 for the served render=False deployment; the only sleep "
+                "is render=True's 1/900 s per step (sim_class.py:279-280) and OT2Env defaults render=False "
+                "(ot2_gym_wrapper.py:19-24). The source states no wall-clock duration for a step",
+                "the reset seed controls only the goal draw; Python's random also chooses the texture in "
+                "Simulation.__init__ (sim_class.py:47) and is not seeded by reset (ot2_gym_wrapper.py:38-49). "
+                "The texture is visual, but no upstream trajectory was run to compare state hashes",
+                "reset rebuilds robots, specimens and spheres (sim_class.py:190-223) but does not call "
+                "p.resetSimulation and does not rewind PyBullet's simulation clock",
+                "snapshot and restore are not offered: OT2Env defines reset, step, render and close "
+                "(ot2_gym_wrapper.py:38,55,83,86) and no get_state/set_state",
+                "no physical device was compared: the model is the repository's own digital twin, not a "
+                "validated copy of an OT-2, so F3 is not claimed",
+            ],
+        },
     }

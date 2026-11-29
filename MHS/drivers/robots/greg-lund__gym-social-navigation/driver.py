@@ -17,6 +17,12 @@ own file (``social_nav_env.py:40-41``) and loads them with ``np.loadtxt`` (``soc
 the class and kwargs the registration names.  The loaded module is not inserted into the import table, and
 the import path is left unchanged.  That sim path was not run here.
 
+The class-level ``fidelity`` is the FAKE backend's own contract: ``fake.py`` is a pure Python kinematic stand-in
+(F0) that never calls the upstream step.  The REAL simulator's complete contract is
+``fidelity_by_backend["sim"]``: the pinned ``SocialNavEnv`` is a NumPy Dubins-car kinematic model over recorded
+pedestrian traces, with no physics engine and no seed control (F0).  The two backends therefore publish different
+engines, determinism and gaps.
+
 This package is model-authored and unreviewed (``driver.lock.json``).  Every fact cites a line of the clone at the
 pinned commit bdc8e72c0f7f738ebe99b6966b1c37af26a342af.
 """
@@ -157,36 +163,113 @@ class SocialNav(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; the fidelity_by_backend paragraph of
+    #: MHS/sdk/docs/driver-authoring.md).  ``fake.py`` is a pure Python stand-in: it re-implements the 43-value
+    #: observation, the 10-value action list and the kinematic pose update but never calls the upstream
+    #: ``SocialNavEnv.step`` (social_nav_env.py:219-294), so its level is F0.  The real simulator's complete
+    #: contract is ``fidelity_by_backend["sim"]`` below and does not inherit this engine, determinism note or gaps.
     fidelity = {
-        "engine": "gym:social-nav-train-env-v0",
+        # Not the upstream environment: the real step is SocialNavEnv.step (social_nav_env.py:219-294).
+        "engine": "analytic:FakeSocialNavEnv (pure Python kinematic Dubins-car stand-in; upstream "
+                  "SocialNavEnv.step not called)",
         "fidelity_level": "F0",
         "determinism": {
+            # The fake reseeds Python's random.Random from reset(seed) (fake.py:144-148).  Upstream reset() takes no
+            # seed and draws from numpy's global generator (social_nav_env.py:186-205).
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "the fake's reset(seed=...) repeats its synthetic start, goal and pedestrian trace; upstream "
-                     "SocialNavEnv.reset() takes no seed and draws from numpy's global generator, so the sim backend "
-                     "is not seeded by cap.world.seed.v1 (it only records the seed for the next reset)",
+            "notes": "reset(seed) reseeds the fake's Python random.Random (fake.py:144-148), which draws the fake's "
+                     "synthetic start, goal and trace; upstream reset() takes no seed or options "
+                     "(social_nav_env.py:186) and draws from numpy's global generator "
+                     "(social_nav_env.py:117-121, :138, :192 and :200), so one seed does not replay both. "
+                     "cap.world.seed.v1 stores the seed for the fake's next reset, so seed_control is parameter",
         },
+        # The fake copies the upstream dataset timestep 0.4 s (social_nav_env.py:51) and applies it once per step.
         "timestep_ms": 400.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "kinematic model only: the robot pose moves directly from the action with the fixed steering angle and "
-            "the pedestrians follow a canned trace; there are no contacts, friction, actuator, sensor or noise "
-            "dynamics",
-            "the pedestrian trace in the fake is synthetic test data with two agents, not the ETH Pedestrian "
-            "dataset (README.md:3) the clone loads; the real trace is not modelled",
+            "absence of dynamics: the fake is a pure Python kinematic Dubins-car stand-in that never calls "
+            "SocialNavEnv.step (social_nav_env.py:219-294); it models no forces, contacts, friction, actuators, "
+            "sensors or noise, and there is no physics engine",
+            "the pedestrian trace in the fake is synthetic two-agent test data, not the ETH Pedestrian dataset "
+            "(README.md:3) the clone loads with np.loadtxt (social_nav_env.py:74-75); the real trace is not modelled",
+            "the fake reproduces the 43-value observation layout but draws its start and goal from a narrow safe band "
+            "instead of the clone's full unit square (social_nav_env.py:117-121), and no rendering was run",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms (0.4 s) only",
-            "the fake reproduces the 43-value observation layout, but its start and goal are drawn from a narrow "
-            "safe band instead of the clone's full unit square, and no rendering was run",
             "the driver sets autoreset=True: a step after a terminal state resets the world and starts a new "
-            "episode, whereas upstream SocialNavEnv requires an explicit reset() and keeps the terminal state",
+            "episode, whereas upstream SocialNavEnv requires an explicit reset() and keeps the terminal state "
+            "(social_nav_env.py:294)",
             "upstream reset() takes no seed or options (social_nav_env.py:186), so the fake's seed/options parameters "
             "and the bridge's seed control do not exist on the upstream environment",
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
+            "no physical device is modelled and the fake was not compared with the upstream environment or a "
+            "physical device",
         ],
+    }
+    #: The REAL simulator's complete contract.  ``make_sim_env`` executes the pinned
+    #: ``gym_social_navigation/envs/social_nav_env.py`` and constructs the registered ``SocialNavEnv(test=False)``
+    #: (gym_social_navigation/__init__.py:3-7).  Every value below cites the upstream line that states it; where
+    #: the clone states nothing, the gaps say so instead of inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # Engine: SocialNavEnv.step moves the pose with the fixed steering angle and the dataset timestep
+            # (social_nav_env.py:224-241); numpy is the only numerical library and there is no physics engine.
+            "engine": "custom:gym_social_navigation.envs.SocialNavEnv (NumPy Dubins-car kinematic update; no "
+                      "physics engine)",
+            # F0: positions and state transitions are modelled directly (social_nav_env.py:224-241); there are no
+            # forces, contacts, friction, actuator, sensor or noise dynamics (see gaps), so F1/F2 are not claimed.
+            "fidelity_level": "F0",
+            "determinism": {
+                # reset(self) takes no seed or options (social_nav_env.py:186) and draws the dataset, time, start
+                # and goal from numpy's global generator (social_nav_env.py:117-121, :138, :192 and :200).  The
+                # bridge accepts cap.world.seed.v1 / reset seed for compatibility, but the environment never reads it.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "SocialNavEnv.reset(self) takes no seed or options (social_nav_env.py:186) and draws the "
+                         "dataset, start time, start, goal and heading from numpy's global generator with "
+                         "np.random.randint, np.random.random and np.random.normal (social_nav_env.py:117-121, "
+                         ":138, :192 and :200); no seeding code exists, so cap.world.seed.v1 and the reset seed "
+                         "cannot select or replay a run. The bridge stores a pending seed for the next reset but "
+                         "SocialNavEnv.reset() accepts no keyword, so the value is not used",
+            },
+            # self.timestep = 0.4 s is the dataset discretisation used by every pose update
+            # (social_nav_env.py:51 and :224-241), and step increments self.time by one (social_nav_env.py:247).
+            "timestep_ms": 400.0,
+            # step sleeps nowhere (social_nav_env.py:219-294); the only pause is render's plt.pause(0.05)
+            # (social_nav_env.py:317), and render is not part of the served step.  No wall-clock pacing is declared.
+            "realtime_factor": 0,
+            # Only step advances the dataset time (social_nav_env.py:247); reset sets it (social_nav_env.py:199-203)
+            # and nothing runs on a background clock.
+            "clock": "lockstep",
+            # reset replaces the dataset, time, start, goal, path and pose history (social_nav_env.py:186-208).
+            "reset": "full",
+            # The clone defines reset (social_nav_env.py:186), step (:219) and render (:296) and no get_state/set_state.
+            "snapshot_restore": False,
+            "gaps": [
+                "no physics engine and no dynamics: SocialNavEnv.step moves the pose directly with the fixed "
+                "30-degree steering angle and the 0.4 s dataset timestep (social_nav_env.py:14, :51 and :224-241); "
+                "it models no forces, contacts, friction, actuator, sensor or noise dynamics",
+                "pedestrians replay the ETH Pedestrian dataset traces loaded with np.loadtxt "
+                "(social_nav_env.py:67-109; README.md:3); they do not react to the robot, and the only interaction "
+                "is the collision-distance check (social_nav_env.py:266-275)",
+                "no wall-clock pacing: realtime_factor 0; step increments self.time by one dataset timestep "
+                "(social_nav_env.py:51 and :247). The render method's plt.pause(0.05) (social_nav_env.py:317) is "
+                "not part of step and cap.world.render.v1 is unbound",
+                "no seed control: reset(self) takes no seed or options (social_nav_env.py:186) and draws the "
+                "dataset, start time, start, goal and heading from numpy's global generator "
+                "(social_nav_env.py:117-121, :138, :192 and :200), so the bridge's cap.world.seed.v1 and the reset "
+                "seed do not control or replay a run",
+                "the driver sets autoreset=True, so a step after a terminal state resets the real environment and "
+                "starts a new episode; upstream SocialNavEnv.step requires an explicit reset() and keeps the "
+                "terminal state (social_nav_env.py:294)",
+                "rendering with matplotlib pyplot (social_nav_env.py:296-317) is not part of the served step; "
+                "cap.world.render.v1 is unbound and no camera or display is modelled",
+                "snapshot_restore is false: the clone defines reset (social_nav_env.py:186), step (:219) and render "
+                "(:296) and no get_state/set_state",
+                "no physical device is modelled or was compared: F3 is not claimed",
+            ],
+        },
     }

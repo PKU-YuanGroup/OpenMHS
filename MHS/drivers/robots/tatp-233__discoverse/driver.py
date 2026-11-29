@@ -12,7 +12,9 @@ The device is simulated (R0): there is no hardware backend and no physical MMK2 
 includes are read in place from the read-only clone at the pinned commit and are not copied into this package.
 MuJoCo is not installed where the acceptance gate runs, so ``backends["fake"]`` is this package's stand-in
 ``mujoco`` module (fake.py), which reads the same scene for the joint dimensions and control ranges and integrates
-a placeholder motion instead of the engine's physics; the fidelity ``gaps`` below state every difference.
+a placeholder motion instead of the engine's physics.  The class-level ``fidelity`` is that stand-in's F0 contract;
+``fidelity_by_backend["sim"]`` is the real MuJoCo contract (the engine loads the same scene and steps it with
+``mujoco.mj_step``).  The ``gaps`` of each contract state every difference.
 
 Every Fact cites a line of the clone at commit d67f47c084aba0e0cf422a8725235f8b9238655a.  The card's five entry
 symbols are real-robot policy environments (``AIRBOTMMK2Env`` / ``AIRBOTPlayWithCameraEnv``); they are confirmed in
@@ -55,12 +57,24 @@ class MMK2(MujocoDriver):
              ref=f"{BASE}:60-61"),
         Fact("MMK2Cfg's init_state gives the base position and orientation and zero positions for the slide, head, "
              "arm and gripper joints", source="upstream_code", ref=f"{BASE}:18-27"),
+        Fact("MMK2Base.resetState sets the configured init pose and ctrl after mj_resetData", source="upstream_code",
+             ref=f"{BASE}:186-190"),
+        Fact("MMK2Base.updateControl clips the action to the actuator ctrlrange", source="upstream_code",
+             ref=f"{BASE}:192-193"),
+        Fact("MMK2Base.getObservation publishes images, depth, joint positions and the base pose and velocity",
+             source="upstream_code", ref=f"{BASE}:198-209"),
         Fact("SimulatorBase copies config.timestep onto model.opt.timestep after loading the model",
              source="upstream_code", ref=f"{SIMULATOR}:220"),
         Fact("SimulatorBase sets delta_t to the model timestep times the decimation", source="upstream_code",
              ref=f"{SIMULATOR}:88-89"),
         Fact("SimulatorBase.step runs updateControl and mj_step decimation times per call", source="upstream_code",
              ref=f"{SIMULATOR}:639-642"),
+        Fact("SimulatorBase.resetState calls mj_resetData and mj_forward", source="upstream_code",
+             ref=f"{SIMULATOR}:555-557"),
+        Fact("SimulatorBase.reset takes no seed", source="upstream_code", ref=f"{SIMULATOR}:601-606"),
+        Fact("SimulatorBase.step takes only an action", source="upstream_code", ref=f"{SIMULATOR}:639"),
+        Fact("The only wall-clock sleep in SimulatorBase is the render loop's config.sync wait", source="upstream_code",
+             ref=f"{SIMULATOR}:425-430"),
         Fact("The scene is the MJCF model named mmk2", source="upstream_code", ref=f"{SCENE}:1"),
         Fact("The scene includes mmk2_options.xml and mmk2_dependencies.xml", source="upstream_code",
              ref=f"{SCENE}:3-4"),
@@ -94,44 +108,144 @@ class MMK2(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: after an e-stop no step or reset is accepted until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity FID-002).  The bridge derives the engine,
-    #: the determinism kind, the timestep and the lockstep clock; the gaps below are this package's.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: it parses the scene
+    #: for the dimensions and control ranges but integrates a placeholder first-order motion, so it has no rigid-body
+    #: dynamics and cannot claim the model's F1.  The real simulator's contract is ``fidelity_by_backend["sim"]``.
     fidelity = {
-        "engine": "mujoco:mmk2",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, placeholder joint motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "exact",
             "seed_control": "none",
-            "notes": "the model has no random element and MuJoCo integrates it deterministically from the reset "
-                     "state, so the same ctrl sequence and tick count repeat a trajectory; the package's stand-in "
-                     "is deterministic too, but its placeholder motion is not the engine's physics",
+            "notes": "the stand-in draws no random numbers: mj_resetData restores its zero state and mj_step applies "
+                     "the same first-order update for the same ctrl sequence, so a run repeats exactly. The bridge's "
+                     "reset accepts a seed for the class contract but does not use it. That repeatability is the "
+                     "placeholder in fake.py, not MuJoCo's mj_step (discoverse/envs/simulator.py:642)",
         },
+        # fake.py reads the scene's options and falls back to 0.002 s because the served model states no timestep
+        # (models/mjcf/mobile_chassis/mmk2/mmk2_options.xml:2); that is placeholder test data, not a model value.
+        "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
+        "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the scene and its "
-            "includes for the 28 qpos, 27 dof, 19 actuators and their control ranges, then moves each actuated "
-            "joint toward its control value; it computes no inertias, contacts, tendons, equalities or actuator "
-            "and sensor dynamics, so no trajectory here is a MuJoCo result",
-            "the meshes and textures are not loaded by the stand-in; a real engine load needs them beside the "
-            "model, which the pinned clone provides",
-            "the model file states no <option timestep>; MMK2Cfg sets 0.0025 s and SimulatorBase copies it onto "
-            "the model, but this package loads the model file directly and does not apply that configuration.  "
-            "The reference's timestep_ms (2.0) is the library default supplied by the stand-in's placeholder "
-            "fallback, not a value stated by the model",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. It parses the "
+            "scene and its includes for the 28 qpos, 27 dof, 19 actuators and their control ranges, then moves each "
+            "actuated joint toward its control value; it computes no inertias, contacts, tendons, equalities or "
+            "actuator and sensor dynamics, so no trajectory here is a MuJoCo result",
+            "the meshes and textures are not loaded by the stand-in; no contact, equality, tendon, sensor or camera "
+            "is resolved, so the scene's floor (models/mjcf/mmk2_floor.xml:22) is not part of its state",
+            "the model file states no <option timestep> (models/mjcf/mobile_chassis/mmk2/mmk2_options.xml:2); the "
+            "stand-in falls back to 2.0 ms as placeholder test data, not a value the model states.  MMK2Cfg sets "
+            "0.0025 s and decimation 4 (discoverse/robots_env/mmk2_base.py:9-10); this package does not apply that "
+            "configuration",
             "the bridge's reset calls mj_resetData and starts from the model defaults, not from the upstream "
-            "init_state or the home keyframe of mmk2_floor.xml:37-38; a client that wants a pose must send its "
-            "ctrl and step",
-            "the upstream step applies the action for decimation=4 substeps (mmk2_base.py:10 and "
-            "simulator.py:639-642); the bridge applies ctrl at every tick with no decimation, so one bridge tick "
-            "is one mj_step, not one upstream step",
-            "the upstream updateControl path clips a control to the actuator ctrlrange; the bridge refuses an "
-            "out-of-range ctrl before writing it, which is the safer direction but a different contract",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the model's timestep only",
+            "init_state (discoverse/robots_env/mmk2_base.py:18-27 and :186-190) or the home keyframe of "
+            "models/mjcf/mmk2_floor.xml:37-38; a client that wants a pose must send its ctrl and step",
+            "the upstream step applies the action for decimation=4 substeps (discoverse/robots_env/mmk2_base.py:10 "
+            "and discoverse/envs/simulator.py:639-642); the bridge applies ctrl at every tick with no decimation, so "
+            "one bridge tick is one placeholder fake step, not one upstream step",
+            "the upstream updateControl path clips a control to the actuator ctrlrange "
+            "(discoverse/robots_env/mmk2_base.py:192-193); the bridge refuses an out-of-range ctrl before writing it, "
+            "which is the safer direction but a different contract",
+            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the placeholder timestep only",
             "no rendering, cameras or sensor publication: the 19 joint sensors are not exposed as an observation, "
             "only the bridge's time, qpos, qvel and ctrl state is",
+            "the stand-in exposes no mj_getState/mj_setState/mj_stateSize, so the bridge uses its basic checkpoint "
+            "profile (time, qpos, qvel, act and ctrl), not MuJoCo's full integration state",
             "the model is a simulation asset for the MMK2: no physical robot is modelled or controlled and nothing "
-            "here was validated against the hardware",
+            "here was validated against the hardware or compared with the real engine",
         ],
+    }
+    #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  A backend ``backends`` does not name (``sim``) leaves ``native`` None, so the MujocoBridge
+    #: imports the real ``mujoco`` library, loads models/mjcf/mmk2_floor.xml with MjModel.from_xml_path and steps
+    #: it with mujoco.mj_step.  The upstream SimulatorBase loads the same class of MJCF and steps it the same way
+    #: (discoverse/envs/simulator.py:12, :215-220 and :639-642).  Each value cites the upstream line that states it;
+    #: where the clone states nothing, the gaps say so rather than inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # MuJoCo is the library the upstream imports and steps (discoverse/envs/simulator.py:12 and :642); the
+            # package declares mujoco>=3.2.0 as a core dependency (pyproject.toml:40).
+            "engine": "mujoco:mmk2_floor (mujoco.mj_step on models/mjcf/mmk2_floor.xml)",
+            # F1: mj_step integrates the MMK2 rigid bodies, the floor plane (models/mjcf/mmk2_floor.xml:22) and
+            # their contacts with the model's 19 actuators (models/mjcf/mobile_chassis/mmk2/mmk2_control.xml:3-24).
+            # Not F2: the served state exposes no actuator, sensor or noise model; the sensors
+            # (models/mjcf/mobile_chassis/mmk2/mmk2_sensor.xml:3-40) are not read by the bridge.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The upstream states no determinism claim or seed control: reset takes no seed
+                # (discoverse/envs/simulator.py:601-606) and step takes only an action (:639), and neither path
+                # draws a random number.  The served reset ignores cap.world.reset.v1's seed.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the upstream states no determinism claim or seed control for the MJCF physics: reset() "
+                         "takes no seed (discoverse/envs/simulator.py:601-606) and step(action=None) takes only an "
+                         "action (:639); updateControl and mj_step (:640-642) and resetState (:555-557) draw no "
+                         "random numbers. The served reset restores the model defaults with mj_resetData and "
+                         "ignores cap.world.reset.v1's seed, so no seed selects or replays a trajectory. MuJoCo "
+                         "repeats a run from one state for a fixed build, model and options, but the clone does "
+                         "not state it",
+            },
+            # The served model states no timestep (models/mjcf/mobile_chassis/mmk2/mmk2_options.xml:2), so MuJoCo's
+            # 0.002 s library default applies to the model this driver loads, and the bridge reads it from
+            # model.opt.timestep.  The upstream MMK2Cfg sets 0.0025 s and decimation 4
+            # (discoverse/robots_env/mmk2_base.py:9-10), SimulatorBase copies the timestep onto the model
+            # (discoverse/envs/simulator.py:220) and steps four substeps (:639-642); this package applies neither.
+            "timestep_ms": 2.0,
+            # The served backend is the bridge's lockstep step loop, which never sleeps.  The only wall-clock
+            # sleep in the upstream is the render loop's config.sync wait
+            # (discoverse/envs/simulator.py:425-430), which this backend does not run.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served mj_step, as it advances in the upstream step loop
+            # (discoverse/envs/simulator.py:639-642).
+            "clock": "lockstep",
+            # The served reset is mj_resetData + mj_forward and restores the model defaults.  The upstream
+            # MMK2Base.resetState also sets the configured init pose and ctrl
+            # (discoverse/robots_env/mmk2_base.py:186-190), which the served reset does not; see gaps.
+            "reset": "full",
+            # The real mujoco module provides mj_getState/mj_setState/mj_stateSize, so the bridge restores
+            # mjSTATE_INTEGRATION.  The clone states nothing about snapshot/restore; see gaps.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts only: mujoco.mj_step (discoverse/envs/simulator.py:642) "
+                "integrates the MMK2 bodies, the floor plane (models/mjcf/mmk2_floor.xml:22) and their contacts "
+                "with the model's 19 actuators (models/mjcf/mobile_chassis/mmk2/mmk2_control.xml:3-24). The served "
+                "state exposes no actuator, sensor or noise model, so F2 is not claimed; the sensor fragment "
+                "(models/mjcf/mobile_chassis/mmk2/mmk2_sensor.xml:3-40) is declared but the bridge reads only time, "
+                "qpos, qvel, ctrl and its checkpoint",
+                "the served model states no <option timestep> (models/mjcf/mobile_chassis/mmk2/mmk2_options.xml:2); "
+                "2.0 ms is MuJoCo's library default for the loaded file, not a value the clone states. MMK2Cfg sets "
+                "0.0025 s and decimation 4 (discoverse/robots_env/mmk2_base.py:9-10), SimulatorBase copies the "
+                "timestep onto the model (discoverse/envs/simulator.py:220) and steps four substeps (:639-642); this "
+                "driver loads the model directly and applies neither, so one bridge tick is one mj_step at the "
+                "default 2 ms, not one upstream 10 ms control step",
+                "the served reset is mj_resetData + mj_forward and restores the model defaults, not the upstream "
+                "MMK2Base.resetState init pose and ctrl (discoverse/robots_env/mmk2_base.py:186-190) or the home "
+                "keyframe (models/mjcf/mmk2_floor.xml:37-38)",
+                "the upstream updateControl path clips a control to the actuator ctrlrange "
+                "(discoverse/robots_env/mmk2_base.py:192-193); the bridge refuses an out-of-range ctrl before "
+                "writing it, which is the safer direction but a different contract",
+                "the upstream states no determinism claim or seed control: reset takes no seed "
+                "(discoverse/envs/simulator.py:601-606) and step takes only an action (:639), and neither path draws "
+                "a random number. The served reset ignores cap.world.reset.v1's seed, so no seed replays a "
+                "trajectory; MuJoCo may repeat a fixed run but the clone does not state it",
+                "no wall-clock pacing: realtime_factor 0 is the bridge's lockstep deployment. The upstream's only "
+                "sleep is the render loop's config.sync wait (discoverse/envs/simulator.py:425-430), which this "
+                "backend does not run; simulated time advances only by the model's 2 ms mj_step",
+                "no rendering, camera, depth or sensor publication: the bridge exposes only time, qpos, qvel and "
+                "ctrl; upstream MMK2Base.getObservation publishes images, depth, joint positions and the base pose "
+                "and velocity (discoverse/robots_env/mmk2_base.py:198-209) from the sensors "
+                "(models/mjcf/mobile_chassis/mmk2/mmk2_sensor.xml:3-40)",
+                "the clone states nothing about snapshot/restore; the served snapshot is the SDK bridge's MuJoCo "
+                "integration-state codec (mj_getState/mj_setState), and it does not certify callbacks, plugins, RNG "
+                "or hardware fidelity",
+                "the model is a simulation asset for the MMK2: no physical robot was compared or measured and F3 is "
+                "not claimed",
+                "this contract is the sim backend only; the fake backend is the separate F0 stand-in (fake.py) and "
+                "was not compared with this simulator",
+            ],
+        },
     }

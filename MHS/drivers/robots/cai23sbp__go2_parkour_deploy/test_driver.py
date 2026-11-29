@@ -102,8 +102,11 @@ class Go2Cases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:go2_parkour", "F1"))
+        # The class-level contract is the fake backend's: the stand-in for the mujoco module, not MuJoCo.
+        self.assertTrue(fidelity["engine"].startswith("analytic:"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
+        self.assertTrue(fidelity["snapshot_restore"])
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 
     def test_the_estop_latches_the_simulation(self) -> None:

@@ -33,10 +33,17 @@ actuator (`actuator_ctrlrange`; the class source is `upstream_code` and the refe
 declares no limit of its own and no `operator_required` bound, because the model file is the system of record for the
 control envelope. The runtime refuses an out-of-range element before writing `data.ctrl`.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo. It reads the model file for
-the actuator count, the control ranges and the joint dimensions, but its integration is a placeholder velocity
-proportional to each control value and it resolves no mesh, contact, equality, tendon or actuator constraint. MuJoCo
-was not importable where the gate ran (no network, no pip), so no trajectory was compared with the real engine. The
-gaps are listed in the `fidelity` attribute of `driver.py`.
+Fidelity: the class-level `fidelity` is the fake backend's contract. The stand-in in `fake.py` is not MuJoCo and its
+integration is a placeholder, so it is F0: an analytic engine, the model's 1 ms step copied as a placeholder, no
+wall-clock pacing and no dynamics. The real simulator's contract is `fidelity_by_backend["sim"]`: MuJoCo
+(`simulator.py:10`, `:25`, `:84`) steps the HU_D03_03 model at its 0.001 s timestep
+(`humanoid-description/HU_D03_description/xml/HU_D03_03.xml:16`, read as `model.opt.timestep` at `simulator.py:45`),
+which is F1 rigid-body dynamics with contacts. Determinism is `none` because the upstream takes no seed and calls no
+seeding function (`simulator.py:20-26`, `:186-237`) and the bridge reset restores the model defaults. The served
+backend is the MuJoCo bridge, which advances only on `cap.world.step.v1`; the upstream's own loop instead paces at
+`Rate(self.fps)` and syncs the viewer every 20 frames (`simulator.py:45-46`, `:79-84`, `:134-139`), so
+`realtime_factor` is 0 and `clock` is `lockstep`. `reset` is full (`mj_resetData` + `mj_forward`) and
+`snapshot_restore` is served by the bridge's MuJoCo state codec. The sim gaps list the unserved SDK topic layer and
+viewer, the absence of an actuator/sensor/noise model, and that no physical HU_D03 was compared (F3 is not claimed).
 
 Tags: limx, hu-d03, humanoid, mujoco, simulation, robot

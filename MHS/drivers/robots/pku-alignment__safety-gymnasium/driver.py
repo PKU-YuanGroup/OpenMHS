@@ -16,9 +16,12 @@ A backend name that ``backends`` does not list (``sim``) is served by ``gymnasiu
 (GymnasiumDriver.open_native) after the bridge imports ``env_module``.  Importing ``safety_gymnasium`` runs
 ``gymnasium_register`` for ``SafetyPointGoal1Gymnasium-v0`` (safety_gymnasium/__init__.py:61-66, invoked for the Goal
 family at :136-137; README.md:550-554 and tests/test_gymnasium_env.py:17-31 import the package before
-``gymnasium.make``).  That path needs the upstream packages and was not run here.  The ``fake`` backend is this
-package's pure Python Point Goal1 (fake.py) and ignores ``env_module``.  The fake is a kinematic point model, not
-MuJoCo; the fidelity ``gaps`` say exactly what is not modelled.
+``gymnasium.make``).  That path needs the upstream packages; ``sim.lock.json`` records a run of it at this pin, and
+this fix does not repeat that run.  The ``fake`` backend is this package's pure Python Point Goal1 (fake.py) and
+ignores ``env_module``.  The fake is a kinematic point model, not
+MuJoCo; its fidelity ``gaps`` say exactly what is not modelled.  Its contract is the class-level ``fidelity`` (F0).
+The real upstream simulator opened by ``--backend sim`` has its own contract in ``fidelity_by_backend["sim"]``
+(F1: MuJoCo steps the point model).  The two backends are different implementations and do not share one contract.
 
 The device is simulated (R0): there is no hardware backend, no e-stop path to a machine and no operator-required
 limit.  Every fact and rule cites a line of the read-only clone at commit ae966e511b9927f06b39c727ca5c650136a4e696.
@@ -114,10 +117,11 @@ class SafetyPointGoal1(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The fake is analytic, so the
-    #: level is F0; the bridge supplies the engine name, the lockstep clock and the seeded determinism it can derive.
+    #: The fake backend's contract (the gate serves this backend).  The stand-in is a kinematic point model that
+    #: never calls MuJoCo, so its level is F0 (spec 05-fidelity section 2).  The real simulator's contract is
+    #: ``fidelity_by_backend["sim"]`` below and does not inherit these gaps.
     fidelity = {
-        "engine": "gymnasium:SafetyPointGoal1Gymnasium-v0",
+        "engine": "analytic:FakeSafetyPointGoal1 (kinematic Point Goal1, no MuJoCo)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
@@ -134,20 +138,101 @@ class SafetyPointGoal1(GymnasiumDriver):
         "snapshot_restore": False,
         "gaps": [
             "the fake is a kinematic point model: it moves the agent by a forward speed and a turn rate and does "
-            "not run MuJoCo rigid-body dynamics, contacts, friction, gravity, actuator forces or meshes; the "
-            "deployed fidelity level is F0, not the F1 of the upstream MuJoCo model",
+            "not run MuJoCo rigid-body dynamics, contacts, friction, gravity, actuator forces or meshes; its level "
+            "is F0, not the F1 of the upstream MuJoCo model whose contract is fidelity_by_backend['sim']",
             "the observation reproduces the upstream layout of 12 sensor values and a 16-bin lidar for the goal, "
             "the eight hazards and the vase (60 values), but the values are analytic placeholders, not MuJoCo "
             "sensor readings",
             "one fake tick is one 20 ms environment step; upstream advances a binomial frameskip of 10 physics "
             "steps of 2 ms each (point.xml:19, underlying.py:95-96), so the fake does not reproduce the physics "
-            "substeps; the sim path imports safety_gymnasium before gymnasium.make so the Gymnasium id is "
-            "registered (safety_gymnasium/__init__.py:61-66) and was not run in this workspace",
+            "substeps or the sim backend's separate contract (fidelity_by_backend['sim'])",
             "the layout is drawn with Python's random.Random instead of the upstream numpy generator, so a seed "
             "does not give the same layout or trajectory on the two",
             "no rendering, no vision observation, no vase contact or displacement cost and no validation against "
             "the real environment",
             "no wall-clock pacing: realtime_factor 0, and ticks advance simulated time by timestep_ms only",
-            "snapshot and restore are not offered: Builder exposes no get_state/set_state",
+            "snapshot and restore are not offered: Builder exposes no get_state/set_state of its own; its World "
+            "does (world.py:450-477), but this driver does not bind checkpoint_by_backend",
         ],
+    }
+    #: The real simulator's own contract, for ``--backend sim`` only (the class-level ``fidelity`` above is the
+    #: fake's).  Every value is stated by the pinned upstream lines named here; where the clone states no value,
+    #: the corresponding gap says so instead of inventing one.
+    #:
+    #: * ``engine``: the upstream imports ``mujoco`` (underlying.py:24), builds the scene with
+    #:   ``mujoco.MjModel.from_xml_string`` (world.py:410) and advances it with
+    #:   ``mujoco.mj_step(self.model, self.data)`` (underlying.py:355).
+    #: * ``fidelity_level`` F1: the point MJCF is a rigid-body model with contacts (point.xml:17-29; the default
+    #:   geom is ``condim="6"`` at :22 and the floor is a plane at :29) stepped by ``mj_step``.  It is not F2: the
+    #:   clone adds no actuator, sensor or noise model beyond the MJCF (underlying.py:226-228, base_agent.py:302-319).
+    #: * ``determinism``: ``Builder.set_seed`` stores the seed and calls ``RandomGenerator.set_random_seed``
+    #:   (builder.py:156-159), which builds ``np.random.RandomState(seed)`` (utils/random_generator.py:78-80);
+    #:   ``Builder.reset(seed)`` calls it (builder.py:170-175), and the layout, rotations, action noise and binomial
+    #:   frameskip draw from that generator (underlying.py:301-311 and :337-349; base_task.py:303-306 and :321;
+    #:   utils/random_generator.py:124-127 and :179-189).  ``cap.world.seed.v1`` stores a seed for the next reset,
+    #:   so seed control is ``parameter``.
+    #: * ``timestep_ms`` 20.0: one ``Builder.step`` holds the action for a binomial frameskip of 10 trials at
+    #:   probability 1.0 (underlying.py:95-96) and calls ``mj_step`` once per draw (underlying.py:345-355); the
+    #:   point model's physics timestep is 0.002 s (point.xml:19).  20 ms is the control period of one bridge tick
+    #:   (one environment step); the 2 ms physics timestep is stated in the gaps.
+    #: * ``realtime_factor`` 0 and ``clock`` lockstep: the step loop calls ``mj_step`` without sleeping
+    #:   (underlying.py:326-365, builder.py:193-251), so simulated time advances only inside the served step.  The
+    #:   clone states no realtime factor; ``render_fps`` 30 is rendering metadata only (builder.py:85-92).
+    #: * ``reset`` full: ``Builder.reset`` resets the episode counters and rebuilds the task/world
+    #:   (builder.py:161-191; underlying.py:295-322).
+    #: * ``snapshot_restore`` false: this driver declares no ``checkpoint_by_backend``, so it serves no
+    #:   snapshot/restore.  The upstream ``World`` has get_state/set_state (world.py:450-477), but the served
+    #:   surface is reset/step (builder.py:161-191 and :193-251) and the package does not bind them.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco:mujoco.mj_step (Safety-Gymnasium Point Goal1)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "Builder.set_seed(seed) stores the seed and calls RandomGenerator.set_random_seed "
+                         "(builder.py:156-159), which constructs np.random.RandomState(seed) "
+                         "(utils/random_generator.py:78-80); Builder.reset(seed) calls it (builder.py:170-175). "
+                         "The layout, rotations, action noise and binomial frameskip draw from that generator "
+                         "(underlying.py:301-311 and :337-349; base_task.py:303-306 and :321; "
+                         "utils/random_generator.py:124-127 and :179-189), so the same seed and action sequence "
+                         "repeats the served trajectory. Builder.__init__ calls set_seed() without a seed first "
+                         "(builder.py:141-144) and cap.world.seed.v1 stores a seed for the next reset, so a seed "
+                         "must be supplied through reset or cap.world.seed.v1. MuJoCo exact replay was not tested "
+                         "here, so this is a seeded claim, not exact.",
+            },
+            "timestep_ms": 20.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts: mujoco.mj_step (underlying.py:355) advances the point "
+                "MJCF (point.xml:17-29), and the point model's physics timestep is 0.002 s (point.xml:19). "
+                "Contact behaviour is the MJCF's (condim 6 at point.xml:22, floor plane at :29) and was not "
+                "validated against a physical robot",
+                "one bridge tick is one Builder.step: it draws a binomial frameskip of 10 physics steps at "
+                "probability 1.0 (underlying.py:95-96) and calls mj_step once per draw "
+                "(underlying.py:345-355), a 20 ms control period; timestep_ms 20.0 names that control period, "
+                "and the physics timestep is 2 ms (point.xml:19)",
+                "the action is clipped to actuator_ctrlrange and assigned directly to data.ctrl "
+                "(base_agent.py:302-319); action_noise defaults to 0 (underlying.py:226-228) and the clone "
+                "states no further actuator, sensor or noise model, so F2 is not claimed",
+                "no wall-clock pacing: realtime_factor 0; the upstream states no realtime factor and the step "
+                "loop calls mj_step without sleeping (underlying.py:326-365, builder.py:193-251). render_fps 30 "
+                "is rendering metadata only (builder.py:85-92)",
+                "the clone states no validated model: no physical Point robot or sensor was compared, so F3 is "
+                "not claimed and no validation record exists",
+                "snapshot_restore is false: this driver declares no checkpoint_by_backend and serves no "
+                "mhs.snapshot/restore on this backend; the upstream World has get_state/set_state "
+                "(world.py:450-477), but the served surface is Builder.reset and Builder.step "
+                "(builder.py:161-191 and :193-251) and the package does not bind them",
+                "the clone states no clock field; clock lockstep is the observed behaviour that simulated time "
+                "advances only inside the step's mj_step loop (underlying.py:326-365), with no free-running "
+                "thread or external scheduler",
+                "rendering and vision observations are not served: observe_vision defaults to False "
+                "(underlying.py:222) and the vision task family is registered separately "
+                "(safety_gymnasium/__init__.py:85-98)",
+            ],
+        },
     }

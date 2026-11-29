@@ -92,7 +92,10 @@ class AlohaCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:aloha", "F1"))
+        # serve() opens the fake backend, so this is the class-level contract of the stand-in, not the real
+        # simulator's; the latter is fidelity_by_backend["sim"] in driver.py.
+        self.assertTrue(fidelity["engine"].startswith("analytic:fake_mujoco"))
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))

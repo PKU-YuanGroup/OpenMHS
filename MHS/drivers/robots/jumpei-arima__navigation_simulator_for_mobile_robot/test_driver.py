@@ -96,12 +96,14 @@ class NsmrCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("nsmr:2d-raycasting", "F0"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeNsmrGymEnv (pure Python 2D kinematic stand-in; no Cython Raycasting)",
+                          "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (100.0, 0, "lockstep"))
-        self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
+        self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("partial", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:

@@ -124,7 +124,7 @@ class RwareCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium:rware-tiny-1ag-v2", "F0"))
+                         ("analytic:FakeWarehouse (pure Python stand-in; upstream Warehouse.step not called)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (0, 0, "lockstep"))

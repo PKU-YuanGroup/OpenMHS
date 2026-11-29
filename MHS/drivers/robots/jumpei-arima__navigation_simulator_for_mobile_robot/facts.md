@@ -32,12 +32,30 @@ the environment (`action.values` per element: linear velocity 0.0 to 1.0 and ang
 bundled robot configuration, `nsmr/robots/robot.json:3-6`; source `upstream_code`, ref `nsmr/robots/robot.json:3-6`)
 plus `ticks` (1 to 10000, bridge bound). The device is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `nsmr:2d-raycasting`, level F0 (kinematic 2D unicycle,
-no rigid-body dynamics or contacts), determinism `seeded` with `seed_control` `parameter` (the fake draws its start
-pose and target from `random.Random(seed)`; the upstream seed does not reach NSMR's global numpy draws), timestep
-100 ms (`dt = 0.1` s, `nsmr/envs/nsmr.py:15,18`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
-restore. The gaps say what is not modelled, that the fake's 720 lidar readings are placeholders at max range, that
-there is no rendering or noise model, and that nothing was compared with the upstream environment.
+Fidelity contracts (`driver.py`): the class-level `fidelity` is the fake backend's contract: engine
+`analytic:FakeNsmrGymEnv` (a pure Python 2D kinematic stand-in that copies the upstream's closed-form step but not
+the Cython raycasting, noise, collision or renderer code), level F0, determinism `seeded` with `seed_control`
+`parameter` (the fake draws its start pose and target from `random.Random(seed)`), timestep 100 ms (the upstream
+`dt = 0.1` s copied at `nsmr/envs/nsmr.py:12-18`), `realtime_factor` 0, clock `lockstep`, reset `partial` (the fake
+keeps its previous velocity command for the acceleration limit), and no snapshot or restore. Its gaps say what the
+stand-in leaves out: the real 720-element lidar is placeholder at max range rather than a raycast, and there is no
+sensor/actuator noise, stuck or oversight event, collision, rendering or comparison with the upstream simulator.
+
+`fidelity_by_backend["sim"]` is the real upstream simulator's own contract, served by the family's default
+`gym.make("Nsmr-v1")` after `env_module` runs the registration at `nsmr/envs/__init__.py:1-11`: engine
+`custom:NSMR` (2D kinematic unicycle with the Cython `nsmr.obs.Raycasting` extension), level F0
+(`state_transition` at `nsmr/envs/nsmr.py:88-98`, occupancy collision at `:129-137`), determinism `statistical`
+with `seed_control` `none` (`NsmrGymEnv.seed` only assigns `self.np_random` at
+`nsmr/envs/NsmrGymEnv.py:113-115`, while NSMR draws from numpy's global module at `nsmr/envs/nsmr.py:61-69,
+100-124, 139-152, 164-169`), timestep 100 ms (`NSMR` is constructed without `dt` at
+`nsmr/envs/NsmrGymEnv.py:25`, so its default applies at `nsmr/envs/nsmr.py:12-18`), `realtime_factor` 0 (the clone
+states no realtime factor; `step` never sleeps), clock `lockstep`, reset `partial` (reset clears `t`, pose, noise
+parameters and episode flags at `nsmr/envs/NsmrGymEnv.py:53-60` but not `NSMR.pre_action`, initialized at
+`nsmr/envs/nsmr.py:35` and updated at `:77`, nor numpy's random stream), and no snapshot or restore (the class has
+reset, step, render, close and seed at `nsmr/envs/NsmrGymEnv.py:53-115` and no get_state/set_state). Its gaps state
+the kinematic/2D limits, the raycast sensor and stochastic noise model, the unvalidated actuator model, the absent
+wall-clock timing, the partial reset, the bundled default robot and simple_map deployment, and that no physical
+device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state
@@ -47,10 +65,11 @@ Sim path (`driver.py`): `env_module = "nsmr.envs"` names the module whose import
 at `nsmr/envs/__init__.py:1-11`. The bridge imports it only when it builds the environment itself with `gym.make`;
 the fake backend is still `.fake:FakeNsmrGymEnv` and ignores `env_module`.
 
-Honest limits of this package: this workspace never installed or ran the upstream environment (it needs legacy gym,
-numpy and the Cython raycasting extension), so the fake was not compared with it; the fake's lidar is a constant
+Honest limits of this package: this model workspace never installed or ran the upstream environment (it needs legacy
+gym, numpy and the Cython raycasting extension), so the fake was not compared with it; the fake's lidar is a constant
 placeholder array, not a raycast; the fake never reports a collision and its reward is therefore simpler than the
 upstream's; the fake's reset positions differ from numpy's stream even for the same seed. The checks run here use
-the fake backend only.
+the fake backend only; `sim.lock.json` records the separate run on the real simulator that the orchestrator
+performed, and `fidelity_by_backend["sim"]` describes that backend rather than the stand-in.
 
 Tags: navigation, mobile-robot, lidar, reinforcement-learning, simulation, gym

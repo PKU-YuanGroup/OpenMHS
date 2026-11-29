@@ -44,12 +44,28 @@ environment's spaces: `action.values` per element from the three control-surface
 `properties.py:93-101`), and `ticks` (1 to `max_ticks`, 10000 by default). The device is simulated (R0), so no
 bound is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `jsbgym:JSBSim flight dynamics
-(C172-HeadingControlTask-Shaping.STANDARD-NoFG-v0)`, level F0 because the package deploys a kinematic stand-in and
-does not execute JSBSim; determinism `seeded` with `seed_control` `parameter`; timestep 200 ms (one agent
-interaction: 12 integration steps of 1/60 s, `environment.py:25-57`); `realtime_factor` 0, clock `lockstep`, reset
-`full`, no snapshot and restore. The gaps state the missing aerodynamics, the placeholder reward, the lack of
-pacing, rendering and snapshot/restore, and that the fake was never compared with a JSBSim run.
+Fidelity contracts (`driver.py`):
+
+- The class-level `fidelity` is the FAKE backend's contract: engine `analytic:FakeNoFGJsbSimEnv (pure-Python
+  kinematic stand-in, no JSBSim)`, level F0, determinism `seeded` with `seed_control` `parameter` (the fake records
+  the seed and its transition is deterministic), `timestep_ms` 200 (one stand-in agent step, matching the upstream
+  agent interaction period of 12 JSBSim integration steps of 1/60 s, `environment.py:25-57`), `realtime_factor` 0,
+  clock `lockstep`, reset `full`, no snapshot and restore. Its gaps state the missing aerodynamics, forces,
+  contacts, actuator/sensor/noise model, the placeholder observation and reward, the lack of wall-clock pacing and
+  rendering, and that the fake was never compared with JSBSim or a physical aircraft.
+- `fidelity_by_backend["sim"]` is the REAL simulator's contract: engine `jsbsim:FGFDMExec` (`simulation.py:39` and
+  `:193`), level F1 for the JSBSim flight dynamics (`README.md:8`), determinism `seeded` with `seed_control`
+  `parameter` (`reset(seed)` passes the seed to gymnasium's `Env.reset` at `environment.py:108`; the served
+  `HeadingControlTask` returns fixed initial conditions at `tasks.py:387-398` and draws no random numbers),
+  `timestep_ms` 1000/60 (the JSBSim integration step: `environment.py:25` and `:234`, `simulation.py:46` and
+  `:151`; one agent interaction is 12 such steps, 200 ms, at `environment.py:35` and `:57`), `realtime_factor` 0
+  (unpaced by default: `simulation.py:50` and `:194-195`; the optional `set_simulation_time_factor` at
+  `simulation.py:209-224` is not called), clock `lockstep` (`tasks.py:150-152`), reset `full` (`environment.py:110`;
+  `tasks.py:450-454`), no snapshot and restore (no `get_state`/`set_state`; `environment.py:70`, `:102` and `:209`),
+  and gaps: the package adds no actuator/sensor/observation-noise model (`tasks.py:147-155` and `:212`), no ground
+  contact is exercised because the landing gear is raised each episode (`tasks.py:216-226`, `simulation.py:246-249`),
+  the upstream states no wall-clock duration for a step or reset, and no physical aircraft was compared, so F2/F3
+  are not claimed.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it step,
 reset and seed are refused until `mhs.safety.reset` clears the latch, and the last observation stays readable.
@@ -63,6 +79,7 @@ Honest limits of this package:
   environment.
 - The fake gate has no numpy, gymnasium, jsbsim or matplotlib (`pyproject.toml:22-23`), so the tests stay on the
   fake backend. The sim backend imports `jsbgym` (`env_module`) before `gymnasium.make(env_id)`, which runs the
-  registrations at `jsbgym/__init__.py:18-29`. That sim path was not executed in this workspace.
+  registrations at `jsbgym/__init__.py:18-29`. `sim.lock.json` records an earlier orchestrator run of that path;
+  this fidelity fix was not executed on the real simulator here and changes no backend behaviour.
 - The seed is accepted and recorded, but the default HeadingControlTask initial conditions are fixed, so a seed
   alone does not change the first observation.

@@ -28,11 +28,19 @@ package declares no `Limit` of its own. The joint `range` and `actuatorfrcrange`
 this driver. No operator-required bound is declared because the model file is the system of record for the control
 envelope.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo. It reads the model for the 19
-hinge joints, the twelve position actuators, their explicit control ranges and the 0.01 s option step, but its
-integration is a placeholder first-order motion. It has no transmission model, so the five tendon actuators move no
-joint; it applies no equality, contact, damping, armature or force limit; it loads no STL mesh; and its reset restores
-zeros. MuJoCo itself was not importable where the gate ran (no network, no pip), so no trajectory was compared with
-the real engine. The gaps are listed in the `fidelity` attribute of `driver.py`.
+Fidelity: the class-level `fidelity` is the fake backend's own contract (F0), because the fake is a stand-in for the
+MuJoCo library (`fake.py`), not MuJoCo. It reads the model for the 19 hinge joints, the twelve position actuators,
+their explicit control ranges and the 0.01 s option step, but its integration is a placeholder first-order motion
+with no rigid-body dynamics. It has no transmission model, so the five tendon actuators move no joint; it applies no
+equality, contact, damping, armature or force limit; it loads no STL mesh; and its reset restores zeros.
+`fidelity_by_backend["sim"]` is the real simulator's separate F1 contract: MuJoCo steps the same model with
+`mujoco.mj_step` (`autobio/simulation.py:194`), at the model's 0.01 s option step
+(`autobio/model/hand/dexhand021_right.xml:5`). The clone states no determinism or seed control for this MJCF asset;
+its only seeding call is the task-level `np.random.seed` (`autobio/task.py:60-63`), and the served reset ignores the
+reset seed and restores the model defaults. The real simulator's gaps are listed in that contract in `driver.py`:
+no sensor or noise model, no wall-clock pacing, only `mj_step` rather than the upstream manager's additional
+`mj_rnePostConstraint`, snapshot/restore from the bridge rather than the model, and no physical DexHand021 compared.
+MuJoCo itself was not importable where the fake gate ran (no network, no pip), so the fake was not compared with
+the real engine there; the orchestrator's real-simulator run is recorded in `sim.lock.json`.
 
 Tags: autobio, dexhand, dexhand021, hand, mujoco, robot, simulation

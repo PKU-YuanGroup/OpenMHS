@@ -16,9 +16,11 @@ registered only when the package is imported, so ``env_module = "minigrid"`` mak
 (minigrid/__init__.py:1134 runs the registration at :17-20).  The upstream needs numpy, gymnasium and pygame-ce
 (pyproject.toml:27); the sim path was not run here, its evidence is the orchestrator's run.
 
-The ``fidelity`` attribute is the fidelity contract of the model as deployed (spec 05-fidelity FID-002).  Every
-constant and rule cites a line of the clone at the pinned commit (b34a5755dbef71e3f1662552259a94b255c1a8bb).  This
-package is model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` attribute is the fake backend's own contract (F0): fake.py is a pure Python stand-in and
+never calls the upstream transition.  The real simulator's complete contract is ``fidelity_by_backend["sim"]`` (F0):
+``MiniGridEnv`` steps a turn-based grid world in Python/NumPy and no physics engine is involved.  Every constant and
+rule cites a line of the clone at the pinned commit (b34a5755dbef71e3f1662552259a94b255c1a8bb).  This package is
+model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -79,34 +81,99 @@ class BlockedUnlockPickup(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the world state is kept and stays readable")
+    #: The fake backend's own contract (FID-002).  fake.py re-implements the grid transitions in plain Python and
+    #: never calls the upstream step, so the level is F0 and the gaps say what the stand-in leaves out.  The real
+    #: simulator's complete contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "gymnasium:MiniGrid-BlockedUnlockPickup-v0",
-        "fidelity_level": "F1",
+        # Not the upstream environment: upstream steps MiniGridEnv.step (minigrid/minigrid_env.py:525-595).
+        "engine": "analytic:FakeBlockedUnlockPickupEnv (pure Python stand-in; upstream MiniGridEnv.step not called)",
+        "fidelity_level": "F0",
         "determinism": {
+            # The fake reseeds Python's random.Random (fake.py:118-120).  Upstream reset(seed) calls
+            # gymnasium.Env.reset(seed=seed) (minigrid/minigrid_env.py:125) and draws from numpy's generator
+            # (minigrid/minigrid_env.py:247-310).  cap.world.seed.v1 stores the seed for the next reset.
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) or cap.world.seed.v1 fixes the mission colour and the initial world, and the "
-                     "dynamics are deterministic, so one implementation repeats a trajectory for the same seed and "
-                     "actions; this package's fake draws its colours with Python's random.Random while upstream uses "
-                     "numpy's generator, so a seed gives different worlds on the two",
+            "notes": "the fake reseeds Python's random.Random from reset(seed); upstream reset(seed) seeds numpy's "
+                     "generator through gymnasium.Env.reset (minigrid/minigrid_env.py:125) and draws the world from "
+                     "it (minigrid/minigrid_env.py:247-310), so the same seed gives different worlds on the two. "
+                     "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter",
         },
+        # A tick is one turn.  Upstream states no simulated duration: the only timing constant is render_fps 10
+        # for the human renderer (minigrid/minigrid_env.py:31 and :787).
         "timestep_ms": 0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the world is a 6 x 11 two-room grid with a locked door, a ball, a key and a target box; it is a "
-            "simplified stand-in for the upstream generator and was never compared with a run of the upstream "
-            "environment (the upstream needs numpy, gymnasium and pygame-ce, which the gate does not have)",
-            "simulated time does not advance: MiniGrid is turn-based, so timestep_ms is 0 and a tick is one action",
-            "the image is encoded with the constants of the clone (7 x 7 x 3, OBJECT_TO_IDX/COLOR_TO_IDX/"
-            "STATE_TO_IDX), but the agent's view is fully visible: no view-slicing occlusion (process_vis) and no "
-            "partial observability behind walls is modelled",
-            "the mission text is drawn from the six colour names of COLOR_NAMES; upstream samples it from a "
-            "MissionSpace, so the text is the same kind of string but not the same distribution",
-            "the clone exposes no get_state/set_state (it has a state hash only, minigrid/minigrid_env.py:159), so "
-            "snapshot and restore are not offered and determinism is 'seeded', not 'exact'",
+            "absence of dynamics: the fake re-implements the grid transitions in plain Python (fake.py) and never "
+            "calls the upstream step (minigrid/minigrid_env.py:525-595); no rigid-body dynamics, contacts, "
+            "actuators, sensors or noise are modelled",
+            "the world is one fixed 6 x 11 two-room layout (fake.py:167-186) instead of the upstream freshly "
+            "generated RoomGrid (minigrid/envs/blockedunlockpickup.py:89-105); it was never compared with a run of "
+            "the upstream environment (the upstream needs numpy, gymnasium and pygame-ce, which the gate does not "
+            "have)",
+            "the image is encoded with the clone's constants (7 x 7 x 3, OBJECT_TO_IDX/COLOR_TO_IDX/STATE_TO_IDX), "
+            "but the agent's view is fully visible: no view-slicing occlusion (process_vis) and no partial "
+            "observability behind walls is modelled (minigrid/minigrid_env.py:597-640)",
+            "the fake draws the mission colour from Python's random.Random while upstream draws the box colour from "
+            "numpy's seeded generator (minigrid/envs/blockedunlockpickup.py:93 and :105), so the text has the same "
+            "form but a different colour for a seed",
+            "the clone exposes no get_state/set_state (it has a state hash only, minigrid/minigrid_env.py:159-169), "
+            "so snapshot and restore are not offered and determinism is 'seeded', not 'exact'",
+            "no simulated timestep is modelled: a tick is one turn, timestep_ms is 0, and no wall-clock pacing is "
+            "claimed (realtime_factor 0)",
             "rendering is not modelled and no physical device is modelled; nothing was validated against a device",
         ],
+    }
+    #: The sim backend's complete contract.  The upstream steps itself in MiniGridEnv.step
+    #: (minigrid/minigrid_env.py:525-595), a turn-based Python/NumPy grid world with no physics engine; the class is
+    #: a gymnasium.Env (minigrid/minigrid_env.py:24).  F0: positions and state transitions are modelled directly, so
+    #: the level table claims no rigid-body dynamics or contacts (MHS/spec/05-fidelity.md section 2.3).
+    #: determinism seeded: reset calls gymnasium.Env.reset(seed=seed) (minigrid/minigrid_env.py:125) and the world
+    #: is drawn from self.np_random (minigrid/envs/blockedunlockpickup.py:89-105; minigrid/minigrid_env.py:247-310;
+    #: minigrid/core/roomgrid.py:313-329).  cap.world.seed.v1 stores the seed for the next reset.
+    #: timestep_ms 0: upstream states no simulated timestep; a tick is one turn and the only timing constant is
+    #: metadata render_fps 10 for the human renderer (minigrid/minigrid_env.py:31 and :787).  realtime_factor 0 and
+    #: clock lockstep: only a step command advances step_count (minigrid/minigrid_env.py:528); nothing sleeps.
+    #: reset full: reset regenerates the grid and clears carrying and step_count (minigrid/minigrid_env.py:119-157).
+    #: snapshot_restore false: the clone has hash() (minigrid/minigrid_env.py:159-169), no get_state/set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "custom:minigrid.MiniGridEnv (Python/NumPy turn-based grid world; no physics engine)",
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset calls gymnasium.Env.reset(seed=seed) (minigrid/minigrid_env.py:125), which seeds "
+                         "self.np_random; _gen_grid then draws the box, locked door, blocking ball, key and agent "
+                         "start and direction from that generator (minigrid/envs/blockedunlockpickup.py:89-105; "
+                         "minigrid/minigrid_env.py:247-310; minigrid/core/roomgrid.py:313-329). The step has no "
+                         "randomness, so one seed and one action sequence repeat a trajectory; cap.world.seed.v1 "
+                         "stores the seed for the next reset, so seed_control is parameter",
+            },
+            "timestep_ms": 0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "no physics: MiniGridEnv.step is a turn-based grid transition (minigrid/minigrid_env.py:525-595) "
+                "and models no rigid-body dynamics, contacts, gravity, actuators, sensors or noise; positions and "
+                "state transitions are set directly",
+                "no simulated timestep is stated: a tick is one turn and timestep_ms is 0; the only timing constant "
+                "is metadata render_fps 10 for the human renderer (minigrid/minigrid_env.py:31 and :787), which "
+                "does not define simulated time",
+                "no wall-clock pacing (realtime_factor 0): only cap.world.step.v1 advances step_count "
+                "(minigrid/minigrid_env.py:528)",
+                "rendering (human or rgb_array) is not part of the served step: the step returns the 7 x 7 x 3 "
+                "encoded image with the upstream view slicing and process_vis occlusion "
+                "(minigrid/minigrid_env.py:597-640), and no camera or display is modelled",
+                "snapshot_restore is false: the clone defines hash() (minigrid/minigrid_env.py:159-169) and no "
+                "get_state/set_state",
+                "no physical device is modelled or was compared: the simulator has no hardware counterpart, so F3 "
+                "is not claimed",
+            ],
+        },
     }

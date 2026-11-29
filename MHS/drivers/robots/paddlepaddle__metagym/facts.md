@@ -29,14 +29,27 @@ from the environment at runtime (`Discrete(50)` gives `action.index` 0 through 4
 `action_space of the fake backend .fake:FakeBandits`).  The device is simulated (R0), so no limit is
 `operator_required` and there is no site-limits overlay.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `metagym:bandits-v0`, level F0 (an analytic
-bandit model: no dynamics, contacts, actuator, sensor or noise model), determinism `statistical` (Bandits
-draws its task and Bernoulli reward from numpy's global generator rather than a per-environment
-generator; the bridge records a supplied seed, but the class's own draws are not tied to it), timestep
-0 ms, `realtime_factor` 0, clock `lockstep`, reset `partial` (the step counter restarts, the gain table
-and random stream continue), no snapshot and restore.  The gaps say what is not modelled, including that
-the fake installs a placeholder gain table, uses Python's `random.Random` instead of numpy, and omits the
-inherited `gym.Env` helpers (`close`, `render`, `seed`).
+Fidelity contract.  `driver.py` `fidelity = {...}` is the fake backend's contract: engine
+`analytic:FakeBandits (pure Python bandit stand-in; no numpy.random and no gym)`, level F0 (an analytic
+bandit model: no dynamics, contacts, actuator, sensor or noise model), determinism `none` (the fake
+draws from a fixed-seed Python `random.Random`; its `reset()` takes no seed and
+`cap.world.seed.v1` only records the next seed), timestep 0 ms, `realtime_factor` 0, clock `lockstep`,
+reset `partial` (the step counter restarts, the gain table and random stream continue), no snapshot and
+restore.  The gaps say what the fake leaves out, including that it installs a placeholder gain table,
+uses Python's `random.Random` instead of numpy, and omits the inherited `gym.Env` helpers (`close`,
+`render`, `seed`).
+
+`fidelity_by_backend["sim"]` is the real simulator's own complete contract: engine
+`analytic:metagym.bandits:Bandits (numpy.random global generator; no physics engine)`, level F0 (the
+upstream analytic bandit model has no rigid-body dynamics or contacts), determinism `none` (the class
+defines no seed method and `reset()` takes no seed at `metagym/bandits/bandits_env.py:12-83` and `:62`;
+the task and reward draws come from numpy's global generator at `:46`, `:50` and `:73`, so the same
+actions from a fresh run do not repeat), `timestep_ms` 0 because the source states no timestep or
+frame-skip interval (`:69-80`; a tick is one event-driven Bernoulli draw), `realtime_factor` 0, clock
+`lockstep`, reset `partial` (`reset()` keeps `exp_gains` and the random stream at `:62-67`), no
+snapshot and restore (`:12-83` defines no `get_state`/`set_state`), and the gaps say what the real
+simulator does not model (including the empty observation, `:24` and `:80`) and that no physical device
+was compared.
 
 Safety: simulated R0 device.  The e-stop is the runtime's software latch; there is no native stop to reach
 and no hardware backend.  After an e-stop no step, reset or seed is accepted until `mhs.safety.reset`

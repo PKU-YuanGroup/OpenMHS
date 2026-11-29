@@ -48,15 +48,16 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:115da5809a53d96c5ec087e40de82c316a683a3d18ac74a42d9711492f21a261",
+  "digest": "sha256:dbbe5009c10229eba7a6fe069dbf2424ea1c230ea9bd414497965c257f5b47a1",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:573a32ce3b76e980c9e09653728d7881b42e478ccec96796ce83f8678a242306",
- "checked_at": "2026-11-17",
- "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it)"
+ "checked_at": "2026-11-28",
+ "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): kbot-inference, kos-kbot, ksim-kbot, ksim-kbot/ksim_kbot/kscale-assets"
 }

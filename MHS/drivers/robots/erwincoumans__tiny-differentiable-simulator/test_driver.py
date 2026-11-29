@@ -118,7 +118,9 @@ class CartpoleTinyDiffSimCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("tds:pytinydiffsim.CartpoleEnv", "F1"))
+        # The fake backend publishes the class-level contract: an F0 analytic stand-in, not the TDS simulator.
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeCartpolePyTinyDiffSim (standard cart-pole equations, no TDS)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 60.0, places=6)

@@ -134,7 +134,10 @@ class HoverAviaryCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:HoverAviary", "F1"))
+        # The gate and the reference serve the fake backend: its published contract is the F0 stand-in, not the
+        # real MuJoCo simulator (which the driver declares in fidelity_by_backend["sim"] for the sim backend).
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeHoverAviary"))
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 240.0, places=6)

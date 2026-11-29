@@ -97,7 +97,10 @@ class QuadrotorCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual(fidelity["fidelity_level"], "F1")
+        # The fake backend is a stand-in, not the upstream step: its published contract is F0.  The real
+        # simulator's F1 contract is the separate fidelity_by_backend["sim"] entry, which this fake run cannot see.
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("FakeCopterStabilizeAttitudeEnv", fidelity["engine"])
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (20.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))

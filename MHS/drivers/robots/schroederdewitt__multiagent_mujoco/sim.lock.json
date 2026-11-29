@@ -32,10 +32,10 @@
   "constraints": [],
   "resolved": [
    "absl-py==2.5.1",
-   "certifi==2026.10.23",
+   "certifi==2026.11.20",
    "cffi==2.1.1",
-   "charset-normalizer==3.5.2",
-   "cython==3.3.1",
+   "charset-normalizer==3.5.3",
+   "cython==3.3.2",
    "etils==1.13.0",
    "fasteners==0.20",
    "fsspec==2026.9.0",
@@ -67,15 +67,16 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:e164edd8865a33c90ceabd62af32106b78f759e59b62bee4c0c7528868cfb70c",
+  "digest": "sha256:f4aad62b613489f4ebbaef2361ca20ae6dbac296a828b17b2e28b60bc861b912",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:c6e9ffea8c24f7b48842b68fd6c4c389f2e10415fc0b315873d044ba0e1172e3",
- "checked_at": "2026-11-17",
+ "checked_at": "2026-11-28",
  "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it)"
 }

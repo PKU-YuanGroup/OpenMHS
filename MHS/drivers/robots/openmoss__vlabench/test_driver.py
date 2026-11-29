@@ -84,12 +84,13 @@ class XArm7Cases(unittest.TestCase):
         self.assertEqual(output["observation"]["qpos"], [0.0] * NQ)
         self.assertEqual(output["observation"]["time"], 0.0)
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:xarm7", "F1"))
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeMujoco"), fidelity["engine"])
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 

@@ -12,8 +12,11 @@ The device is simulated (R0, ``world.sim``): there is no hardware backend, no ph
 limit.  MuJoCo is not installed and cannot be installed where the acceptance gate runs (no network, no pip), so the
 ``fake`` backend is this package's stand-in ``mujoco`` module (fake.py).  It parses the same MJCF for the joint shape,
 the 29 actuators, their explicit control ranges, the free base pose and the option step, but its integration is a
-placeholder, not MuJoCo's physics; the fidelity ``gaps`` say so.  A backend name that ``backends`` does not list
-(``sim``) imports the real ``mujoco`` module and loads the same file; that path was not run here.
+placeholder, not MuJoCo's physics.  The class-level ``fidelity`` is that stand-in's own F0 contract and its ``gaps``
+say what it leaves out.  The real simulator's contract is ``fidelity_by_backend["sim"]`` (F1, the pinned ``mujoco``
+library stepping the same file with ``mujoco.mj_step``); it cites the upstream step, frame-skip and seeding lines and
+does not inherit the fake's engine or gaps.  A backend name that ``backends`` does not list (``sim``) imports the real
+``mujoco`` module and loads the same file; that path was not run here.
 
 The model file is read from the read-only upstream clone at the pinned commit (it is never copied into this package
 and never imported).  Every Fact cites a line or line range of the clone at commit
@@ -75,41 +78,146 @@ class G1Sim(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the model state is kept and stays readable")
-    #: The fidelity contract of the model as deployed.  The bridge derives the engine, time step, determinism kind
-    #: and the lockstep clock; the members below make the whole contract readable in one place.
+    #: The fake backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: its integration is a
+    #: placeholder, so it cannot claim the real engine's F1.  The real simulator's contract is
+    #: ``fidelity_by_backend["sim"]`` below and does not inherit this engine or these gaps.
     fidelity = {
-        "engine": "mujoco:g1_29dof",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, placeholder velocity integration, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates the fixed model deterministically from the model defaults; the bridge accepts "
-                     "a seed in cap.world.reset.v1 but a MuJoCo reset restores the model defaults and does not use it, "
-                     "so one control sequence repeats a trajectory on the same engine.  The package's stand-in is "
-                     "deterministic too, but its placeholder motion is not the engine's physics.",
+            "notes": "the stand-in draws no random numbers: mj_resetData restores the parsed qpos0 and zeros and "
+                     "mj_step applies the same placeholder update for the same ctrl sequence, so a run repeats "
+                     "exactly. cap.world.reset.v1 accepts a seed for the class contract but the stand-in does not "
+                     "use it. That repeatability is the placeholder in fake.py, not MuJoCo's mj_step",
         },
+        # fake.py `_DEFAULT_TIMESTEP`: a placeholder copy of MuJoCo's library default (2 ms), used because the scene
+        # and the included robot model declare no <option timestep> (scene_29dof.xml:1-2; g1_29dof_old.xml:1-2).
+        # It is the stand-in's placeholder, not an upstream value; the upstream class overwrites the loaded model
+        # to 0.005 s (humanoidverse/simulator/mujoco/mujoco.py:148), which this stand-in does not run.
+        "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the MJCF for the free base, "
-            "the 29 hinge joints, the 29 motor actuators, their explicit ctrlranges and the included model file, then "
-            "gives each actuated hinge a placeholder velocity proportional to its control value and holds the free "
-            "base where the model puts it; it computes no inertia, torque, gravity, contact, friction, constraint, "
-            "damping or actuator dynamics and produces no MuJoCo trajectory",
-            "the stand-in loads no STL mesh or texture and resolves no collision or contact; the model's floor, "
-            "collision geoms, sites, sensors and default classes are parsed only for the joint and actuator shape",
-            "the scene and the included robot model declare no <option timestep>; the stand-in therefore reports a "
-            "placeholder default step, while the upstream simulator overwrites model.opt.timestep with 0.005 s after "
-            "loading (mujoco.py:148) and its own setup uses 1/fps (mujoco.py:57, fps 200 in mujoco.yaml:15); this "
-            "package loads the MJCF directly and does not run that loop",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. It parses the "
+            "MJCF for the free base, the 29 hinge joints, the 29 motor actuators, their explicit ctrlranges and the "
+            "included model file, then gives each actuated hinge a placeholder velocity proportional to its control "
+            "value and holds the free base where the model puts it; it computes no inertia, torque, gravity, contact, "
+            "friction, constraint, damping or actuator dynamics and produces no MuJoCo trajectory",
+            "the stand-in loads no STL mesh or texture and resolves no collision or contact; the model's floor "
+            "(scene_29dof.xml:21), collision geoms, sites, sensors and default classes are parsed only for the joint "
+            "and actuator shape",
+            "timestep_ms 2.0 is the stand-in's placeholder copy of MuJoCo's library default (fake.py "
+            "_DEFAULT_TIMESTEP); the scene and the included robot model declare no <option timestep> "
+            "(scene_29dof.xml:1-2; g1_29dof_old.xml:1-2), and the upstream class's 0.005 s overwrite "
+            "(humanoidverse/simulator/mujoco/mujoco.py:148) is not run by the stand-in",
+            "the stand-in exposes no mj_getState/mj_setState/mj_stateSize, so the bridge uses its basic checkpoint "
+            "profile (time, qpos, qvel, act and ctrl), not MuJoCo's full integration state",
             "the upstream class humanoidverse.simulator.mujoco.mujoco:MuJoCo needs Hydra, Torch and a viewer and is "
-            "not imported or run by this package; its control loop, terrain setup and sensors are not exposed here",
-            "the fake reset restores the parsed model qpos0 and zeros; a real MjData reset also restores the full "
-            "integration state, which this package did not inspect",
+            "not imported or run by this package; its control loop, PD controller, terrain setup, sensors, rewards "
+            "and terminations are not exposed here",
+            "no wall-clock pacing: realtime_factor 0; the stand-in advances simulated time by its placeholder step "
+            "only",
             "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared with "
-            "the real engine",
-            "no physical G1 is modelled and nothing was validated against the Unitree hardware",
+            "the real engine, and no physical G1 is modelled or validated against the Unitree hardware",
         ],
+    }
+    #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
+    #: MujocoBridge imports the real ``mujoco`` library, loads the card's scene with ``MjModel.from_xml_path`` and
+    #: steps it with ``mujoco.mj_step``.  Each value cites the upstream line that states it; where the clone or the
+    #: served direct-load path states nothing, the gaps say so rather than inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # MuJoCo is the library the upstream imports and steps: humanoidverse/simulator/mujoco/mujoco.py:11
+            # imports it and :526 calls mujoco.mj_step after writing data.ctrl; load_assets loads the MJCF with
+            # MjModel.from_xml_path at :147.  The card's served scene is scene_29dof.xml.
+            "engine": "mujoco:g1_29dof (mujoco.mj_step on humanoidverse/data/robots/g1/scene_29dof.xml)",
+            # F1: mj_step integrates the G1 rigid bodies and the scene's floor contacts (scene_29dof.xml:21) with the
+            # model's 29 direct-torque motor actuators and joint damping/frictionloss/armature defaults
+            # (g1_29dof_old.xml:5-19, :386-420); there is no actuator, sensor or noise model beyond them, so F2 is
+            # not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The upstream defines seeding(seed) at humanoidverse/utils/common.py:100-108 (random, numpy, torch,
+                # PYTHONHASHSEED and CUDA), but its only call in the MuJoCo entry point is commented out at
+                # humanoidverse/hydra_server.py:160-165; the env reset/domain randomization draw from unseeded torch
+                # RNG (humanoidverse/envs/legged_base_task/legged_robot_base.py:866, :889, :895) and torch.randint
+                # (:103, :321).  The served reset is mj_resetData + mj_forward and ignores the reset seed.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the upstream defines seeding(seed) at humanoidverse/utils/common.py:100-108, but its only "
+                         "call in the MuJoCo entry point is commented out (humanoidverse/hydra_server.py:160-165), so "
+                         "config.seed 0 (humanoidverse/config/base.yaml:10) is not applied. The environment reset and "
+                         "domain randomization draw from unseeded torch RNG "
+                         "(humanoidverse/envs/legged_base_task/legged_robot_base.py:866, :889, :895) and "
+                         "torch.randint (:103, :321), and the served reset restores model defaults without using "
+                         "cap.world.reset.v1's seed. No seed therefore selects or replays a trajectory; MuJoCo's "
+                         "mj_step is deterministic for a fixed build, model and options, but the upstream states no "
+                         "seed-controlled or exact replay claim",
+            },
+            # The upstream's physics step is mujoco.py:148 (model.opt.timestep = 0.005 s) and its setup derives
+            # sim_dt = 1/fps (mujoco.py:57) with fps 200 (mujoco.yaml:15).  The environment applies one action over
+            # control_decimation 4 physics steps (mujoco.yaml:16;
+            # humanoidverse/envs/legged_base_task/legged_robot_base.py:235), a 20 ms control period; timestep_ms is
+            # the physics step (FID-015).
+            "timestep_ms": 5.0,
+            # No wall-clock pacing: the upstream physics loop calls simulate_at_each_physics_step without sleeping
+            # (humanoidverse/envs/legged_base_task/legged_robot_base.py:234-240;
+            # humanoidverse/simulator/mujoco/mujoco.py:496-526).  The only viewer sync is mujoco.py:529-530.  The
+            # sim2real BaseSimulator's rclpy rate.sleep (sim2real/sim_env/base_sim.py:201) is a different upstream
+            # path and is not this backend.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step, as it advances in the upstream loop at
+            # legged_robot_base.py:235-240 / mujoco.py:526.
+            "clock": "lockstep",
+            # The bridge's reset is mj_resetData + mj_forward and restores the full model defaults; the upstream
+            # create_envs also calls mj_resetData and then writes the configured base init position/quaternion
+            # (mujoco.py:242-248), which is not the served reset.
+            "reset": "full",
+            # The clone states nothing about snapshot/restore.  The served sim backend is the SDK bridge's MuJoCo
+            # integration-state codec, which needs the real module's mj_getState/mj_setState/mj_stateSize;
+            # sim.lock.json resolves mujoco==3.17.0.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics only: mj_step integrates the model's rigid bodies and the scene's floor "
+                "contacts (scene_29dof.xml:21) with 29 direct-torque motor actuators (g1_29dof_old.xml:386-420) and "
+                "the model's joint damping, frictionloss and armature defaults (g1_29dof_old.xml:5-19). There is no "
+                "actuator, sensor or noise model beyond the motor torque, so F2 is not claimed",
+                "the served model is loaded directly by the SDK MuJoCo bridge, which does not run the upstream MuJoCo "
+                "class: the upstream load_assets overwrites model.opt.timestep with 0.005 s (mujoco.py:148), its "
+                "control loop applies one action over control_decimation 4 physics steps (mujoco.yaml:16; "
+                "legged_robot_base.py:235), and simulate_at_each_physics_step applies its own PD torques to a 23-action "
+                "default pose (mujoco.py:189, :501-524). This package serves raw 29-actuator ctrl through mj_step and "
+                "does not expose that loop, the PD controller, action delay, terrain setup, sensors, rewards or "
+                "terminations. Because the scene and included model declare no <option timestep> "
+                "(scene_29dof.xml:1-2; g1_29dof_old.xml:1-2), the direct load takes MuJoCo's library default 2 ms, "
+                "while 5 ms is the upstream class's own step constant; a real simulator run must confirm the "
+                "timestep the served bridge reports",
+                "the served reset restores the model defaults with mj_resetData + mj_forward, not the upstream "
+                "create_envs base init position/quaternion (mujoco.py:242-248) and not the randomized environment "
+                "reset/domain randomization (legged_robot_base.py:852-895); cap.world.reset.v1's seed is recorded but "
+                "does not change the reset",
+                "the clone states nothing about snapshot/restore; the served snapshot is the SDK bridge's MuJoCo "
+                "integration-state codec (mj_getState/mj_setState), not a model feature, and it does not certify "
+                "callbacks, plugins, RNG or hardware fidelity",
+                "no seed control: the upstream seeding(seed) helper (humanoidverse/utils/common.py:100-108) is not "
+                "called by the MuJoCo entry point (the call is commented out at humanoidverse/hydra_server.py:160-165) "
+                "and the reset/domain randomization use unseeded torch RNG (legged_robot_base.py:866, :889, :895)",
+                "no wall-clock pacing: realtime_factor 0; the upstream physics loop does not sleep "
+                "(legged_robot_base.py:234-240; mujoco.py:496-526), and the only viewer sync is mujoco.py:529-530. "
+                "The sim2real BaseSimulator's rclpy rate.sleep (sim2real/sim_env/base_sim.py:201) is not this backend",
+                "contact, friction, inertia and actuator parameters are the MJCF's (g1_29dof_old.xml:5-19, :386-420; "
+                "scene_29dof.xml:21, :27) and were not compared with a physical Unitree G1: no physical device was "
+                "measured and F3 is not claimed",
+                "the upstream is a training/control stack around the model; this package serves the bare MJCF through "
+                "the MuJoCo bridge and does not expose its observations, rewards, terminations or domain "
+                "randomization",
+                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with the real simulator",
+            ],
+        },
     }

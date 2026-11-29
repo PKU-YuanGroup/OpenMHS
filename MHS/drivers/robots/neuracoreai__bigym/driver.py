@@ -18,7 +18,9 @@ and constructs it with ``JointPositionActionMode(floating_base=True, absolute=Fa
 required (``bigym/bigym_env.py:53-55``); ``absolute`` defaults to False and ``floating_base`` to True
 (``bigym/action_modes.py:188-194``).  The environment tests construct with ``action_mode_class(floating_base=True)``
 (``tests/test_envs.py:47-48``).  The import stays inside the factory, so the fake backend does not load MuJoCo.
-The returned object is that upstream instance.  The real simulator was not run where this package was authored.
+The returned object is that upstream instance.  ``sim.lock.json`` records a run of the sim backend on the real
+upstream.  The class-level ``fidelity`` is the fake backend's F0 contract, and ``fidelity_by_backend["sim"]`` is the
+real MuJoCo simulator's own F1 contract.
 
 The fake backend is an analytic task-level stand-in (fidelity F0), not a recording and not the upstream MuJoCo
 model.  It uses the upstream success, failure, reward, termination and truncation predicates on a small fake state.
@@ -125,7 +127,8 @@ class DrawerTopOpen(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The deployed fake is an analytic model: F0, no rigid-body dynamics.  See the gaps.
+    #: The fake backend's contract.  The class-level ``fidelity`` describes the analytic stand-in; the real
+    #: simulator's contract is ``fidelity_by_backend["sim"]`` below.  F0: no rigid-body dynamics.  See the gaps.
     fidelity = {
         "engine": "analytic:bigym-DrawerTopOpen",
         "fidelity_level": "F0",
@@ -166,4 +169,86 @@ class DrawerTopOpen(GymnasiumDriver):
             "camera, depth and privileged observations and rendering are not modelled because the default "
             "ObservationConfig has no cameras",
         ],
+    }
+    #: The real simulator's own contract (G5, MHS/spec/05-fidelity.md).  The sim backend opens the installed
+    #: ``bigym.envs.cupboards:DrawerTopOpen`` with ``JointPositionActionMode(floating_base=True, absolute=False)``
+    #: (``_build_sim_env`` above; ``action_mode`` is required at ``bigym/bigym_env.py:53-55`` and the two flags are
+    #: the defaults at ``bigym/action_modes.py:188-194``).  Every value below is cited to the pinned commit
+    #: (14beb30318ad14c5d6723175c2ee2281129792af); where the upstream states no constant, the gap says so.
+    #:
+    #: engine: MuJoCo.  ``bigym/bigym_env.py:8`` imports ``mujoco``; ``:100`` constructs ``Mojo(...,
+    #: timestep=PHYSICS_DT)``; ``bigym/action_modes.py:90`` says the action mode step is responsible for calling
+    #: ``mujoco.mj_step``; ``JointPositionActionMode.step`` calls ``self._mojo.step()`` at
+    #: ``bigym/action_modes.py:250`` and the remaining substeps call it at ``bigym/bigym_env.py:471``, with
+    #: ``mujoco.mj_rnePostConstraint`` at ``:472``.
+    #: fidelity_level: F1.  The upstream steps the loaded MuJoCo model (same lines) and simulates rigid bodies with
+    #: contacts; it defines no separate actuator, sensor or noise model, so F2 is not claimed.
+    #: determinism: seeded, seed_control parameter.  ``reset(seed)`` calls ``_update_seed``
+    #: (``bigym/bigym_env.py:392-406``), which records the seed and calls ``np.random.seed``
+    #: (``bigym/bigym_env.py:371-390``); ``cap.world.seed.v1`` stores the seed of the next reset.  A reset without a
+    #: seed uses the constructor's ``start_seed``, drawn from numpy when it is None (``bigym/bigym_env.py:84-88``),
+    #: so only a seeded reset gives a reproducible episode.  The upstream makes no bit-identical cross-platform
+    #: claim.
+    #: timestep_ms: 2.0.  ``PHYSICS_DT = 0.002`` s (``bigym/bigym_env.py:28``) is the Mojo timestep
+    #: (``bigym/bigym_env.py:100``).  ``CONTROL_FREQUENCY_MAX`` is 500 Hz (``:25``), the constructor default is
+    #: ``CONTROL_FREQUENCY_MAX`` (``:59``) and one control call takes
+    #: ``int(np.round(CONTROL_FREQUENCY_MAX / control_frequency))`` substeps (``:96-98``): the default control
+    #: period is one 2 ms physics step.  timestep_ms names the physics timestep (FID-015), not a measured duration.
+    #: realtime_factor: 0 and clock lockstep.  ``step`` runs its substeps synchronously when it is called
+    #: (``bigym/bigym_env.py:420-447`` and ``:466-472``); the upstream states no wall-clock pacing constant and
+    #: contains no sleep.
+    #: reset: full.  ``reset`` resets physics, the action and the robot and calls ``_on_reset``
+    #: (``bigym/bigym_env.py:392-406``); ``DrawerTopOpen`` adds no reset override of its own
+    #: (``bigym/envs/cupboards.py:34-38``).
+    #: snapshot_restore: false.  The lifecycle is ``reset``, ``step`` and ``close`` (``bigym/bigym_env.py:392``,
+    #: ``:420`` and ``:498``) and the environment defines no ``get_state``/``set_state``; the state helpers on the
+    #: cabinet (``bigym/envs/props/cabintets.py:21-28``) are one prop, not a world snapshot.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco:bigym.envs.cupboards.DrawerTopOpen",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) records the seed and calls np.random.seed (bigym/bigym_env.py:371-390, "
+                         ":392-406), and cap.world.seed.v1 stores the seed of the next reset, so seed_control is "
+                         "parameter. A reset without a seed uses the constructor's start_seed, drawn from numpy when "
+                         "it is None (bigym/bigym_env.py:84-88), so only a seeded reset gives a reproducible "
+                         "episode. DrawerTopOpen adds no reset randomness (bigym/envs/cupboards.py:34-38); the "
+                         "upstream makes no bit-identical cross-platform claim.",
+            },
+            "timestep_ms": 2.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "contact and actuator fidelity are MuJoCo's and are not claimed beyond the engine: the step runs "
+                "the loaded MuJoCo model through self._mojo.step (bigym/action_modes.py:250, "
+                "bigym/bigym_env.py:471-472), and the upstream defines no separate actuator, sensor or noise "
+                "model, so F2 is not claimed",
+                "no physical device was compared: DrawerTopOpen is a simulated benchmark task (README.md:82), and "
+                "this contract was not validated against a real H1, cabinet, gripper or measured trajectory, so "
+                "F3 is not claimed",
+                "no wall-clock pacing: realtime_factor 0; the upstream states no pacing constant and step runs "
+                "round(500/control_frequency) physics substeps synchronously when called "
+                "(bigym/bigym_env.py:25-28, :95-98, :420-447, :466-472)",
+                "snapshot and restore are not offered: the environment lifecycle is reset, step and close "
+                "(bigym/bigym_env.py:392, :420, :498) and it defines no get_state/set_state; BaseCabinet's "
+                "get_state/set_state (bigym/envs/props/cabintets.py:21-28) cover one prop, not the world",
+                "the sim factory constructs DrawerTopOpen with JointPositionActionMode(floating_base=True, "
+                "absolute=False) (driver.py _build_sim_env; action_mode is required at bigym/bigym_env.py:53-55 "
+                "and the flags default at bigym/action_modes.py:188-194); the action space is built from the "
+                "loaded H1 model at construction (bigym/bigym_env.py:106-108, bigym/action_modes.py:208-232), so "
+                "other action modes, robots, floating-DOF sets, control frequencies or gripper configurations "
+                "change the served shape and bounds",
+                "the default ObservationConfig has no cameras and privileged information is off "
+                "(bigym/utils/observation_config.py:49-55), so the served default observation has no "
+                "camera/depth/privileged data or rendering; its arrays are the model's qpos/qvel and action state "
+                "(bigym/bigym_env.py:252-288, :332-348)",
+                "the upstream states no wall-clock duration for construction or a step; timestep_ms 2.0 is the "
+                "physics timestep (bigym/bigym_env.py:28, :100) and the default control period of one such step "
+                "(bigym/bigym_env.py:25, :59, :95-98), not a measured duration",
+            ],
+        },
     }

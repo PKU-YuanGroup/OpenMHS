@@ -90,9 +90,12 @@ class LerobotHumanoidCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:bipedal_plateform_scene", "F1"))
-        self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
+        # The reference and the fake endpoint publish the fake stand-in's own contract, not MuJoCo's.
+        self.assertEqual(fidelity["engine"],
+                         "analytic:stand-in mujoco module (placeholder velocity integration, no MuJoCo)")
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
+                         (2.0, 0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 
     def test_the_estop_latches_the_simulation(self) -> None:

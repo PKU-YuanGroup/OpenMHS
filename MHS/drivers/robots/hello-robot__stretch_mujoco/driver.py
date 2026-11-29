@@ -15,9 +15,10 @@ operator-required limit; the model file is the system of record for the control 
 MuJoCo is not installed and cannot be installed where the acceptance gate runs (no network, no pip), so
 ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py).  It parses the same MJCF text with its
 includes expanded and takes the actuator count, the per-actuator control ranges, the joint dimensions and the option
-time step from that tree, but its integration is a placeholder, not MuJoCo's physics; the driver's fidelity ``gaps``
-state every difference.  A backend name that ``backends`` does not list (``sim``) imports the real ``mujoco`` module
-and loads the same file; that path was not run here.
+time step from that tree, but its integration is a placeholder, not MuJoCo's physics.  The class-level ``fidelity``
+is therefore the fake backend's F0 contract; the real simulator's own contract is ``fidelity_by_backend["sim"]``
+(F1, the ``mujoco`` step the upstream calls at ``mujoco_server.py:378``).  A backend name that ``backends`` does not
+list (``sim``) imports the real ``mujoco`` module and loads the same file; that path was not run here.
 
 The model files are read from the read-only upstream clone at the pinned commit (they are never copied into this
 package and never imported).  Every Fact cites a line of that clone.  This package is model-authored and
@@ -95,37 +96,38 @@ class Stretch(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the time step and the lockstep clock from the model; the gaps below are this package's.
+    #: The fake backend's contract (spec 05-fidelity FID-002: the model as deployed, not the engine's name).
+    #: ``fake.py`` is a stand-in ``mujoco`` module: it parses the served MJCF for the step, the coordinate counts and
+    #: the actuator ctrlranges, then moves each actuated joint toward its control target.  It never calls the real
+    #: engine, so the level is F0.  The real simulator's own contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "mujoco:stretch",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeMujoco (placeholder joint motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates the MJCF deterministically from the reset state and the served model has "
-                     "no random element, so one ctrl sequence and tick count repeat a trajectory; the bridge takes "
-                     "no seed input and a reset restores the model defaults, so no seed selects a different one. "
-                     "The package's fake backend is deterministic too, but its placeholder motion is not the "
-                     "engine's physics and it offers no snapshot state.",
+            "notes": "The stand-in has no random element: the same zero reset state and ctrl sequence repeat the "
+                     "same trajectory. The bridge records a seed, but the fake does not use it; the upstream "
+                     "physics path has no seeding code either (mujoco_server.py:371-384).",
         },
+        #: placeholder: MuJoCo's library default when a model states no <option timestep>; stretch.xml:7-9 states none
+        "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
+        "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the served scene.xml "
-            "with its includes, takes the ten actuator control ranges, the joint dimensions and the option time "
-            "step from the tree, then moves each actuated joint toward its control value; it computes no inertia, "
-            "torque, contact, equality, tendon or actuator dynamics, so no trajectory here is a MuJoCo result",
+            "absence of dynamics: the fake never calls MuJoCo; it moves each actuated joint toward its control "
+            "value and computes no inertias, torques, contacts, equality constraints, tendons or actuator "
+            "dynamics, so no trajectory here is a MuJoCo result",
             "the stand-in loads no mesh or texture and resolves no contact: the scene's table, free objects and "
-            "docking station are not simulated physically, and the arm equality and tendon constraints only "
-            "distribute a control target in the placeholder",
-            "the model states no option timestep (stretch.xml:7-9); the stand-in uses a placeholder library "
-            "default, and the bridge publishes that stand-in value from the stand-in",
+            "docking station are not simulated physically (scene.xml:2-3, docking_station.xml:43-45)",
+            "timestep_ms 2.0 is a placeholder copied from MuJoCo's library default: the served model states no "
+            "<option timestep> (stretch.xml:7-9), so the upstream states no value here either",
             "the stand-in does not apply the model's gear, gain, bias, damping, friction, armature or force "
             "ranges, and a wheel velocity actuator is treated as a direct joint velocity target",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine",
+            "the stand-in serves the bridge's basic checkpoint (native time and act), not MuJoCo's integration-state "
+            "snapshot; the upstream simulator states no snapshot or restore API",
             "no rendering, cameras, lidar scans or gripper range mapping are published: the upstream "
             "StretchMujocoSimulator camera, sensor and joint-status API (README.md:101-107) is not part of this "
             "driver, which exposes only the bridge's time, qpos, qvel and ctrl state",
@@ -133,4 +135,70 @@ class Stretch(MujocoDriver):
             "and the driver and fake use models[0], the default scene",
             "no physical Stretch is modelled and nothing was validated against the hardware",
         ],
+    }
+    #: The sim backend's own contract (the real simulator).  Every value is the upstream line that states it at the
+    #: pinned commit, or is named in ``gaps`` as not stated there.
+    #: ``engine``: the upstream physics step is ``mujoco._functions.mj_step`` (mujoco_server.py:378) on the
+    #: ``MjModel.from_xml_path``/``MjData`` pair (mujoco_server.py:252-258); the engine is MuJoCo by name.
+    #: ``fidelity_level`` F1: the MJCF scene includes rigid bodies, contacts and actuator ctrlranges that MuJoCo
+    #: integrates (scene.xml:2-3, stretch.xml:16-62, :524-535); no sensor or noise model is published, so F2 is not
+    #: claimed.
+    #: ``determinism`` exact / none: the upstream simulator path calls mj_step and has no seed or RNG call
+    #: (mujoco_server.py:371-384); the same model state and ctrl sequence repeat the fixed-step integration.
+    #: ``timestep_ms`` 2.0: the model states no <option timestep> (stretch.xml:7-9) and the upstream reads
+    #: ``mjmodel.opt.timestep`` (mujoco_server.py:381), so this is MuJoCo's library default for the served model, not
+    #: a value the upstream states.
+    #: ``realtime_factor`` 0 and ``clock`` lockstep: this driver's sim backend is the SDK MuJoCo bridge, which calls
+    #: ``mj_step`` only inside cap.world.step.v1; the upstream server's own physics thread sleeps to
+    #: ``opt.timestep`` (mujoco_server.py:381-384) and is not the path this driver serves.
+    #: ``reset`` full: the driver's reset restores the model defaults with ``mj_resetData`` + ``mj_forward``; the
+    #: upstream simulator moves to the home keyframe at start (stretch_mujoco_simulator.py:136, :213-219) and writes
+    #: keyframe ctrl through ``mjmodel.keyframe(...).ctrl`` (mujoco_server.py:571-574), which the served reset does
+    #: not apply.
+    #: ``snapshot_restore`` true: the SDK bridge serves MuJoCo's integration-state snapshot (mj_getState/mj_setState);
+    #: the upstream states no snapshot or restore API.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "exact",
+                "seed_control": "none",
+                "notes": "The upstream simulator path calls mj_step (mujoco_server.py:378) and has no seed or RNG "
+                         "call (mujoco_server.py:371-384); reset is not part of the upstream server and the served "
+                         "reset restores the model defaults without a seed. The same model and ctrl sequence "
+                         "therefore repeat the fixed-step MuJoCo integration in one engine build; the upstream "
+                         "states no determinism guarantee.",
+            },
+            "timestep_ms": 2.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics: the upstream calls mujoco._functions.mj_step on the MjModel/MjData pair "
+                "(mujoco_server.py:378) loaded from the scene (mujoco_server.py:252-258, scene.xml:2-3), whose "
+                "contacts, frictions, tendons, equality constraints and position/velocity actuators carry the MJCF "
+                "parameters (stretch.xml:507-514, :524-535). No sensor, actuator or noise model is published beyond "
+                "the model file, so F2 is not claimed",
+                "timestep_ms 2.0 is not stated by the upstream: the model sets no <option timestep> "
+                "(stretch.xml:7-9) and the upstream reads mjmodel.opt.timestep (mujoco_server.py:381), so the value "
+                "is MuJoCo's library default for the served model; the clone states no frame-skip or "
+                "control-decimation constant",
+                "no wall-clock pacing (realtime_factor 0) and clock lockstep: this driver's sim backend is the SDK "
+                "MuJoCo bridge and advances only inside cap.world.step.v1; the upstream server's own physics thread "
+                "sleeps to mjmodel.opt.timestep (mujoco_server.py:371-384) and is not the served path",
+                "reset is full for the model defaults (mj_resetData + mj_forward): the upstream simulator moves to "
+                "the home keyframe at start (stretch_mujoco_simulator.py:136, :213-219) and writes keyframe ctrl "
+                "through mjmodel.keyframe(...).ctrl (mujoco_server.py:571-574), which the served reset does not apply",
+                "snapshot and restore are the SDK bridge's MuJoCo integration-state feature (mj_getState / "
+                "mj_setState); the upstream states no snapshot or restore API",
+                "the served world is the bridge's time, qpos, qvel and ctrl state only: the upstream simulator's "
+                "camera, sensor and joint-status API (README.md:101-107) and its gyro, accelerometer and lidar "
+                "sensors (stretch.xml:537-541) are not published by this driver",
+                "the rigid-body model does not model actuator saturation, backlash, sensor noise or wear of a "
+                "physical Stretch, and no physical Stretch was compared with it: F3 is not claimed and no hardware "
+                "run was made",
+            ],
+        },
     }

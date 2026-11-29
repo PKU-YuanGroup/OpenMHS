@@ -30,7 +30,7 @@
   ],
   "constraints": [],
   "resolved": [
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "farama-notifications==0.0.6",
    "gymnasium==1.4.0",
    "llvmlite==0.50.0",
@@ -38,7 +38,7 @@
    "numpy==1.26.4",
    "pettingzoo==1.27.0",
    "pybullet==3.2.7",
-   "pyyaml==6.0.3",
+   "pyyaml==6.0.4",
    "scipy==1.15.3",
    "typing-extensions==4.16.0"
   ]
@@ -48,7 +48,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:275d53c768729c97dc96fc2ab3be1e6303ec600537e760c6fe9ec0ea070fc70f",
+  "digest": "sha256:e51159bf16202251561e3b31de09d1883699fcc86b3541fb8322f3102481026f",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -58,5 +58,5 @@
   ]
  },
  "fake_gate_digest": "sha256:376a603ba2d12586d626215b61dd8d6d3162a358280d6fc0c200246644fcb425",
- "checked_at": "2026-11-18"
+ "checked_at": "2026-11-28"
 }

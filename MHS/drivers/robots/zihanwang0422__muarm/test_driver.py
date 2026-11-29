@@ -93,8 +93,13 @@ class MuArmPandaPickPlaceCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:panda_pick_place", "F1"))
-        self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
+        # The fake backend is a stand-in for the mujoco module, not MuJoCo; its F0 contract is the class-level
+        # fidelity.  The real simulator's separate F1 contract is fidelity_by_backend["sim"] in driver.py.
+        self.assertTrue(fidelity["engine"].startswith("analytic:"), fidelity["engine"])
+        self.assertIn("FakeMujoco", fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
+        self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (2.0, 0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:

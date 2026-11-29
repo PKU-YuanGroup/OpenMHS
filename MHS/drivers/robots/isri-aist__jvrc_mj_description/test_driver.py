@@ -107,7 +107,11 @@ class Jvrc1Cases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:jvrc1 scene", "F1"))
+        # The default (fake) reference publishes the stand-in's own F0 contract; the real simulator's F1 contract
+        # is fidelity_by_backend["sim"] and is not served by this fake endpoint.
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeMujoco (stand-in mujoco module, no physics)", "F0"))
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual(fidelity["timestep_ms"], 1.0)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)

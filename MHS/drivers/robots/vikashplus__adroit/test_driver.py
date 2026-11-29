@@ -1,8 +1,8 @@
 """Acceptance run of the Adroit package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): MuJoCo itself is
-not installed where the gate runs, so nothing here compares the stand-in with the real engine.  The numbers
-below are test data inside the derived control ranges, not facts of the model.
+Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): they do not load
+the real MuJoCo engine, so nothing here compares the stand-in with it.  The numbers below are test data inside
+the derived control ranges, not facts of the model.
 """
 
 import unittest
@@ -98,7 +98,12 @@ class AdroitHandCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:Adroit_hand", "F1"))
+        # The fake backend's own contract: the stand-in is analytic and F0, not the MuJoCo simulator (F1), whose
+        # contract is fidelity_by_backend["sim"].
+        self.assertTrue(str(fidelity["engine"]).startswith("analytic:FakeMujoco"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
+                         ("exact", "none"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"]), (2.0, 0))
         self.assertEqual(fidelity["clock"], "lockstep")
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)

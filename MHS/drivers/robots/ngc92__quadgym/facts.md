@@ -41,12 +41,21 @@ environment would change `env_id`, `native` and the fake, one package each.
 Tags (short lowercase keywords): `quadrotor`, `attitude-control`, `flight-dynamics`, `reinforcement-learning`,
 `simulation`, `gymnasium`.
 
-## What the fake does not cover
+## Fidelity contracts
 
-`fake.py` re-implements the rotational equations in pure Python; the driver's `fidelity.gaps` lists every known
-omission: no contacts, no aerodynamic or sensor model, Python's random stream instead of numpy's, no rendering, no
-snapshot, and the observation space's upstream mismatch. The fake was never compared with a run of the upstream
-environment; the gate only checks the contract on the fake backend.
+`driver.py` declares two contracts. The class-level `fidelity` is the fake backend's own: F0, because `fake.py`
+re-implements the rotational equations and never calls the upstream step `gym_quadrotor.dynamics.simulate_quadrotor`
+(`gym_quadrotor/dynamics/dynamics.py:76-100`). Its gaps list what the stand-in leaves out: the upstream step,
+contacts/aerodynamics/sensors, Python's random stream instead of numpy's, the renderer, the TimeLimit wrapper, the
+observation-space mismatch and snapshots. The fake was never compared with a run of the upstream environment.
+
+The real simulator's contract is `fidelity_by_backend["sim"]`: F1, engine
+`custom:gym_quadrotor.dynamics.simulate_quadrotor`, called with `dt = 0.02` at `gym_quadrotor/envs/base.py:49`.
+`seed()` seeds a numpy `RandomState` through `gym.utils.seeding.np_random`
+(`gym_quadrotor/envs/base.py:39-41`) and the reset draws its state from it
+(`gym_quadrotor/envs/attitude_env.py:49-55`), so determinism is seeded with `seed_control` `parameter`. Step, clock,
+reset and snapshot follow `gym_quadrotor/envs/base.py:43-52`, `:66-71` and the class's lack of a `set_state`; no
+contacts, sensor/noise model or wall-clock pacing are claimed, and no physical device was compared.
 
 Sim path (`driver.py`): `env_module = "gym_quadrotor"` names the module whose import runs the module-level
 registration at `gym_quadrotor/__init__.py:5` and `:19-23`. The fake backend is still

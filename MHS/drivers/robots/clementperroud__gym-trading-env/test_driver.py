@@ -109,12 +109,14 @@ class TradingEnvCases(unittest.TestCase):
         self.assertEqual(self.reset(client, seed=1)["status"], "completed")       # a reset starts the next episode
         self.assertEqual(self.state(client)["tick"], 0)
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("gymnasium:TradingEnv", "F0"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeTradingEnv (pure-Python stand-in over a canned 120-row price series; "
+                          "no pandas, numpy or upstream TradingEnv code)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))

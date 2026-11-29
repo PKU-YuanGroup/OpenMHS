@@ -13,9 +13,11 @@ that ``backends`` does not list (``sim``) is served by ``GymnasiumDriver.open_na
 ``deformable_gym/__init__.py:6-14``) and then calls ``gymnasium.make(env_id)``; that path needs the upstream package
 installed and is left to the orchestrator's sim run (README.md:78 documents the same ``gymnasium.make``).
 
-The ``fidelity`` attribute is the fidelity contract of the model as deployed.  Every constant and rule cites a line
-of the clone at the pinned commit (5b67bc9eb28f3c4356c49d0192906fec1752d1a1).  This package is model-authored and
-unreviewed: the local gate checks the fake backend, and the orchestrator runs the sim backend separately.
+The class-level ``fidelity`` is the FAKE backend's contract: F0, because the pure Python stand-in does not integrate
+the upstream PyBullet step.  ``fidelity_by_backend["sim"]`` is the real simulator's own complete contract: F1,
+PyBullet rigid-body and soft-body dynamics with contacts.  Every constant and rule cites a line of the clone at the
+pinned commit (5b67bc9eb28f3c4356c49d0192906fec1752d1a1).  This package is model-authored and unreviewed: the local
+gate checks the fake backend, and the orchestrator runs the sim backend separately.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -24,7 +26,10 @@ INIT = "deformable_gym/__init__.py"
 ENV = "deformable_gym/envs/floating_mia_grasp_env.py"
 BASE = "deformable_gym/envs/base_env.py"
 GRASP = "deformable_gym/envs/grasp_env.py"
+BULLET = "deformable_gym/envs/bullet_simulation.py"
 MIA = "deformable_gym/robots/mia_hand.py"
+SENSORS = "deformable_gym/robots/sensors.py"
+PYBULLET_HELPER = "deformable_gym/helpers/pybullet_helper.py"
 URDF = "deformable_gym/assets/robots/urdf/mia_hand.urdf"
 
 
@@ -63,6 +68,29 @@ class FloatingMiaGrasp(GymnasiumDriver):
              ref=f"{BASE}:171"),
         Fact("The simulation registers a time_step subsystem at 100 Hz, with a default time_delta of 0.001 s",
              source="upstream_code", ref=f"{BASE}:48-72"),
+        Fact("BulletSimulation connects a pybullet_utils BulletClient", source="upstream_code",
+             ref=f"{BULLET}:40-42"),
+        Fact("BulletTiming.step advances PyBullet with the client's stepSimulation", source="upstream_code",
+             ref=f"{BULLET}:176-185"),
+        Fact("GraspEnv constructs BaseBulletEnv with soft=True", source="upstream_code", ref=f"{GRASP}:33"),
+        Fact("BulletSimulation.reset uses PyBullet's RESET_USE_DEFORMABLE_WORLD when soft is set",
+             source="upstream_code", ref=f"{BULLET}:58-62"),
+        Fact("BulletSimulation sets PyBullet's physics timestep from time_delta with setTimeStep",
+             source="upstream_code", ref=f"{BULLET}:66"),
+        Fact("BulletTiming.add_subsystem converts the 100 Hz time_step trigger to max(1, round(1.0 / frequency / "
+             "dt)) = 10 physics steps of the 1 ms timestep", source="upstream_code", ref=f"{BULLET}:148-152"),
+        Fact("BulletSimulation.step_to_trigger runs BulletTiming.step until the time_step trigger fires",
+             source="upstream_code", ref=f"{BULLET}:84-94"),
+        Fact("BulletSimulation calls setRealTimeSimulation with real_time, whose BaseBulletEnv default is False",
+             source="upstream_code", ref=f"{BULLET}:65"),
+        Fact("GraspEnv's default initial-state sampler is a FixedSampler of INITIAL_POSE", source="upstream_code",
+             ref=f"{GRASP}:28-31"),
+        Fact("BaseBulletEnv.reset resets the robot, the step counter and the timing, then simulates one time_delta "
+             "step", source="upstream_code", ref=f"{BASE}:109-114"),
+        Fact("Mia hand motors use PyBullet POSITION_CONTROL with maxVelocity and force", source="upstream_code",
+             ref=f"{PYBULLET_HELPER}:157-164"),
+        Fact("The simulated Mia hand force sensors clip every reading to the sensor limits", source="upstream_code",
+             ref=f"{SENSORS}:182-183"),
         Fact("BaseBulletEnv.reset accepts an options mapping with a hard_reset key that reloads the simulation",
              source="upstream_code", ref=f"{BASE}:104-105"),
         Fact("BaseBulletEnv.reset passes seed and options to gymnasium's Env.reset through "
@@ -81,17 +109,22 @@ class FloatingMiaGrasp(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed.  The bridge derives the engine, the determinism kind and
-    #: the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's own contract (the gate serves this backend).  It is F0 because the stand-in integrates no
+    #: upstream dynamics: its step copies the commanded finger positions and keeps the forces and the object fixed
+    #: (fake.py).  The real simulator's complete contract is ``fidelity_by_backend["sim"]`` below.
+    #: ``timestep_ms`` 10.0 copies the upstream 100 Hz control period (deformable_gym/envs/base_env.py:72); the fake
+    #: does not integrate PyBullet's 1 ms physics timestep (deformable_gym/envs/base_env.py:48).
     fidelity = {
-        "engine": "gymnasium:FloatingMiaGraspInsole-v0",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeFloatingMiaGraspEnv (pure Python, no PyBullet)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) and cap.world.seed.v1 are passed to the environment reset; the upstream "
-                     "environment has a fixed initial hand pose, so this fake's state is deterministic, but its "
-                     "trajectories are not the upstream PyBullet trajectories and no seed makes them so",
+            "notes": "the fake stores reset(seed) or cap.world.seed.v1 but draws no random value; the fixed initial "
+                     "hand pose of floating_mia_grasp_env.py:37-39 makes every episode start identical, so one "
+                     "seed and one action sequence repeat this fake.  Upstream reset passes the seed to "
+                     "gymnasium's Env.reset (deformable_gym/envs/base_env.py:102); the fake's trajectories are not "
+                     "the upstream PyBullet trajectories and no seed makes them so",
         },
         "timestep_ms": 10.0,
         "realtime_factor": 0,
@@ -99,21 +132,110 @@ class FloatingMiaGrasp(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "scripted stand-in for a PyBullet soft-body grasping task: no contacts, deformation, friction, "
-            "actuator, sensor or noise model; finger positions are copied from the command, forces stay zero and "
-            "the object does not move",
+            "absence of dynamics: the fake is a scripted stand-in for a PyBullet soft-body grasping task; it runs "
+            "no PyBullet step (the real step is deformable_gym/envs/bullet_simulation.py:183), has no contacts, "
+            "deformation, friction, actuator, sensor or noise model, copies the finger positions from the command, "
+            "keeps the force readings at zero and never moves the object",
             "the fake's terminal reward is a placeholder; the upstream reward releases the object, advances the "
             "deformable simulation and tests the object mesh height (deformable_gym/envs/grasp_env.py:60-79)",
             "the published action bounds select motor-array entries 0, 1 and 5 while the commands are applied to "
             "the actuated real joints (index, mrl, thumb); the fake keeps the published bounds and does not model "
             "the joint mapping",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms (the 100 Hz "
-            "time_step subsystem of deformable_gym/envs/base_env.py:72) only",
+            "timestep_ms 10.0 copies the upstream 100 Hz control period (deformable_gym/envs/base_env.py:72) so a "
+            "fake tick matches one upstream environment step; the fake does not integrate the 1 ms PyBullet "
+            "physics timestep (deformable_gym/envs/base_env.py:48) or the 10 substeps of one upstream step",
+            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
             "the fake returns 19-value Python lists; upstream returns numpy float64 observation arrays and has a "
             "render_mode with a PyBullet GUI",
             "the fake was never compared with a run of the upstream environment; the fake itself needs no "
             "pybullet, numpy or pytransform3d, though the sim install supplies them",
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
-            "no physical device is modelled and the model was never validated against one",
+            "no physical device is modelled and the fake was never validated against one",
         ],
+    }
+    #: The sim backend's own contract (the real upstream environment built by gymnasium.make(env_id) after importing
+    #: deformable_gym, whose register call is at deformable_gym/__init__.py:6-14; README.md:78 shows the make call).
+    #: Every value below is stated by the pinned source:
+    #: * engine ``pybullet``: BulletSimulation connects a pybullet_utils BulletClient
+    #:   (deformable_gym/envs/bullet_simulation.py:40-42) and BulletTiming.step calls stepSimulation
+    #:   (deformable_gym/envs/bullet_simulation.py:176-185); GraspEnv constructs BaseBulletEnv with soft=True
+    #:   (deformable_gym/envs/grasp_env.py:33) and the soft world is reset with RESET_USE_DEFORMABLE_WORLD
+    #:   (deformable_gym/envs/bullet_simulation.py:58-62).
+    #: * fidelity_level F1: PyBullet rigid-body and deformable soft-body dynamics with contacts and gravity; the
+    #:   actuator is a PyBullet position-controlled joint (deformable_gym/helpers/pybullet_helper.py:157-164) and the
+    #:   six force readings are clipped sensor values (deformable_gym/robots/sensors.py:133-183), but no noise model
+    #:   is stated and neither the actuator nor the sensors were validated against the physical Mia hand, so F2 is
+    #:   not claimed.
+    #: * determinism: BaseBulletEnv.reset passes seed and options to gymnasium's Env.reset
+    #:   (deformable_gym/envs/base_env.py:102); the deployed environment uses a FixedSampler of INITIAL_POSE
+    #:   (deformable_gym/envs/grasp_env.py:28-31; floating_mia_grasp_env.py:37-39), so the seed controls no draw.
+    #: * timestep_ms 10.0: the physics timestep is 0.001 s (deformable_gym/envs/base_env.py:48), set with setTimeStep
+    #:   (deformable_gym/envs/bullet_simulation.py:66); the 100 Hz time_step subsystem
+    #:   (deformable_gym/envs/base_env.py:72) becomes 10 physics steps
+    #:   (deformable_gym/envs/bullet_simulation.py:148-152) and one environment step runs until that trigger fires
+    #:   (deformable_gym/envs/bullet_simulation.py:84-94), so one served tick advances 10 ms of simulated time.
+    #:   The physics timestep is 1 ms; the 10 ms is the control period of the served tick.
+    #: * realtime_factor 0 and clock lockstep: real_time defaults to False (deformable_gym/envs/base_env.py:44) and
+    #:   is passed to setRealTimeSimulation (deformable_gym/envs/bullet_simulation.py:65); only BulletTiming.step
+    #:   advances the simulation (deformable_gym/envs/bullet_simulation.py:176-185).  The source states no wall-clock
+    #:   duration for one step.
+    #: * reset full: a default reset resets the robot, the step counter and the timing and simulates one 1 ms step
+    #:   (deformable_gym/envs/base_env.py:109-114; deformable_gym/envs/grasp_env.py:47-55); the PyBullet world is
+    #:   recreated only when options contains hard_reset (deformable_gym/envs/base_env.py:104-105 and :86-95).
+    #: * snapshot_restore false: BaseBulletEnv defines reset and close (deformable_gym/envs/base_env.py:97 and :238)
+    #:   and no get_state or set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "BaseBulletEnv.reset passes seed and options to gymnasium's Env.reset through "
+                         "super().reset(seed=seed, options=options) (deformable_gym/envs/base_env.py:102).  The "
+                         "deployed environment uses a FixedSampler of INITIAL_POSE "
+                         "(deformable_gym/envs/grasp_env.py:28-31; floating_mia_grasp_env.py:37-39), so the seed "
+                         "controls no draw and every reset starts from the same fixed pose.  The same seed and "
+                         "action sequence repeat on one PyBullet build; the source states no cross-build bit-exact "
+                         "replay and PyBullet exactness was not tested here",
+            },
+            "timestep_ms": 10.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 PyBullet dynamics with contacts: the soft world is reset with RESET_USE_DEFORMABLE_WORLD "
+                "(deformable_gym/envs/bullet_simulation.py:58-62), gravity is set at "
+                "deformable_gym/envs/bullet_simulation.py:64 and BulletTiming.step calls stepSimulation "
+                "(deformable_gym/envs/bullet_simulation.py:176-185).  The hand is position-controlled "
+                "(deformable_gym/helpers/pybullet_helper.py:157-164) and the six force readings are clipped sensor "
+                "values (deformable_gym/robots/sensors.py:133-183).  There is no declared noise model, and neither "
+                "the actuator nor the sensor model was validated against the physical Mia hand, so F2 is not "
+                "claimed",
+                "no noise model is stated in the source: no sensor, actuator or process noise is added; the "
+                "determinism note records that the seed controls no draw and that the source states no cross-build "
+                "bit-exact replay",
+                "one cap.world.step.v1 tick is one environment step: the 100 Hz time_step subsystem "
+                "(deformable_gym/envs/base_env.py:72) makes BulletTiming.add_subsystem use "
+                "max(1, round(1.0 / frequency / dt)) = 10 physics steps "
+                "(deformable_gym/envs/bullet_simulation.py:148-152) and step_to_trigger runs until that trigger "
+                "fires (deformable_gym/envs/bullet_simulation.py:84-94).  timestep_ms 10.0 is that control period; "
+                "the PyBullet physics timestep is 1.0 ms (deformable_gym/envs/base_env.py:48; "
+                "deformable_gym/envs/bullet_simulation.py:66)",
+                "reset is full for the episode state but does not recreate the PyBullet world: a default reset "
+                "resets the robot, the step counter and the timing and simulates one physics step "
+                "(deformable_gym/envs/base_env.py:109-114; deformable_gym/envs/grasp_env.py:47-55); "
+                "resetSimulation runs only when options contains hard_reset "
+                "(deformable_gym/envs/base_env.py:104-105 and :86-95)",
+                "snapshot and restore are not offered: the served class defines reset and close "
+                "(deformable_gym/envs/base_env.py:97 and :238) but no get_state or set_state",
+                "no physical device was compared with the simulator: the model was never validated against the "
+                "physical Mia hand and no F3 metrics or validation record exist",
+                "the source states no wall-clock duration for one step; real_time defaults to False "
+                "(deformable_gym/envs/base_env.py:44) and is passed to setRealTimeSimulation "
+                "(deformable_gym/envs/bullet_simulation.py:65), so realtime_factor 0 and clock lockstep are the "
+                "declared contract",
+            ],
+        },
     }

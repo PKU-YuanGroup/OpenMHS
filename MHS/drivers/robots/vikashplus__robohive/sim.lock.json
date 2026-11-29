@@ -39,14 +39,14 @@
   "resolved": [
    "absl-py==2.5.1",
    "attrs==26.1.0",
-   "certifi==2026.10.23",
-   "charset-normalizer==3.5.2",
+   "certifi==2026.11.20",
+   "charset-normalizer==3.5.3",
    "click==8.5.1",
    "cloudpickle==3.1.3",
    "contourpy==1.3.2",
    "cycler==0.12.1",
    "dm-control==1.0.16",
-   "dm-env==1.6",
+   "dm-env==2.0",
    "dm-tree==0.1.10",
    "etils==1.13.0",
    "farama-notifications==0.0.6",
@@ -65,14 +65,14 @@
    "jinja2==3.1.6",
    "kiwisolver==1.5.1",
    "labmaze==1.0.6",
-   "lxml==6.1.3",
+   "lxml==6.2.0",
    "markupsafe==3.0.4",
    "matplotlib==3.10.9",
    "mpmath==1.3.0",
    "mujoco==3.1.3",
    "networkx==3.4.2",
    "numpy==1.26.4",
-   "packaging==26.3",
+   "packaging==26.4",
    "pillow==12.3.0",
    "pink-noise-rl==2.0.1",
    "protobuf==7.36.2",
@@ -101,7 +101,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:67e54d4e32a67ad87fe1f0f60839c094db2bdfe0ff286458c1c777847e196cb2",
+  "digest": "sha256:7aadc1642f9f1693eb282f45e7d4fba468679f9c7775cb6baff0941e57547744",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -111,6 +111,6 @@
   ]
  },
  "fake_gate_digest": "sha256:ca75429bdfd89fbf453bbd0939ff16b7ffeb719e23668ff1fdb1f6036978b15d",
- "checked_at": "2026-11-18",
+ "checked_at": "2026-11-28",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): robohive/simhive/Adroit, robohive/simhive/YCB_sim, robohive/simhive/dmanus_sim, robohive/simhive/fetch_sim, robohive/simhive/franka_sim, robohive/simhive/furniture_sim, robohive/simhive/myo_sim, robohive/simhive/object_sim, robohive/simhive/robel_sim, robohive/simhive/robotiq_sim, robohive/simhive/sawyer_sim, robohive/simhive/scene_sim, robohive/simhive/trifinger_sim"
 }

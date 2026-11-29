@@ -17,9 +17,12 @@ extension and the legacy ``gym`` distribution the clone imports but does not dec
 ``gym==0.23.1`` supplies the legacy registry's ``env_specs`` attribute that the registration helper reads
 (python/tds_environments/__init__.py:6).  It was not run here.
 
-The ``fidelity`` attribute is the fidelity contract of the model as deployed (spec 05-fidelity FID-002).  Every
-constant and rule cites a line of the clone at the pinned commit (8381b8c9ad7f0a959548e4982eb8a63431a842d2).  This
-package is model-authored and unreviewed; the local check is on the fake backend only.
+The class-level ``fidelity`` is the fake backend's contract (spec 05-fidelity FID-002): ``fake.py`` is an analytic
+stand-in, so it is F0.  ``fidelity_by_backend["sim"]`` is the real simulator's contract: the registered legacy Gym
+environment wraps ``pytinydiffsim.CartpoleEnv``, whose step runs the TDS ``forward_dynamics`` and
+``integrate_euler``.  Every constant and rule cites a line of the clone at the pinned commit
+(8381b8c9ad7f0a959548e4982eb8a63431a842d2).  This package is model-authored and unreviewed; the local check is on
+the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -80,36 +83,118 @@ class CartpoleTinyDiffSim(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step, reset or seed is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's contract (spec 05-fidelity section 2).  ``fake.py`` integrates a standard analytic
+    #: cart-pole with the URDF masses and the clone's 1/60 s timestep (examples/environments/cartpole_environment2.h:27);
+    #: it never calls the upstream's own step, so the level is F0 (the authoring guide: a stand-in is F0 unless it
+    #: integrates the upstream's own dynamics).  The real simulator's contract is ``fidelity_by_backend["sim"]``.
     fidelity = {
-        "engine": "tds:pytinydiffsim.CartpoleEnv",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeCartpolePyTinyDiffSim (standard cart-pole equations, no TDS)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) or cap.world.seed.v1 seeds the wrapped CartpoleEnv (cartpole_tds_env.py:49-55) "
-                     "and the dynamics are deterministic, so one implementation repeats a trajectory for the same "
-                     "seed and actions; the fake draws the initial state with Python's random.Random while upstream "
-                     "uses C++ std::rand, so one seed gives different trajectories on the two",
+            "notes": "the fake's reset draws the four state values from Python's random.Random, seeded by "
+                     "reset(seed) or the pending seed that cap.world.seed.v1 records for the next reset, so one fake "
+                     "seed repeats the fake's trajectory. The upstream simulator seeds C++ std::rand with std::srand "
+                     "(examples/environments/cartpole_environment2.h:216-219) and draws the reset state with std::rand "
+                     "(examples/environments/cartpole_environment2.h:182-192), so one seed does not repeat the same "
+                     "trajectory on the two implementations",
         },
+        # The fake copies dt 1/60 s (examples/environments/cartpole_environment2.h:27) as a placeholder.
         "timestep_ms": 1000.0 / 60.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "analytic cart-pole stand-in: the fake integrates the four state values with the standard cart-pole "
-            "equations and the URDF masses; it does not run the TDS forward dynamics, the URDF multibody, its "
-            "contact simulation or the neural-network policy, and it was never compared with the upstream engine",
-            "the fake draws the initial state with Python's random.Random while upstream draws it from C++ std::rand: "
-            "one seed does not repeat the same trajectory on the two implementations",
-            "observations are Python lists; upstream returns numpy arrays",
+            "absence of the TDS dynamics: the fake integrates a standard analytic cart-pole with the URDF masses "
+            "(placeholder equations in fake.py), not tds::forward_dynamics and tds::integrate_euler "
+            "(examples/environments/cartpole_environment2.h:86-93) or the parsed URDF multibody "
+            "(examples/environments/cartpole_environment2.h:46-53); its forces and trajectories are not the "
+            "simulator's, and it was never compared with the upstream engine",
+            "the fake draws the initial state with Python's random.Random while upstream draws it from C++ std::rand "
+            "(examples/environments/cartpole_environment2.h:182-192): one seed does not repeat the same trajectory "
+            "on the two implementations",
+            "observations are Python lists; upstream returns numpy arrays (python/tds_environments/cartpole_tds_env.py:73)",
             "the TimeLimit wrapper that gym.make adds for CartpolePyTinyDiffSim-v0 (max_episode_steps 200) is not "
             "reproduced: the fake reports terminated only from the environment's own x and theta thresholds",
             "no rendering and no snapshot/restore are offered: the fake has no renderer and the environment exposes "
             "no get_state/set_state",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the 1/60 s timestep only",
-            "no physical device is modelled and the model was never validated against one",
+            "no physical device is modelled and the fake was never validated against one",
         ],
+    }
+    #: The sim backend's own contract.  ``GymnasiumDriver`` opens the registered legacy Gym environment
+    #: (python/tds_environments/__init__.py:12-17); its wrapper creates ``pytinydiffsim.CartpoleEnv``
+    #: (python/tds_environments/cartpole_tds_env.py:14) and each served step reaches ``step2``
+    #: (python/pytinydiffsim.inl:1125-1126), which runs ``tds::forward_dynamics`` and ``tds::integrate_euler``
+    #: on the parsed URDF multibody (examples/environments/cartpole_environment2.h:46-53, :86-93).
+    #: engine: ``tds::forward_dynamics`` and ``tds::integrate_euler`` of the Tiny Differentiable Simulator.
+    #: fidelity_level F1: one rigid-body multibody integrated from gravity
+    #: (examples/environments/cartpole_environment2.h:37) and the applied force (:81-82); contact, actuator and
+    #: sensor fidelity are gaps below, so F2 is not claimed.
+    #: determinism seeded: ``seed(s)`` calls ``std::srand(s)`` (examples/environments/cartpole_environment2.h:216-219)
+    #: and ``reset`` draws every state value with ``std::rand`` (:182-192); the wrapper masks the seed to 32 bits
+    #: (python/tds_environments/cartpole_tds_env.py:49-55) and the legacy Gym bridge calls that ``seed`` for a
+    #: seeded reset.  ``step`` itself draws no random numbers (:80-93, :285-308).
+    #: timestep_ms: ``dt`` is 1/60 s (:27) and ``num_timesteps`` is 1 (:26), so one served tick integrates one
+    #: 1/60 s physics step.
+    #: realtime_factor 0: the step loop (:80-93) has no sleep and the source states no wall-clock pacing; the only
+    #: frame-rate constant is render metadata (python/tds_environments/cartpole_tds_env.py:10) and the Gymnasium
+    #: family does not pace either.
+    #: clock lockstep: simulated time advances only when ``step`` is called (:80-93).
+    #: reset full: the wrapper's reset (python/tds_environments/cartpole_tds_env.py:75-79) calls ``reset2``
+    #: (python/pytinydiffsim.inl:1125), which replaces all four state values (:182-193).
+    #: snapshot_restore false: the pybind class exposes reset, step, rollout, update_weights, seed,
+    #: init_neural_network and policy (python/pytinydiffsim.inl:1123-1131) and the wrapper's close deletes the
+    #: environment (python/tds_environments/cartpole_tds_env.py:144-146); there is no get_state/set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "tds:Tiny Differentiable Simulator (tds::forward_dynamics + tds::integrate_euler)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "seed(s) calls std::srand(s) on the wrapped CartpoleEnv "
+                         "(examples/environments/cartpole_environment2.h:216-219) and reset draws every state value "
+                         "with std::rand (examples/environments/cartpole_environment2.h:182-192); the wrapper masks "
+                         "the seed to 32 bits (python/tds_environments/cartpole_tds_env.py:49-55), and the legacy Gym "
+                         "bridge passes reset(seed) through that seed method. step draws no random numbers "
+                         "(examples/environments/cartpole_environment2.h:80-93 and :285-308), so one seed plus one "
+                         "action sequence repeats the C++ trajectory on the same build",
+            },
+            "timestep_ms": 1000.0 / 60.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "contact fidelity is not claimed: each step calls tds::forward_dynamics and tds::integrate_euler "
+                "(examples/environments/cartpole_environment2.h:86-93) and no contact solver or world.step, so "
+                "contacts between the cart, the pole and the slide bar are not simulated",
+                "actuator fidelity is not claimed: the action is clipped to +-10 "
+                "(examples/environments/cartpole_environment2.h:285-291) and written directly to mb_->tau_[0] "
+                "(examples/environments/cartpole_environment2.h:81-82); there is no motor, servo or actuator "
+                "dynamics, so F2 is not claimed",
+                "sensor fidelity is not claimed: the observation is the exact multibody state copied after the step "
+                "(examples/environments/cartpole_environment2.h:95-102; "
+                "python/tds_environments/cartpole_tds_env.py:73), with no sensor model or measurement noise",
+                "the wrapper's declared observation-space order is [x, x_dot, theta, theta_dot] "
+                "(python/tds_environments/cartpole_tds_env.py:19-28), while the compiled step2 returns "
+                "[q0, q1, qd0, qd1] (examples/environments/cartpole_environment2.h:221-242); the driver serves the "
+                "returned order unchanged",
+                "the 200-step episode limit is the gym TimeLimit wrapper's max_episode_steps 200 "
+                "(python/tds_environments/__init__.py:12-17), not the CartpoleEnv's own done flag, which uses only "
+                "the x and theta thresholds (examples/environments/cartpole_environment2.h:298-307)",
+                "no snapshot or restore: the pybind class exposes reset, step, rollout, update_weights, seed, "
+                "init_neural_network and policy (python/pytinydiffsim.inl:1123-1131) and the wrapper's close "
+                "deletes the environment (python/tds_environments/cartpole_tds_env.py:144-146); there is no "
+                "get_state/set_state",
+                "no wall-clock pacing: realtime_factor 0; the step loop has no sleep "
+                "(examples/environments/cartpole_environment2.h:80-93) and the only frame-rate constant is render "
+                "metadata (python/tds_environments/cartpole_tds_env.py:10), not a wall-clock factor, so a served "
+                "tick advances simulated time by 1/60 s only",
+                "no physical device is modelled and the simulator was never compared with one: F3 is not claimed",
+            ],
+        },
     }

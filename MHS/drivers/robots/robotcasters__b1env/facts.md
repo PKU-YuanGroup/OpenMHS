@@ -31,13 +31,23 @@ the URDF, which the bridge derives from the environment (`Box`: `action.values` 
 ref `action_space of the fake backend .fake:FakeB1Sim`) and `ticks` (1 to `max_ticks`, 10000 by default). The device
 is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `analytic:B1Sim-fake`, level F0 (the tested fake has no
-dynamics beyond a per-joint kinematic update), determinism `none` with `seed_control` `none` (the upstream reset draws
-no random values and does not restore the floating base), timestep 1000/240 ms (the PyBullet 1/240 s step,
-`B1Env/b1_env.py:39`), `realtime_factor` 0, clock `lockstep`, reset `partial`, no snapshot and restore. The gaps say
-what is not modelled, that the upstream reset/step return only the q/dq info dict, that the reset state is above the
-knee upper limit and outside the observation Box for those four joints, and that the fake was not compared with the
-upstream PyBullet environment.
+Fidelity contract (`driver.py`): the class-level `fidelity` describes the fake backend, engine `analytic:B1Sim-fake`,
+level F0 (the stand-in has no dynamics beyond a per-joint kinematic update), determinism `none` with `seed_control`
+`none` (the fake reset ignores `seed` and `options`, like the upstream reset), timestep 1000/240 ms (the upstream
+PyBullet step, `B1Env/b1_env.py:39`), `realtime_factor` 0, clock `lockstep`, reset `full` for the stand-in's own
+state, no snapshot and restore. Its gaps say what the stand-in leaves out, that the upstream reset/step return only
+the q/dq info dict, that the reset state is above the knee upper limit and outside the observation Box for those four
+joints, and that the fake was not compared with the upstream PyBullet environment.
+
+`fidelity_by_backend["sim"]` is the real simulator's complete contract: engine `pybullet` (`import pybullet as p` at
+`B1Env/b1_env.py:4`, `p.stepSimulation()` at :133), level F1 (rigid-body dynamics with contacts; gravity and the
+1/240 s step at :38-39, plane and `b1_raw.urdf` at :42-52, direct torque with zero position/velocity gains at
+:203-219), determinism `none` with `seed_control` `none` (reset accepts `seed` and `options` but draws nothing from
+them and seeds no generator, :97-121; the source states no determinism guarantee), timestep 1000/240 ms (:39), no
+wall-clock pacing (`realtime_factor` 0), clock `lockstep`, reset `partial` (only the 12 actuated joints are zeroed,
+:113-116, not the floating base or the PyBullet world), no snapshot and restore (`get_state` at :162-176 but no
+`set_state`), and gaps that state the missing actuator, sensor and noise models, the missing reward/termination, and
+that no physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

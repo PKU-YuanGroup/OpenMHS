@@ -84,8 +84,8 @@ class DroneHoverCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium:DroneHoverSimpleEnv-v0", "F1"))
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeDroneHoverEnv"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (10.0, 0, "lockstep"))

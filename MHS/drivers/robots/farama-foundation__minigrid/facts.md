@@ -40,6 +40,11 @@ module-level (`minigrid/__init__.py:1134` calls `register_minigrid_envs()`, whic
 the driver sets `env_module = "minigrid"` and the bridge imports it before `gymnasium.make`. The sim path was not
 run here; its evidence is the orchestrator's run.
 
+The class-level `fidelity` is the fake backend's own F0 contract (a pure Python stand-in that never calls the
+upstream transition); `fidelity_by_backend["sim"]` is the real simulator's F0 contract (turn-based grid transitions
+with no physics engine, a seeded numpy generator, no simulated timestep, a full reset and no snapshot/restore). The
+two backends therefore publish different contracts even though both model the same turn-based world.
+
 Not covered by this package (driver pack, one environment per package):
 
 - `minigrid.envs:CrossingEnv` (`minigrid/envs/crossing.py:13`), the lava and simple crossing environments;

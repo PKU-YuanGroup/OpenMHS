@@ -39,13 +39,19 @@ cited; so the bridge publishes `action.ctrl` as `operator_required`: the endpoin
 step without `action` keeps the controls as they are. `site-limits.example.json` is operator example data
 (-10 to 10 for every control), not a bound of the model; the package invents none.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not MuJoCo.  It reads the model file for the
-joint dimensions, the actuator count, the control targets and the absent ctrlrange, but its integration is a
-placeholder first-order motion, and it resolves no mesh, contact, equality, tendon, sensor or camera.  The upstream
-`environment.py` task interface is not served: its reset writes `initial_pos` and `joint_pos`, its step maps a
-four-element action to joint angles and a gripper sequence, and its state is two cropped noisy camera images plus a
-grasp/danger vector.  Those outputs are NOT COVERED.  MuJoCo was not importable where the gate ran, so no trajectory
-was compared with the real engine and the sim backend that imports `mujoco` was not run.  The gaps are listed in the
-`fidelity` attribute of `driver.py`.
+Fidelity: the package publishes two contracts.  The class-level `fidelity` is the fake backend's F0 contract: the
+stand-in `mujoco` module (`fake.py`) reads the model file for the joint dimensions, the actuator count, the control
+targets and the absent ctrlrange, but its integration is a placeholder first-order motion, and it resolves no mesh,
+contact, equality, tendon, sensor or camera.  `fidelity_by_backend["sim"]` is the real simulator's F1 contract: the
+real `mujoco` module steps the same MJCF with `mujoco.mj_step` at the model's 20 ms timestep
+(`xmls/lab_env.xml:4`); the upstream imports MuJoCo through mujoco_py and steps it with `MjSim`
+(`environment.py:2`, `:75-76`, `:121`, `:193`).  The clone states no determinism claim or seed control for the
+physics; its only random draw is unseeded `np.random.randn` image noise (`environment.py:236-241`, called at
+`:184-185`), which the bridge does not run, so the sim contract claims no determinism.  The upstream `environment.py`
+task interface is not served: its reset writes `initial_pos` and `joint_pos`, its step maps a four-element action to
+joint angles and a gripper sequence, and its state is two cropped noisy camera images plus a grasp/danger vector.
+Those outputs are NOT COVERED.  The orchestrator's recorded run of the sim backend is `sim.lock.json`; this author's
+gate could not import MuJoCo, so the sim contract cites the upstream lines and says where the clone states nothing.
+The gaps are listed in the two fidelity objects of `driver.py`.
 
 Tags: gripper, manipulation, mujoco, robot, robotiq, simulation, ur5

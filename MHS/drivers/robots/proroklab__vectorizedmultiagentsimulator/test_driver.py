@@ -94,12 +94,13 @@ class VMASBalanceCases(unittest.TestCase):
         with_options = self.reset(client, seed=5, options={"low": 0.9, "high": 0.9})["output"]["observation"]
         self.assertEqual(with_options, plain)                                  # GymnasiumWrapper ignores options
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("vmas:balance", "F1"))
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeVMASBalance"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (100.0, 0, "lockstep"))

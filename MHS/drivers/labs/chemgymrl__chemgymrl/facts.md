@@ -42,11 +42,30 @@ Observation size: `CharacterizationBench` gives 100 layer values and a seven-ele
 three working vessels, so the flat observation has `3 * (100 + 7) = 321` values. The fake returns the full
 321-value shape; its values are placeholder data, not chemistry.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `analytic:GenWurtzExtract-v2`, level F0 (a stand-in that
-models state transitions directly, not the chemistry), determinism `seeded` with `seed_control` `parameter`,
-`timestep_ms` 0 because the environment is event-driven (each Action carries its own dt), `realtime_factor` 0, clock
-`lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled and that the fake was not
-compared with the upstream environment.
+Fidelity contract: the class-level `fidelity` in `driver.py` is the FAKE backend's contract. Its engine is
+`analytic:FakeGeneralWurtzExtract (stand-in, no chemistrylab dynamics)`, level F0 because the stand-in does not
+integrate the upstream dynamics, determinism `seeded` with `seed_control` `parameter` (the fake uses Python's
+`random.Random`; the upstream seeds numpy's global generator at `chemistrylab/benches/general_bench.py:235-240`),
+`timestep_ms` 0 because neither backend has a fixed integration interval, `realtime_factor` 0, clock `lockstep`,
+reset `full`, no snapshot or restore, and gaps that say the stand-in leaves out vessels, materials, spectra, events,
+the reward generator and the upstream numba layer-separation kernels.
+
+The real simulator's complete contract is `fidelity_by_backend["sim"]` in `driver.py`: engine
+`chemistrylab:GenWurtzExtract-v2 (numba layer-separation kernels)` (`chemistrylab/extract_algorithms/separate.py:20,175`,
+called from `chemistrylab/vessel.py:524,553`), level F0 (the bench applies discrete vessel state transitions and an
+analytic layer map, `chemistrylab/benches/general_bench.py:201-222` and
+`chemistrylab/benches/characterization_bench.py:150-154`; no rigid-body, contact, actuator or sensor dynamics),
+determinism `seeded` with `seed_control` `parameter` (`reset(seed)` calls `np.random.seed(seed)` and
+`action_space.seed(seed)` and draws the target with `np.random.choice` at
+`chemistrylab/benches/general_bench.py:235-240`; `separate.map_to_state` also draws `np.random.rand` at
+`chemistrylab/extract_algorithms/separate.py:126`), `timestep_ms` 0 because each Action carries dt 0.01 s or 0
+(`chemistrylab/benches/extract_bench.py:169-178`, passed at `chemistrylab/benches/general_bench.py:184,189`),
+`realtime_factor` 0 because `step` has no sleep or wall-clock pacing (`chemistrylab/benches/general_bench.py:201-222`;
+the metadata's `render_fps` 10 at `chemistrylab/benches/extract_bench.py:152-155` is rendering only, and the source
+states no wall-clock step duration), clock `lockstep`, reset `full` (`chemistrylab/benches/general_bench.py:224-240`),
+no snapshot or restore (`step` and `reset` at `chemistrylab/benches/general_bench.py:192,235`, no
+`get_state`/`set_state`), and gaps for the analytic chemistry model, the computed characterization instead of a sensor,
+the absent reaction ODE path in this bench and the fact that no physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

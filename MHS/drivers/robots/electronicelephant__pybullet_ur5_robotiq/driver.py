@@ -19,8 +19,11 @@ declares an exact deterministic scene and publishes no integer seed.  A ``seed``
 only, and the required ``seed`` field of the reset output defaults to 0, because there is no random generator.
 
 The device is simulated (R0): there is no hardware backend and no operator-required limit.  The fake backend
-(``fake.py``) is the package's own pure Python stand-in; it was not compared with the upstream PyBullet environment.
-The package builds its environment through that factory, and the upstream has a real environment class, so the
+(``fake.py``) is the package's own pure Python stand-in with a placeholder kinematic step and no PyBullet; it was not
+compared with the upstream PyBullet environment, so the class-level ``fidelity`` publishes the fake's F0 contract.
+``fidelity_by_backend["sim"]`` is the real simulator's complete contract: PyBullet steps the rigid-body scene
+(``env.py:6``, ``:64``), so that backend is F1.  The package builds its environment through that factory, and the
+upstream has a real environment class, so the
 ``sim`` backend is ``_build_sim_env`` below: it imports the upstream's own top-level modules (``main.py:7-9``) and
 constructs ``env:ClutteredPushGrasp`` with the robot of ``main.py:24`` and the constructor defaults ``camera=None``
 and ``vis=False`` (``env.py:23``), which opens a DIRECT PyBullet connection and needs no display (``env.py:26-31``).
@@ -87,6 +90,10 @@ class ClutteredPushGraspDriver(Driver):
     mode = "simulated"
     risk = "R0"
     native = "env:ClutteredPushGrasp"
+    #: The fidelity contract is selected by the backend: a direct Driver has no derived per-backend merge, so this
+    #: flag makes the gate and the adapter construct the instance whose ``fidelity_for`` below publishes the selected
+    #: contract.  The class still builds its native object from ``backends`` and serves the same interface.
+    _needs_instance = True
     #: ``fake`` is this package's stand-in; ``sim`` builds the real environment class (``env.py:19``) through
     #: ``_build_sim_env``.  The sim entry is a callable, so the lock's string entries (``fake`` only, unchanged)
     #: stay the declared package backends.
@@ -152,18 +159,20 @@ class ClutteredPushGraspDriver(Driver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the last observation and tick stay readable")
-    #: The model as deployed.  The upstream is a rigid-body PyBullet scene: fixed time stepping, contacts and IK,
-    #: no random start and no state snapshot.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0).  ``fake.py`` is a pure Python placeholder with a
+    #: kinematic step and no PyBullet; it never calls the upstream's ``p.stepSimulation`` (``env.py:64``), so F0 is
+    #: the truthful level.  The real simulator's contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "pybullet:ClutteredPushGrasp",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeClutteredPushGrasp (placeholder kinematics, no PyBullet)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "exact",
             "seed_control": "none",
-            "notes": "the scene, the reset and the actions are fixed and the clone seeds no random generator; "
-                     "reset() restores fixed rest poses (robot.py:86-108) and the box (env.py:127-134), so the "
-                     "same action sequence repeats from a fresh backend.  The clone states no integer seed and "
-                     "exposes no get_state/set_state",
+            "notes": "the fake draws no random numbers: reset restores its fixed placeholder start and step applies "
+                     "the same update for the same action sequence. The upstream also seeds no generator: it imports "
+                     "random (env.py:3) but calls no random function, and reset restores fixed rest poses "
+                     "(robot.py:86-108) and the fixed box joints (env.py:127-129). Neither backend states an integer "
+                     "seed or exposes get_state/set_state",
         },
         "timestep_ms": 0.0,
         "realtime_factor": 0,
@@ -171,21 +180,85 @@ class ClutteredPushGraspDriver(Driver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "one tick is one ClutteredPushGrasp.step call, which runs 120 p.stepSimulation iterations (env.py:91); "
-            "the clone does not state the PyBullet physics time step, so timestep_ms is 0 (unknown) and only the "
-            "step count is modelled",
-            "the action envelope is the range of the clone's interactive debug sliders (env.py:40-46); step itself "
-            "does not assert those bounds and the joint-position control mode is not exposed because the clone "
-            "states no joint range for it",
-            "the fake backend is a pure Python stand-in that models the tick, the last end-effector target and the "
-            "observation shape but not PyBullet contacts, inverse kinematics, gravity, the box button or the "
-            "reward thresholds; it was not compared with the upstream environment",
-            "camera rgb, depth and seg arrays are not modelled by the fake and the driver declares no array size or "
-            "unit: a Camera-configured environment passes them through as part of the open observation object",
-            "snapshot and restore are not offered: the environment exposes no get_state/set_state",
-            "no physical device is modelled and the model was never validated against one",
+            "absence of dynamics: the fake is a pure Python kinematic stand-in that models the tick, the last "
+            "end-effector target and the observation shape but never calls pybullet; it has no contacts, inverse "
+            "kinematics, gravity, actuation, friction, box button or reward thresholds, so its level is F0",
+            "one fake tick advances one placeholder call and states no simulated duration (timestep_ms 0); the "
+            "upstream step calls move_ee, move_gripper and then 120 p.stepSimulation iterations (env.py:89-92), and "
+            "the clone states no PyBullet physics timestep (SIMULATION_STEP_DELAY at env.py:21 only paces the GUI)",
+            "the fake returns placeholder 12-value positions and velocities and a 3-value ee_pos (fake.py); the "
+            "upstream returns the controllable joints of the loaded URDF (robot.py:130-138) and camera rgb, depth "
+            "and seg arrays when a Camera is configured (env.py:116-125), which the fake does not model",
+            "the fake's action envelope is the range of the clone's interactive debug sliders (env.py:40-46); step "
+            "itself does not assert those bounds and the joint-position control mode is not exposed because the "
+            "clone states no joint range for it",
+            "snapshot and restore are not offered by the fake or the upstream: neither exposes get_state/set_state",
+            "no physical device is modelled and the fake was not compared with the upstream PyBullet environment",
         ],
     }
+    #: The REAL simulator's contract (MHS-005 section 2.3 F1).  The values are the upstream lines at the pinned
+    #: commit.  ``engine``: pybullet imported at ``env.py:6`` and stepped by ``p.stepSimulation`` at ``:64``.
+    #: ``fidelity_level`` F1: a rigid-body scene with gravity and URDF contacts (``env.py:31-34``, ``:48-53``,
+    #: ``robot.py:168-176``) stepped at ``:64``; no actuator, sensor or noise model is claimed (F2).
+    #: ``determinism``: env.py imports random at ``:3`` but never seeds or draws from it, and reset is fixed
+    #: (``robot.py:86-108``, ``env.py:127-129``); no seed method and no get_state/set_state.
+    #: ``timestep_ms``: SIMULATION_STEP_DELAY is 1/240 s (``env.py:21``); step runs 120 p.stepSimulation iterations
+    #: (``env.py:91``), so one control tick is nominally 120/240 s.  The clone never calls p.setTimeStep, so the
+    #: actual physics timestep is not stated by the upstream (said in gaps).
+    #: ``realtime_factor`` 0 and ``clock`` lockstep: the served factory builds camera=None, vis=False (``env.py:23``),
+    #: so PyBullet connects with p.DIRECT (``env.py:31``) and the sleep runs only when vis is true (``env.py:65-66``);
+    #: only step calls advance the world.
+    #: ``reset`` full: ClutteredPushGrasp.reset resets the robot and box (``env.py:131-134``).
+    #: ``snapshot_restore`` false: the class exposes step, reset, get_observation and close (``env.py:81-137``).
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet:p.stepSimulation",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "exact",
+                "seed_control": "none",
+                "notes": "the clone imports random (env.py:3) but never seeds or draws from it, and it calls no "
+                         "PyBullet random seed. reset restores fixed rest poses (robot.py:86-108) and the fixed box "
+                         "joints (env.py:127-129), so the same action sequence repeats from a fresh environment. "
+                         "The clone states no integer seed and exposes no get_state/set_state",
+            },
+            "timestep_ms": 1000.0 / 240.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics: gravity and contacts are PyBullet's (env.py:31-34, :64), but the served "
+                "defaults use position-controlled arm joints and a position-controlled gripper (robot.py:110-116, "
+                ":212-216) with no actuator, sensor or noise model, so F2 is not claimed and the model was not "
+                "validated against a physical UR5 or Robotiq gripper",
+                "one tick is one ClutteredPushGrasp.step call, which calls move_ee and move_gripper and then runs 120 "
+                "p.stepSimulation iterations (env.py:89-92); the clone never calls p.setTimeStep, and "
+                "SIMULATION_STEP_DELAY = 1/240 s (env.py:21) is used only for the GUI sleep (env.py:65-66), so the "
+                "physics timestep PyBullet actually uses is not stated by the upstream. timestep_ms is that 1/240 s "
+                "constant; one tick is therefore nominally 120/240 = 0.5 s of simulated time",
+                "no wall-clock pacing: the served factory passes vis=False (env.py:23) and PyBullet connects with "
+                "p.DIRECT (env.py:31); the sleep (env.py:65-66) runs only when vis is true, so realtime_factor is 0",
+                "the served factory passes camera=None (env.py:23), so get_observation returns the robot joint "
+                "observation only (env.py:116-125) and no rgb, depth or seg arrays are served",
+                "reset restores the robot joints and the box motors (robot.py:86-108, env.py:127-134) but does not "
+                "recreate the PyBullet client or reset the simulation clock; the upstream exposes no state snapshot",
+                "snapshot and restore are not offered: ClutteredPushGrasp defines step, reset, get_observation and "
+                "close (env.py:81-137) and no get_state/set_state",
+                "the action envelope is the clone's debug-slider range (env.py:40-46); step itself does not assert "
+                "those bounds and the joint-position control mode is not exposed because the clone states no joint "
+                "range for it",
+                "no physical device was compared with this simulator, so F3 is not claimed",
+            ],
+        },
+    }
+
+    def fidelity_for(self, backend=None):
+        """The contract of the backend being served: class-level ``fidelity`` is the fake, ``sim`` overrides it."""
+        selected = self.backend if backend is None else backend
+        contract = dict(type(self).fidelity or {})
+        contract.update(dict(type(self).fidelity_by_backend.get(selected, {})))
+        return contract
 
     # ------------------------------------------------------------------ hooks
     def setup(self) -> None:

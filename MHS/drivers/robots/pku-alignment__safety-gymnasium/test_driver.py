@@ -99,7 +99,7 @@ class SafetyPointGoal1Cases(unittest.TestCase):
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["resources"][0]["kind"], "world.sim")
         self.assertEqual(device["safety"]["risk_class"], "R0")
-        self.assertEqual(fidelity["engine"], "gymnasium:SafetyPointGoal1Gymnasium-v0")
+        self.assertEqual(fidelity["engine"], "analytic:FakeSafetyPointGoal1 (kinematic Point Goal1, no MuJoCo)")
         self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")

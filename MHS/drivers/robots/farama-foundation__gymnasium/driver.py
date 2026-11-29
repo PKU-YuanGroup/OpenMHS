@@ -9,10 +9,13 @@ The gate cannot import gymnasium (see fake.py), so the ``fake`` backend is the p
 backend name that ``backends`` does not list (``sim``) is served by ``gymnasium.make(env_id)`` (GymnasiumDriver
 .open_native); that path needs the upstream package (Python 3.11 or newer, numpy) and was not run here (README.md).
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002):
-every member of ``device.schema.json`` that applies to a simulator without a physical counterpart.  Every constant
-and rule cites a line of the clone at the pinned commit (d77197c284406e6094c9d1a74d4988a8749ce849).  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is the FAKE backend's own contract: ``fake.py`` is a pure Python stand-in that
+re-implements the CartPole equations and euler step, never calls the upstream ``CartPoleEnv.step``, and was not
+compared with it, so its level is F0.  The REAL simulator's complete contract is
+``fidelity_by_backend["sim"]``: ``gymnasium.make("CartPole-v1")`` builds the upstream ``CartPoleEnv``, which
+integrates the same equations with NumPy (F1).  Every constant and rule cites a line of the clone at the pinned
+commit (d77197c284406e6094c9d1a74d4988a8749ce849).  This package is model-authored and unreviewed: it is checked on
+the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -57,32 +60,107 @@ class CartPole(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: ``fake.py`` is a pure Python stand-in: it re-implements the CartPole equations and euler step (fake.py:110-124)
+    #: but never calls the upstream ``CartPoleEnv.step`` (gymnasium/envs/classic_control/cartpole.py:165-227), so its
+    #: level is F0.  The real simulator's complete contract is ``fidelity_by_backend["sim"]`` below and does not
+    #: inherit this engine, determinism note or these gaps.
     fidelity = {
-        "engine": "gymnasium:CartPole-v1",
-        "fidelity_level": "F1",
+        # Not the upstream environment: the real step is CartPoleEnv.step (cartpole.py:165-227).
+        "engine": "analytic:FakeCartPoleEnv (pure Python stand-in; upstream CartPoleEnv.step not called)",
+        "fidelity_level": "F0",
         "determinism": {
+            # The fake reseeds Python's random.Random at fake.py:96-100 and draws the four start values at :100.
+            # Upstream reset calls super().reset(seed=seed) (cartpole.py:235), which seeds numpy's generator
+            # (gymnasium/core.py:169-171), and draws from it (cartpole.py:243).
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) or cap.world.seed.v1 fixes the initial state and the dynamics are deterministic, "
-                     "so one implementation repeats a trajectory for the same seed and actions; this package's fake "
-                     "draws initial states with Python's random.Random and upstream with numpy's generator, so a "
-                     "seed gives different trajectories on the two",
+            "notes": "reset(seed) or cap.world.seed.v1 reseeds the fake's Python random.Random (fake.py:96-100), "
+                     "which draws the four start values (fake.py:100); upstream reset calls super().reset(seed=seed) "
+                     "(cartpole.py:235), which seeds numpy's generator (gymnasium/core.py:169-171), and draws from "
+                     "it (cartpole.py:243), so one seed gives different trajectories on the two. cap.world.seed.v1 "
+                     "stores the seed for the next reset, so seed_control is parameter",
         },
+        # The fake copies tau = 0.02 s (cartpole.py:132) and applies it once per step (fake.py:120-123).
         "timestep_ms": 20.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "rigid-body equations of motion of a cart and a pole on a frictionless track: no contacts, no friction "
-            "and no actuator, sensor or noise model; the push is an ideal step force of fixed size",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms (tau 0.02 s) only",
-            "no physical device is modelled and the model was never validated against one",
-            "the fake backend re-implements the dynamics in pure Python floats and was not compared with the "
-            "upstream environment (gymnasium was not importable where the gate ran): trajectories can differ from "
-            "upstream's float32 observations and numpy random stream",
-            "snapshot and restore are not offered: the environment exposes no get_state or set_state",
+            "absence of dynamics in a physics engine: no physics engine is integrated; the stand-in's only motion "
+            "is the hand-copied euler step (fake.py:110-124), which re-implements cartpole.py:177-195 but is not the "
+            "upstream implementation and was not compared with it",
+            "the fake draws the start state from Python's random.Random and returns Python lists and floats; "
+            "upstream seeds numpy's generator (cartpole.py:235; gymnasium/core.py:169-171), draws from it "
+            "(cartpole.py:243), stores float64 state (cartpole.py:197) and returns a float32 observation "
+            "(cartpole.py:227), so a seed and a trajectory can differ between the two",
+            "the fake re-implements the 500-step TimeLimit truncation itself (fake.py:137-140) instead of the "
+            "wrapper gymnasium.make adds (gymnasium/envs/__init__.py:26-32; gymnasium/wrappers/common.py:130-136); "
+            "it has no PassiveEnvChecker, OrderEnforcing or renderer",
+            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms (the copied tau "
+            "0.02 s, cartpole.py:132) only",
+            "no physical device is modelled and the fake was never validated against one: F3 is not claimed",
+            "snapshot and restore are not offered: the fake, like CartPoleEnv, exposes no get_state/set_state",
         ],
+    }
+    #: The REAL simulator's complete contract (MHS-005 section 2.3 F1).  The sim backend is
+    #: ``gymnasium.make("CartPole-v1")`` (GymnasiumDriver.open_native): it builds the registered CartPoleEnv
+    #: (gymnasium/envs/__init__.py:26-32) and wraps it in a TimeLimit.  Every value below cites the upstream line
+    #: that states it; where the clone states nothing, the gaps say so instead of inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # Engine: CartPoleEnv.step computes the equations with numpy (np.cos, np.sin, np.square) and applies
+            # its own euler or semi-implicit euler integrator; there is no separate physics library
+            # (cartpole.py:133 and :172-195).
+            "engine": "custom:gymnasium.envs.classic_control.cartpole:CartPoleEnv (NumPy euler integration; no "
+                      "separate physics engine)",
+            # F1: rigid-body equations of motion for the cart and pole (cartpole.py:177-195), integrated with tau
+            # 0.02 s (:132).  There is no contact, friction, actuator, sensor or noise model (see gaps), so F2 is
+            # not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                # CartPoleEnv.reset calls super().reset(seed=seed) (cartpole.py:235), which seeds np_random with
+                # seeding.np_random(seed) (gymnasium/core.py:169-171); the four state values are then drawn from
+                # self.np_random (cartpole.py:243).  step has no random draw (cartpole.py:165-227).  The bridge's
+                # cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls super().reset(seed=seed), which seeds self.np_random "
+                         "(gymnasium/core.py:169-171), and draws the four state values from it (cartpole.py:243). "
+                         "step has no random draw (cartpole.py:165-227), so one seed and action sequence repeat a "
+                         "trajectory on this implementation. cap.world.seed.v1 stores the seed for the next reset, "
+                         "so seed_control is parameter",
+            },
+            # tau = 0.02 s between state updates (cartpole.py:132), applied once per euler step
+            # (cartpole.py:186-190).
+            "timestep_ms": 20.0,
+            # step sleeps nowhere; only render_mode human calls render (cartpole.py:223-224), and metadata
+            # render_fps 50 (cartpole.py:115-117) is the human renderer's rate, not a pacing of step.
+            "realtime_factor": 0,
+            # Only a step advances the state (cartpole.py:186-197); there is no background clock.
+            "clock": "lockstep",
+            # reset replaces all four state values and clears steps_beyond_terminated (cartpole.py:235-244); the
+            # TimeLimit wrapper resets its elapsed count (gymnasium/wrappers/common.py:150-151).
+            "reset": "full",
+            # The served methods are reset (cartpole.py:229), step (:165) and close (:347); there is no
+            # get_state/set_state.
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics only: step integrates the cart-pole equations of motion (cartpole.py:177-195) "
+                "with an ideal push of +-force_mag (cartpole.py:171 and :131) on a frictionless track. It has no "
+                "contacts, friction, actuator, sensor or noise model, so F2 is not claimed",
+                "no wall-clock pacing: realtime_factor 0; one tick advances simulated time by timestep_ms (tau "
+                "0.02 s, cartpole.py:132) only. metadata render_fps 50 (cartpole.py:115-117) is the human "
+                "renderer's rate, not a pacing of step",
+                "the 500-step truncation is the gymnasium TimeLimit wrapper that make adds "
+                "(gymnasium/envs/__init__.py:26-32; gymnasium/wrappers/common.py:130-136), not CartPoleEnv.step, "
+                "which returns truncated False (cartpole.py:226-227)",
+                "snapshot and restore are not offered: CartPoleEnv defines reset (cartpole.py:229), step (:165) and "
+                "close (:347) and no get_state/set_state",
+                "no physical device is modelled and no physical device was compared: F3 is not claimed",
+                "the observation is a float32 array (cartpole.py:227) while the integrated state is float64 "
+                "(cartpole.py:197); the bridge reports the observation the environment returns",
+            ],
+        },
     }

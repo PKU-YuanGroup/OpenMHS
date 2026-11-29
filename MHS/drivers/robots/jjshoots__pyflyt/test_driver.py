@@ -94,8 +94,10 @@ class QuadXHoverCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("PyFlyt:PyFlyt/QuadX-Hover-v4", "F0"))
+        self.assertEqual(fidelity["engine"],
+                         "analytic:FakeQuadXHoverEnv (pure Python kinematic stand-in; "
+                         "PyFlyt and PyBullet not called)")
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (25.0, 0, "lockstep"))

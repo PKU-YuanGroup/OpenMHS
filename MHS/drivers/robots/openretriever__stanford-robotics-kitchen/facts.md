@@ -26,19 +26,39 @@ kitchen scene files are not served: one package serves one device.
 | create_scene constructs native MuJoCo state but starts no clock, policy or server | vendor_doc | README.md:85-86 |
 | The tested stack pins MuJoCo 3.3.1 and Retriever Core 0.0.4 | vendor_doc | README.md:112-113 |
 | The repository documents no real-device or hardware access and no implicit simulator, viewer, socket or network startup during import | vendor_doc | README.md:104-106 |
+| The scene metadata names MuJoCo as the physics engine | vendor_doc | src/retriever_src_kitchen/_scene/scene.json:8 |
+| The simulation optional dependency pins mujoco==3.3.1 | upstream_code | pyproject.toml:15-17 |
+| The kitchen scene builder sets the physics timestep to 0.002 s and the implicitfast integrator | upstream_code | src/retriever_src_kitchen/_scene/build_scene.py:24 |
+| panda.xml sets no `<option>` block, so the standalone model file states no timestep or integrator | upstream_code | src/retriever_src_kitchen/_scene/output/robots/panda.xml:1-3 |
+| Each arm joint sets damping, frictionloss and armature | upstream_code | src/retriever_src_kitchen/_scene/output/robots/panda.xml:151-205 |
+| The finger pad collision geoms set friction, solref and condim, so MuJoCo resolves contacts | upstream_code | src/retriever_src_kitchen/_scene/output/robots/panda.xml:232-247 |
+| panda.xml declares a force and a torque sensor at the gripper frame | upstream_code | src/retriever_src_kitchen/_scene/output/robots/panda.xml:262-265 |
+| The scripted cup-transfer demo resets with mujoco.mj_resetData and then mujoco.mj_forward | upstream_code | src/retriever_src_kitchen/_scene/motion_demo.py:99-102 |
+| The scripted cup-transfer demo advances physics with mujoco.mj_step inside a loop and never sleeps or paces to the wall clock | upstream_code | src/retriever_src_kitchen/_scene/motion_demo.py:136-146 |
+| The scripted cup-transfer demo sets its own model timestep to 0.001 s | upstream_code | src/retriever_src_kitchen/_scene/motion_demo.py:59 |
 
 Limits: the bridge derives the `cap.world.step.v1` input `action.ctrl` from the model itself, one interval per
 actuator (`actuator_ctrlrange`; the bridge's source is `upstream_code` and its reference is the model file). The
 package declares no limit of its own and no `operator_required` bound, because the model file is the system of
 record for the control envelope. The runtime refuses an out-of-range element before writing `data.ctrl`.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo. It reads the model for the
-actuator count, the control ranges and the joint dimensions, but its integration is a placeholder velocity
-proportional to each control value and it resolves no mesh, contact, equality, tendon or actuator constraint. The
-model sets no `<option timestep>`; the stand-in uses 2 ms, MuJoCo's library default, as a placeholder and the package
-did not verify the engine default because the engine was never imported. MuJoCo was not importable where the gate
-ran (no network, no pip), so no trajectory was compared with the real engine. The gaps are listed in the `fidelity`
-attribute of `driver.py`.
+Fidelity: the class-level `fidelity` is the FAKE backend's contract. It is `analytic:fake_mujoco`, F0, because
+`fake.py` integrates a placeholder joint velocity proportional to each control value and never calls `mj_step`; its
+`timestep_ms` 2.0 is a placeholder from MuJoCo's library default, and its `gaps` state the absence of dynamics and
+every other difference. The fake was not compared with the engine.
+
+The real simulator's contract is `fidelity_by_backend["sim"]`: engine `mujoco:3.3.1` (README.md:112-113,
+pyproject.toml:15-17, scene.json:8), F1 rigid-body dynamics with contacts (panda.xml:148-153 and :232-247), exact
+determinism with `seed_control` `none` (the upstream has no seeding code; the step is `mujoco.mj_step` at
+motion_demo.py:145 and the reset is `mj_resetData` + `mj_forward` at :99-102), `timestep_ms` 2.0 (the upstream's
+composed kitchen scene states 0.002 s at build_scene.py:24; the served standalone panda.xml states no `<option>`, so
+MuJoCo's 0.002 s default applies), `realtime_factor` 0 and `clock` `lockstep` (create_scene starts no clock,
+README.md:85-86; the demo only calls `mj_step` in a loop, motion_demo.py:136-146), `reset` `full`, and
+`snapshot_restore` true for the SDK bridge's integration-state checkpoint. The sim `gaps` state that no sensor or
+noise model is exposed, that the contact and actuator parameters were not compared with a physical Panda, that
+panda.xml leaves its physics options unstated, that the scripted demo's 1 ms timestep and 1/50 s control period are
+not served, that there is no wall-clock pacing, that the upstream states no snapshot API and no determinism or seed
+control, and that no physical device was compared.
 
 The served model is fixed-base: it has nine hinge and slide joints and nine actuators, no free joint and no
 equality constraints. The card's other robot models and the kitchen scene are other devices and are not served.

@@ -27,6 +27,11 @@ joint/IMU sensor block (`adam_lite.xml:321-405`).
 | The waist motor control ranges are +-110, the shoulder ranges +-65 and the elbow ranges +-30 | upstream_code | pnd_robots/adam_lite/adam_lite.xml:307-318 |
 | The model defines joint position, joint velocity and joint actuator force sensors for the actuated joints, plus an IMU at site imu (frame quaternion, gyro, accelerometer, frame position and linear velocity) | upstream_code | pnd_robots/adam_lite/adam_lite.xml:321-405 |
 | The README advertises MuJoCo 3.2.0 and Python 3.8 or newer | vendor_doc | README.md:12-13 |
+| The simulator creates the model and its MjData once at import and does not reset or recreate them | upstream_code | simulate_python/pnd_mujoco.py:16-17 |
+| The physics loop calls mujoco.mj_step once per iteration and then sleeps the remainder of the 1 ms timestep, so the upstream's own loop targets wall-clock real time | upstream_code | simulate_python/pnd_mujoco.py:64-82 |
+| The simulator has no seed argument and calls no seeding or random function; its loop only applies the elastic band force, steps the world and sleeps | upstream_code | simulate_python/pnd_mujoco.py:41-82 |
+| The scene's worldbody contains a plane floor geom named floor, so the model has a contact surface for MuJoCo's rigid-body collisions | upstream_code | pnd_robots/adam_lite/scene.xml:14-16 |
+| The robot model gives the pelvis a collision capsule beside its visual meshes | upstream_code | pnd_robots/adam_lite/adam_lite.xml:104 |
 
 Limits: the bridge derives the `cap.world.step.v1` input `action.ctrl` from the model itself, one interval per
 actuator from `actuator_ctrlrange` (`adam_lite.xml:294-319`; the class source is `upstream_code` and the bridge's
@@ -36,13 +41,18 @@ actuator, and this package declares no writable state of its own.
 Units: the MJCF `ctrlrange` values are the simulator's actuator command units, which the model does not name; the
 bridge publishes them as the numeric `action.ctrl` interval without a unit, and the `ticks` count is dimensionless.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not MuJoCo. It reads the scene and the
-included robot file for the joint dimensions (30 qpos, 29 qvel), the 23 actuator ranges and the 1 ms timestep, but
-its integration is a placeholder first-order motion, and it resolves no mesh, contact, equality, tendon or muscle
-model. MuJoCo was not importable where the gate ran (no network, no pip), so no trajectory was compared with the real
-engine; the upstream viewer, elastic hoist, joystick and DDS/ROS2 bridges are not modelled. The gaps are listed in
-the `fidelity` attribute of `driver.py`; a site that needs MuJoCo's physics runs the driver with a backend that
-imports MuJoCo.
+Fidelity: the class-level `fidelity` is the fake backend's contract. The stand-in for the MuJoCo library (fake.py)
+is kinematic (F0): it reads the scene and the included robot file for the joint dimensions (30 qpos, 29 qvel), the
+23 actuator ranges and the 1 ms timestep, but its integration is a placeholder first-order motion, and it resolves
+no mesh, contact, equality, tendon or muscle model and has no seed control. The real simulator's own complete
+contract is `fidelity_by_backend["sim"]` in `driver.py`: MuJoCo 3.2.0 (`README.md:12`) rigid-body dynamics with
+contacts (F1), stepped by `mujoco.mj_step` (`simulate_python/pnd_mujoco.py:74`) at the 1 ms `SIMULATE_DT`
+(`simulate_python/config.py:21`, assigned at `simulate_python/pnd_mujoco.py:36`), with no seed or seeding call in the
+upstream (`simulate_python/pnd_mujoco.py:41-82`), the bridge's full reset (`mj_resetData` + `mj_forward`) and its
+snapshot/restore, a lockstep clock and `realtime_factor` 0 because the served bridge does not pace. The upstream's
+own loop sleeps the rest of each 1 ms timestep (`simulate_python/pnd_mujoco.py:64-82`) and so targets 1x, but that
+loop is not the served backend. The upstream viewer, elastic hoist, joystick and DDS/ROS2 bridges are not modelled.
+No physical Adam-Lite was validated, so F3 is not claimed.
 
 The package is model-authored (`driver.lock.json` `authored_by` kind model) and unreviewed (`reviewed_by` null); it
 was checked on the fake backend only, and no hardware was attached.

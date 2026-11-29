@@ -41,16 +41,32 @@ The device is simulated (R0), so no limit is `operator_required` and there is no
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `mujoco:go2 scene`, level F1 (rigid-body MJCF with contacts, no actuator or
-sensor fidelity claim), determinism `exact` with seed control `none` (a reset restores the model defaults and the
-bridge's seed does not select a different state), timestep 2 ms, `realtime_factor` 0, clock `lockstep`, reset
-`full`, snapshot and restore supported through the bridge's integration state.  The gaps say that the fake backend
-is not the engine, that the model states no `<option timestep>` and the 2 ms value is the fake's fallback for the
-MuJoCo library default while the upstream demos set 1 ms, that the bridge's ctrl order is the model order
-FR, FL, RR, RL while the upstream torque vector is FL, FR, RL, RR, that reset does not apply the home keyframe,
-that no mesh, texture, contact, friction, sensor or actuator model is resolved by the stand-in, that nothing paces
-wall-clock time and no rendering or sensor stream is served, that only the primary scene is served, and that no
-physical Go2 is modelled or validated.
+`driver.py` `fidelity = {...}` describes the FAKE backend (the class-level contract the gate and the committed
+reference publish by default): engine `analytic:fake_mujoco`, level F0 (kinematic/analytic stand-in for the `mujoco`
+module, no rigid-body dynamics), determinism `exact` with seed control `none` (the stand-in draws no random number),
+timestep 2 ms (the stand-in's placeholder copy of MuJoCo's library default, `fake.py` `_FALLBACK_TIMESTEP`, because
+`models/MJCF/go2/go2.xml:4` states no `<option timestep>`), `realtime_factor` 0, clock `lockstep`, reset `full`, and
+snapshot/restore through the stand-in's `mj_stateSize`/`mj_getState`/`mj_setState`.  Its gaps say that the stand-in
+has no dynamics, loads no mesh or texture, resolves no contact, friction, actuator or sensor model, starts at zero
+instead of the model's base height and home keyframe, uses the model ctrl order FR, FL, RR, RL while the upstream
+torque vector is FL, FR, RL, RR, does not pace wall-clock time, publishes no rendering or sensor stream, serves only
+the primary scene, and was never compared with the engine or a physical Go2.
+
+`driver.py` `fidelity_by_backend["sim"]` describes the REAL simulator: engine `mujoco` (`MjModel.from_xml_path` and
+`MjData` at `src/convex_mpc/mujoco_model.py:20-21`; the demos step with `mj_step1`/`mj_step2` at
+`examples/ex00_demo.py:311-314`), level F1 (rigid-body MJCF with contacts, no F2 actuator/sensor/noise claim),
+determinism `none` with seed control `none` (the clone has no seed or random call on the simulation path and
+`cap.world.reset.v1`'s seed is not used), timestep 2 ms (the served scene states no `<option timestep>`, so the
+bridge compiles MuJoCo's library default; the gap records that the demos set `model.opt.timestep` to 1 ms and run a
+5-step control decimation, which the raw-scene bridge does not apply), `realtime_factor` 0 (the physics loop does not
+sleep; only the separate replay viewer uses `REALTIME_FACTOR = 1`), clock `lockstep`, reset `full`, and
+snapshot/restore through the bridge's MuJoCo integration-state codec (`sim.lock.json` resolves `mujoco==3.17.0`).
+Its gaps say that only F1 rigid-body/contact dynamics is claimed, that the upstream MPC, gait, leg controller and
+torque saturation are not served, that the timestep and 5-step control decimation are not reproduced, that the clone
+states no seed control, that reset does not apply the demo's initial pose or the home keyframe, that the ctrl order
+differs, that the served backend is not wall-clock paced, that sensors and rendering are not published, that only
+the primary scene is served, and that no physical device was compared (F3 is not claimed); the fake is the separate
+F0 stand-in and was not compared with the simulator.
 
 ## Safety
 

@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.driver.loader import driver_class
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -103,9 +104,24 @@ class StretchCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:stretch", "F1"))
-        self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
+        # The fake backend publishes its own F0 contract; fidelity_by_backend["sim"] is the separate F1 simulator
+        # contract and is not visible through the fake endpoint.
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeMujoco"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
+                         ("exact", "none"))
+        self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"]), (2.0, 0))
+        self.assertEqual((fidelity["clock"], fidelity["reset"], fidelity["snapshot_restore"]),
+                         ("lockstep", "full", True))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_sim_backend_publishes_its_own_contract(self) -> None:
+        cls = driver_class(HERE)
+        fake, sim = cls.fidelity, cls.fidelity_by_backend["sim"]
+        self.assertEqual(fake["fidelity_level"], "F0")      # the stand-in, not the engine
+        self.assertEqual(sim["fidelity_level"], "F1")       # the real MuJoCo step at mujoco_server.py:378
+        self.assertEqual(sim["engine"], "mujoco")
+        self.assertNotEqual(fake, sim)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

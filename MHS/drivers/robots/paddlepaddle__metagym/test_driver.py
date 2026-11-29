@@ -102,8 +102,10 @@ class BanditsCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["safety"]["risk_class"], "R0")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("metagym:bandits-v0", "F0"))
-        self.assertEqual(fidelity["determinism"]["kind"], "statistical")
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeBandits (pure Python bandit stand-in; no numpy.random and no gym)", "F0"))
+        self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
+                         ("none", "none"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("partial", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)

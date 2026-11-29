@@ -124,7 +124,10 @@ class SkillAwareCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["safety"]["risk_class"], "R0")
-        self.assertEqual(fidelity["engine"], "python:skill_aware_panda_gym.fake:FakePandaPushEnv")
+        # The fake is F0 and names itself; the real simulator's F1 contract is fidelity_by_backend["sim"].
+        self.assertEqual(fidelity["engine"],
+                         "analytic:skill_aware_panda_gym.fake:FakePandaPushEnv (pure Python kinematic stand-in, "
+                         "no PyBullet)")
         self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (0.0, 0, "lockstep"))

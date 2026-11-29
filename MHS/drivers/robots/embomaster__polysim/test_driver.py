@@ -120,10 +120,15 @@ class G1SimCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:g1_29dof", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        # The served backend is the package's stand-in mujoco module, so the published contract is the fake's F0
+        # one.  The real simulator's contract is fidelity_by_backend["sim"] in driver.py.
+        self.assertEqual(fidelity["engine"],
+                         "analytic:FakeMujoco (stand-in mujoco module, placeholder velocity integration, no MuJoCo)")
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
+        self.assertEqual(fidelity["timestep_ms"], 2.0)
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 
     def test_the_estop_latches_the_simulation(self) -> None:

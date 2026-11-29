@@ -16,9 +16,13 @@ list (``sim``) is served by ``gymnasium.make(env_id)`` (GymnasiumDriver.open_nat
 (``planning_multi_robot_env.py:26-41``), including ``render_mode`` None.  That path needs the upstream environment
 and was not run here; the fidelity gaps and RESULT.json notes say so.
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002).
-Every Fact cites a line of the clone at the pinned commit dbb4eb5ab82e4143d1d567095eacae7bdb390b0b.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is the contract of the FAKE backend, the pure-Python stand-in in fake.py: it re-implements
+the kinematic step instead of running the upstream code, so its level is F0.  ``fidelity_by_backend["sim"]`` is the
+real simulator's own contract, built by ``gymnasium.make(env_id)``: the upstream environment is also a kinematic
+(analytic) model with no physics engine, so it is F0 as well, with its own engine, determinism, timing and gaps (spec
+05-fidelity FID-002; MHS/sdk/docs/driver-authoring.md, "Choosing the shape").  Every value cites a line of the clone at
+the pinned commit dbb4eb5ab82e4143d1d567095eacae7bdb390b0b.  This package is model-authored and unreviewed: it is
+checked on the fake backend only, and the sim backend was not run here.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -83,19 +87,23 @@ class PlanningMultiRobotGym(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the timestep from the environment; they are written out so the whole contract reads in
-    #: one place.  timestep_ms is the upstream default dt of 0.1 s (planning_multi_robot_env.py:37).
+    #: The FAKE backend's contract (the gate serves this backend).  fake.py is a pure-Python stand-in that
+    #: re-implements the upstream kinematics instead of running the upstream step, so its level is F0 (spec
+    #: 05-fidelity FID-002/FID-005; MHS/sdk/docs/driver-authoring.md, "Choosing the shape").  The real simulator's
+    #: contract is ``fidelity_by_backend["sim"]`` and does not inherit these gaps.  timestep_ms copies the upstream
+    #: default dt of 0.1 s (planning_multi_robot_env.py:37) as the fake's step duration.
     fidelity = {
-        "engine": "gymnasium:PlanningMultiRobot-v0",
-        "fidelity_level": "F1",
+        # Not the upstream environment: fake.py re-implements the model with Python lists and random.Random.
+        "engine": "analytic:FakePlanningMultiRobotEnv (pure-Python stand-in; no upstream code and no physics engine)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) or cap.world.seed.v1 fixes the initial state and the dynamics are deterministic, "
-                     "so one implementation repeats a trajectory for the same seed and actions; this package's fake "
-                     "draws the initial state with Python's random.Random and upstream with numpy's generator, so a "
-                     "seed gives different trajectories on the two",
+            "notes": "the fake's reset(seed), including a seed stored by cap.world.seed.v1, reseeds Python's "
+                     "random.Random, and the fake's step is deterministic, so one seed repeats a fake trajectory. "
+                     "Upstream reset calls gymnasium Env.reset(seed=seed) and draws with numpy's np_random "
+                     "(planning_multi_robot_env.py:152-164), so the same seed does not repeat the simulator's "
+                     "trajectory",
         },
         "timestep_ms": 100.0,
         "realtime_factor": 0,
@@ -103,18 +111,88 @@ class PlanningMultiRobotGym(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "planar differential-drive kinematics of circular robots: no body geometry beyond a radius, no wheel "
-            "slip, friction, actuator dynamics, sensor model or noise; collisions are distance tests between "
-            "circles, and the target and the barriers move as point-like circles",
+            "absence of dynamics: the fake integrates the upstream's planar differential-drive kinematics directly "
+            "in Python (planning_multi_robot_env.py:183-212); there are no forces, contacts, friction, wheel slip, "
+            "actuator dynamics, sensor model or noise",
+            "the fake is a re-implementation, not the upstream step: it uses Python lists and random.Random where "
+            "the simulator uses numpy arrays and gymnasium's np_random (planning_multi_robot_env.py:129-164), so a "
+            "seed does not replay the same trajectory on the two",
+            "collisions are distance tests between circles (planning_multi_robot_env.py:252-262) that only change "
+            "the reward; the fake does not resolve contacts",
+            "the fake copies the upstream default dt of 0.1 s (planning_multi_robot_env.py:37) as its timestep; it "
+            "was not compared with the simulator",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
-            "no physical device is modelled and the model was never validated against one",
-            "the fake backend re-implements the environment with Python floats and random.Random and was not "
-            "compared with the upstream environment (the upstream package is not installed and gymnasium/pygame "
-            "are absent where the gate runs): trajectories differ from upstream's numpy random stream and array "
-            "dtypes",
-            "the info member predict_position is a Python callable and is omitted from the JSON state",
+            "no physical device is modelled and the fake was not compared with one",
+            "the info member predict_position is a Python callable (planning_multi_robot_env.py:119) and is omitted "
+            "from the JSON state",
             "no rendering: the fake reports render_mode None and returns no frame; cap.world.render.v1 stays "
             "unbound",
-            "snapshot and restore are not offered: the environment exposes no get_state or set_state",
+            "snapshot and restore are not offered: the fake exposes no get_state or set_state",
         ],
+    }
+    #: The SIM backend's own contract: ``gymnasium.make(env_id)`` (GymnasiumDriver.open_native) with the
+    #: registration defaults (planning_multi_robot_gym/__init__.py:5-8; planning_multi_robot_env.py:26-41).  Every
+    #: value below cites the upstream line at the pinned commit.
+    #: engine: the environment steps with its own pure-Python kinematic model, not a physics library; the pose is
+    #: integrated in _predict_position with the math module (planning_multi_robot_env.py:183-212) and step calls it
+    #: (planning_multi_robot_env.py:231-246).
+    #: fidelity_level F0: positions, durations and state transitions are modelled directly; there is no force or
+    #: contact integration (planning_multi_robot_env.py:214-269; MHS/spec/05-fidelity.md section 2.3).
+    #: determinism seeded: reset calls super().reset(seed=seed) (planning_multi_robot_env.py:152) and every draw
+    #: uses self.np_random (planning_multi_robot_env.py:154-164); a reached target is redrawn from the same
+    #: generator (planning_multi_robot_env.py:264).  No other randomness feeds step.  cap.world.seed.v1 stores the
+    #: seed for the next reset, so seed_control is parameter.
+    #: timestep_ms 100.0: dt defaults to 0.1 s (planning_multi_robot_env.py:37) and step integrates over self.dt
+    #: (planning_multi_robot_env.py:217 and :231-238).
+    #: realtime_factor 0 and clock lockstep: step does not sleep and advances simulated time only when called
+    #: (planning_multi_robot_env.py:214-269).  metadata render_fps 30 (planning_multi_robot_env.py:24) paces only
+    #: the human renderer (planning_multi_robot_env.py:301-306); the source states no frame-skip constant.
+    #: reset full: reset rebuilds the barriers, target and robots (planning_multi_robot_env.py:152-168).
+    #: snapshot_restore false: the class serves reset, step, render and close (planning_multi_robot_env.py:146,
+    #: :214, :280 and :312) with no get_state or set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "analytic:planning_multi_robot_gym.PlanningMultiRobotEnv (pure-Python differential-drive "
+                      "kinematics with the math module; no physics engine)",
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls gymnasium Env.reset (planning_multi_robot_env.py:152), which seeds "
+                         "self.np_random; every reset draw and the target redraw use it "
+                         "(planning_multi_robot_env.py:154-164 and :264). No other randomness feeds step, so one "
+                         "seed and action sequence repeat a trajectory. cap.world.seed.v1 stores the seed for the "
+                         "next reset, so seed_control is parameter",
+            },
+            "timestep_ms": 100.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "absence of dynamics: step integrates planar differential-drive kinematics directly "
+                "(planning_multi_robot_env.py:183-212 and :214-269); there is no physics engine and no force, "
+                "contact, friction, wheel-slip or actuator integration. A wheel-speed change is only clamped to "
+                "max_acceleration*dt (planning_multi_robot_env.py:222-229)",
+                "contact fidelity is not modelled: a collision is a distance test between circles "
+                "(planning_multi_robot_env.py:252-262) that changes only the reward; there is no contact response "
+                "or collision geometry beyond the radii (planning_multi_robot_env.py:66-68)",
+                "no sensor or noise model: the observation is the exact internal state predicted "
+                "steps_ahead_to_plan ahead (planning_multi_robot_env.py:129-144)",
+                "no wall-clock pacing: realtime_factor 0; step advances simulated time by dt, the default 0.1 s "
+                "(planning_multi_robot_env.py:37 and :231-238), and does not sleep "
+                "(planning_multi_robot_env.py:214-269). metadata render_fps 30 (planning_multi_robot_env.py:24) "
+                "paces only the human renderer (planning_multi_robot_env.py:301-306), and the source states no "
+                "frame-skip constant or wall-clock step duration; those values are not stated, not invented",
+                "the served deployment is gymnasium.make('PlanningMultiRobot-v0') with the registration defaults "
+                "and no kwargs (planning_multi_robot_gym/__init__.py:5-8; planning_multi_robot_env.py:26-41), so "
+                "render_mode is None and no frame is rendered; cap.world.render.v1 stays unbound",
+                "snapshot and restore are not offered: the upstream lifecycle is reset, step, render and close "
+                "(planning_multi_robot_env.py:146, :214, :280 and :312) with no get_state or set_state",
+                "the info member predict_position is a Python callable (planning_multi_robot_env.py:119) and is not "
+                "JSON data, so the served info object is empty on this backend",
+                "no physical device is modelled and the simulator was never validated against one; F3 is not "
+                "claimed",
+            ],
+        },
     }

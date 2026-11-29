@@ -22,10 +22,14 @@ packages matching ``multi_drone_mujoco*`` and the project declares no package da
 None (``base_aviary.py:368``) and no recording directory is created (``base_aviary.py:442-448``).  The factory
 was not executed in this workspace.
 
-The ``fidelity`` attribute is the fidelity contract of the model as deployed (spec 05-fidelity FID-002).  Every
-constant and rule cites a line of the clone at the pinned commit ca170dc6760d422e47ef46fb3af46f8cd20410eb.  This
-package is model-authored and unreviewed.  This workspace checks the fake backend; the sim factory was not
-executed here.
+The class-level ``fidelity`` is the FAKE backend's contract: ``fake.py`` is a pure Python kinematic stand-in that
+never calls ``mujoco.mj_step``, so its level is F0 (spec 05-fidelity FID-002).  ``fidelity_by_backend["sim"]`` is
+the real simulator's own complete contract (F1: ``HoverAviary`` defaults to ``Physics.MJC`` at
+``multi_drone_mujoco/envs/hover_aviary.py:21`` and its step calls ``mujoco.mj_step`` at
+``multi_drone_mujoco/envs/base_aviary.py:579``).  Every constant and rule cites a line of the clone at the pinned
+commit ca170dc6760d422e47ef46fb3af46f8cd20410eb.  This package is model-authored and unreviewed.  This workspace
+checks the fake backend; the sim factory was not executed here, so only a fresh run on the real simulator confirms
+that contract in the container.
 """
 
 from pathlib import Path
@@ -166,32 +170,101 @@ class HoverAviary(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed.  The upstream environment is a MuJoCo rigid-body world with
-    #: contacts and an RPM-to-thrust/torque actuator; the fake backend is a pure Python stand-in (see the gaps).
+    #: The FAKE backend's contract (the gate and ``python3 -m mhs.driver reference`` serve this backend).  fake.py
+    #: is a pure Python kinematic stand-in whose ``step`` integrates placeholder accelerations and angular rates and
+    #: never calls ``mujoco.mj_step`` (fake.py's ``step``), so its level is F0.  The real simulator's contract is
+    #: ``fidelity_by_backend["sim"]`` and does not inherit these gaps.
     fidelity = {
-        "engine": "mujoco:HoverAviary",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeHoverAviary (pure Python kinematic stand-in, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) records the seed and the hover start pose is fixed, so one action sequence repeats "
-                     "from a reset; the fake is deterministic as well and makes no random draw",
+            "notes": "The fake's reset(seed) stores the seed and makes no random draw (fake.py), so a fixed action "
+                     "sequence repeats from a reset. The upstream reset accepts a seed too "
+                     "(base_aviary.py:490-492), but the fake never calls MuJoCo and draws from no generator.",
         },
+        # Copies the upstream physics step 1/SIM_FREQ = 1/240 s (base_aviary.py:354, hover_aviary.py:22) as a
+        # placeholder; the fake integrates one cap.world.step.v1 tick with the control period 1/48 s (fake.py's
+        # CTRL_TIMESTEP; hover_aviary.py:23).
         "timestep_ms": 1000.0 / 240.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the fake backend is a pure Python kinematic stand-in, not MuJoCo: it integrates placeholder "
-            "accelerations and angular-rate gains, has no contacts, thrust/torque actuator, ground effect, drag, "
-            "downwash, wind, obstacles or sensors, and was not compared with the upstream environment",
-            "the sim backend constructs the upstream HoverAviary, a MuJoCo rigid-body model with contacts and an "
-            "RPM-to-thrust/torque actuator; the fake was not compared with that environment",
-            "no wall-clock pacing: realtime_factor 0, ticks advance the lockstep environment only",
-            "timestep_ms is the physics step (1/240 s); one cap.world.step.v1 tick is one control step of 5 physics "
-            "sub-steps (1/48 s, base_aviary.py:350-354, 585)",
-            "no physical device is modelled and the model was never validated against one",
-            "snapshot and restore are not offered: the environment exposes no get_state/set_state",
+            "absence of dynamics: the fake is a pure Python kinematic stand-in, not MuJoCo; it integrates "
+            "placeholder accelerations and angular-rate gains (fake.py) and has no rigid-body contacts, "
+            "thrust/torque actuator, ground effect, drag, downwash, wind, obstacles or sensors, and it was not "
+            "compared with the upstream environment",
+            "the fake's acceleration and angular-rate gains are placeholders (fake.py), not upstream facts",
+            "timestep_ms 4.1667 copies the upstream physics step 1/240 s (base_aviary.py:354) as a placeholder; "
+            "the fake integrates one cap.world.step.v1 tick with the control period 1/48 s (fake.py, "
+            "CTRL_TIMESTEP), while one upstream tick runs SIM_STEPS_PER_CTRL = 5 physics sub-steps "
+            "(base_aviary.py:352-353, :540, :585)",
+            "no wall-clock pacing (realtime_factor 0): the fake never sleeps",
+            "reset is full for the fake's own state; the fake has no get_state/set_state, so snapshot_restore is "
+            "false",
+            "no physical device is modelled and no physical device was compared: F3 is not claimed",
+            "the fake was not compared with the upstream simulator",
         ],
+    }
+    #: The REAL simulator's complete contract.  ``_build_sim_env`` constructs the upstream ``HoverAviary()`` with
+    #: its default ``physics=Physics.MJC`` (hover_aviary.py:21), whose ``step`` calls ``mujoco.mj_step`` for that
+    #: mode (base_aviary.py:550-551 and :579).  This entry replaces the fake contract field by field for ``sim``.
+    fidelity_by_backend = {
+        "sim": {
+            # hover_aviary.py:21 (Physics.MJC default), base_aviary.py:550-551 (the MJC branch) and :579
+            # (mujoco.mj_step); the model is compiled by mujoco.MjModel.from_xml_string at base_aviary.py:429.
+            "engine": "mujoco:HoverAviary (Physics.MJC, mujoco.mj_step)",
+            # F1: MuJoCo rigid-body dynamics with contacts; no actuator, sensor or noise model, so not F2.
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset accepts seed and calls gymnasium's Env.reset (base_aviary.py:490-492); the hover "
+                         "start pose is fixed at [0.0, 0.0, 0.1] (hover_aviary.py:33-34) and neither reset nor step "
+                         "draws a random number (base_aviary.py:490-524 and :528-598), so the same seed and action "
+                         "sequence repeat. cap.world.seed.v1 stores the seed for the next reset, so seed_control "
+                         "is parameter.",
+            },
+            # SIM_TIMESTEP = 1.0 / sim_freq (base_aviary.py:354) with the default sim_freq 240
+            # (hover_aviary.py:22), passed to the generated XML (base_aviary.py:427) and compiled at :429.
+            "timestep_ms": 1000.0 / 240.0,
+            # step runs SIM_STEPS_PER_CTRL physics sub-steps and never sleeps (base_aviary.py:540, :579, :585);
+            # the upstream states no realtime factor.
+            "realtime_factor": 0,
+            # Simulated time advances only inside step through mujoco.mj_step (base_aviary.py:579); the Gymnasium
+            # family does not pace to the wall clock.
+            "clock": "lockstep",
+            # reset calls mujoco.mj_resetData and restores the fixed pose and counters (base_aviary.py:490-524).
+            "reset": "full",
+            # The environment exposes reset (base_aviary.py:490), step (:528) and close (:1139); no get_state or
+            # set_state, and the driver serves no snapshot/restore.
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics: step applies rotor thrust/torque through xfrc_applied "
+                "(base_aviary.py:604-648) and calls mujoco.mj_step (base_aviary.py:550-551, :579); contacts are "
+                "MuJoCo's. The RPM-to-thrust/torque mapping uses fixed coefficients (base_aviary.py:34-55) and "
+                "there is no actuator noise, sensor noise or sensor model, so F2 is not claimed",
+                "the served defaults are Physics.MJC (hover_aviary.py:21) and obstacles False "
+                "(hover_aviary.py:26): the ground-effect, drag and downwash models (base_aviary.py:554-565) and "
+                "wind (base_aviary.py:478, :570-576) are not part of the served deployment",
+                "the observation is the 12-value kinematic state (hover_aviary.py:68-73); vision attributes stay "
+                "off (base_aviary.py:297), so no camera, lidar or IMU is modelled",
+                "the hover start pose is fixed at [0.0, 0.0, 0.1] (hover_aviary.py:33-34): reset accepts a seed "
+                "(base_aviary.py:490-492) but draws no random state, so the seed does not vary the start",
+                "no wall-clock pacing (realtime_factor 0): step advances SIM_STEPS_PER_CTRL physics sub-steps and "
+                "never sleeps (base_aviary.py:528-598); the upstream states no realtime factor",
+                "timestep_ms is the physics step 1/240 s (base_aviary.py:354, hover_aviary.py:22); one "
+                "cap.world.step.v1 tick is one control step of SIM_STEPS_PER_CTRL = 5 physics sub-steps (1/48 s; "
+                "base_aviary.py:352-353, :540, :585)",
+                "reset is full: reset calls mujoco.mj_resetData and restores the fixed start pose and counters "
+                "(base_aviary.py:490-524)",
+                "snapshot and restore are not offered: the environment exposes reset (base_aviary.py:490), step "
+                "(:528) and close (:1139), no get_state or set_state",
+                "the upstream states no wall-clock duration for HoverAviary() construction or for step()",
+                "no physical device is modelled and no physical device was compared: F3 is not claimed",
+            ],
+        },
     }

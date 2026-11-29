@@ -15,11 +15,15 @@ The upstream package was not run here.
 
 The action space and the observation layout are built by panda-gym's ``Panda`` and ``RobotTaskEnv`` classes in the
 external dependency; the clone imports them and does not state their dimensions or bounds, so the driver declares
-no Limit and the fake's arrays are test data (see the fidelity ``gaps``).  The ``fidelity`` attribute is the
-fidelity contract of the only served backend, the analytic fake (spec 05-fidelity section 2): level F0, no claim
-about forces or contacts.  Every fact cites a line of the clone at the pinned commit
-(4910d3733da4df60991d5cd82e839e5eb16e6b74).  This package is model-authored and unreviewed: it is checked on the
-fake backend only.
+no Limit and the fake's arrays are test data (see the fidelity ``gaps``).  The class-level ``fidelity`` is the FAKE
+backend's contract (spec 05-fidelity section 2): the pure Python stand-in is level F0 and makes no claim about forces
+or contacts.  ``fidelity_by_backend["sim"]`` is the REAL simulator's complete contract: the clone builds panda-gym's
+PyBullet simulation (``skill_aware_panda_gym/envs/__init__.py:16`` and ``:107``) and advances it once per step
+(``:157``), so it is F1; panda-gym 3.0.7 (the version pinned by ``sim.lock.json``) sets a 1/500 s physics step and 20
+substeps, a 40 ms control period (``panda_gym/pybullet.py:28``, ``:54`` and ``:61-69``).  Every fact cites a line of
+the clone at the pinned commit (4910d3733da4df60991d5cd82e839e5eb16e6b74); values that come from the external
+dependency cite its pinned version.  This package is model-authored and unreviewed: it is checked on the fake backend
+only, and the sim contract is source-derived rather than run here.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -76,17 +80,24 @@ class PandaSkillAware(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the only served backend, the analytic fake (spec 05-fidelity section 2).
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the ``fidelity_by_backend``
+    #: paragraph).  ``fake.py`` is a pure Python kinematic stand-in: it never calls PyBullet or the upstream
+    #: environment and moves the object by placeholder geometry.  The REAL simulator's complete contract is
+    #: ``fidelity_by_backend["sim"]`` below and does not inherit this engine, determinism note or these gaps.
     fidelity = {
-        "engine": "python:skill_aware_panda_gym.fake:FakePandaPushEnv",
+        # Not the upstream engine: the real step is PyBullet (skill_aware_panda_gym/envs/__init__.py:16, :107 and
+        # :157; panda-gym 3.0.7 panda_gym/pybullet.py:6-8, :49 and :66-69).
+        "engine": "analytic:skill_aware_panda_gym.fake:FakePandaPushEnv (pure Python kinematic stand-in, no PyBullet)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
             "notes": "the fake's reset(seed=...) fixes the object and goal draws with Python's random.Random and "
                      "its step is deterministic, so one seed repeats a trajectory on this package; the upstream "
-                     "reset is inherited from panda-gym's RobotTaskEnv, which is not in this clone and seeds "
-                     "numpy's generator, so one seed does not give the same trajectory on the fake and upstream",
+                     "reset is inherited from panda-gym's RobotTaskEnv, which reseeds the task's numpy generator "
+                     "(panda-gym 3.0.7 panda_gym/envs/core.py:276-280) and whose task draws use it "
+                     "(skill_aware_panda_gym/envs/__init__.py:59 and :66), so one seed does not give the same "
+                     "trajectory on the fake and upstream",
         },
         "timestep_ms": 0.0,
         "realtime_factor": 0,
@@ -96,17 +107,106 @@ class PandaSkillAware(GymnasiumDriver):
         "gaps": [
             "analytic kinematics only: no rigid-body dynamics, contacts, friction, mass, actuator or sensor noise; "
             "the skill label comes from the stand-in's own geometric flags, not from PyBullet contact points",
-            "the clone exposes no simulation timestep, so timestep_ms is 0: the fake advances one transition per "
-            "step and makes no claim about simulated time",
+            "the fake models no simulated time, so timestep_ms is 0: it advances one transition per step. The clone "
+            "states no timestep; the pinned panda-gym 3.0.7 dependency sets a 1/500 s physics timestep and 20 "
+            "substeps per sim.step (panda_gym/pybullet.py:28, :53-64 and :66-69), which is the sim backend's 40 ms "
+            "control period, not a duration this stand-in integrates",
             "the fake reproduces the registration's 50-step TimeLimit although the clone's own step always "
             "returns truncated=False",
             "the action space is built by panda-gym's Panda class, an external dependency that is not in this "
-            "clone: the fake's Box bounds and width are test data and were not compared with an installed upstream",
+            "clone: the fake's Box bounds and width are test data, although they match panda-gym 3.0.7's "
+            "Box(-1.0, 1.0, (4,)) for control_type 'ee' and block_gripper=False "
+            "(panda_gym/envs/robots/panda.py:31-33; skill_aware_panda_gym/envs/__init__.py:108)",
             "the observation structure follows panda-gym's external RobotTaskEnv (a robot block, the task's object "
             "pose and velocity block, and the achieved and desired goals); its sizes are stand-in test data, not "
             "stated by this clone",
             "the clone defines no reset of its own and seeds nothing: the fake seeds Python's random.Random while "
             "panda-gym's RobotTaskEnv uses numpy's generator",
             "no rendering is modelled (render_mode is accepted and ignored), and snapshot/restore is not offered",
+            "no physical Panda, table or object is modelled or compared: F3 is not claimed",
         ],
+    }
+    #: The REAL simulator's complete contract (MHS-005 section 2.3 F1).  The ``sim`` backend is the Gymnasium family
+    #: default: ``gymnasium.make("PandaSkillAware-v3")`` after ``env_module`` imports skill_aware_panda_gym
+    #: (skill_aware_panda_gym/__init__.py:6-11).  Every value below cites the source that states it: the pinned clone
+    #: states the engine and the step, and panda-gym 3.0.7 (the version pinned by sim.lock.json) states the timestep
+    #: and seeding constants.  Where neither states a value, the gaps say so instead of inventing one.
+    #: ``engine``: the clone imports PyBullet from panda-gym (skill_aware_panda_gym/envs/__init__.py:16), constructs
+    #: it at :107 and advances it at :157; panda-gym 3.0.7 wraps pybullet_utils' BulletClient
+    #: (panda_gym/pybullet.py:6-8 and :49) and steps it with stepSimulation (:66-69).
+    #: ``fidelity_level`` F1: PyBullet integrates the URDF-loaded Panda, the plane and table and the object and
+    #: target boxes (skill_aware_panda_gym/envs/__init__.py:35-54 and :107-108; panda-gym 3.0.7
+    #: panda_gym/pybullet.py:49-58 and :66-69) with gravity and contacts (skill_aware_panda_gym/envs/__init__.py:
+    #: 136-144).  The arm is position-controlled with fixed joint forces (panda-gym 3.0.7
+    #: panda_gym/envs/robots/panda.py:31-41 and :52-70); no actuator, sensor or noise model is declared, so F2 is not
+    #: claimed.
+    #: ``determinism``: reset(seed) calls gymnasium Env.reset and reseeds the task's numpy generator (panda-gym 3.0.7
+    #: panda_gym/envs/core.py:276-280); the clone's _sample_goal and _sample_object draw from it
+    #: (skill_aware_panda_gym/envs/__init__.py:59 and :66), and cap.world.seed.v1 stores the seed for the next reset.
+    #: The upstream states no bit-exact replay guarantee for PyBullet.
+    #: ``timestep_ms`` 40.0: one bridge tick is one PandaPushEnv.step (skill_aware_panda_gym/envs/__init__.py:155-166),
+    #: which calls PyBullet.step (panda-gym 3.0.7 panda_gym/pybullet.py:66-69); that runs n_substeps 20
+    #: (panda_gym/pybullet.py:28) physics steps of 1/500 s (panda_gym/pybullet.py:54), the control period dt
+    #: (panda_gym/pybullet.py:61-64).  The physics timestep itself is 1/500 s.
+    #: ``realtime_factor`` 0: PyBullet.step loops stepSimulation without sleeping (panda-gym 3.0.7
+    #: panda_gym/pybullet.py:66-69), and the clone adds no pacing.
+    #: ``clock`` lockstep: only a step or a reset advances the environment (skill_aware_panda_gym/envs/__init__.py:
+    #: 155-166); neither the clone nor panda-gym starts a background clock.
+    #: ``reset`` full: panda-gym's RobotTaskEnv.reset resets the robot to its neutral joint values and resets the task
+    #: (panda-gym 3.0.7 panda_gym/envs/core.py:276-286; panda_gym/envs/robots/panda.py:121-126), but the PyBullet
+    #: client itself is not rebuilt.
+    #: ``snapshot_restore`` false: the driver serves no checkpoint profile, the clone's get_state returns the skill
+    #: label (skill_aware_panda_gym/envs/__init__.py:132-153), and panda-gym's save_state/restore_state use PyBullet
+    #: state ids (panda-gym 3.0.7 panda_gym/envs/core.py:288-314; panda_gym/pybullet.py:76-99), not the
+    #: get_state/set_state pair the bridge needs.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls gymnasium Env.reset and reseeds the task's numpy generator "
+                         "(panda-gym 3.0.7 panda_gym/envs/core.py:276-280); the clone's _sample_goal and "
+                         "_sample_object draw the goal and object from it "
+                         "(skill_aware_panda_gym/envs/__init__.py:59 and :66), and cap.world.seed.v1 stores the "
+                         "seed for the next reset, so seed_control is parameter. The upstream states no bit-exact "
+                         "replay guarantee for the PyBullet solver, and no trajectory was repeated here",
+            },
+            "timestep_ms": 40.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts: PyBullet integrates the URDF-loaded Panda, the plane and "
+                "table and the object and target boxes with gravity and contacts "
+                "(skill_aware_panda_gym/envs/__init__.py:35-54, :107-108 and :136-144; panda-gym 3.0.7 "
+                "panda_gym/pybullet.py:49-58 and :66-69). The arm is position-controlled with fixed joint forces "
+                "(panda-gym 3.0.7 panda_gym/envs/robots/panda.py:31-41 and :52-70); no actuator, sensor or noise "
+                "model is declared, so F2 is not claimed",
+                "timestep_ms 40.0 is the control period dt = (1/500 s) * 20 substeps (panda-gym 3.0.7 "
+                "panda_gym/pybullet.py:28 and :53-64): one bridge tick is one PandaPushEnv.step "
+                "(skill_aware_panda_gym/envs/__init__.py:155-166), which calls PyBullet.step and runs 20 physics "
+                "steps of 1/500 s each (panda-gym 3.0.7 panda_gym/pybullet.py:66-69). The physics timestep itself "
+                "is 1/500 s (2 ms)",
+                "no wall-clock pacing: realtime_factor 0; PyBullet.step runs stepSimulation without sleeping "
+                "(panda-gym 3.0.7 panda_gym/pybullet.py:66-69), and neither reset nor step paces to the wall clock",
+                "reset is the upstream robot-and-task reset, not a PyBullet resetSimulation: panda-gym's "
+                "RobotTaskEnv.reset resets the robot to its neutral joint values and resets the task "
+                "(panda-gym 3.0.7 panda_gym/envs/core.py:276-286; panda_gym/envs/robots/panda.py:121-126), but the "
+                "PyBullet client itself is not rebuilt",
+                "snapshot and restore are not offered: the served lifecycle has no checkpoint profile, the clone's "
+                "get_state returns the skill label (skill_aware_panda_gym/envs/__init__.py:132-153), and panda-gym's "
+                "save_state/restore_state use PyBullet state ids (panda-gym 3.0.7 panda_gym/envs/core.py:288-314; "
+                "panda_gym/pybullet.py:76-99), not the get_state/set_state JSON checkpoint the bridge serves",
+                "the upstream states no bit-exact replay guarantee for the PyBullet solver; determinism is seeded "
+                "for the object and goal draws only (panda-gym 3.0.7 panda_gym/envs/core.py:276-280; "
+                "skill_aware_panda_gym/envs/__init__.py:59 and :66), and no trajectory was compared with another "
+                "build",
+                "the source states no wall-clock duration for a step or reset, so no wall-clock timing is claimed",
+                "no physical Panda, table or object was compared with this simulator: F3 is not claimed",
+                "the fake backend is a separate F0 stand-in and was not compared with this simulator",
+            ],
+        },
     }

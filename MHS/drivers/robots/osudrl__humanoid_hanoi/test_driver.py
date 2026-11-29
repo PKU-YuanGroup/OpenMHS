@@ -99,12 +99,15 @@ class DigitHanoiCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:digit", "F1"))
+        # The fake backend publishes its own F0 contract; the real simulator's F2 contract is
+        # fidelity_by_backend["sim"] in driver.py and is not served by the fake backend.
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("FakeMujoco", fidelity["engine"])
         self.assertEqual(fidelity["timestep_ms"], 0.5)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
         self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
-                         ("seeded", "none"))
+                         ("exact", "none"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 
     def test_the_estop_latches_the_simulation(self) -> None:

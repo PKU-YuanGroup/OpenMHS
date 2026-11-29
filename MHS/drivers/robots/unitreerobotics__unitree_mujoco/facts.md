@@ -30,6 +30,9 @@ states a `ctrlrange` for all 31 motors.
 | The Python simulator overrides the model timestep with config.SIMULATE_DT | upstream_code | simulate_python/unitree_mujoco.py:31 |
 | config.py sets SIMULATE_DT to 0.005 s | upstream_code | simulate_python/config.py:13 |
 | UnitreeSdk2Bridge reads num_motor from mj_model.nu and its step from mj_model.opt.timestep | upstream_code | simulate_python/unitree_sdk2py_bridge.py:40-44 |
+| The Python simulator steps the loaded model with mujoco.mj_step once per loop iteration and sleeps the rest of the model timestep | upstream_code | simulate_python/unitree_mujoco.py:59-67 |
+| The H2 model declares a gyro noise of 5e-4 and an accelerometer noise of 1e-2 on its IMU sensors | upstream_code | unitree_robots/h2/h2_mujoco.xml:385-386 |
+| The H2 scene adds a plane floor geom for contact | upstream_code | unitree_robots/h2/scene.xml:16 |
 | UnitreeSdk2Bridge maps a Unitree LowCmd motor command to data.ctrl as tau + kp*(q - sensordata) + kd*(dq - sensordata) | upstream_code | simulate_python/unitree_sdk2py_bridge.py:111-123 |
 | The Python simulator publishes and subscribes the DDS topics rt/lowcmd, rt/lowstate and rt/sportmodestate | upstream_code | simulate_python/unitree_sdk2py_bridge.py:25-27 |
 | The Python simulator needs unitree_sdk2_python and mujoco-python, installed with pip3 | vendor_doc | readme.md:97-115 |
@@ -41,14 +44,28 @@ others) are not the action bound: the step input is `data.ctrl`, and the bridge 
 control ranges. The class source is `upstream_code` and the reference is the model file, so no driver-declared or
 `operator_required` bound is needed. The device is simulated (R0), so no operator overlay is needed.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not MuJoCo. It parses the scene and its
-include for the joint count, the actuator count, the control ranges and the 0.001 s timestep, but integrates a
-placeholder torque response and resolves no mesh, texture, contact, constraint, gravity, inertia or sensor. MuJoCo
-was not importable where the gate ran, so no trajectory was compared with the real engine. The upstream Python
-simulator uses a different loop: it overrides the model timestep with `SIMULATE_DT = 0.005` s
-(`simulate_python/unitree_mujoco.py:31`, `simulate_python/config.py:13`) and maps Unitree LowCmd messages into
-`data.ctrl` (`simulate_python/unitree_sdk2py_bridge.py:111-123`); this driver loads the scene directly and keeps the
-model's 1 ms step. The gaps are listed in the `fidelity` attribute of `driver.py`.
+Fidelity: the class-level `fidelity` is the fake backend's contract. The fake is a stand-in for the MuJoCo library
+(fake.py), not MuJoCo, so its level is F0: it parses the scene and its include for the joint count, the actuator
+count, the control ranges and the 0.001 s timestep, but integrates a placeholder torque response and resolves no
+mesh, texture, contact, constraint, gravity, inertia or sensor. Its determinism is exact because it draws no random
+numbers, and no seed selects its state. MuJoCo was not importable where the fake gate ran, so the fake was not
+compared with the real engine.
+
+The sim backend's own contract is `fidelity_by_backend["sim"]` in `driver.py`. A backend name that `backends` does
+not list (`sim`) imports the real `mujoco` library and loads the same H2 scene; `simulate_python/unitree_mujoco.py:2`,
+`:15-16` and `:59` show the same `mujoco.mj_step` path, so the engine is MuJoCo and the level is F1 (rigid-body
+dynamics with the scene's floor at `unitree_robots/h2/scene.xml:16` and the model's contacts, inertias and
+direct-torque motors). The served timestep is the model's 0.001 s (`unitree_robots/h2/h2_mujoco.xml:8`); the
+upstream DDS loop overrides it with `SIMULATE_DT = 0.005` s (`simulate_python/unitree_mujoco.py:31`,
+`simulate_python/config.py:13`) and sleeps each step (`simulate_python/unitree_mujoco.py:63-67`), but that loop, its
+viewer, joystick and DDS messages are not the served path. The served clock is lockstep and `realtime_factor` is 0:
+the SDK bridge calls `mj_step` only inside `cap.world.step.v1` and does not pace to the wall clock. The reset is
+full (`mj_resetData` + `mj_forward`) and snapshot/restore is the SDK bridge's MuJoCo integration-state codec
+(`mj_getState`/`mj_setState` under the pinned `mujoco==3.17.0` in `sim.lock.json`); the upstream states no reset or
+snapshot API. The upstream has no seed or random-number call and states no determinism guarantee, so the sim
+determinism kind is `none` and no seed selects or replays a trajectory. The H2 model's gyro and accelerometer noise
+(`unitree_robots/h2/h2_mujoco.xml:385-386`) is not served: the world state is time, qpos, qvel and ctrl only, so F2
+is not claimed. No physical H2 was compared, so F3 is not claimed either.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

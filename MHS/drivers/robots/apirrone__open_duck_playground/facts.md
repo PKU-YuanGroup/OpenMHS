@@ -56,9 +56,19 @@ actuator (`actuator_ctrlrange`).  Each position actuator sets `inheritrange="1"`
 (`open_duck_mini_v2_backlash.xml:498-511`), so the intervals are the 14 joint ranges cited above.  The class
 source is `upstream_code`, so no driver-declared or `operator_required` bound is needed.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo.  It reads the model file
-for the joint count, the actuator count and the control ranges, but its integration is a placeholder first-order
-motion toward the control target, it loads no mesh, texture or hfield, and it resolves no contact, equality or
-tendon constraint.  The fake acceptance gate does not import MuJoCo, so its stand-in was not compared with the
-real engine; the sim backend imports the real `mujoco` module and loads `model_xml`.  The gaps are listed in the
-`fidelity` attribute of `driver.py`.
+Fidelity: the fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo, and the class-level
+`fidelity` in `driver.py` is its F0 contract.  It reads the model file for the joint count, the actuator count and
+the control ranges, but its integration is a placeholder first-order motion toward the control target, it loads no
+mesh, texture or hfield, and it resolves no contact, equality or tendon constraint; it was not compared with the
+real engine.  The real simulator's contract is `fidelity_by_backend["sim"]` (F1), served by the real `mujoco`
+module through the MuJoCo bridge.  The upstream imports `mujoco` and steps the loaded model with
+`mujoco.mj_step` (`playground/open_duck_mini_v2/mujoco_infer.py:170`; `mujoco_infer_base.py:19`), sets
+`sim_dt = 0.002` s and `decimation = 10` (`mujoco_infer_base.py:15-16`), and assigns the timestep to
+`model.opt.timestep` (`:17`).  The upstream inference loop sleeps the remaining timestep after each step
+(`mujoco_infer.py:235-239`), but the bridge is lockstep and not wall-clock paced (`realtime_factor` 0).  The
+upstream sets the home keyframe's `qpos` and `ctrl` before its loop (`mujoco_infer_base.py:118-128`), while
+`cap.world.reset.v1` restores the model defaults.  No seeding code exists in the served inference path, so the
+real-simulator contract claims no determinism or seed control (`determinism.kind` `none`, `seed_control` `none`).
+The upstream separates the 2 ms physics step from the 20 ms policy period (`decimation` 10), and no physical Open
+Duck Mini V2 was compared, so F3 is not claimed.  See the `fidelity_by_backend["sim"]` gaps in `driver.py` for
+the full list; the class-level `fidelity` gaps are the stand-in's own.

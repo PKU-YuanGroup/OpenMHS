@@ -13,10 +13,12 @@ pure-Python re-implementation (fake.py) and does not import the clone.  The ``si
 which imports ``drone_sim.gym.simple_drone_env:SimpleDroneEnv`` and constructs it the same way.  The ``native``
 class is the card's entry symbol; gate G7 checks the fake against it.
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002).
-Every constant and rule cites a line of the clone at the pinned commit
+The class-level ``fidelity`` is the FAKE backend's contract (F0: a pure-Python stand-in that re-implements the
+equations but never calls the upstream ``Drone.step``/``Drone.update``).  ``fidelity_by_backend["sim"]`` is the
+real simulator's complete contract (F1: the clone's own numpy rigid-body update ``drone_sim.sim.drone:Drone.update``
+called from ``SimpleDroneEnv.step``).  Every constant and rule cites a line of the clone at the pinned commit
 (1a324f178a5719676bdb0caaa2a2d545a7158fdd).  This package is model-authored and unreviewed.  The sim factory was
-not executed in this session.
+not executed in this session and no physical device was compared.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -47,6 +49,9 @@ class SimpleDrone(GymnasiumDriver):
     # through `_build_sim_env`.  The sim entry is a callable, so the lock's string entry (`fake` only) still
     # describes the package's declared string backend and G2 compares a lock only when every entry is a string.
     backends = {"fake": ".fake:FakeSimpleDroneEnv", "sim": _build_sim_env}
+    # The upstream states the action bounds at simple_drone_env.py:35.  The fake copies that Box(0, 1, (4,)), so the
+    # step bounds are upstream_code with that ref instead of the fake's action space (driver-authoring.md section 5).
+    action_space_ref = f"{ENV}:35"
     display_name = "drone_sim SimpleDroneEnv (legacy Gym quadcopter)"
     vendor, model = "Suhrudh Sarathy", "SimpleDroneEnv"
     tags = ["drone", "quadcopter", "rigid-body", "reinforcement-learning", "simulation", "gym"]
@@ -100,34 +105,140 @@ class SimpleDrone(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the world state is kept and stays readable")
-    fidelity_level = "F1"
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).
+    fidelity_level = "F0"
+    #: The FAKE backend's contract (spec 05-fidelity section 2.3, F0; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  fake.py re-implements the equations in pure Python and never calls the upstream step
+    #: ``Drone.step`` (drone_sim/sim/drone.py:117-122) or ``Drone.update`` (drone_sim/sim/drone.py:199-228), so it
+    #: is an F0 stand-in, not the simulator.  The real simulator's complete contract is ``fidelity_by_backend``.
     fidelity = {
-        "engine": "custom:drone_sim.sim.drone",
-        "fidelity_level": "F1",
+        # Not the upstream step.  The real step is the clone's own numpy rigid-body update Drone.update
+        # (drone_sim/sim/drone.py:199-228), called from Drone.step (:117-122) and SimpleDroneEnv.step (:42-46).
+        "engine": "analytic:FakeSimpleDroneEnv (pure-Python reimplementation; not the upstream Drone.update step)",
+        # F0: the fake re-implements the equations itself and never runs the upstream numpy step.
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
-            "seed_control": "parameter",
-            "notes": "the rigid-body update is deterministic and the upstream reset() restores a fixed state "
-                     "without using the seed; the bridge records the seed, so one seed and a command sequence "
-                     "repeat, but different seeds do not change the trajectory",
+            # The clone has no seeding code: reset takes no seed and restores the same fixed state
+            # (simple_drone_env.py:86-97; drone.py:101-115), and the served environment attaches no sensor
+            # (simple_drone_env.py:19-25), so the fake is a deterministic fixed sequence.  The bridge records a
+            # seed, but the upstream reset ignores it.
+            "kind": "exact",
+            "seed_control": "none",
+            "notes": "the fake has no randomness: its reset restores the upstream fixed state "
+                     "(simple_drone_env.py:86-88; drone.py:101-115) and its step is the same arithmetic on the same "
+                     "inputs. The bridge records a seed, but the upstream reset takes no seed and ignores it, so it "
+                     "does not change the trajectory. The fake uses Python floats and nested lists instead of the "
+                     "upstream numpy arrays, so it is deterministic but was not compared with an upstream run",
         },
+        # 4 ms copies the upstream DT = 0.004 (drone_sim/sim/parameters.py:4); the fake advances that fixed step.
         "timestep_ms": 4.0,
+        # Neither backend paces to the wall clock: SimpleDroneEnv.step calls Drone.step once and returns
+        # (simple_drone_env.py:42-46 and :84); PLT_PAUSE is only a plotting pause (parameters.py:56).
         "realtime_factor": 0,
+        # Only step advances the state (simple_drone_env.py:42-46 and :84); there is no background clock.
         "clock": "lockstep",
-        "reset": "full",
+        # Partial: SimpleDroneEnv.reset calls Drone.__reset__ (simple_drone_env.py:86-88), which restores position,
+        # angles, velocities and p, q, r but leaves acceleration and rotor speeds (drone.py:101-115); reset returns
+        # the acceleration row unchanged (simple_drone_env.py:89-95).
+        "reset": "partial",
+        # The clone exposes reset, step, render and dist (simple_drone_env.py:86-108) and no get_state/set_state.
         "snapshot_restore": False,
         "gaps": [
-            "rigid-body dynamics with an ideal rotor-to-thrust and rotor-to-torque mapping: no contact model, no "
-            "ground or obstacle collision; a z below 0 or a tilt beyond 60 degrees simply resets the drone",
-            "the rotor speed is an ideal input (action * NULL_ROT); there is no motor, battery, aerodynamic or "
-            "sensor-noise model in the environment",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by 4 ms only",
-            "the fake backend re-implements the dynamics in pure Python with nested lists rather than numpy "
-            "float32 arrays, and it was not compared with a run of the upstream environment",
-            "seed control is nominal: the upstream reset() takes no seed and restores the same fixed state, so the "
-            "seed is recorded but does not change the trajectory",
-            "snapshot and restore are not offered: the environment exposes no get_state or set_state",
-            "the fake does not render; upstream render() calls a matplotlib Graphics window",
+            "absence of the upstream's own dynamics step: the fake re-implements the equations in pure Python and "
+            "never calls drone_sim.sim.drone.Drone.update (drone.py:199-228) or Drone.step (drone.py:117-122); it is "
+            "an F0 stand-in, its integration can diverge from the upstream numpy step, and it was not compared with "
+            "an upstream run",
+            "the fake uses Python floats and nested lists, not the upstream's numpy arrays; observations are lists "
+            "rather than the upstream np.array (simple_drone_env.py:50-56)",
+            "the fake does not render: upstream render() calls the matplotlib Graphics window "
+            "(simple_drone_env.py:99-101; visualiser.py:12-14)",
+            "no contact, ground or obstacle model, in the fake or upstream: a z below 0 or a tilt beyond 60 degrees "
+            "simply resets the drone (simple_drone_env.py:64-78); there is no collision geometry",
+            "the rotor speed is an ideal input (action * NULL_ROT, simple_drone_env.py:45-46); there is no motor, "
+            "battery, aerodynamic or sensor-noise model in the served environment, which attaches no sensor "
+            "(simple_drone_env.py:19-25)",
+            "timestep_ms 4.0 copies the upstream DT = 0.004 (parameters.py:4) as the fake's fixed step; the fake "
+            "does not integrate through the upstream step",
+            "reset is partial: Drone.__reset__ leaves acceleration and rotor speeds unchanged (drone.py:101-115), "
+            "and the reset observation reads the unchanged acceleration (simple_drone_env.py:89-95)",
+            "no wall-clock pacing: realtime_factor 0; ticks advance simulated time by 4 ms only, and PLT_PAUSE "
+            "(parameters.py:56) is a plotting pause",
+            "snapshot and restore are not offered: the clone exposes reset, step, render and dist and no "
+            "get_state/set_state (simple_drone_env.py:86-108)",
+            "seed control is nominal: reset takes no seed and restores the same fixed state "
+            "(simple_drone_env.py:86-97; drone.py:101-115), so the bridge records the seed but it does not change "
+            "the trajectory",
+            "no physical device is modelled and the fake was not compared with a physical device",
         ],
+    }
+    #: The REAL simulator's complete contract, selected on ``--backend sim``.  The factory ``_build_sim_env``
+    #: constructs the upstream ``SimpleDroneEnv`` (simple_drone_env.py:11; drone_sim/gym/test.py:5).  Every value
+    #: cites the pinned line that states it; the class-level ``fidelity`` above is the fake's and is not inherited
+    #: into this complete entry (the override is a top-level merge).
+    #:
+    #: engine: the clone steps its own numpy rigid-body update Drone.update (drone.py:199-228) from Drone.step
+    #: (drone.py:117-122) and SimpleDroneEnv.step (simple_drone_env.py:42-46); the only numerical dependency is
+    #: numpy (requirements.txt:1-2) and no physics engine is stepped.
+    #: fidelity_level: F1, rigid-body dynamics with a declared step and no contacts (drone.py:163-228;
+    #: simple_drone_env.py:64-78); contact and actuator fidelity are gaps and no sensor/noise model is served
+    #: (simple_drone_env.py:19-25), so F2 is not claimed.
+    #: determinism: the clone has no seeding code; reset takes no seed and restores a fixed state
+    #: (simple_drone_env.py:86-97; drone.py:101-115), and the served environment attaches no sensor
+    #: (simple_drone_env.py:19-25), so the same initial state and actions repeat the state.
+    #: timestep_ms: DT = 0.004 s (parameters.py:4), applied once per Drone.step (drone.py:117-122) and once per
+    #: SimpleDroneEnv.step (simple_drone_env.py:42-46).
+    #: realtime_factor 0 and clock lockstep: SimpleDroneEnv.step calls Drone.step once and returns without sleeping
+    #: (simple_drone_env.py:42-46 and :84); nothing advances the state between commands.  PLT_PAUSE is a plotting
+    #: pause, not step pacing (parameters.py:56).
+    #: reset partial: reset calls Drone.__reset__ (simple_drone_env.py:86-88), which restores position, angles,
+    #: velocities and p, q, r but leaves acceleration and rotor speeds (drone.py:101-115), and reset returns the
+    #: acceleration row (simple_drone_env.py:89-95).
+    #: snapshot_restore false: the clone defines reset, step, render and dist and no get_state/set_state
+    #: (simple_drone_env.py:86-108).
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "custom:drone_sim.sim.drone:Drone (numpy Euler integration; no external physics engine)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "exact",
+                "seed_control": "none",
+                "notes": "the clone has no seeding code: reset takes no seed and restores the same fixed state "
+                         "(simple_drone_env.py:86-97; drone.py:101-115), and the served environment attaches no "
+                         "sensor (simple_drone_env.py:19-25), so the same initial state and command sequence repeat "
+                         "the state. The bridge records a seed, but reset ignores it. No physical device was "
+                         "compared, so this is not a hardware-equivalence claim",
+            },
+            "timestep_ms": 4.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "partial",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics only: Drone.update integrates the rotor thrust and torque, gravity and "
+                "linear drag with Euler steps (drone.py:163-228), and there is no contact, ground or obstacle "
+                "model; a z below 0 or a tilt beyond 60 degrees simply resets the drone "
+                "(simple_drone_env.py:64-78), so contact fidelity is not claimed",
+                "actuator fidelity is not claimed: the rotor speed is an ideal input (action * NULL_ROT, "
+                "simple_drone_env.py:45-46), with no motor, battery, blade or aerodynamic model beyond the "
+                "quadratic thrust and drag constants (drone.py:163-185; parameters.py:8-25)",
+                "no sensor or noise model is served: SimpleDroneEnv attaches only a Body and no sensor "
+                "(simple_drone_env.py:19-25), so the noisy GPS/IMU classes in sensors.py are not part of this "
+                "environment and F2 is not claimed",
+                "determinism and seed control are not stated by the upstream: reset takes no seed and restores the "
+                "same fixed state (simple_drone_env.py:86-97; drone.py:101-115); the bridge records a seed, but it "
+                "does not change the trajectory",
+                "timestep_ms 4.0 is DT = 0.004 (parameters.py:4); the upstream states no frame-skip or "
+                "control-decimation constant, and a tick is one Drone.step (drone.py:117-122; "
+                "simple_drone_env.py:42-46)",
+                "no wall-clock pacing (realtime_factor 0): SimpleDroneEnv.step calls Drone.step once and returns "
+                "(simple_drone_env.py:42-46 and :84); PLT_PAUSE is a plotting pause (parameters.py:56), and no "
+                "realtime factor is stated",
+                "reset is partial: Drone.__reset__ leaves acceleration and rotor speeds unchanged "
+                "(drone.py:101-115), and reset returns the unchanged acceleration row (simple_drone_env.py:89-95)",
+                "snapshot_restore is false: the clone defines reset, step, render and dist and no get_state or "
+                "set_state (simple_drone_env.py:86-108)",
+                "no physical device is modelled or compared: the parameters are upstream defaults "
+                "(parameters.py:8-25) and no F3 validation record exists",
+                "the fake backend is a separate F0 pure-Python stand-in and was not compared with this simulator",
+            ],
+        },
     }

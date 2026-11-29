@@ -31,17 +31,36 @@ Every fact cites its source at commit `c660156dd73994e55ad81a4e2925582399446aba`
 | The package requirements are Python >=3.8, numpy>=1.22.0, pyglet>=1.5.27,<2.0 and gymnasium>=0.29.1 | upstream_code | setup.py:48-62 |
 
 Limits: the driver declares none. The only bound is the environment's action space, which the Gymnasium bridge derives
-from the fake's `Discrete(3)` (`action.index` 0 to 2, no source, ref
-`action_space of the fake backend .fake:FakeMazeEnv`). `ticks` is bounded by the catalogue class (`cap.world.step.v1`:
-1 to 10000) and the reset `seed` by its non-negative catalogue constraint; those are class constraints, not limits of
-this device. There is no `operator_required` bound because the simulated device has no writable state and no numeric
-action input besides the discrete action.
+from the fake's `Discrete(3)`. The fake copies the upstream space, so `action_space_ref` cites the Maze action-space
+table (`action.index` 0 to 2; `miniworld/envs/maze.py:18-24`); the same file restricts the space with
+`spaces.Discrete(move_forward + 1)` at `miniworld/envs/maze.py:70-71`, and `MiniWorldEnv.Actions` numbers those
+actions at `miniworld/miniworld.py:452-457`, so the derived bound is `upstream_code`. `ticks` is bounded by the catalogue
+class (`cap.world.step.v1`: 1 to 10000) and the reset `seed` by its non-negative catalogue constraint; those are class
+constraints, not limits of this device. There is no `operator_required` bound because the simulated device has no
+writable state and no numeric action input besides the discrete action.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:MiniWorld-Maze-v0`, level F0 (kinematic/analytic
-transitions, no rigid-body dynamics, contacts, actuator or sensor model), determinism `seeded` with `seed_control`
-`parameter`, `timestep_ms` 0 (event-driven: one action is one transition), `realtime_factor` 0, clock `lockstep`, reset
-`full`, no snapshot and restore. The gaps name the missing maze geometry, the smaller observation stand-in and the
-different random generator.
+Fidelity contract (`driver.py`): this package serves two different implementations and publishes two contracts.
+
+- `fidelity` (the fake backend, the contract `reference.json` is generated from): engine
+  `analytic:FakeMazeEnv (pure Python kinematic stand-in; upstream MiniWorldEnv.step not called)`, level F0. It reseeds
+  Python's `random.Random`, returns a 3x4x3 coarse RGB stand-in instead of the real 60x80x3 image
+  (`miniworld/miniworld.py:473-474`, `:488-491`), generates no maze or collision geometry and was not compared with the
+  upstream simulator; the gaps name all of that.
+- `fidelity_by_backend["sim"]` (the real simulator opened by `gymnasium.make("MiniWorld-Maze-v0")`): engine
+  `custom:miniworld.MiniWorldEnv` (Python/NumPy kinematic entity updates, pyglet/OpenGL rendering, no physics engine;
+  `miniworld/miniworld.py:620-668` and `:670-730`, `setup.py:59-63`, `README.md:22-23`), level F0 (positions and state
+  transitions are set directly; `README.md:43-45`), determinism `seeded` with `seed_control` `parameter` (`reset` calls
+  `gymnasium.Env.reset(seed=seed)` at `miniworld/miniworld.py:551`, and the maze and placement draw from
+  `self.np_random` at `miniworld/envs/maze.py:112-120` and `miniworld/miniworld.py:878-901`; `domain_rand` is False at
+  `miniworld/miniworld.py:478`, so `step` has no randomness). `timestep_ms` 0: upstream states no simulated timestep
+  and one step is one discrete action (`miniworld/miniworld.py:670-730`); the only timing constant is metadata
+  `render_fps` 30 for rendering/video (`miniworld/miniworld.py:443-448`). `realtime_factor` 0 (no wall-clock pacing),
+  clock `lockstep`, reset `full` (`miniworld/miniworld.py:551-604`), no snapshot/restore (the clone defines `reset`,
+  `step`, `render_obs` and `close` and no `get_state`/`set_state`), and gaps stating the missing dynamics and sensor
+  models and that no physical device was compared.
+
+`timestep_ms` 0 is not a physics timestep: the upstream states none. `realtime_factor` 0 is not a measurement: the
+upstream states no wall-clock pacing and `step` never sleeps.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (the upstream environment exposes no stop
 method); after it no step or reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no

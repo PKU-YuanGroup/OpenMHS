@@ -10,8 +10,9 @@ The device is simulated (R0): there is no hardware backend, no e-stop path to a 
 limit.  The gate cannot install MuJoCo where it runs (no network, no pip), so the ``fake`` backend is this package's
 stand-in ``mujoco`` module (fake.py).  It parses the model file for the model shape (seven hinge joints, seven
 actuators and their control ranges) and advances a placeholder first-order motion, not MuJoCo's physics; the
-fidelity ``gaps`` say so.  A backend name that ``backends`` does not list imports the real ``mujoco`` module and loads
-the same file; that path was not run here.
+fidelity ``gaps`` say so.  The class-level ``fidelity`` is that stand-in's F0 contract; ``fidelity_by_backend["sim"]``
+is the real MuJoCo simulator's complete F1 contract.  A backend name that ``backends`` does not list imports the real
+``mujoco`` module and loads the same file; that path was not run here.
 
 The model file is read from the read-only upstream clone at the pinned commit (it is never copied into this package
 and never imported).  Every Fact cites a line of the clone at commit bf300255e9b511b6ad43ab40727347033a2619dd.
@@ -94,30 +95,145 @@ class Iiwa7MuJoCo(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the time step and the lockstep clock; the values below are this package's.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the ``fidelity_by_backend``
+    #: paragraph).  ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: it
+    #: parses iiwa7_mjcf/iiwa7_tuned.xml for the model shape and actuator control ranges and integrates a
+    #: placeholder first-order joint motion.  That is kinematic/analytic, so the level is F0 and the gaps say that
+    #: dynamics are absent (FID-041).  The real simulator's own complete contract is ``fidelity_by_backend["sim"]``
+    #: below; it does not inherit this engine, level or gaps.
     fidelity = {
-        "engine": "mujoco:iiwa7_tuned",
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, placeholder first-order joint motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state; the bridge takes no "
-                     "seed input (cap.world.reset.v1 accepts a seed for the class contract and ignores it) and "
-                     "restores the model defaults, so a run repeats on the same engine but no seed selects a "
-                     "different state",
+            "notes": "fake.py draws no random number: mj_resetData restores fixed zeros and mj_step applies the same "
+                     "placeholder first-order update for the same ctrl sequence, so a reset repeats the stand-in "
+                     "exactly. That repeatability is fake.py's, not MuJoCo's; cap.world.reset.v1 accepts a seed for "
+                     "the class contract and ignores it, so no seed selects a different state.",
         },
+        # fake.py parses the model's <option timestep="0.002"/> (iiwa7_mjcf/iiwa7_tuned.xml:25) and uses that value
+        # as its step; the placeholder fraction is fake.py's own.
+        "timestep_ms": 2.0,
+        "realtime_factor": 0,
+        "clock": "lockstep",
+        "reset": "full",
+        # The bridge offers snapshots on every backend; on the stand-in they use the basic profile (the stand-in has
+        # no mj_getState/mj_setState/mj_stateSize), not MuJoCo's full integration state.
+        "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the model file for the "
-            "joint count, the actuator count and the per-actuator control ranges but integrates a placeholder "
-            "first-order motion of each actuated joint toward its control target, so trajectories, contacts, "
-            "inertias, damping, armature, PD gains and forceranges are not MuJoCo's",
-            "no mesh or texture of the meshes directory is loaded and no contact, equality or tendon constraint "
-            "is resolved by the stand-in; the seven contact excludes of the model are not applied",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine",
-            "no rendering is offered and no physical iiwa7 robot is modelled; nothing was validated against KUKA "
-            "hardware",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. It parses "
+            "iiwa7_mjcf/iiwa7_tuned.xml for the seven hinge joints, the seven actuators and their control ranges, "
+            "then moves each actuated joint a placeholder fraction toward its control value; it computes no "
+            "inertia, torque, contact, friction, actuator or sensor dynamics and never calls mujoco.mj_step, so no "
+            "trajectory here is a MuJoCo result",
+            "the stand-in loads no mesh or texture and resolves no contact, equality or tendon constraint: the "
+            "model's visual and collision meshes (iiwa7_mjcf/iiwa7_tuned.xml:68-95) and its seven contact excludes "
+            "(iiwa7_mjcf/iiwa7_tuned.xml:164-172) are not simulated",
+            "the stand-in does not apply the model's inertials (iiwa7_mjcf/iiwa7_tuned.xml:102-153), its damping "
+            "0.5, armature 0.1, PD gains kp=2000 and kd=200 (iiwa7_mjcf/iiwa7_tuned.xml:14-20 and :28-30), or its "
+            "per-joint forceranges (iiwa7_mjcf/iiwa7_tuned.xml:31-58)",
+            "timestep_ms 2.0 is the model's <option timestep=\"0.002\"/> (iiwa7_mjcf/iiwa7_tuned.xml:25), which "
+            "fake.py parses; the stand-in's integration is still a placeholder, not MuJoCo's implicitfast step",
+            "snapshot and restore are the bridge's basic checkpoint profile (time, qpos, qvel, ctrl and actuator "
+            "activation), because the stand-in has no mj_getState, mj_setState or mj_stateSize; MuJoCo's full "
+            "integration state, warm-start and derived quantities are not preserved",
+            "no wall-clock pacing: realtime_factor 0; ticks advance simulated time by the parsed 2 ms step only",
+            "no rendering, camera or sensor output is served; the stand-in exposes only the bridge's time, qpos, "
+            "qvel and ctrl state",
             "only the card's first model is served: the composite iiwa7_with_gripper.xml (eight actuators, the "
-            "gripper on ctrl[7]) and the standalone robotiq_2f85.xml are not served by this package",
+            "gripper on ctrl[7]) and the standalone robotiq_2f85.xml are not served by this package "
+            "(README.md:188-197)",
+            "no physical iiwa7 robot is modelled and nothing was validated against KUKA hardware; MuJoCo itself "
+            "was not importable where the gate ran, so the stand-in was not compared with the real engine",
         ],
+    }
+    #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the ``fidelity_by_backend``
+    #: paragraph).  A backend that ``backends`` does not name (``sim``) leaves ``native`` None, so ``MujocoBridge``
+    #: imports the installed ``mujoco`` library and steps the same model with ``mujoco.mj_step``.  Every value
+    #: cites the upstream line that states it; where the clone states nothing, the gaps say so instead of inventing
+    #: a value.
+    fidelity_by_backend = {
+        "sim": {
+            # Engine: the clone imports mujoco (iiwa7_controller/controller.py:29) and its docstring hands the step
+            # to the caller as mujoco.mj_step (iiwa7_controller/controller.py:21-22 and :186-190); the served
+            # bridge loads iiwa7_mjcf/iiwa7_tuned.xml (line 1) and calls the same mj_step.
+            "engine": "mujoco",
+            # F1: mj_step integrates the MJCF's rigid bodies, inertias and contacts.  The model has seven jointed
+            # links with inertial elements (iiwa7_mjcf/iiwa7_tuned.xml:102-153), collision meshes and contact
+            # excludes (iiwa7_mjcf/iiwa7_tuned.xml:68-95 and :164-172), and seven general PD actuators
+            # (iiwa7_mjcf/iiwa7_tuned.xml:174-182).  No sensor, noise or external callback/plugin model is served,
+            # so F2 is not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone states no seed control or determinism claim: the controller only writes data.ctrl and
+                # qfrc_applied and leaves the integration to the caller (iiwa7_controller/controller.py:21-22 and
+                # :186-190); no seed or random call exists on the simulation path.  The served reset is the
+                # bridge's mj_resetData + mj_forward, and cap.world.reset.v1's seed is recorded for the class
+                # contract but does not select a state (iiwa7_controller/controller.py:105-107).
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone states no seed control and no determinism claim for its MuJoCo simulation: "
+                         "its controller hands the step to the caller as mujoco.mj_step "
+                         "(iiwa7_controller/controller.py:21-22 and :186-190) and calls no seed or random function. "
+                         "cap.world.reset.v1 accepts a seed for the class contract, but the served reset restores "
+                         "the model defaults with mj_resetData + mj_forward and does not use it, so no seed selects "
+                         "or replays a trajectory. MuJoCo may repeat a run from one state for a fixed build, model "
+                         "and options, which the clone does not state.",
+            },
+            # iiwa7_mjcf/iiwa7_tuned.xml:25 sets <option integrator="implicitfast" timestep="0.002"/>; the bridge
+            # reads model.opt.timestep and runs one mj_step per tick.
+            "timestep_ms": 2.0,
+            # The clone's demo loops compute a 30 fps frame skip from FPS = 30 and model.opt.timestep
+            # (examples/demo_record.py:71-75; examples/demo_ee_control.py:97-110) and only the interactive
+            # SpaceMouse viewer sleeps to a control rate (examples/demo_spacemouse_teleop.py:419-427).  The served
+            # bridge never sleeps and advances only when a step command arrives, so realtime_factor 0.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step; the clone has no independent clock
+            # (iiwa7_controller/controller.py:21-22 and :186-190).
+            "clock": "lockstep",
+            # The served reset calls mj_resetData + mj_forward, restoring the full model defaults (time, qpos,
+            # qvel, ctrl).  The examples use mj_resetData or mj_resetDataKeyframe
+            # (examples/demo_square.py:159; examples/demo_record.py:60), and the controller's reset re-syncs only
+            # its own internal state (iiwa7_controller/controller.py:105-107).
+            "reset": "full",
+            # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState, so the
+            # bridge restores mjSTATE_INTEGRATION.  The clone states nothing about snapshot/restore.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics only: mujoco.mj_step integrates the MJCF's rigid bodies, inertias and "
+                "contacts (iiwa7_controller/controller.py:21-22 and :186-190; iiwa7_mjcf/iiwa7_tuned.xml:102-153, "
+                ":164-172 and :174-182). The driver serves raw action.ctrl; no sensor, noise or external "
+                "callback/plugin model is claimed, so F2 is not claimed",
+                "engine is MuJoCo: the clone imports mujoco (iiwa7_controller/controller.py:29) and leaves the "
+                "integration to the caller as mujoco.mj_step (iiwa7_controller/controller.py:21-22 and :186-190); "
+                "the served bridge loads iiwa7_mjcf/iiwa7_tuned.xml (line 1) and steps it with the installed "
+                "mujoco (sim.lock.json resolves mujoco==3.17.0)",
+                "timestep_ms 2.0 is the model's <option timestep=\"0.002\"/> (iiwa7_mjcf/iiwa7_tuned.xml:25); "
+                "the clone's demos additionally run a 30 fps frame skip computed from FPS = 30 and "
+                "model.opt.timestep (examples/demo_record.py:71-75; examples/demo_ee_control.py:97-110), which "
+                "the served bridge does not apply: it issues one mj_step per tick",
+                "no wall-clock pacing: the clone states no realtime factor for the served backend; its "
+                "interactive viewer sleeps to a control rate (examples/demo_spacemouse_teleop.py:419-427), but "
+                "the served bridge steps as fast as the caller steps and does not sleep, so realtime_factor 0 "
+                "and clock lockstep describe the served backend",
+                "the clone states no determinism claim or seed control for this simulation: its controller hands "
+                "the step to the caller as mj_step and calls no seed (iiwa7_controller/controller.py:21-22 and "
+                ":186-190), and the served reset is mj_resetData + mj_forward with the class seed ignored "
+                "(iiwa7_controller/controller.py:105-107)",
+                "the served reset restores the model defaults with mj_resetData + mj_forward, not the home "
+                "keyframe (iiwa7_mjcf/iiwa7_tuned.xml:184-190); the examples reset with mj_resetData or "
+                "mj_resetDataKeyframe (examples/demo_square.py:159; examples/demo_record.py:60)",
+                "snapshot_restore true is the SDK MuJoCo bridge's mj_getState/mj_setState integration checkpoint "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py), not an upstream feature; the clone states nothing about "
+                "snapshot or restore",
+                "only the card's first model is served: the composite iiwa7_with_gripper.xml (eight actuators, "
+                "the gripper on ctrl[7]) and the standalone robotiq_2f85.xml are not served by this package "
+                "(README.md:188-197)",
+                "no rendering, camera or sensor output is served; the upstream demos render with mujoco.Renderer "
+                "(examples/demo_square.py:203), but the bridge exposes only time, qpos, qvel and ctrl",
+                "no physical iiwa7 is modelled and nothing was validated against KUKA hardware, so F3 is not "
+                "claimed",
+            ],
+        },
     }

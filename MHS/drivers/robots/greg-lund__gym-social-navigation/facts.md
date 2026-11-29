@@ -34,14 +34,24 @@ derived by the Gymnasium bridge from the fake environment's `Discrete(10)` actio
 simulated (R0), so there is no operator-required bound. The upstream action list is built from `dv` and `max_vel` in
 `social_nav_env.py:59`; the fake reproduces the same ten values.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gym:social-nav-train-env-v0`, level F0 (kinematic pose
-updates and a canned pedestrian trace; no contacts, forces, actuator, sensor or noise model), determinism `seeded`
-with `seed_control` `parameter` (the fake's `reset(seed=...)`; upstream `reset()` takes no seed or options and uses
-numpy's global generator, `social_nav_env.py:186`), timestep 400 ms (`social_nav_env.py:51`), `realtime_factor` 0,
-clock `lockstep`, reset `full`, no snapshot and restore. The driver sets `autoreset = True`, so a step after a terminal
-state resets the world and starts a new episode (upstream requires an explicit `reset()`). The gaps say what is not
-modelled, that the pedestrian trace is synthetic test data rather than the ETH dataset, and that no rendering or
-wall-clock pacing is provided.
+Fidelity contract (`driver.py`): the class-level `fidelity` describes the FAKE backend, while
+`fidelity_by_backend["sim"]` describes the REAL simulator. The fake contract is engine
+`analytic:FakeSocialNavEnv` (a pure Python stand-in that never calls `SocialNavEnv.step`,
+`social_nav_env.py:219-294`), level F0, determinism `seeded` with `seed_control` `parameter` (the fake's
+`reset(seed=...)` at `fake.py:144-148`), timestep 400 ms copied from `social_nav_env.py:51`, `realtime_factor` 0,
+clock `lockstep`, reset `full`, no snapshot and restore; its gaps say the fake has no dynamics, uses synthetic
+two-agent test data rather than the ETH dataset, draws its start and goal from a narrow safe band, provides no
+rendering or wall-clock pacing, and was not compared with the upstream environment or a physical device. The sim
+contract is engine `custom:gym_social_navigation.envs.SocialNavEnv` (NumPy Dubins-car kinematic updates,
+`social_nav_env.py:224-241`; no physics engine), level F0, determinism `none` with `seed_control` `none` because
+`reset(self)` takes no seed or options (`social_nav_env.py:186`) and draws from numpy's global generator
+(`social_nav_env.py:117-121`, `:138`, `:192` and `:200`), timestep 400 ms (`social_nav_env.py:51`),
+`realtime_factor` 0, clock `lockstep` (`social_nav_env.py:247`), reset `full` (`social_nav_env.py:186-208`), no
+snapshot and restore (`social_nav_env.py:186`, `:219` and `:296`), and gaps for the absent physics, the replayed
+rather than reactive pedestrian traces (`social_nav_env.py:67-109` and `:266-275`), the absence of wall-clock pacing
+and seed control, the difference that the driver sets `autoreset = True` (upstream requires an explicit `reset()`,
+`social_nav_env.py:294`), the unserved rendering (`social_nav_env.py:296-317`), no snapshot/restore, and no
+comparison with a physical device (F3 is not claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. There is no hardware

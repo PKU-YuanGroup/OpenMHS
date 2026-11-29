@@ -19,9 +19,10 @@ refuses; a second-resolution one turns into a Python datetime, which the bridge 
 The gate's fake-only interpreter may not have pandas; then ``env_kwargs`` is empty, which the fake backend ignores.
 The sim install has pandas because it is a declared dependency (``pyproject.toml:20``).
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002).
-Every constant and rule cites a line of the clone at the pinned commit
-(a86fc03d29759374fae2db7df4d878485808a730).  This package is model-authored and unreviewed.
+The class-level ``fidelity`` attribute is the FAKE backend's contract (F0: the pure-Python stand-in of fake.py,
+which integrates none of the upstream's dynamics).  ``fidelity_by_backend["sim"]`` is the real upstream
+``TradingEnv``'s own contract on the ``sim`` backend.  Every constant and rule cites a line of the clone at the
+pinned commit (a86fc03d29759374fae2db7df4d878485808a730).  This package is model-authored and unreviewed.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -104,18 +105,23 @@ class TradingEnvDriver(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's fidelity contract (the gate serves this backend).  The stand-in integrates none of the
+    #: upstream's dynamics: it replays a canned 120-row price series in pure Python (fake.py) and never runs
+    #: TradingEnv, pandas or numpy, so its level is F0 (MHS/spec/05-fidelity.md section 2.3).
     fidelity = {
-        "engine": "gymnasium:TradingEnv",
+        "engine": "analytic:FakeTradingEnv (pure-Python stand-in over a canned 120-row price series; no pandas, "
+                  "numpy or upstream TradingEnv code)",
         "fidelity_level": "F0",
         "determinism": {
+            # fake.py:126-132 reseeds Python's random.Random(seed) on reset; the whole canned trajectory then
+            # repeats.  Upstream reset(seed) seeds gymnasium's env.np_random (environments.py:164) but draws from
+            # numpy's global RNG (environments.py:167 and :174-177), so one seed does not replay both backends.
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) reseeds the environment's random generator; the market series and the trade "
-                     "arithmetic are deterministic, so one implementation repeats a trajectory for the same seed "
-                     "and actions.  The package's fake draws the initial position with Python's random.Random and "
-                     "upstream with numpy's generator, so a seed can pick a different position on the two",
+            "notes": "fake.py reseeds Python's random.Random(seed) on reset, so one fake repeats its canned "
+                     "trajectory for the same seed and actions.  The upstream reset(seed) seeds gymnasium's "
+                     "env.np_random (environments.py:164) and then draws from numpy's global RNG "
+                     "(environments.py:167), so a seed picks a different position on the two backends",
         },
         "timestep_ms": 0.0,
         "realtime_factor": 0,
@@ -123,14 +129,82 @@ class TradingEnvDriver(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "event-driven market model: one step advances one row of the supplied dataset and the interval between "
-            "rows is not declared by the environment, so timestep_ms is 0",
-            "the market data, the features, the fees, the borrow interest and the reward are those of the supplied "
-            "DataFrame and the user's functions: no order book, slippage, latency or market impact is modelled",
-            "the fake backend replays a fixed synthetic price series in pure Python and was not compared with the "
-            "upstream environment (pandas, numpy and gymnasium are not needed by the gate): its observations and "
-            "trajectories differ from a real run",
-            "no physical device is modelled and the model was never validated against a market",
-            "snapshot and restore are not offered: TradingEnv exposes no get_state or set_state",
+            "absence of dynamics: the fake is an analytic stand-in that never runs gym_trading_env.TradingEnv; it "
+            "has a canned price series instead of a caller's DataFrame and models no order book, slippage, "
+            "latency, market impact or borrow interest (fake.py leaves the borrow interest at zero), so its fees "
+            "and rewards are not a market model",
+            "the fake replays a fixed synthetic 120-row price series in pure Python (100, 101, ... are placeholders "
+            "in fake.py) and was not compared with the upstream environment: its observations and trajectories "
+            "differ from a real run",
+            "the fake's reset(seed) reseeds Python's random.Random, while upstream reset(seed) seeds gymnasium's "
+            "env.np_random (environments.py:164) and draws the initial position from numpy's global RNG "
+            "(environments.py:167), so the two backends do not replay the same seed",
+            "timestep_ms is 0: the fake advances one canned row per step and models no dataset interval or "
+            "wall-clock pacing",
+            "no physical device is modelled and the fake was never validated against a market or a device",
+            "snapshot_restore is false: the stand-in exposes reset and step only, like TradingEnv "
+            "(environments.py:163 and :233)",
         ],
+    }
+    #: The REAL simulator's own contract, selected on ``--backend sim``.  The family default factory is
+    #: ``gymnasium.make("TradingEnv", **env_kwargs)``, so this is gym_trading_env.environments:TradingEnv itself;
+    #: nothing here is inherited from the fake gaps above (the mapping is a top-level merge, so every field is set).
+    fidelity_by_backend = {
+        "sim": {
+            # TradingEnv is the class at environments.py:26.  A step trades to a position and advances one row of
+            # the supplied DataFrame (environments.py:233-239); the state is numpy arrays built from that frame
+            # (environments.py:140-143).  No physics engine is stepped.
+            "engine": "analytic:gym_trading_env.TradingEnv (numpy/pandas market replay over a caller-supplied "
+                      "DataFrame; no physics engine)",
+            # F0 (MHS/spec/05-fidelity.md section 2.3): positions and state transitions are modelled directly;
+            # there is no force, contact, actuator or sensor dynamics (environments.py:233-272).
+            "fidelity_level": "F0",
+            "determinism": {
+                # reset(seed) calls gymnasium Env.reset (environments.py:164), but the initial position is drawn
+                # with np.random.choice (environments.py:167) and a random start with np.random.randint
+                # (environments.py:174-177), both from numpy's global RNG.  The clone never calls np.random.seed,
+                # so the seed passed to reset does not control those draws and no replay is claimed.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "reset(seed) calls gymnasium Env.reset (environments.py:164), but the environment draws "
+                         "the initial position with np.random.choice (environments.py:167) and a random start "
+                         "with np.random.randint (environments.py:174-177) from numpy's global RNG; the clone "
+                         "calls no np.random.seed, so the seed does not control reset and the same seed does not "
+                         "repeat a trajectory",
+            },
+            # Step advances exactly one row (environments.py:235) and never sleeps or paces (environments.py:233-272).
+            # The clone states no interval between rows; the DatetimeIndex value is recorded only as history
+            # (environments.py:189 and :256).  The model is therefore event-driven: timestep_ms 0, no wall clock.
+            "timestep_ms": 0.0,
+            "realtime_factor": 0,
+            # Only a step or reset command advances _idx and the portfolio; there is no background clock
+            # (environments.py:233-236).
+            "clock": "lockstep",
+            # reset rewrites step, position, row index, portfolio and history (environments.py:163-199).
+            "reset": "full",
+            # The served lifecycle is reset and step (environments.py:163 and :233); there is no get_state/set_state.
+            "snapshot_restore": False,
+            "gaps": [
+                "absence of dynamics: step trades to a position and advances one row of the supplied DataFrame "
+                "(environments.py:233-272); there is no physics, contact, actuator, sensor or noise model",
+                "the market data and features are those of the caller's DataFrame, and fees, borrow interest and "
+                "reward come from the caller's constructor arguments and functions (environments.py:17-18, "
+                ":79-100 and :128-143; utils/portfolio.py:18-46): no order book, slippage, latency or market "
+                "impact is modelled",
+                "the served market is a deterministic 120-row OHLC frame supplied by this driver (driver.py "
+                "_market_frame; the constructor requires df at environments.py:37 and :79-80): it is test data, "
+                "not market data",
+                "the upstream states no step interval or wall-clock pacing: one step advances one row "
+                "(environments.py:235), the DatetimeIndex value is only recorded as history (environments.py:189 "
+                "and :256), and step never sleeps (environments.py:233-272); timestep_ms is 0 and "
+                "realtime_factor is 0",
+                "seed does not control replay: reset(seed) seeds gymnasium's env.np_random (environments.py:164) "
+                "but the initial position and random start come from numpy's global RNG (environments.py:167 and "
+                ":174-177) and the clone calls no np.random.seed; determinism is none",
+                "snapshot_restore is false: TradingEnv exposes reset (environments.py:163) and step "
+                "(environments.py:233), no get_state or set_state",
+                "no physical device and no market were compared: F3 is not claimed",
+                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",
+            ],
+        },
     }

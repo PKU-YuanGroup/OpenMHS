@@ -34,12 +34,25 @@ Limits: the driver declares no sourced Limit of its own. The only action bound i
 which the Gymnasium bridge derives from the fake's Dict of Boxes (`u_range` 1.0 on each of the two axes, cited by the
 facts above). The device is simulated (R0), so no limit is `operator_required` and there is no hardware stop.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `vmas:balance`, level F1, determinism `seeded` with
-`seed_control` `parameter`, timestep 100 ms (World `dt` 0.1 s, `vmas/simulator/core.py:1095`), `realtime_factor` 0,
-clock `lockstep`, reset `full`, no snapshot/restore. The gaps state that the fake has no contact or actuator model, is
-not the upstream PyTorch engine, reduces the per-agent rewards to one scalar, accepts both the bridge's Dict action and
-the wrapper's list action, has no vectorized batch dimension, no rendering/lidar/communication and no snapshot, and
-that the sim backend calls `vmas.make_env` (`wrapper=None`), adds a leading batch axis of 1 to each Dict action and returns the shared reward as one number, and that this authoring workspace did not run that path.
+Fidelity contract (`driver.py`): the class-level `fidelity` describes the `fake` backend and is F0. The fake is a
+pure-Python placeholder Euler stand-in (`fake.py:105-126`) that never calls VMAS's `World.step`
+(`vmas/simulator/core.py:1972-2006`, `:2860-2908`); its engine string says so and its gaps list the missing contact,
+gravity, friction, joint and actuator forces, the placeholder start states and rewards, the scalar reward reduction,
+the action-shape and batch differences, the reset difference and the absent rendering/lidar/communication/snapshot.
+`timestep_ms` 100 is the fake's `DT_S` 0.1 s (`fake.py:33`), copied from the upstream `World` `dt` default 0.1 s
+(`vmas/simulator/core.py:1095`), not a step the fake integrates.
+
+`fidelity_by_backend["sim"]` is the real simulator's complete contract: engine `pytorch:vmas.simulator.core.World.step`
+(VMAS's own PyTorch force/contact solver with semi-implicit Euler integration, `vmas/simulator/core.py:1972-2006`,
+`:2860-2908`), level F1, determinism `seeded` with `seed_control` `parameter` (`Environment._seed` seeds torch, numpy
+and Python random, `vmas/simulator/environment/environment.py:311-323`, and `reset(seed)` calls it at `:113-130` and
+`:216-217`), timestep 100 ms (`World` `dt` default 0.1 s, `vmas/simulator/core.py:1095`; `substeps` 1 at `:1096`,
+`_sub_dt` at `:1124-1125`; balance does not override it, `vmas/scenarios/balance.py:33`), `realtime_factor` 0 (no sleep
+in `Environment.step`, `vmas/simulator/environment/environment.py:393-398`), clock `lockstep`, reset `full`
+(`:113-130`, `:204-220`), no snapshot/restore (no `get_state`/`set_state`). Its gaps state that contact and actuator
+fidelity are not validated, that no physical device was compared, that the deployment is one `num_envs=1` CPU balance
+world, that the source states no wall-clock duration, that no rendering is served, and that the fake reference's action
+limits are not the simulator's.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

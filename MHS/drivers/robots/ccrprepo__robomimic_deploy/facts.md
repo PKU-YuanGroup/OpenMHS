@@ -41,9 +41,14 @@ writes the PD torque to `d.ctrl` without clipping it.
 Fidelity: the fake backend is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo. It reads the scene and the
 included robot MJCF for the joint dimensions, the 29 actuators and the 0.002 s option step, but its integration is a
 placeholder motion of each actuated joint, it leaves the free base fixed, and it resolves no mesh, contact, equality,
-tendon or actuator constraint. The upstream simulation overrides the model step with `simulation_dt` 0.003 from
-`mujoco.yaml:2` (`deploy_mujoco.py:30,35`); this package serves the MJCF's own 0.002 s step. MuJoCo itself was not
-importable where the gate ran (no network, no pip), so no trajectory was compared with the real engine. The gaps are
-listed in the `fidelity` attribute of `driver.py`.
+tendon or actuator constraint. The class-level `fidelity` is that stand-in's F0 contract; the real simulator's F1
+contract is `fidelity_by_backend["sim"]` (the `mujoco` library steps the same scene with `mujoco.mj_step`,
+`deploy_mujoco.py:9,82`). The upstream deploy loop overrides the model step with `simulation_dt` 0.003 from
+`mujoco.yaml:2` (`deploy_mujoco.py:30,35`) and runs `control_decimation` 7 physics steps per policy update
+(`mujoco.yaml:3`, `deploy_mujoco.py:84`); this package serves the MJCF's own 0.002 s step and has no frame skip, and
+the sim contract's gaps say so. The clone states no seed control or determinism claim for the MuJoCo loop
+(`deploy_mujoco.py:24-110`), and the served reset restores the model defaults without using the reset seed. MuJoCo
+itself was not importable where the gate ran (no network, no pip), so no trajectory was compared with the real engine.
+The gaps of both contracts are listed in `driver.py`.
 
 Tags: robomimic, unitree-g1, g1, humanoid, 29-dof, mujoco, simulation, robot

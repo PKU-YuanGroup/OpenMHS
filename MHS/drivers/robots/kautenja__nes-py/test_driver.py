@@ -93,7 +93,10 @@ class NESPyCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("nes-py:NESEnv", "F0"))
+        # The published (fake-backend) contract names the stand-in; the real simulator's contract is separate
+        # (driver.py ``fidelity_by_backend["sim"]``).
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeNESEnv (pure Python stand-in, no NES emulator core)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 60.0, places=6)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))

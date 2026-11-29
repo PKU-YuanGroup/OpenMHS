@@ -35,12 +35,25 @@ The device is simulated (R0), so no limit is `operator_required` and there is no
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `mujoco:bimanual_kitchen`, level F1 (rigid-body MJCF, no rendering or sensor
-publication), determinism `exact` with seed control `none`, timestep 2 ms (`models/kitchen_scene.xml:9`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, snapshot and restore supported through the bridge's integration
-state.  The gaps say that the fake backend is not the engine, that only the kitchen scene is served, that the scene
-has no keyframe, that nothing paces wall-clock time, that no rendering or sensor stream is served, that snapshot and
-restore are not exercised by the gate, and that no physical device is modelled.
+`driver.py` declares two contracts for the two different backends.
+
+The class-level `fidelity` is the fake backend's (the reference is generated on that backend): engine
+`analytic:fake_mujoco (placeholder first-order joint motion, no MuJoCo)`, level F0 (absence of dynamics),
+determinism `exact` with seed control `none` because `fake.py` has no RNG and its `mj_resetData` zeroes the state,
+timestep 2 ms copied from `models/kitchen_scene.xml:9`, `realtime_factor` 0, clock `lockstep`, reset `full`, snapshot
+and restore through the stand-in integration state.  Its gaps say that the fake is not MuJoCo, computes no inertias,
+contacts, friction loss, armature, gravity or actuator dynamics, loads no mesh, texture, camera or sensor, serves only
+`models/kitchen_scene.xml`, and was not compared with the engine or a physical device.
+
+`fidelity_by_backend["sim"]` is the real simulator's: engine `mujoco`, level F1 (rigid-body dynamics with contacts
+stepped by `mujoco.mj_step`, `sim/runner.py:414`; the scene's direct motors at `models/kitchen_scene.xml:145-159` and
+no sensor or noise model mean F2 is not claimed), determinism `exact` with seed control `none` (the runner has no
+seeding call and the scene has no random element; the bridge reset calls `mj_resetData` + `mj_forward` and the reset
+seed is accepted but not used), timestep 2 ms (`models/kitchen_scene.xml:9`), `realtime_factor` 0 and clock `lockstep`
+(the runner's loop calls `mj_step` without sleeping, `sim/runner.py:414-419`), reset `full`, snapshot and restore
+`true` through the MuJoCo bridge's integration-state codec.  Its gaps say that the upstream states no determinism,
+wall-clock pacing or snapshot guarantee, that only the kitchen scene is served, that the scene has no keyframe, that
+no rendering, cameras or sensor streams are published, and that no physical device was compared (F3 is not claimed).
 
 ## Safety
 

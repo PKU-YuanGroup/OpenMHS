@@ -8,7 +8,7 @@ Every number below is test data, not a bound or a fact of the model.
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -86,16 +86,33 @@ class MujocoCheetahCases(unittest.TestCase):
         self.assertEqual(output["observation"]["qpos"], [0.0] * NQ)
         self.assertEqual(output["observation"]["time"], 0.0)
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:coupled_half_cheetah", "F1"))
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("FakeMujoco", fidelity["engine"])
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (TIMESTEP_MS, 0, "lockstep"))
-        self.assertEqual((fidelity["reset"], fidelity["determinism"]["kind"]), ("full", "seeded"))
+        self.assertEqual((fidelity["reset"], fidelity["determinism"]["kind"]), ("full", "exact"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+
+    def test_the_sim_backend_declares_its_own_contract(self) -> None:
+        driver = load_driver(HERE, backend="fake")
+        self.addCleanup(driver.close)
+        cls = type(driver)
+        fake, sim = cls.fidelity, cls.fidelity_by_backend["sim"]
+        self.assertNotEqual(fake, sim)
+        self.assertEqual((fake["fidelity_level"], sim["fidelity_level"]), ("F0", "F1"))
+        self.assertIn("FakeMujoco", fake["engine"])
+        self.assertIn("mujoco", sim["engine"].lower())
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]),
+                         (TIMESTEP_MS, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["determinism"]["kind"], sim["determinism"]["seed_control"]),
+                         ("full", "none", "none"))
+        self.assertTrue(sim["snapshot_restore"])
+        self.assertTrue(sim["gaps"])
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

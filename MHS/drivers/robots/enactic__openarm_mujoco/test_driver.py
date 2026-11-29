@@ -94,7 +94,8 @@ class OpenArmCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:openarm_bimanual", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:fake_mujoco (placeholder first-order joint motion, no MuJoCo)", "F0"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"]), (1.0, 0))
         self.assertEqual((fidelity["clock"], fidelity["reset"]), ("lockstep", "full"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)

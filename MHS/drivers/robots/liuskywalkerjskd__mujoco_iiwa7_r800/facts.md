@@ -46,11 +46,17 @@ Safe state: the simulation stops advancing on an e-stop; no step or reset is acc
 clears the latch, and the integration state stays readable. There is no hardware e-stop because the device is a
 simulated R0 world with no hardware backend.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not MuJoCo. It reads the model file for
-the joint count, the actuator count and the control ranges, but its integration is a placeholder first-order motion,
-and it resolves no mesh, contact, equality or tendon constraint, no inertia, damping, armature, PD gain or forcerange.
-MuJoCo was not importable where the gate ran, so no trajectory was compared with the real engine. The gaps are listed
-in the `fidelity` attribute of `driver.py`. `cap.world.reset.v1` restores the model defaults (`mj_resetData`); the
-model's home keyframe is all zeros, so the reset pose is the home pose under the model's J4/J6 `ref` convention.
+Fidelity: the class-level `fidelity` is the fake backend's contract. The fake is a stand-in for the MuJoCo library
+(fake.py), not MuJoCo: it reads the model file for the joint count, the actuator count and the control ranges, but its
+integration is a placeholder first-order motion, and it resolves no mesh, contact, equality or tendon constraint, no
+inertia, damping, armature, PD gain or forcerange. Its level is F0, and its gaps are listed in the `fidelity`
+attribute of `driver.py`. `fidelity_by_backend["sim"]` is the real simulator's separate contract: MuJoCo
+(`iiwa7_controller/controller.py:29`, with `mj_step` at `iiwa7_controller/controller.py:21-22` and
+`iiwa7_controller/controller.py:186-190`), F1 rigid-body dynamics with
+contacts, the model's 0.002 s timestep (`iiwa7_mjcf/iiwa7_tuned.xml:25`), no upstream seed control or determinism
+claim, lockstep timing, a full reset of the model defaults, the bridge's integration-state snapshot, and its own gaps
+(including no physical device was compared). MuJoCo was not importable where the gate ran, so no trajectory was
+compared with the real engine. `cap.world.reset.v1` restores the model defaults (`mj_resetData`); the model's home
+keyframe is all zeros, so the reset pose is the home pose under the model's J4/J6 `ref` convention.
 
 Tags: arm, iiwa7, kuka, manipulator, mujoco, robot, simulation

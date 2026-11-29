@@ -108,8 +108,12 @@ class TaskSchedulingEnvCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("sustain-cluster:TaskSchedulingEnv", "F0"))
+        # The class-level contract describes the fake stand-in, not the real simulator
+        # (fidelity_by_backend["sim"] holds the simulator's own contract).
+        self.assertEqual(
+            (fidelity["engine"], fidelity["fidelity_level"]),
+            ("analytic:FakeTaskSchedulingEnv (pure-Python stand-in; no DatacenterClusterManager, SustainDC, "
+             "pandas, torch or workload trace)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (900000.0, 0, "lockstep"))

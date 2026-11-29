@@ -14,8 +14,10 @@ the id is registered only when ``rotorpy.learning`` is imported (``rotorpy/learn
 that registration does not supply.  The ``sim`` backend is ``_build_sim_env``.  It constructs one drone the way
 ``tests/test_gymenv.py:16-25`` does, with the default ``cmd_vel`` mode, and ``_OneQuadrotor`` gives that one
 environment's action the leading batch axis of the test's action (``tests/test_gymenv.py:37``) and returns that
-environment's observation, reward and done flag.  The values are the upstream's.  The fidelity contract is F0
-because the fake is a kinematic stand-in, and its gaps state that.  This package is model-authored and unreviewed;
+environment's observation, reward and done flag.  The values are the upstream's.  The class-level ``fidelity``
+describes the fake backend (F0: a kinematic stand-in) and ``fidelity_by_backend["sim"]`` is the real simulator's
+contract (F1: RotorPy's batched rigid-body dynamics integrated by ``torchdiffeq.odeint`` with method ``rk4``).
+This package is model-authored and unreviewed;
 no hardware was attached.  This workspace checks the fake backend.  The orchestrator runs ``--backend sim``.
 
 Every Fact below cites a line of the clone at the pinned commit 40b09697a6a1596d404a67f459941d46a39eedd3.
@@ -192,19 +194,22 @@ class QuadrotorV0(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: after an e-stop no step or reset is accepted until "
                   "mhs.safety.reset clears the latch, while the last observation and tick stay readable")
-    #: The model actually deployed with this package is the fake: a kinematic stand-in.  ``timestep_ms`` is the
-    #: upstream default step 1/sim_rate at sim_rate = 100 Hz (quadrotor_environments.py:83 and :123); the bridge
-    #: advances only by commands (lockstep) and does not pace wall-clock time.
+    #: The class-level contract describes the fake backend, which the gate serves: a kinematic stand-in.
+    #: ``timestep_ms`` is the upstream default step 1/sim_rate at sim_rate = 100 Hz
+    #: (quadrotor_environments.py:83 and :123), which the fake copies; the bridge advances only by commands
+    #: (lockstep) and does not pace wall-clock time.
     fidelity = {
-        "engine": "rotorpy:Quadrotor-v0",
+        # The fake is not RotorPy and never calls its dynamics.
+        "engine": "analytic:FakeQuadrotorEnv (kinematic velocity integration, no RotorPy dynamics)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
             "notes": "reset(seed) or cap.world.seed.v1 fixes the fake's initial draw from Python's random.Random "
                      "and the kinematic update is deterministic, so one implementation repeats a trajectory for "
-                     "the same seed and actions; upstream seeds numpy and torch and uses its own dynamics "
-                     "(quadrotor_environments.py:298-300), so a seed does not give the same trajectory on both",
+                     "the same seed and actions; upstream seeds numpy and torch and draws a random reset state with "
+                     "torch.rand (quadrotor_environments.py:216-218 and :298-300), so a seed does not give the same "
+                     "trajectory on both",
         },
         "timestep_ms": 10.0,
         "realtime_factor": 0,
@@ -231,4 +236,68 @@ class QuadrotorV0(GymnasiumDriver):
             "no snapshot or restore: the environment exposes no get_state/set_state pair",
             "no rendering, visualization or sensor model in the fake",
         ],
+    }
+    #: The real upstream simulator's contract, served on ``--backend sim``.  This entry replaces the fake
+    #: contract above for that backend (``fidelity_for`` applies it last).
+    #: engine: QuadrotorEnv constructs ``BatchedMultirotor(..., integrator="rk4")``
+    #: (quadrotor_environments.py:127-133) and every step integrates the batched state with
+    #: ``torchdiffeq.odeint`` and method ``rk4`` (rotorpy/vehicles/multirotor.py:13 and :863).
+    #: fidelity_level F1: the step integrates a 6-DOF rigid body with rotor thrust, a first-order motor lag and
+    #: aerodynamic wrenches (rotorpy/vehicles/multirotor.py:902, :914-940 and :944-996).  It has no contact model,
+    #: sensor model or nonzero default noise, so F2 is not claimed (rotorpy/vehicles/crazyflie_params.py:59).
+    #: determinism seeded: reset(seed) seeds numpy and torch (quadrotor_environments.py:298-300); a random reset
+    #: draws position and velocity with torch.rand (quadrotor_environments.py:216-218) and ``cap.world.seed.v1``
+    #: stores the seed for the next reset.  The step's only noise term is ``torch.normal`` on the rotor speeds
+    #: (rotorpy/vehicles/multirotor.py:874-878), whose served motor_noise_std is 0.0
+    #: (rotorpy/vehicles/crazyflie_params.py:59).
+    #: timestep_ms 10.0: the default sim_rate is 100 Hz (quadrotor_environments.py:83) and t_step = 1/sim_rate
+    #: (quadrotor_environments.py:123); step passes that t_step to the integrator (quadrotor_environments.py:361).
+    #: realtime_factor 0 and clock lockstep: step only advances self.t by t_step
+    #: (quadrotor_environments.py:364-365); the code has no wall-clock sleep or pacing.  reset full: reset resets
+    #: the state, time and reward of every environment (quadrotor_environments.py:211-239 and :262-317).
+    #: snapshot_restore false: the class defines close (:208-209), reset (:262) and step (:319), no get_state/set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "torchdiffeq.odeint (RotorPy BatchedMultirotor dynamics, method='rk4')",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) seeds numpy and torch (quadrotor_environments.py:298-300) and a random reset "
+                         "draws position and velocity with torch.rand (quadrotor_environments.py:216-218); "
+                         "cap.world.seed.v1 stores the seed for the next reset. The step's only noise is torch.normal "
+                         "on the rotor speeds (rotorpy/vehicles/multirotor.py:874-878), whose served motor_noise_std "
+                         "is 0.0 (rotorpy/vehicles/crazyflie_params.py:59), so one seed and one action sequence "
+                         "repeat a trajectory in one build. A reset without a seed is unseeded.",
+            },
+            "timestep_ms": 10.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "no contact, collision or ground model: the default world is empty free space "
+                "(quadrotor_environments.py:170-174), leaving its extents only ends the episode "
+                "(quadrotor_environments.py:450-479), and the dynamics add only gravity, rotor thrust and the "
+                "configured aerodynamic terms (rotorpy/vehicles/multirotor.py:914-940)",
+                "no sensor model: the observation is the true position, velocity, quaternion and body rates "
+                "(quadrotor_environments.py:481-487); no IMU, GPS or motion-capture noise, bias or latency is "
+                "modelled, and the only noise hook is the per-step rotor-speed noise "
+                "(rotorpy/vehicles/multirotor.py:874-878) whose default motor_noise_std is 0.0 "
+                "(rotorpy/vehicles/crazyflie_params.py:59)",
+                "actuator fidelity is not claimed: the motor is a first-order lag with tau_m 0.072 s "
+                "(rotorpy/vehicles/multirotor.py:902 and rotorpy/vehicles/crazyflie_params.py:56) and the command "
+                "is clipped to rotor_speed_min/max (rotorpy/vehicles/multirotor.py:851-853); there is no ESC, "
+                "battery, thermal or wear model and the coefficients were not checked against a vehicle",
+                "aerodynamic fidelity is not claimed: aero is on by default (quadrotor_environments.py:84) and "
+                "computes parasitic drag, rotor drag, flapping and translational lift "
+                "(rotorpy/vehicles/multirotor.py:964-981), but the served crazyflie parameters set parasitic drag "
+                "c_Dx/c_Dy/c_Dz, translational lift k_h and flapping k_flap to 0.0 "
+                "(rotorpy/vehicles/crazyflie_params.py:42-53)",
+                "the served deployment uses BatchedNoWind (quadrotor_environments.py:178-181), so no wind is "
+                "modelled; the sim factory passes no wind_profile",
+                "no physical quadrotor was compared: F3 is not claimed and there is no validation record; F2 is "
+                "not claimed because there is no sensor model and the default motor noise is zero",
+            ],
+        },
     }

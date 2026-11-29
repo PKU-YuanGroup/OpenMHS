@@ -56,13 +56,27 @@ is needed because the model file is the system of record and the device is simul
 
 ## Fidelity contract
 
-`driver.py` publishes the bridge-derived contract: engine `mujoco:toddlerbot_2xc_scene`, level F1, determinism
-`seeded` with `seed_control` `none`, `realtime_factor` 0, clock `lockstep`, reset `full`, and snapshot/restore offered
-by the bridge. The time step is the one the loaded model states (the bridge reads `model.opt.timestep`); the scene sets
-no `<option timestep>` and the upstream environment overrides the value with `cfg.sim.timestep` (mjx_env.py:487), which
-this package does not do. The gaps state that the fake is a stand-in for the MuJoCo library, not the engine, that no
-mesh or constraint is resolved, and that the upstream environment's motion reference, observation, reward and episode
-logic are not exposed.
+`driver.py` publishes two contracts. The class-level `fidelity` is the fake backend's own contract: engine
+`analytic:FakeMujoco (stand-in mujoco module, placeholder joint motion)`, level F0, determinism `exact` with
+`seed_control` `none`, the placeholder 2 ms step, `realtime_factor` 0, clock `lockstep`, reset `full`, snapshot/restore
+offered by the bridge, and gaps that state the absence of dynamics, the missing mesh, contact, equality and sensor
+model, the placeholder time step, and that the upstream environment and a physical ToddlerBot are not modelled. The
+fake parses the scene and its included robot model, but its integration is `fake.py`'s placeholder joint motion, not
+MuJoCo.
+
+`fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco:toddlerbot_2xc_scene (mujoco 3.3.4,
+mujoco.mj_step)`, level F1, determinism `none` with `seed_control` `none` for the served raw scene, `timestep_ms` 2.0,
+`realtime_factor` 0, clock `lockstep`, reset `full` (`mj_resetData` + `mj_forward`), snapshot/restore offered by the
+bridge, and gaps that state what the real simulator does not model and that no physical device was compared. The engine
+is MuJoCo 3.3.4, pinned at `pyproject.toml:36-37`. The time step is the one the loaded model states (the bridge reads
+`model.opt.timestep`); the scene and its included robot model set no `<option timestep>` (`scene.xml:2-3`), so the 2 ms
+is MuJoCo's library default and no upstream line states it. The upstream training config states 0.005 s
+(`toddlerbot/locomotion/mjx_config.py:21`), the environment runs four frames per environment step (`mjx_config.py:106`)
+for a 0.02 s control period, and it overrides `opt.timestep` with that value
+(`toddlerbot/locomotion/mjx_env.py:486-490`), which this package does not do. The upstream environment's reset splits a
+JAX rng derived from `train_cfg.seed`
+(`toddlerbot/locomotion/ppo_config.py:46`, `train_mjx.py:830`, `mjx_env.py:837-871`); the served raw scene exposes none
+of that, and its motion reference, observation, reward and episode logic remain upstream.
 
 ## Safety
 

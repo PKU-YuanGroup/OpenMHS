@@ -1,7 +1,9 @@
 # Facts and tags for gh.jjshoots/pyflyt
 
 Every fact cites the upstream clone at commit `9095d41f6fc5f07fe711346b747b4f7fd475b424`. The same facts are
-written into `driver.py` (`facts = [...]`); `reference.json` is generated from the driver, not from this page.
+written into `driver.py` (`facts = [...]`); `reference.json` is generated from the driver, not from this page. The
+Fidelity section below also cites upstream lines for the two contracts; those citations are comments in `driver.py`
+and are not entries in the facts table.
 
 | fact | source | ref |
 |---|---|---|
@@ -36,13 +38,49 @@ operator-required bound.
 
 ## Fidelity
 
-`driver.py` declares engine `PyFlyt:PyFlyt/QuadX-Hover-v4`, level F0 (a kinematic stand-in), timestep 25 ms at the
-default settings, determinism `seeded` with `seed_control` `parameter`, `realtime_factor` 0, `clock` `lockstep`,
-`reset` `full` and no snapshot/restore. The 25 ms follows from the cited defaults: agent_hz 40 gives three
-environment steps per Aviary control step, each Aviary step runs two 240 Hz physics steps, so one environment step
-is 3 * 2 / 240 s = 0.025 s. The fake does not reproduce the upstream PyBullet dynamics, contacts, motors, sensors,
-wind or numpy random stream; the fidelity `gaps` list those omissions and the fact that the fake was never compared
-with a real PyFlyt run.
+`driver.py` declares two contracts with `fidelity_by_backend`. The class-level `fidelity` is the FAKE backend's
+contract. `fake.py` is a pure Python kinematic stand-in that integrates positions and attitudes directly
+(`fake.py:122-175`) and never calls PyFlyt or PyBullet, so its level is F0, its engine is
+`analytic:FakeQuadXHoverEnv (pure Python kinematic stand-in; PyFlyt and PyBullet not called)`, its timestep is 25 ms
+(copied from the upstream step defaults), determinism is `seeded` with `seed_control` `parameter` (the fake records
+the seed but uses no RNG), `realtime_factor` 0, `clock` `lockstep`, `reset` `full` and no snapshot/restore. Its gaps
+name the absence of dynamics, contacts, motor and sensor models, the upstream random stream and stabilisation, and
+that it was never compared with PyFlyt.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's complete contract, every value cited at the pinned commit:
+
+- engine `pybullet:PyFlyt.Aviary(QuadX)`: `Aviary` inherits `bullet_client.BulletClient`
+  (`PyFlyt/core/aviary.py:47`) and a step advances PyBullet with `stepSimulation` (`PyFlyt/core/aviary.py:516`).
+- level F1: PyBullet rigid-body dynamics with gravity and floor contacts (`PyFlyt/core/aviary.py:516`, `:522-525`;
+  `PyFlyt/gym_envs/quadx_envs/quadx_base_env.py:261-271`). The first-order motor model and seeded motor noise
+  (`PyFlyt/core/abstractions/motors.py:130-138`) are modelled, but there is no sensor model and the camera is built
+  only when `use_camera` is true (`PyFlyt/core/drones/quadx.py:200-212`;
+  `PyFlyt/gym_envs/quadx_envs/quadx_base_env.py:182-186`), so F2 is not claimed.
+- determinism `seeded`, `seed_control` `parameter`: `reset(seed)` calls `gymnasium.Env.reset(seed=seed)`
+  (`PyFlyt/gym_envs/quadx_envs/quadx_base_env.py:159`) and passes the resulting `np_random` generator to `Aviary`
+  (`quadx_base_env.py:189-197`); `Aviary` keeps a supplied generator (`PyFlyt/core/aviary.py:107-117`) and the motor
+  noise draws from it (`motors.py:133-138`). The reset signature accepts a seed
+  (`quadx_base_env.py:137-139`; `PyFlyt/gym_envs/quadx_envs/quadx_hover_env.py:70-83`) and `cap.world.seed.v1`
+  stores a seed for the next reset, so `seed_control` is parameter. The clone states no bit-identical replay
+  guarantee.
+- timestep 25 ms: the hover defaults set `agent_hz` 40 (`quadx_hover_env.py:30-40`), so
+  `env_step_ratio = int(120 / agent_hz) = 3` (`quadx_base_env.py:122-123`); `Aviary.step` runs
+  `updates_per_step = int(physics_hz / min(control_hz)) = 240 / 120 = 2` physics steps
+  (`PyFlyt/core/aviary.py:287-290`; `PyFlyt/core/drones/quadx.py:27-28`), each of `physics_period = 1 / 240 s`
+  (`aviary.py:79` and `:161-164`). One environment step is `3 * 2 / 240 s = 0.025 s`. The physics timestep is
+  `1000 / 240 = 4.1667 ms`; one bridge tick is one environment step, not one physics step.
+- `realtime_factor` 0 and `clock` `lockstep`: `Aviary.step` sleeps only in its render branch
+  (`aviary.py:482-490`) and the served `render_mode` defaults to `None` (`quadx_hover_env.py:38`); only step and
+  reset advance the simulation (`quadx_base_env.py:273-305`; `quadx_hover_env.py:70-83`).
+- `reset` `full`: `begin_reset` disconnects the previous `Aviary`, clears the episode counters and constructs a new
+  `Aviary` (`quadx_base_env.py:159-197`), then `end_reset` runs ten settling steps (`quadx_base_env.py:202-216`).
+- `snapshot_restore` false: the served methods are reset, step and close (`quadx_hover_env.py:70-83`;
+  `quadx_base_env.py:131-135` and `:273`) and the environment exposes no `get_state`/`set_state`.
+- gaps: no sensor model and no camera by default (`quadx_hover_env.py:96-115` is the simulator's ground-truth state,
+  not a sensor), the served `begin_reset` passes no `wind_type` so `Aviary`'s default `None` means no wind field
+  (`quadx_base_env.py:189-197`; `aviary.py:265-269`), no wall-clock pacing, no stated wall-clock step or reset
+  duration, no bit-identical replay guarantee, no physical device compared (so F3 is not claimed), and the fake
+  backend is a separate F0 kinematic stand-in that was not compared with this simulator.
 
 ## Safety
 

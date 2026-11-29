@@ -36,11 +36,14 @@ package body runs the `register(...)` calls at `gym_simplegrid/__init__.py:21-41
 imports the package for the same reason before `gym.make`, `tests/test_integration.py:3-7`). The fake backend is built
 directly from `.fake:FakeSimpleGridEnv` and ignores `env_module`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:SimpleGrid-4x4-v0`, level F0 (a discrete grid
-state machine with no dynamics, contact, actuator, sensor or noise model), determinism `seeded` with `seed_control`
-`parameter` (`simple_grid.py:68` and `:167-168`), timestep 0 ms with a note that the environment has no time base,
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled and
-that this package's fake was not compared with the upstream environment.
+Fidelity contracts (`driver.py`): the class-level `fidelity` is the fake backend's own F0 contract (an analytic pure
+Python stand-in that never calls the upstream transition, with Python's `random.Random` sampling instead of numpy's
+generator); `fidelity_by_backend["sim"]` is the real simulator's F0 contract (`custom:gym_simplegrid.SimpleGridEnv`,
+a Python/NumPy discrete grid state machine with no physics engine, determinism `seeded` with `seed_control`
+`parameter` at `simple_grid.py:68` and `:167-168`, timestep 0 ms because the environment has no time base,
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore). The two backends therefore publish
+different contracts even though both model the same discrete world. The gaps say what each does not model and that no
+physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

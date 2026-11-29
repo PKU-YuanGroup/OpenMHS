@@ -21,6 +21,9 @@ from mhs.driver import Fact, GymnasiumDriver
 HOVER = "phoenix_drone_simulation/envs/hover.py"
 BASE = "phoenix_drone_simulation/envs/base.py"
 AGENTS = "phoenix_drone_simulation/envs/agents.py"
+PHYSICS = "phoenix_drone_simulation/envs/physics.py"
+SENSORS = "phoenix_drone_simulation/envs/sensors.py"
+UTILS = "phoenix_drone_simulation/envs/utils.py"
 
 
 class DroneHover(GymnasiumDriver):
@@ -71,21 +74,35 @@ class DroneHover(GymnasiumDriver):
         Fact("The simple hover environment uses SimplePhysics with the cf21x_sys_eq drone model and sim_freq=100 Hz",
              source="upstream_code", ref=f"{HOVER}:258-263"),
         Fact("The physics timestep is 1/SIM_FREQ", source="upstream_code", ref=f"{BASE}:98"),
+        Fact("SimplePhysics.step_forward integrates thrust, gravity and torques with an explicit Euler step and "
+             "writes the result back through the PyBullet client", source="upstream_code", ref=f"{PHYSICS}:127-199"),
+        Fact("Only PyBulletPhysics.step_forward calls bc.stepSimulation; SimplePhysics does not",
+             source="upstream_code", ref=f"{PHYSICS}:122-124"),
+        Fact("The simple CrazyFlie agent disables first-order motor dynamics", source="upstream_code",
+             ref=f"{AGENTS}:486-493"),
+        Fact("Observation noise draws from numpy's global generator through np.random.normal and np.random.uniform",
+             source="upstream_code", ref=f"{SENSORS}:84-134"),
+        Fact("Motor thrust noise is an Ornstein-Uhlenbeck process drawn from numpy's global generator through "
+             "np.random.randn", source="upstream_code", ref=f"{UTILS}:104-107"),
+        Fact("Domain randomization draws the physics parameters from numpy's global generator",
+             source="upstream_code", ref=f"{BASE}:251-294"),
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's contract (FID-002, FID-005).  fake.py is a pure-Python reimplementation of the simplified
+    #: equations; it never calls the upstream SimplePhysics.step_forward (physics.py:130-199) or PyBullet's
+    #: stepSimulation (physics.py:123), so its level is F0 and its engine is not the simulator's.  The real
+    #: simulator's complete contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "gymnasium:DroneHoverSimpleEnv-v0",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeDroneHoverEnv (pure-Python reimplementation; no SimplePhysics or PyBullet step)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "this package's fake draws the reset state from random.Random(seed) and its dynamics are "
-                     "deterministic, so one seed and action sequence repeat a trajectory; upstream reset() accepts "
-                     "but ignores seed (base.py:382-429) and draws from numpy's global generator, so a seed gives "
-                     "different trajectories on the two",
+            "notes": "the fake draws its reset from random.Random(seed) and its step is deterministic, so one seed "
+                     "and action sequence repeat a fake trajectory. The upstream reset accepts but ignores seed "
+                     "(base.py:382-431) and draws from numpy's global generator (hover.py:203-228), so the same seed "
+                     "does not repeat an upstream run",
         },
         "timestep_ms": 10.0,
         "realtime_factor": 0,
@@ -93,17 +110,93 @@ class DroneHover(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the fake integrates the simplified rigid-body equations of SimplePhysics with an ideal PWM-to-thrust "
-            "map: no contacts, drag, ground effect or motor dynamics, and the 10% domain randomization of the "
-            "upstream environment is not applied",
-            "observation noise (observation_noise=1 upstream, hover.py:12) is not modelled; the fake returns the "
-            "13-value noiseless observation that the upstream 100 Hz branch would produce",
-            "upstream reset() accepts but ignores seed and draws the initial state from numpy's global generator "
-            "(base.py:382-429, hover.py:203-228); the fake uses random.Random(seed), so a seed does not repeat an "
-            "upstream trajectory",
-            "the fake was not compared with the upstream PyBullet environment and no physical device is modelled; "
-            "nothing was validated",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms (10 ms) only",
+            "absence of the upstream's own dynamics step: the fake reimplements the simplified equations in pure "
+            "Python and never calls SimplePhysics.step_forward (physics.py:130-199) or PyBullet's stepSimulation "
+            "(physics.py:123), so this is an F0 stand-in and its integration can differ from the simulator's",
+            "no contacts, collisions, drag, ground effect or aerodynamic model: the fake's only ground is the "
+            "z >= 0 clip (physics.py:180-182), and it has no PyBullet client or URDF state",
+            "no observation noise, gyro filter or sensor model, no motor thrust noise and no 10% domain "
+            "randomization: the fake returns the noiseless observation and draws only its reset distribution "
+            "(hover.py:12-13; sensors.py:84-134; utils.py:104-107; base.py:251-294)",
+            "the fake uses Python floats and random.Random(seed), while upstream uses numpy float64 and numpy's "
+            "global generator, so one seed repeats the fake but not the upstream simulator "
+            "(base.py:382-431; hover.py:203-228)",
+            "no wall-clock pacing: realtime_factor 0; ticks advance simulated time by timestep_ms (10 ms) only",
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
+            "the fake was not compared with the upstream PyBullet/SimplePhysics environment and no physical device "
+            "is modelled; nothing was validated",
         ],
+    }
+    #: The REAL simulator's complete contract, selected on ``--backend sim``.  The sim backend is the family
+    #: default: gymnasium.make("DroneHoverSimpleEnv-v0") after env_module registers it
+    #: (phoenix_drone_simulation/__init__.py:8-12).  Every value cites the pinned upstream line that states it;
+    #: where the clone states nothing, the gaps say so.
+    #:
+    #: engine: DroneHoverSimpleEnv passes physics='SimplePhysics' (hover.py:261).  SimplePhysics.step_forward
+    #: integrates the forces and torques itself with numpy (physics.py:127-199); the PyBullet client is created in
+    #: base.py:175-192 and used for state/quaternion helpers, but only PyBulletPhysics calls stepSimulation
+    #: (physics.py:122-124), not SimplePhysics.
+    #: fidelity_level: F1, rigid-body dynamics (physics.py:158-182) with contacts, drag and ground effect absent;
+    #: actuator dynamics is disabled for this environment (hover.py:254-266; agents.py:486-493), so F2 is not
+    #: claimed.
+    #: determinism: statistical, seed_control none.  reset accepts seed but does not read it (base.py:382-431); the
+    #: reset state and domain randomization draw from numpy's global generator (hover.py:203-228; base.py:251-294),
+    #: and observation and motor-thrust noise do the same (sensors.py:84-134; utils.py:104-107).
+    #: timestep_ms: sim_freq=100 (hover.py:263) gives TIME_STEP = 1/SIM_FREQ = 0.01 s (base.py:98), and
+    #: aggregate_phy_steps=1 (hover.py:255), so one env step is one SimplePhysics step (base.py:457-465).  The
+    #: default 10% domain randomization redraws self.time_step by +-10% at each reset (base.py:259-265), so 10 ms
+    #: is the nominal value; the gaps say it is not fixed.
+    #: realtime_factor: 0, because step only loops aggregate_phy_steps and returns; it contains no sleep
+    #: (base.py:433-475), and the clone states no wall-clock step duration.
+    #: clock lockstep: only step advances iteration and the state (base.py:457-465).
+    #: reset full: reset restores the saved state, resets the drone and task, applies domain randomization and
+    #: returns the initial history (base.py:382-431).
+    #: snapshot_restore false: the served environment defines reset (base.py:382) and step (base.py:433) and no
+    #: get_state/set_state; the internal PyBullet saveState/restoreState (base.py:400-405) is not an MHS snapshot.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "custom:phoenix_drone_simulation.envs.physics:SimplePhysics (numpy explicit Euler; "
+                      "PyBullet client for state, no stepSimulation)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "statistical",
+                "seed_control": "none",
+                "notes": "reset(seed) accepts but never reads seed (base.py:382-431), so cap.world.reset.v1's "
+                         "seed does not control a trajectory. The reset state and the 10% domain randomization "
+                         "draw from numpy's global generator (hover.py:203-228; base.py:251-294), and the "
+                         "observation and motor-thrust noise do too (sensors.py:84-134; utils.py:104-107), so "
+                         "runs vary; no seed is exposed by the clone",
+            },
+            "timestep_ms": 10.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics only: SimplePhysics integrates thrust, gravity and torques with an "
+                "explicit Euler step (physics.py:158-182) and never calls PyBullet's stepSimulation, which only "
+                "PyBulletPhysics does (physics.py:122-124); contacts, collisions, drag and ground effect are not "
+                "modelled, and the ground is only the z >= 0 clip (physics.py:180-182)",
+                "actuator fidelity is not claimed: DroneHoverSimpleEnv disables first-order motor dynamics "
+                "(hover.py:254-266; agents.py:486-493) and applies an ideal PWM-to-thrust map with an "
+                "Ornstein-Uhlenbeck thrust-noise term (agents.py:278-293; utils.py:104-107), so F2 is not claimed",
+                "sensor noise is modelled but unseeded: observation_noise defaults to 1 (hover.py:12) and "
+                "SensorNoise adds Gaussian and uniform noise plus a gyro bias from numpy's global generator "
+                "(sensors.py:84-134); the 10% domain randomization also draws from that generator at reset "
+                "(hover.py:13; base.py:251-294)",
+                "timestep_ms 10.0 is the nominal TIME_STEP = 1/SIM_FREQ (base.py:98) from sim_freq=100 "
+                "(hover.py:263) with aggregate_phy_steps=1 (hover.py:255); domain randomization redraws "
+                "self.time_step by +-10% at each reset (base.py:259-265), so the deployed step is not fixed",
+                "reset(seed) accepts but does not read seed (base.py:382-431), so no seed via cap.world.reset.v1 "
+                "or cap.world.seed.v1 controls this simulator; runs vary (statistical, seed_control none)",
+                "no wall-clock pacing: step loops aggregate_phy_steps and returns without sleeping "
+                "(base.py:433-475), so realtime_factor 0; the clone states no wall-clock step duration",
+                "snapshot_restore is false: the served environment defines reset (base.py:382) and step "
+                "(base.py:433) and no get_state/set_state; the internal PyBullet saveState/restoreState "
+                "(base.py:400-405) is not an MHS snapshot route",
+                "no physical device is modelled or compared: the CrazyFlie parameters are the upstream URDF "
+                "defaults (agents.py:226-257) and no F3 validation record exists",
+                "the fake backend is a separate F0 pure-Python stand-in and was not compared with this simulator",
+            ],
+        },
     }

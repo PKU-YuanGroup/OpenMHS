@@ -8,7 +8,7 @@ run of the upstream environment.
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, driver_class, load
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -122,11 +122,25 @@ class MazeCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("gym_maze:maze-v0", "F0"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeMazeEnvSample5x5 (pure-Python grid stand-in, no gym, pygame or numpy)",
+                          "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+
+    def test_the_sim_backend_publishes_its_own_contract(self) -> None:
+        cls = driver_class(HERE)
+        fake, sim = cls.fidelity, cls.fidelity_by_backend["sim"]
+        self.assertEqual(fake["fidelity_level"], "F0")       # the pure-Python stand-in
+        self.assertEqual(sim["engine"],
+                         "analytic:gym_maze.envs.MazeEnvSample5x5 (numpy grid transitions, no physics engine)")
+        self.assertEqual(sim["fidelity_level"], "F0")        # the real grid is kinematic, not rigid-body
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("exact", "none"))
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertNotEqual(fake, sim)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

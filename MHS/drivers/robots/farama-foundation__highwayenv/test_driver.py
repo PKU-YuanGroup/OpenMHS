@@ -99,7 +99,9 @@ class HighwayCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("highway_env:highway-v0", "F0"))
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("FakeHighwayEnv", fidelity["engine"])       # the class-level contract is the fake's, not the sim's
+        self.assertIn("no vehicle dynamics", " ".join(fidelity["gaps"]))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (1000.0, 0, "lockstep"))

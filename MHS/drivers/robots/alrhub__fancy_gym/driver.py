@@ -14,10 +14,13 @@ bridge first imports ``env_module = "fancy_gym.envs"``, whose module body runs t
 constraints keep that install on gymnasium 0.29.1 and numpy 1.x (the dependency ranges upstream declares at
 ``setup.py:61-66`` date from the 2024-04-17 commit) instead of the unconstrained 1.4.0/numpy 2 resolve.
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002):
-every member of ``device.schema.json`` that applies to a simulator without a physical counterpart.  Every constant
-and rule cites a line of the clone at the pinned commit (da1bced0181ced8267247779c001509a2fc94635).  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` attribute is the fake backend's own contract (spec 05-fidelity FID-002): a pure Python
+stand-in that never calls the upstream step, so its level is F0.  The real simulator's complete contract is
+``fidelity_by_backend["sim"]``: the upstream steps its own NumPy torque integration, an analytic model with no
+physics engine, so its level is also F0, but its engine, determinism notes and gaps are its own and do not inherit
+the fake's.  Every constant and rule cites a line of the clone at the pinned commit
+(da1bced0181ced8267247779c001509a2fc94635).  This package is model-authored and unreviewed: it is checked on the
+fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -73,36 +76,100 @@ class SimpleReacher(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's own contract (FID-002).  fake.py re-implements the torque integration in pure Python and
+    #: never calls the upstream step (base_reacher_torque.py:20-37), so the level is F0.  The real simulator's
+    #: complete contract is ``fidelity_by_backend["sim"]`` below and does not inherit these gaps.
     fidelity = {
-        "engine": "gymnasium:fancy/SimpleReacher-v0",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeSimpleReacherEnv (pure Python stand-in; upstream BaseReacherTorqueEnv.step not called)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) or cap.world.seed.v1 fixes the initial joint angle and the goal, and the dynamics "
-                     "are deterministic, so one implementation repeats a trajectory for the same seed and actions; "
-                     "this package's fake draws with Python's random.Random and upstream with numpy's generator, so "
-                     "a seed gives different trajectories on the two",
+            "notes": "reset(seed) reseeds the fake's Python random.Random (fake.py:130), which draws the first joint "
+                     "angle (fake.py:136) and the goal (fake.py:197); cap.world.seed.v1 stores the seed for the next "
+                     "reset, so seed_control is parameter. Upstream reset(seed) seeds numpy's generator through "
+                     "gymnasium.Env.reset (base_reacher.py:76 and :82), so one seed gives different trajectories on "
+                     "the two implementations",
         },
+        # The fake copies base_reacher.py:21 (dt = 0.01 s); a tick is one integration step (fake.py:110-114).
         "timestep_ms": 10.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "kinematic point links integrated from torque: no link inertias, gravity, friction, contact forces or "
-            "actuator dynamics; a collision only sets a flag and does not change the motion",
-            "the self collision check of the fake only tests the joint limits, not the segment intersections of "
+            "absence of dynamics: the fake is a pure Python kinematic stand-in that adds dt times the torque to the "
+            "angular velocity and dt times that velocity to the joint angle (fake.py:110-114); it models no link "
+            "inertias, gravity, friction, contact forces or actuator dynamics, and a collision only sets a flag and "
+            "does not change the motion",
+            "the fake's self-collision check only tests the joint limits, not the segment intersections of "
             "base_reacher.py:114-118",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms (dt 0.01 s) only",
-            "no physical device is modelled and the model was never validated against one",
-            "the fake backend re-implements the kinematics in pure Python floats and was not compared with the "
-            "upstream environment (fancy_gym was not importable where the gate ran): trajectories can differ from "
-            "upstream's float32 observations and numpy random stream",
-            "snapshot and restore are not offered: the environment exposes no get_state or set_state",
-            "the 200-step episode limit comes from the registration and the gymnasium TimeLimit wrapper, not from "
-            "SimpleReacherEnv itself",
+            "the fake uses Python's random.Random and Python lists/floats; upstream uses numpy's generator and "
+            "float32 arrays, and the fake was not compared with the upstream environment (fancy_gym was not "
+            "importable where the gate ran), so trajectories can differ from upstream's",
+            "no rendering, no gymnasium PassiveEnvChecker and no fancy_gym movement-primitive wrapper",
+            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms (dt 0.01 s, "
+            "base_reacher.py:21) only",
+            "no physical device is modelled and the fake was never validated against one: F3 is not claimed",
+            "snapshot and restore are not offered: the fake, like the upstream environment, exposes no "
+            "get_state/set_state",
+            "the 200-step episode limit comes from the registration and the gymnasium TimeLimit wrapper "
+            "(fancy_gym/envs/__init__.py:42), not from SimpleReacherEnv itself (base_reacher_torque.py:34-35)",
         ],
+    }
+    #: The sim backend's complete contract, selected by ``fidelity_by_backend["sim"]``.  It does not inherit the fake
+    #: engine, level, determinism notes or gaps; every value below cites the pinned source.
+    #: engine: upstream has no physics library; ``BaseReacherTorqueEnv.step`` is plain NumPy torque integration
+    #: (base_reacher_torque.py:20-37) and ``BaseReacherEnv._update_joints`` is NumPy kinematics
+    #: (base_reacher.py:95-103).  F0: the state is updated directly (base_reacher_torque.py:25-26) with no
+    #: rigid-body dynamics or contacts (MHS/spec/05-fidelity.md section 2.3).
+    #: determinism seeded: ``BaseReacherEnv.reset`` calls ``gymnasium.Env.reset(seed=seed)`` (base_reacher.py:76),
+    #: which seeds ``self.np_random``; the random start is drawn from it (base_reacher.py:82), SimpleReacherEnv draws
+    #: the goal from it (simple_reacher.py:91-92), and ``SimpleReacherEnv.reset`` resets twice
+    #: (simple_reacher.py:51-54).  Step has no randomness (base_reacher_torque.py:20-37).
+    #: timestep_ms 10.0: ``_dt = 0.01`` s (base_reacher.py:21), added once per step (base_reacher_torque.py:25-26).
+    #: realtime_factor 0 and clock lockstep: step integrates dt and returns without sleeping
+    #: (base_reacher_torque.py:20-37), and only a step advances the state.
+    #: reset full: reset reassigns the joint angles, velocity, joints and step count (base_reacher.py:81-93).
+    #: snapshot_restore false: the served surface is reset (base_reacher.py:73), step (base_reacher_torque.py:20)
+    #: and close (base_reacher.py:133), with no get_state/set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "custom:fancy_gym.envs.classic_control.base_reacher.base_reacher_torque:"
+                      "BaseReacherTorqueEnv.step (Python/NumPy torque integration; no physics engine)",
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "BaseReacherEnv.reset calls gymnasium.Env.reset(seed=seed) (base_reacher.py:76), which "
+                         "seeds self.np_random; the random start is drawn from that generator (base_reacher.py:82) "
+                         "and SimpleReacherEnv draws the goal from it (simple_reacher.py:91-92), resetting twice so "
+                         "a seeded reset is deterministic (simple_reacher.py:51-54). step has no randomness "
+                         "(base_reacher_torque.py:20-37), so one seed and action sequence repeat a trajectory on "
+                         "this implementation. cap.world.seed.v1 stores the seed for the next reset, so seed_control "
+                         "is parameter",
+            },
+            "timestep_ms": 10.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "no rigid-body dynamics or contacts: the step adds dt times the torque to the angular velocity and "
+                "dt times that velocity to the joint angle (base_reacher_torque.py:25-26); the links are kinematic "
+                "points of length 1.0 (base_reacher.py:19) with no link inertias, gravity, friction, contact forces "
+                "or actuator dynamics, so F1 is not claimed",
+                "the self-collision check tests the joint limits and the segment intersections of "
+                "base_reacher.py:111-119, but it only sets _is_collided (base_reacher_torque.py:29): no contact "
+                "response changes the motion",
+                "no wall-clock pacing: realtime_factor 0; the step integrates dt once and returns without sleeping "
+                "(base_reacher_torque.py:20-37 and base_reacher.py:21)",
+                "no physical device is modelled and no physical device was compared: F3 is not claimed",
+                "snapshot and restore are not offered: the served surface is reset (base_reacher.py:73), step "
+                "(base_reacher_torque.py:20) and close (base_reacher.py:133), with no get_state/set_state",
+                "episode truncation at 200 comes from the registration's max_episode_steps and gymnasium's TimeLimit "
+                "wrapper (fancy_gym/envs/__init__.py:42), not from BaseReacherTorqueEnv.step, which returns "
+                "truncated False (base_reacher_torque.py:34-35)",
+            ],
+        },
     }

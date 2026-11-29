@@ -27,14 +27,38 @@ clone such as README.md or docs/*.md) or `upstream_code` (`path/in/clone.py:LINE
 | Domain randomization defaults to 0.10 | upstream_code | phoenix_drone_simulation/envs/hover.py:13 |
 | The simple hover environment uses SimplePhysics with the cf21x_sys_eq drone model and sim_freq=100 Hz | upstream_code | phoenix_drone_simulation/envs/hover.py:258-263 |
 | The physics timestep is 1/SIM_FREQ | upstream_code | phoenix_drone_simulation/envs/base.py:98 |
+| SimplePhysics.step_forward integrates thrust, gravity and torques with an explicit Euler step and writes the result back through the PyBullet client | upstream_code | phoenix_drone_simulation/envs/physics.py:127-199 |
+| Only PyBulletPhysics.step_forward calls bc.stepSimulation; SimplePhysics does not | upstream_code | phoenix_drone_simulation/envs/physics.py:122-124 |
+| The simple CrazyFlie agent disables first-order motor dynamics | upstream_code | phoenix_drone_simulation/envs/agents.py:486-493 |
+| Observation noise draws from numpy's global generator through np.random.normal and np.random.uniform | upstream_code | phoenix_drone_simulation/envs/sensors.py:84-134 |
+| Motor thrust noise is an Ornstein-Uhlenbeck process drawn from numpy's global generator through np.random.randn | upstream_code | phoenix_drone_simulation/envs/utils.py:104-107 |
+| Domain randomization draws the physics parameters from numpy's global generator | upstream_code | phoenix_drone_simulation/envs/base.py:251-294 |
 
 Limits: The checked fake keeps four action values in -1..1. The Gymnasium bridge derives these unchanged action bounds with source `upstream_code` and ref `phoenix_drone_simulation/envs/base.py:148-150`, where the same-span ones assignment and Box construction state the bounds. The selected environment and width were source-reviewed separately; symbolic shapes alone do not prove a width. `ticks` remains the SDK bridge budget (1 to max_ticks, 10000 by default), not a device limit. This simulated R0 package declares no operator-required hardware limit.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:DroneHoverSimpleEnv-v0`, level F1 (simplified
-rigid-body equations, no contacts, drag, ground effect or motor dynamics), determinism `seeded` with
-`seed_control` `parameter`, timestep 10 ms (100 Hz, hover.py:263 and base.py:98), `realtime_factor` 0, clock
-`lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled, that the fake uses
-`random.Random(seed)` while upstream ignores seed, and that the fake was not compared with the upstream environment.
+Fidelity contract (`driver.py`): the class-level `fidelity = {...}` is the FAKE backend's contract. Its engine is
+`analytic:FakeDroneHoverEnv`, a pure-Python reimplementation; its level is F0 because it never calls the upstream
+`SimplePhysics.step_forward` (physics.py:127-199) or PyBullet `stepSimulation` (only PyBulletPhysics does, at
+physics.py:123); its determinism is `seeded` with `seed_control` `parameter` because it uses
+`random.Random(seed)`; `timestep_ms` 10 ms copies hover.py:263 and base.py:98; `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot and restore. Its gaps say what the stand-in leaves out: the upstream's own
+dynamics step, contacts, drag, ground effect, aerodynamics, observation noise, the gyro filter, motor thrust noise,
+10% domain randomization, wall-clock pacing, snapshot/restore and any comparison with the simulator or a physical
+device.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's complete contract. Its engine is
+`custom:phoenix_drone_simulation.envs.physics:SimplePhysics` (numpy explicit Euler, PyBullet client for state and
+quaternion helpers, no `stepSimulation`); its level is F1 for the rigid-body dynamics at physics.py:158-182, with
+contacts, drag and ground effect as gaps; its determinism is `statistical` with `seed_control` `none` because
+`reset(seed)` accepts but does not read seed (base.py:382-431), the reset state and 10% domain randomization draw
+from numpy's global generator (hover.py:203-228, base.py:251-294), and observation and motor-thrust noise do the same
+(sensors.py:84-134, utils.py:104-107); nominal `timestep_ms` is 10 ms (hover.py:263, base.py:98,
+aggregate_phy_steps=1 at hover.py:255), but the default 10% domain randomization redraws `self.time_step` by +-10%
+at each reset (base.py:259-265), so the deployed step is not fixed; `realtime_factor` 0 because step contains no
+sleep (base.py:433-475); clock `lockstep`, reset `full`, no snapshot and restore (base.py:382-431). Its gaps state
+the absent contacts, drag, ground effect, actuator dynamics, the unseeded sensor/noise model, the randomized
+timestep, no wall-clock pacing, no physical-device comparison and that the fake is a separate F0 stand-in that was
+not compared with this simulator.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

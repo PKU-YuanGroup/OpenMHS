@@ -32,12 +32,25 @@ actuator, `actuator_ctrlrange`; the source is `upstream_code` and the reference 
 (`g1_mjx_feetonly.xml:13`), so each actuator interval is the range of its joint; the hip pitch interval is
 -2.5307 to 2.8798 (`:17`), the hip roll -0.5236 to 2.9671 (`:20`) and the knee -0.087267 to 2.8798 (`:27`).
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not MuJoCo. It reads the model file for
-the actuator count, the control ranges and the qpos/qvel layout, but its integration is a placeholder first-order
-motion and it resolves no mesh, contact, equality, tendon or sensor constraint. MuJoCo was not importable where the
-gate ran (no network, no pip), so no trajectory or scan was compared with the real engine. The gaps are listed in the
-`fidelity` attribute of `driver.py`; a site that needs MuJoCo's physics runs the driver with a backend that imports
-MuJoCo.
+Fidelity: the package declares two contracts. The class-level `fidelity` is the fake backend's F0 contract:
+`backends["fake"]` is a stand-in for the MuJoCo library (`fake.py`), not MuJoCo. It reads the model file for the
+actuator count, the control ranges and the qpos/qvel layout, but its integration is a placeholder first-order motion
+and it resolves no mesh, contact, equality, tendon or sensor constraint; it exposes no
+`mj_getState`/`mj_setState`, so the bridge uses its basic checkpoint profile. Its `timestep_ms` 2.0 is the model's
+`<option timestep=".002">` (`models/unitree_g1/g1_mjx_feetonly.xml:4`), which the stand-in reads, not a number of
+`fake.py`. The fake was not compared with the real engine.
+
+`fidelity_by_backend["sim"]` is the real simulator's F1 contract. The `sim` backend imports the real `mujoco` module,
+loads `models/scene_g1.xml` with `MjModel.from_xml_path` and steps it with `mujoco.mj_step`, as the G1 example does at
+`examples/unitree_g1.py:126` and `:171`. Its `timestep_ms` is the model's 0.002 s
+(`models/unitree_g1/g1_mjx_feetonly.xml:4`); the G1 example overrides it
+to 0.004 (`examples/unitree_g1.py:133`) and runs a 0.02 s controller loop with five substeps (`:131`, `:140`), but
+that loop is not the served backend and is listed as a gap. The clone calls no seed for the MJCF physics, so the sim
+contract makes no determinism claim (`kind: none`); the served reset is `mj_resetData` plus `mj_forward`, not the
+example's home keyframe reset (`examples/unitree_g1.py:129`), and the served backend does not pace to wall time (the
+example's sleep loop at `:201-203` is not run). `snapshot_restore` is true because the bridge's MuJoCo checkpoint codec
+serves `mhs.snapshot`/`mhs.restore`; the clone states nothing about it. No physical G1 or LiDAR was compared, so F3 is
+not claimed, and the LiDAR range image remains NOT COVERED.
 
 NOT COVERED: the LiDAR range image (one distance per ray, the same shape as the theta and phi arrays) and the point
 cloud that `MjLidarWrapper.trace_rays` produces. `cap.world.step.v1` and `cap.world.reset.v1` carry the world state

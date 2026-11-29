@@ -24,11 +24,14 @@ package code never imports the clone, so the ``fake`` backend is the package's o
 A backend name that ``backends`` does not list (``sim``) is served by ``gymnasium.make("ctrl-aviary-v0")``
 (GymnasiumDriver.open_native) after the bridge imports ``env_module``.  The upstream requires Python 3.12
 (pyproject.toml:14; the install note at README.md:26 and the CI image at .github/workflows/test.yml:21) and, past
-Python 3.10, builds pybullet from source (README.md:29-31).  That path was not run here.
+Python 3.10, builds pybullet from source (README.md:29-31).  The container run recorded in sim.lock.json used that
+path; it was not run again for this change.
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002).
-Every constant and rule cites a line of the clone at the pinned commit 7ebad1ecabd28a7000add2d05f888aa2e837c2cc.
-This package is model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is the FAKE backend's contract (spec 05-fidelity FID-002; the fake never calls PyBullet,
+so it is F0).  ``fidelity_by_backend["sim"]`` is the REAL simulator's own contract (F1: PyBullet rigid-body dynamics
+with contacts), which does not inherit the fake's engine or gaps.  Every constant and rule cites a line of the clone
+at the pinned commit 7ebad1ecabd28a7000add2d05f888aa2e837c2cc.  This package is model-authored and unreviewed: the
+acceptance gate checks the fake backend; the sim backend is a separate contract.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -91,35 +94,115 @@ class CtrlAviary(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: fake.py is a pure Python stand-in: it integrates only a vertical force balance and never calls PyBullet, so its
+    #: level is F0 (absence of dynamics is a gap) and its engine is not the upstream engine.  The REAL simulator's
+    #: complete contract is ``fidelity_by_backend["sim"]`` below and does not inherit this engine or these gaps.
     fidelity = {
-        "engine": "gymnasium:ctrl-aviary-v0",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeCtrlAviary (pure Python vertical force-balance stand-in, no PyBullet)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "the reset places the drone at a fixed initial state, so the seed does not change the "
-                     "trajectory of this environment; the fake integrates a vertical model in Python floats while "
-                     "the upstream environment runs PyBullet, so the two do not agree on a trajectory",
+            "notes": "the fake's reset accepts the seed the bridge records (fake.py:81-84) but always starts from "
+                     "the same fixed state, and its step uses no random generator (fake.py:86-100), so one seed and "
+                     "one command sequence repeat exactly. This is the fake's contract only; it was not compared "
+                     "with the upstream PyBullet environment",
         },
+        # The fake's one vertical update per tick uses DT = 1/PYB_FREQ = 1/240 s (fake.py:27-29), the same value as
+        # the upstream physics timestep (BaseAviary.py:77-83).  It is not a PyBullet integration.
         "timestep_ms": 1000.0 / 240.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "PyBullet rigid-body dynamics of the drone against the ground: the fake integrates only the vertical "
-            "force balance (thrust from the mean motor speed against gravity) and leaves x, y, attitude and angular "
-            "velocity at their reset values",
-            "the four rotor forces, ground effect, drag, downwash, collisions with obstacles and the URDF collision "
-            "shapes are not modelled",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the 1/240 s pybullet timestep "
-            "only",
-            "no rendering, no video recording, no GUI debug sliders and no image capture (the vision attributes are "
-            "off by default)",
-            "the fake backend re-implements the environment in pure Python and was not compared with the upstream "
-            "PyBullet environment (gym_pybullet_drones was not importable where the gate ran)",
-            "snapshot and restore are not offered: the environment exposes no get_state or set_state",
+            "absence of dynamics: the fake integrates only the vertical force balance (thrust from the mean motor "
+            "speed against gravity) and leaves x, y, attitude and angular velocity at their reset values; it never "
+            "calls PyBullet and has no rigid-body, contact or collision model (fake.py:86-100 and :115-124)",
+            "the four rotor forces, ground effect, drag, downwash, obstacles and the URDF collision shapes are not "
+            "modelled",
+            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the fake's 1/240 s step only",
+            "no rendering, no video recording, no GUI debug sliders and no image capture (the fake has no render "
+            "path)",
+            "the fake re-implements the spaces, dummy reward and flags and reset state in pure Python and was not "
+            "compared with the upstream PyBullet environment (gym_pybullet_drones was not importable where the gate "
+            "ran)",
+            "snapshot and restore are not offered: the fake exposes reset, step and close only",
+            "no physical device is modelled and the fake was not compared with a physical drone",
         ],
+    }
+    #: The REAL simulator's complete contract (MHS-005 section 2.3 F1).  The sim backend is the family default:
+    #: ``gymnasium.make("ctrl-aviary-v0")`` after ``env_module`` registers it (gym_pybullet_drones/__init__.py:1-6).
+    #: Every value below cites the pinned upstream line that states it; where the clone states nothing, the gaps say
+    #: so instead of inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # Engine: PyBullet (imported as p at BaseAviary.py:12) is the library the environment steps.  The
+            # default Physics.PYB is "Base PyBullet physics update" (enums.py:16; CtrlAviary.py:18), and every
+            # non-DYN step calls p.stepSimulation (BaseAviary.py:368-370).
+            "engine": "pybullet:gym_pybullet_drones.envs.CtrlAviary (p.stepSimulation, Physics.PYB)",
+            # F1: PyBullet loads the ground plane and the CF2X URDF as rigid bodies under gravity and advances them
+            # with contacts (BaseAviary.py:478-491 and :368-370).  No actuator, sensor or noise dynamics are
+            # modelled (the RPM is turned directly into link forces, BaseAviary.py:693-711), so F2 is not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                # reset accepts seed and calls gymnasium.Env.reset(seed=seed) (BaseAviary.py:220-243); the bridge
+                # stores that seed for the next reset through cap.world.seed.v1, so seed_control is parameter.
+                # The served CtrlAviary draws no random numbers: reset re-creates the simulation at the fixed
+                # INIT_XYZS/INIT_RPYS (BaseAviary.py:194-205 and :245-255), and the step is a fixed-timestep
+                # PyBullet update (BaseAviary.py:368-370 and :480-481).
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset accepts seed and calls gymnasium.Env.reset(seed=seed) (BaseAviary.py:220-243), and "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. The "
+                         "served CtrlAviary draws no random numbers: reset re-creates the PyBullet simulation at "
+                         "the fixed INIT_XYZS and INIT_RPYS (BaseAviary.py:194-205 and :245-255), and the step is a "
+                         "fixed-timestep PyBullet update (BaseAviary.py:368-370 and :480-481). One seed and one "
+                         "command sequence therefore repeat on the same build; the upstream states no bit-identical "
+                         "replay guarantee and no trajectory was compared here",
+            },
+            # Physics timestep: pyb_freq defaults to 240 Hz (CtrlAviary.py:19), PYB_TIMESTEP = 1/PYB_FREQ
+            # (BaseAviary.py:83), and PyBullet is given that value with p.setTimeStep (BaseAviary.py:481).  At the
+            # defaults pyb_freq == ctrl_freq, so PYB_STEPS_PER_CTRL is 1 (BaseAviary.py:81) and one served step is
+            # one physics step.
+            "timestep_ms": 1000.0 / 240.0,
+            # Real-time simulation is off (BaseAviary.py:480), gui=False connects with p.DIRECT (CtrlAviary.py:21;
+            # BaseAviary.py:168-170), and step has no sleep, so the simulator is not wall-clock paced.
+            "realtime_factor": 0,
+            # Only BaseAviary.step calls p.stepSimulation (BaseAviary.py:368-370); there is no background clock.
+            "clock": "lockstep",
+            # reset calls p.resetSimulation and re-runs housekeeping (BaseAviary.py:243-255).
+            "reset": "full",
+            # The served methods are reset (BaseAviary.py:220-258), step (:259-383) and close (:416-421); the
+            # environment exposes no get_state/set_state JSON checkpoint.
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts: PyBullet loads the ground plane and the CF2X URDF as rigid "
+                "bodies under gravity (BaseAviary.py:478-491) and advances them with p.stepSimulation "
+                "(BaseAviary.py:368-370). Actuator, sensor and noise dynamics are not modelled: each commanded RPM "
+                "is squared into a link force and the four torques into a yaw torque with no motor spin-up, ESC, "
+                "battery or RPM feedback (BaseAviary.py:693-711), so F2 is not claimed",
+                "the served defaults use Physics.PYB only; the upstream ground-effect, drag, downwash and explicit "
+                "DYN models are not served (CtrlAviary.py:18; BaseAviary.py:343-370), and obstacles=False adds no "
+                "obstacle bodies (CtrlAviary.py:23)",
+                "the observation is the exact PyBullet state with no sensor noise, bias or delay; vision_attributes "
+                "is False by default, so the rgb/dep/seg camera arrays and rendering are not part of the served "
+                "observations (CtrlAviary.py:12-26; BaseAviary.py:38 and :133-140)",
+                "timestep_ms declares the physics timestep, not a control period: pyb_freq and ctrl_freq both "
+                "default to 240 Hz, so one served step is one physics step here (BaseAviary.py:77-83 and :481)",
+                "no wall-clock pacing: realtime_factor 0; p.setRealTimeSimulation(0) (BaseAviary.py:480), gui=False "
+                "connects with p.DIRECT (CtrlAviary.py:21; BaseAviary.py:168-170), and step has no sleep",
+                "snapshot and restore are not offered: the served methods are reset (BaseAviary.py:220-258), step "
+                "(:259-383) and close (:416-421), and the environment exposes no get_state/set_state JSON checkpoint",
+                "the clone states no wall-clock duration for a step or reset; no timing model or latency claim is "
+                "made",
+                "the default environment ignores the seed for its trajectory: reset accepts seed and seeds "
+                "gymnasium's np_random (BaseAviary.py:220-243), but CtrlAviary draws no random numbers and starts "
+                "from the fixed INIT_XYZS and INIT_RPYS (BaseAviary.py:194-205 and :245-255)",
+                "no physical drone was compared with this simulator and no contact, actuator or aerodynamic "
+                "parameter was validated against one, so F3 is not claimed",
+                "the fake backend is a separate F0 stand-in and was not compared with this simulator (fake.py)",
+            ],
+        },
     }

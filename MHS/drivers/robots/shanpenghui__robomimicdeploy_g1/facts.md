@@ -27,6 +27,9 @@ scene from the read-only clone; the package copies neither the model nor its mes
 | The configuration's tau_limit array lists the per-actuator torque magnitudes: 88, 139 and 50 for the leg motors, 88, 50 and 50 for the waist, 25 for the shoulder and elbow motors and 5 for the wrist motors | upstream_code | deploy_mujoco/config/mujoco.yaml:5-9 |
 | The simulation loop clips the computed torque with np.clip(tau, -tau_limit, tau_limit) before writing it to d.ctrl | upstream_code | deploy_mujoco/deploy_mujoco.py:86-87 |
 | The simulation loop calls mujoco.mj_step once per iteration | upstream_code | deploy_mujoco/deploy_mujoco.py:88 |
+| The upstream simulation imports the mujoco library and the passive viewer | upstream_code | deploy_mujoco/deploy_mujoco.py:8-9 |
+| The model is a MuJoCo MJCF rigid-body scene: a worldbody with a free-floating pelvis body and collision geoms | upstream_code | g1_description/g1_29dof_rev_1_0.xml:51-57 |
+| The upstream simulation loop paces itself to the model timestep with time.sleep after each step | upstream_code | deploy_mujoco/deploy_mujoco.py:109-111 |
 | The simulation loop treats qpos[7:] as the 29 joint positions and qvel[6:] as the 29 joint velocities, so the first seven qpos and six qvel values are the floating base | upstream_code | deploy_mujoco/deploy_mujoco.py:85 |
 | The simulation loop runs the FSM when sim_counter is a multiple of control_decimation | upstream_code | deploy_mujoco/deploy_mujoco.py:89-90 |
 | The README documents running the MuJoCo simulation with python deploy_mujoco/deploy_mujoco.py | vendor_doc | README.md:62 |
@@ -49,17 +52,29 @@ object, not the upstream simulator, so native calls are not recorded and G7 has 
 `G8.NO_UNIT` x3 (the bridge-derived inputs `ticks`, `action.ctrl[*]` and `seed`). No catalogue request is needed:
 only `cap.world.step.v1` and `cap.world.reset.v1` are used.
 
-Fidelity: the model's own 0.002 s step is used (`g1_29dof_rev_1_0.xml:10`). The upstream `deploy_mujoco.py` loop
-instead overrides the timestep with `simulation_dt = 0.003` s, runs the FSM every 7 steps and reads a joystick
-(`deploy_mujoco.py:35`, `:57-90`; `config/mujoco.yaml:3-4`); this package loads the scene directly and exposes
-`data.ctrl`, so it is not the upstream joystick and policy application. MuJoCo was not importable where the gate ran,
-so the `fake` backend is a stand-in `mujoco` module (fake.py): it parses the scene and its include for the joint and
-actuator counts, the free-base start pose and the 2 ms timestep, but integrates a placeholder torque response and
-resolves no mesh, texture, contact, constraint, gravity, inertia or sensor. No trajectory was compared with MuJoCo
-and the sim path was not run; the driver's `fidelity.gaps` list every difference.
+Fidelity: the package publishes two contracts. The class-level `fidelity` is the fake backend's contract: engine
+`analytic:FakeMujoco`, level F0, exact determinism with `seed_control` none, 2 ms, lockstep, `realtime_factor` 0, full
+reset, `snapshot_restore` true. The fake is a pure-Python stand-in for the `mujoco` module (fake.py): it parses the
+scene and its include for the joint and actuator counts, the free-base start pose and the 2 ms timestep, but its
+integration is a placeholder and it resolves no mesh, texture, contact, constraint, gravity, inertia or sensor. Its
+gaps say that it never calls `mujoco.mj_step` (`deploy_mujoco/deploy_mujoco.py:88`) and that it was not compared with
+MuJoCo or a physical G1.
+
+The real simulator's contract is `fidelity_by_backend["sim"]`: engine `mujoco:g1_29dof_rev_1_0` (the upstream imports
+`mujoco` at `deploy_mujoco/deploy_mujoco.py:9`, loads the scene at `:33`, creates `MjData` at `:34` and steps with
+`mujoco.mj_step` at `:88`), F1 rigid-body dynamics with contacts, exact determinism with `seed_control` none (the
+upstream loop has no seed call; `reset` restores model defaults and takes no seed), `timestep_ms` 2.0 from the model's
+`<option timestep="0.002"/>` (`g1_29dof_rev_1_0.xml:10`), `realtime_factor` 0 and clock lockstep (the bridge steps only
+on a command and never sleeps), full reset and `snapshot_restore` true (what the MuJoCo bridge serves). Its gaps state
+that contact and actuator fidelity beyond the MJCF are not claimed, that no physical G1 was compared (F3 not claimed),
+that the upstream loop overrides the timestep to 0.003 s and runs its FSM every 7 steps (`deploy_mujoco.py:35`,
+`:89-90`; `config/mujoco.yaml:3-4`) and sleeps to its timestep (`:109-111`), and that this driver serves neither that
+joystick/policy loop nor the wall-clock pacing. `sim.lock.json` records the orchestrator's run of the sim backend; the
+gate in this worktree checks the fake backend.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state
-stays readable. There is no hardware stop to cite and no `operator_required` limit.
+stays readable. There is no hardware stop to cite; `action.ctrl` is `operator_required` until the site overlay supplies
+a bound.
 
 Tags: g1, humanoid, mujoco, robot, simulation, unitree

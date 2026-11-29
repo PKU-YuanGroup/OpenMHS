@@ -14,7 +14,8 @@ A GymnasiumDriver is configuration only.  The bridge derives the contract from t
 (``evaluation.py:73``).  The factory does not wrap the instance and does not change the import path.
 
 The ``fake`` backend is a pure Python stand-in (fake.py).  The fake gate does not import the clone.  The fake is
-a reduced model, not the upstream game; the ``fidelity`` gaps below name every reduction.  The package is
+a reduced model, not the upstream game; the class-level ``fidelity`` is the fake's F0 contract and its gaps name
+every reduction.  ``fidelity_by_backend["sim"]`` is the real simulator's separate F1 contract.  The package is
 model-authored and unreviewed.  The fake backend is checked here; the orchestrator's ``--backend sim`` run is
 the real-upstream check.
 
@@ -152,37 +153,128 @@ class SlimebotVolleyball(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the reduced model as deployed (spec 05-fidelity section 2).  The bridge derives the
-    #: engine, determinism kind and lockstep clock; the whole contract is written out here so it reads in one place.
+    #: The FAKE backend's contract (the gate serves this backend).  The fake is a placeholder particle model, not
+    #: the upstream ``Game.step``: it never integrates the upstream's own dynamics, so the level is F0 (05-fidelity
+    #: section 2.3).  The real simulator's complete contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "slimebot-volleyball:VolleyBotEnv (1_vs_1)",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeVolleyBotEnv (placeholder particle model, no upstream Game.step physics)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) reseeds the fake's Python random generator and its dynamics are deterministic, so "
-                     "one implementation repeats a trajectory for the same seed and actions; the fake uses Python's "
-                     "random.Random and a simplified collision model while the clone uses numpy's generator and its "
-                     "own physics, so one seed does not give the same trajectory as the clone",
+            "notes": "the fake's reset(seed) reseeds Python's random.Random and its placeholder dynamics are "
+                     "deterministic, so the fake repeats a trajectory for the same seed and actions; upstream "
+                     "VolleyBotEnv.seed uses gym.utils.seeding.np_random and Game.reset draws from that numpy "
+                     "generator (volleybot.py:765-769 and :588-604), so one seed does not give the same trajectory "
+                     "as the clone",
         },
+        # 1000/30 ms copies the upstream TIMESTEP = 1/30 s (volleybot.py:36) only as the fake's fixed step; the
+        # fake does not integrate the upstream dynamics (F0).
         "timestep_ms": 1000.0 / 30.0,
+        # The fake does not pace to the wall clock.
         "realtime_factor": 0,
+        # The fake advances only when its step is called.
         "clock": "lockstep",
+        # The fake reset restores all of its own state.
         "reset": "full",
+        # FakeVolleyBotEnv defines reset, seed and step and no get_state/set_state.
         "snapshot_restore": False,
         "gaps": [
-            "reduced physics: the fake models gravity, the five binary actions, wall bounces and the floor-contact "
-            "score, but not the curved fence, agent/ball collision impulses, friction, the delay screen or the "
-            "baseline policy's motion",
-            "the fake uses Python's random.Random(seed) and returns Python float lists; the clone uses numpy's "
-            "generator and numpy float arrays, so a seed does not reproduce the clone's trajectory",
-            "the baseline opponent is static on the left half instead of BaselinePolicy; the observation order and "
-            "the /10.0 scaling follow RelativeState.getObservation",
+            "absence of dynamics: the fake is a kinematic placeholder, not the upstream Game.step "
+            "(volleybot.py:621-661); it moves the agents and ball with a simplified gravity and velocity step, "
+            "the five binary actions, wall bounces and the floor-contact score, but has no collision impulses, "
+            "no friction and no curved fence",
+            "timestep_ms 1000/30 copies TIMESTEP = 1/30 s (volleybot.py:36) as test data; the fake's step is not "
+            "the upstream integration",
+            "the fake uses Python's random.Random(seed) and returns Python float lists; the clone uses "
+            "gym.utils.seeding.np_random (volleybot.py:765-769) and numpy arrays (volleybot.py:369-374), so a "
+            "seed does not reproduce the clone's trajectory",
+            "the baseline opponent is static on the left half instead of BaselinePolicy; the observation order "
+            "and the /10.0 scaling follow RelativeState.getObservation (volleybot.py:369-374)",
             "reset options are accepted by the family bridge but have no effect in the fake",
             "no rendering, no Webots Supervisor, no pixel observations and no 2-vs-2 TeamVolleyBot (30 values)",
             "the fake was not compared with an upstream run: the gate environment has no gym, opencv or Webots "
             "module (numpy is present, but the clone also needs gym), and only the family contract is checked",
             "the episode ends at t_limit 3000 or when a side loses 5 lives; scoring and lives are reduced to the "
             "floor-contact rule",
+            "no wall-clock pacing: realtime_factor 0",
         ],
+    }
+    #: The sim backend's own contract.  The sim factory executes the pinned ``volleybot.py`` and returns the real
+    #: ``VolleyBotEnv()``; this entry replaces the fake contract for that backend.
+    #:
+    #: ``engine``: the upstream steps its own particle dynamics, not an external physics library: Game.step
+    #: (volleybot.py:621-661) calls Particle.applyAcceleration/move (volleybot.py:186-193, :173-184),
+    #: Agent.update (volleybot.py:474-519), Particle.bounce (volleybot.py:275-315), checkEdges
+    #: (volleybot.py:195-255) and limitSpeed (volleybot.py:317-337).  README.md:3 and README.md:30 say the physics
+    #: is slimevolleygym-derived; Webots is visualization only (volleybot.py:24-29).
+    #:
+    #: ``fidelity_level`` F1: velocities are integrated under gravity and contacts exchange momentum, but no
+    #: actuator, sensor or noise model exists, so F2 is not claimed.
+    #:
+    #: ``determinism``: VolleyBotEnv.seed calls gym.utils.seeding.np_random(seed) and rebuilds Game with that
+    #: generator (volleybot.py:765-769); Game.reset draws the initial ball velocities from it
+    #: (volleybot.py:588-604).  cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+    #: ``timestep_ms``: TIMESTEP = 1/30 s (volleybot.py:36) is added to every position and velocity
+    #: (volleybot.py:180-193, :461-478).  ``realtime_factor`` 0 and ``clock`` lockstep: outside Webots step does not
+    #: sleep; supervisor.step(TIME_STEP) runs only in WEBOTS_MODE (volleybot.py:795-799), and Webots is an optional
+    #: import (volleybot.py:24-29).  ``reset`` full: init_game_state sets t and ret to 0 and calls Game.reset, which
+    #: rebuilds the ball, both agents and the delay screen (volleybot.py:853-870, :588-604).  ``snapshot_restore``
+    #: false: VolleyBotEnv defines seed/reset/step (volleybot.py:765, :787, :866) and no get_state/set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "custom:slimevolleygym-derived particle dynamics (VolleyBotEnv Game.step, "
+                      "volleybot.py:621-661)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "VolleyBotEnv.seed calls gym.utils.seeding.np_random(seed) and rebuilds Game with that "
+                         "generator (volleybot.py:765-769); Game.reset draws the ball's uniform velocities from it "
+                         "(volleybot.py:588-604). cap.world.seed.v1 stores the seed for the next reset, so "
+                         "seed_control is parameter. The same pinned build repeats a trajectory for the same seed "
+                         "and actions; the fake backend uses Python's random.Random and is a different contract.",
+            },
+            # TIMESTEP = 1/30 s (volleybot.py:36), used by Particle and Agent movement (volleybot.py:180-193,
+            # :461-478).
+            "timestep_ms": 1000.0 / 30.0,
+            # Outside Webots step does not sleep; supervisor.step(TIME_STEP) is only in the WEBOTS_MODE branch
+            # (volleybot.py:795-799), and Webots is an optional import (volleybot.py:24-29).
+            "realtime_factor": 0,
+            # Simulated time advances only inside step/Game.step; there is no background clock.
+            "clock": "lockstep",
+            # init_game_state sets t and ret to 0 and calls Game.reset, rebuilding the ball, both agents and the
+            # delay screen (volleybot.py:853-870, :588-604).
+            "reset": "full",
+            # VolleyBotEnv defines seed, step and reset (volleybot.py:765, :787, :866) and no get_state/set_state.
+            "snapshot_restore": False,
+            "gaps": [
+                "contact fidelity is not claimed: Particle.bounce exchanges momentum with a custom impulse "
+                "(volleybot.py:275-315) and checkEdges reflects at the walls, floor and fence with a "
+                "multiplicative FRICTION (volleybot.py:195-255); there is no general rigid-body contact solver, "
+                "no rotational dynamics and no friction model beyond that constant",
+                "actuator and sensor fidelity are not claimed: the five binary actions map directly to desired "
+                "velocities (Agent.setAction, volleybot.py:420-455) and Agent.update (volleybot.py:474-519); the "
+                "observation is the exact state divided by 10 (RelativeState.getObservation, "
+                "volleybot.py:369-374). There is no actuator model, sensor model or noise model, so F2 is not "
+                "claimed",
+                "the engine is the upstream's own particle dynamics, not an external physics library: Game.step "
+                "(volleybot.py:621-661) calls Particle.applyAcceleration/move (volleybot.py:186-193, :173-184), "
+                "bounce (volleybot.py:275-315), checkEdges (volleybot.py:195-255) and limitSpeed "
+                "(volleybot.py:317-337); README.md:3 and README.md:30 call the physics slimevolleygym-derived",
+                "Webots is not the engine and is absent outside Webots: the Supervisor import is optional "
+                "(volleybot.py:24-29), and its draws and supervisor.step(TIME_STEP) run only in WEBOTS_MODE "
+                "(volleybot.py:795-799)",
+                "no wall-clock pacing: realtime_factor 0 and clock lockstep; outside Webots nothing sleeps in step "
+                "(volleybot.py:787-851), and supervisor.step(TIME_STEP) is the only clock advance and only in "
+                "WEBOTS_MODE (volleybot.py:795-799). The source states no wall-clock step duration or realtime "
+                "factor",
+                "reset is full: init_game_state sets t and ret to 0 and calls Game.reset, which rebuilds the ball, "
+                "both agents and the delay screen (volleybot.py:853-870, :588-604)",
+                "snapshot_restore is false: VolleyBotEnv defines seed, step and reset (volleybot.py:765, :787, "
+                ":866) and no get_state/set_state",
+                "the simulator does not model a physical device: no physical volleyball or robot was compared "
+                "with it, so F3 is not claimed",
+            ],
+        },
     }

@@ -7,7 +7,7 @@ numpy are not installed where the gate runs, so nothing here compares the fake w
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -105,13 +105,29 @@ class AssemblyCases(unittest.TestCase):
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(summary["risk_class"], "R0")
         self.assertEqual(device["resources"][0]["kind"], "world.sim")
+        # The fake backend publishes its own F0 contract; the real simulator's F1 contract is
+        # fidelity_by_backend["sim"] and is checked separately below.
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:metaworld/SawyerNutAssemblyEnvV3", "F1"))
+                         ("analytic:FakeSawyerNutAssemblyEnvV3 (pure-Python kinematic stand-in, no MuJoCo)", "F0"))
         self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
-                         ("seeded", "none"))
+                         ("exact", "none"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (2.5, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_sim_backend_publishes_its_own_contract(self) -> None:
+        driver = load_driver(HERE, backend="fake")
+        self.addCleanup(driver.close)
+        fake, sim = driver.fidelity, driver.fidelity_for("sim")
+        self.assertEqual(fake["fidelity_level"], "F0")       # the stand-in, not the MuJoCo engine
+        self.assertEqual((sim["engine"], sim["fidelity_level"]),
+                         ("mujoco:gymnasium.envs.mujoco.MujocoEnv", "F1"))
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]),
+                         ("seeded", "none"))
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (2.5, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertGreaterEqual(len(sim["gaps"]), 5)
+        self.assertNotEqual(fake, sim)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

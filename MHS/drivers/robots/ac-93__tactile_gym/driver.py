@@ -13,21 +13,23 @@ MHS/spec/04-safety.md section 2.1 classifies as isolated simulation stepping).  
 robot API in the clone path used here, so the package fake in ``fake.py`` is the only declared backend.  The fake is
 a pure Python kinematic stand-in because the acceptance gate does not install the upstream stack; the package never
 imports the clone.  A backend name outside ``backends`` (``sim``) is served by ``gym.make(env_id)``
-(``GymnasiumDriver.open_native``).  ``env_module = "tactile_gym.rl_envs"`` makes the bridge import that module before
-the lookup, and its module body runs the legacy-gym ``register`` call at ``tactile_gym/rl_envs/__init__.py:1-6``;
-the bridge then makes the id in the registry that holds it, which is legacy ``gym`` here.  The environment uses the
-legacy gym API (``tactile_gym/rl_envs/base_tactile_env.py:2,61-64,166-185``).  The dependency constraints pin
-``gym==0.23.1``, a legacy-API release whose sdist builds under the gate's setuptools (the 0.21.0 sdist's invalid
-``extras_require`` is refused), and ``stable-baselines3==1.2.0`` (``requirements.txt:7`` allows any ``>=1.0``;
-its metadata requires ``gym>=0.17`` with no upper bound, so the gym pin applies, while 1.8.0 pins ``gym==0.21.0``
-exactly).  That path needs the upstream package and its simulator dependencies; it was not run here.
+(``GymnasiumDriver.open_native``).  ``sim.lock.json`` records the orchestrator's 2026-11-28 run of that real upstream
+backend; the package's own acceptance gate still checks the fake only.  ``env_module = "tactile_gym.rl_envs"`` makes
+the bridge import that module before the lookup, and its module body runs the legacy-gym ``register`` call at
+``tactile_gym/rl_envs/__init__.py:1-6``; the bridge then makes the id in the registry that holds it, which is legacy
+``gym`` here.  The environment uses the legacy gym API (``tactile_gym/rl_envs/base_tactile_env.py:2,61-64,166-185``).
+The dependency constraints pin ``gym==0.23.1``, a legacy-API release whose sdist builds under the gate's setuptools
+(the 0.21.0 sdist's invalid ``extras_require`` is refused), and ``stable-baselines3==1.2.0``
+(``requirements.txt:7`` allows any ``>=1.0``; its metadata requires ``gym>=0.17`` with no upper bound, so the gym pin
+applies, while 1.8.0 pins ``gym==0.21.0`` exactly).  That path needs the upstream package and its simulator
+dependencies; ``sim.lock.json`` records the orchestrator's run of it.
 
 ``env_kwargs`` supplies the deployment configuration: the class's own ``env_modes_default`` (``edge_follow_env.py:13-20``)
 plus the ``tactile_sensor_name`` key the class reads at ``edge_follow_env.py:59`` but its default dict does not contain
 (the demo sets it at ``examples/demo_edge_env.py:23``).  This is configuration, not a Fact or a Limit.
 
 Every Fact cites a line of the clone at commit 28417ebaf52ac325200c4fbd351cd13c6a466f7d.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+model-authored and unreviewed: the package's acceptance gate checks the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -35,6 +37,7 @@ from mhs.driver import Fact, GymnasiumDriver
 ENV = "tactile_gym/rl_envs/exploration/edge_follow/edge_follow_env.py"
 BASE = "tactile_gym/rl_envs/base_tactile_env.py"
 INIT = "tactile_gym/rl_envs/__init__.py"
+ROBOT = "tactile_gym/robots/arms/robot.py"
 
 
 class TactileEdgeFollow(GymnasiumDriver):
@@ -93,22 +96,38 @@ class TactileEdgeFollow(GymnasiumDriver):
         Fact("seed sets the environment RNG through gym.utils.seeding.np_random", source="upstream_code",
              ref=f"{BASE}:61-64"),
         Fact("close disconnects PyBullet and destroys the OpenCV windows", source="upstream_code", ref=f"{BASE}:69-74"),
+        Fact("BaseTactileEnv imports pybullet and pybullet_utils.bullet_client", source="upstream_code",
+             ref=f"{BASE}:4-5"),
+        Fact("With show_gui false, BaseTactileEnv connects a PyBullet BulletClient in DIRECT mode",
+             source="upstream_code", ref=f"{BASE}:50-59"),
+        Fact("load_environment sets gravity to (0, 0, -9.81) and the PyBullet fixedTimeStep to "
+             "self._sim_time_step", source="upstream_code", ref=f"{BASE}:125-130"),
+        Fact("Robot.step_sim calls self._pb.stepSimulation once per simulation step", source="upstream_code",
+             ref=f"{ROBOT}:131-141"),
+        Fact("apply_action repeats a velocity command for velocity_action_repeat step_sim calls",
+             source="upstream_code", ref=f"{ROBOT}:180-183"),
+        Fact("BaseTactileEnv sets reset_limit to 1000", source="upstream_code", ref=f"{BASE}:33-35"),
+        Fact("reset resets the task and the robot pose and returns the starting observation; when reset_counter "
+             "reaches reset_limit it calls full_reset, which calls resetSimulation", source="upstream_code",
+             ref=f"{ENV}:311-343"),
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The contract of the backend as deployed.  The upstream environment is a PyBullet rigid-body simulation (F1),
-    #: but the delivered fake is an analytic kinematic stand-in with no dynamics, so the package declares F0 and
-    #: discloses the difference in the gaps.
+    #: The class-level contract is the FAKE backend's (the gate serves it): an analytic 2-D stand-in without
+    #: PyBullet.  Its level is F0 because it does not integrate the upstream step, and its engine and gaps name what
+    #: it leaves out.  The real simulator's complete contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "analytic:tactile_gym/edge_follow-v0",
+        "engine": "analytic:FakeEdgeFollowEnv (pure Python 2-D kinematic stand-in, no PyBullet)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
             "notes": "reset(seed=...) or cap.world.seed.v1 fixes the fake's edge angle and start state through "
-                     "Python's random.Random; upstream draws them with numpy's gym seeding generator, so one seed "
-                     "does not give the same trajectory on the two implementations",
+                     "Python's random.Random; upstream draws them with numpy's gym seeding generator "
+                     "(base_tactile_env.py:61-64, edge_follow_env.py:237-240), so one seed does not give the same "
+                     "trajectory on the two implementations",
         },
+        #: The fake advances one control interval per bridge tick; it has no physics substeps.
         "timestep_ms": 100.0,
         "realtime_factor": 0,
         "clock": "lockstep",
@@ -120,17 +139,88 @@ class TactileEdgeFollow(GymnasiumDriver):
             "computes the upstream dense reward from the goal and edge distances; it runs no rigid-body dynamics, "
             "contacts, robot arm IK or PyBullet physics",
             "the fake draws the edge angle and initial state with Python's random.Random; upstream draws them with "
-            "numpy's generator, so a seed does not repeat the same trajectory on the two implementations",
+            "numpy's generator (base_tactile_env.py:61-64, edge_follow_env.py:237-240), so a seed does not repeat "
+            "the same trajectory on the two implementations",
             "the observation is the 10-value oracle vector only; the tactile image, visual image and extended "
             "feature observation modes are not modelled, and no tactile sensor is simulated",
-            "the upstream environment is PyBullet rigid-body dynamics (F1); this package declares F0 because the "
-            "fake integrates no dynamics and was never compared with the upstream environment",
-            "no wall-clock pacing: realtime_factor 0, one bridge tick advances one control interval of 0.1 s, which "
-            "upstream splits into 24 physics steps of 1/240 s",
-            "the sim backend (gym.make('edge_follow-v0')) needs the upstream package and its PyBullet, OpenCV, "
-            "numpy and legacy gym dependencies; the driver's env_module imports "
-            "tactile_gym.rl_envs so the id is registered; it was not run here",
-            "snapshot and restore are not offered: the environment exposes no get_state/set_state pair",
-            "no physical robot arm or tactile sensor is modelled and nothing was validated against hardware",
+            "the upstream environment is PyBullet rigid-body dynamics (F1); the fake declares F0 because it "
+            "integrates no dynamics and was never compared with the upstream environment",
+            "no wall-clock pacing: realtime_factor 0; the fake advances one control interval of 0.1 s per bridge "
+            "tick, which upstream splits into 24 PyBullet physics steps of 1/240 s (edge_follow_env.py:32-37)",
+            "snapshot and restore are not offered: the fake mirrors an environment with no get_state/set_state pair",
+            "no physical robot arm or tactile sensor is modelled and the fake was never validated against hardware",
         ],
+    }
+    #: The sim backend is the real upstream ``gym.make('edge_follow-v0')`` environment.  Every value below is
+    #: stated by the pinned source:
+    #: * engine: ``pybullet`` is imported at ``base_tactile_env.py:4-5``, the ``BulletClient`` is connected in
+    #:   DIRECT mode at ``:50-59``, and ``Robot.step_sim`` calls ``self._pb.stepSimulation`` at
+    #:   ``tactile_gym/robots/arms/robot.py:131-141``.
+    #: * fidelity_level F1: ``load_environment`` sets gravity and the fixed timestep (``base_tactile_env.py:125-130``)
+    #:   and loads the plane and table URDFs (``:131-139``); the arm and tactile sensor are URDF bodies
+    #:   (``tactile_gym/robots/arms/robot.py:102-110``) and the edge is a fixed-base URDF
+    #:   (``edge_follow_env.py:218-229``).  Contact and actuator fidelity are gaps, not claims.
+    #: * determinism: ``BaseTactileEnv.seed`` assigns ``self.np_random`` through ``gym.utils.seeding.np_random``
+    #:   (``base_tactile_env.py:61-64``); ``update_edge`` draws the edge angle from that generator on every reset
+    #:   (``edge_follow_env.py:237-240``), and ``reset`` takes no seed argument (``edge_follow_env.py:311``).
+    #: * timestep_ms 100.0: one bridge tick is one ``EdgeFollowEnv.step``, which holds the action for
+    #:   ``_velocity_action_repeat = floor(control_rate / sim_time_step) = 24`` physics steps of
+    #:   ``_sim_time_step = 1/240`` s (``edge_follow_env.py:32-37``; ``robot.py:180-183``), i.e. the control period
+    #:   of ``_control_rate = 1/10`` s (``edge_follow_env.py:34``).
+    #: * realtime_factor 0 and clock lockstep: the step loop calls ``stepSimulation`` without sleeping
+    #:   (``robot.py:131-141`` and ``:180-183``); the source states no wall-clock pacing or realtime factor.
+    #: * reset full: ``reset`` resets the task and the robot pose and returns the start observation
+    #:   (``edge_follow_env.py:311-336``); only every ``reset_limit`` 1000 resets (``base_tactile_env.py:33-35``)
+    #:   does it call ``resetSimulation`` (``edge_follow_env.py:316-343``).
+    #: * snapshot_restore false: the public surface is ``seed``/``reset``/``step``/``close`` and there is no
+    #:   ``get_state``/``set_state`` pair (``base_tactile_env.py:61-74`` and ``:166-185``;
+    #:   ``edge_follow_env.py:311-336``).
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "BaseTactileEnv.seed(seed) assigns self.np_random from gym.utils.seeding.np_random "
+                         "(base_tactile_env.py:61-64); EdgeFollowEnv.update_edge draws the edge angle from it on "
+                         "every reset (edge_follow_env.py:237-240), and reset itself takes no seed "
+                         "(edge_follow_env.py:311). cap.world.seed.v1 stores the seed for the next reset, so "
+                         "seed_control is parameter. One seed and action sequence repeats the task randomisation; "
+                         "PyBullet exact replay was not tested here.",
+            },
+            "timestep_ms": 100.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body PyBullet dynamics with contacts: load_environment sets gravity and the fixed "
+                "timestep (base_tactile_env.py:125-130) and loads the plane and table URDFs "
+                "(base_tactile_env.py:131-139); the arm and tactile sensor are URDF bodies "
+                "(tactile_gym/robots/arms/robot.py:102-110) and the edge is a fixed-base URDF "
+                "(edge_follow_env.py:218-229). Contact, actuator and tactile fidelity are not validated against "
+                "the physical robot or sensor, so F2 is not claimed",
+                "one bridge tick is one EdgeFollowEnv.step of 100 ms (control_rate 1/10 s at "
+                "edge_follow_env.py:34): apply_action repeats the velocity command for velocity_action_repeat = 24 "
+                "PyBullet physics steps of 1/240 s each (edge_follow_env.py:32-37; "
+                "tactile_gym/robots/arms/robot.py:180-183). The physics timestep is 1000/240 ms, not the 100 ms "
+                "control interval of this fidelity tick",
+                "no wall-clock pacing: realtime_factor 0; the step loop calls stepSimulation without sleeping "
+                "(tactile_gym/robots/arms/robot.py:131-141 and :180-183), and the source states no realtime factor "
+                "or clock mode. This contract declares realtime_factor 0 and clock lockstep because only step and "
+                "reset calls advance simulation time",
+                "reset is full for the task and robot state (edge_follow_env.py:311-336), but it calls "
+                "resetSimulation only every reset_limit 1000 resets (base_tactile_env.py:33-35; "
+                "edge_follow_env.py:316-343)",
+                "snapshot and restore are not offered: the environment exposes no get_state/set_state pair "
+                "(base_tactile_env.py:61-74; edge_follow_env.py:311-336)",
+                "the deployed observation_mode is oracle, so only the 10-value oracle vector is served "
+                "(edge_follow_env.py:454-475; base_tactile_env.py:89-90); the simulated tactile image and camera "
+                "image are not part of this contract",
+                "no physical robot arm or tactile sensor was compared with the simulator",
+                "the upstream source states no wall-clock duration for a step; this package measured none and "
+                "declares no long_running duration",
+            ],
+        },
     }

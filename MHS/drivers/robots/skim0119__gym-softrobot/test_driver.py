@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.driver.loader import driver_class
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -105,13 +106,32 @@ class OctoMuscleCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
+        # The served fake publishes its own F0 contract; the real simulator's F1 contract is declared separately
+        # as fidelity_by_backend["sim"] and is checked by a run on that backend.
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium:OctoMuscleCrawl-v0", "F0"))
+                         ("analytic:FakeOctoMuscleCrawlEnv (pure Python point-mass stand-in, no PyElastica or "
+                          "COOMM)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 60.0, places=9)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_sim_backend_has_its_own_contract(self) -> None:
+        # Read the class attribute only: the gate never opens the real simulator here.
+        driver = driver_class(HERE)
+        fake = driver.fidelity
+        sim = driver.fidelity_by_backend["sim"]
+        self.assertNotEqual(fake, sim)
+        self.assertEqual((sim["engine"], sim["fidelity_level"]),
+                         ("pyelastica:elastica.PositionVerlet", "F1"))
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]),
+                         ("seeded", "parameter"))
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (0.3, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        joined = " ".join(sim["gaps"])
+        self.assertIn("muscle_crawl_env.py:103", joined)
+        self.assertIn("no physical octopus", joined)
 
     def test_channel_0_alone_changes_the_response(self) -> None:
         # muscle_crawl_env.py:83 writes command[:, [0, 1, 2, 3, 4, 7, 8]] into the muscle groups.

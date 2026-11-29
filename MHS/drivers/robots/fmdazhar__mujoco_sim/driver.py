@@ -21,10 +21,12 @@ so ``__file__`` is the checkout path, then builds the easy variant the way ``reg
 ``glfw.init`` (ur5e_pick_gym_connector.py:241-242) and the easy wrapper then opens a keyboard window
 (wrappers.py:213-215, keyboard.py:21-22), so the sim run needs a display.  That sim path was not run here.
 
-The ``fidelity`` attribute is the contract of the model as deployed (spec 05-fidelity): MuJoCo rigid-body
-dynamics at a 20 ms control step with a seeded reset, and ``gaps`` naming what this package's fake does not
-model.  This package is model-authored and unreviewed: it is checked on the fake backend only, and its
-evidence is ``contract_checked``, never an MHS-Device level.
+The class-level ``fidelity`` is the fake backend's contract (spec 05-fidelity, FID-002): a pure-Python
+kinematic stand-in (F0) that never calls MuJoCo.  The real simulator's own complete contract is
+``fidelity_by_backend["sim"]``: MuJoCo rigid-body dynamics stepped by ``mujoco.mj_step`` at the 2 ms physics
+timestep, with no usable seed control because the upstream ``reset`` accepts a seed but never uses it, and
+with no comparison against a physical UR5e or Robotiq Hand-e.  This package is model-authored and unreviewed:
+it is checked on the fake backend only, and its evidence is ``contract_checked``, never an MHS-Device level.
 """
 
 import importlib.util
@@ -213,40 +215,124 @@ class UR5ePegInHole(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: after an e-stop the runtime refuses step and reset until "
                   "mhs.safety.reset clears the latch, and the last world state stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the
-    #: determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's contract (spec 05-fidelity section 2; FID-002).  ``fake.py`` is a pure-Python
+    #: kinematic stand-in that never imports or steps MuJoCo, so the level is F0 and ``gaps`` names the
+    #: dynamics it leaves out.  The real simulator's contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "mujoco:ur5ePegInHoleGymEnv_easy-v0",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeUR5ePegInHoleEnv (pure-Python kinematic stand-in, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "the fake seeds Python's random.Random from reset(seed) and is deterministic afterwards, "
-                     "so one seed repeats a trajectory of this package; the upstream reset accepts a seed but "
-                     "draws the port and controller randomization from numpy's global generator "
-                     "(ur5e_pick_gym_connector.py:276-279), so a seed does not fix those draws upstream and the "
-                     "two backends do not start from the same state",
+            "notes": "the fake seeds Python's random.Random from reset(seed) (fake.py:78-82) and is deterministic "
+                     "afterwards, so one seed repeats a trajectory of this package. The upstream reset accepts a "
+                     "seed (ur5e_pick_gym_connector.py:257) but never reads it: the easy variant draws its "
+                     "randomized TCP start with np.random.uniform from numpy's global generator "
+                     "(ur5e_pick_gym_connector.py:337-338), so one seed does not replay the simulator and the two "
+                     "backends do not start from the same state",
         },
+        # 20.0 ms is the upstream control_dt (mujoco_sim/config/config.py:13) copied as a placeholder: the fake
+        # advances one placeholder translation per action and runs no physics substeps. The real physics
+        # timestep is 2 ms; see the sim contract below.
         "timestep_ms": 20.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the deployed model is MuJoCo rigid-body dynamics with contacts (F1), but the fake backend is a "
-            "pure-Python kinematic stand-in: it models no rigid-body dynamics, contacts, friction, actuator "
-            "forces, sensors or noise, and its start positions and step scale are placeholders",
+            "absence of dynamics: the fake is a pure-Python kinematic stand-in and models no rigid-body "
+            "dynamics, contacts, friction, actuator forces, sensors or noise (the real step calls "
+            "mujoco.mj_step, ur5e_pick_gym_connector.py:460-466)",
+            "timestep_ms 20.0 is the upstream control period (mujoco_sim/config/config.py:13) copied as a "
+            "placeholder; the fake runs no 2 ms physics substeps (physics_dt 0.002 s at "
+            "mujoco_sim/config/config.py:14 and n_substeps 10 at mujoco_sim/mujoco_gym_env.py:34-36)",
             "the fake does not model the peg-in-hole task, the reward or task-success termination: it returns "
-            "the sparse -1 reward, never terminates for success and only truncates at 1000 steps",
+            "the sparse -1 reward, never terminates for success and only truncates at 1000 steps "
+            "(mujoco_sim/config/config.py:15; ur5e_pick_gym_connector.py:468-476)",
             "the fake uses Python's random.Random for its start noise while the upstream reset accepts a seed "
-            "but draws from numpy's global generator, so one seed gives different starting states on the two",
-            "the easy variant's SpacemouseIntervention wrapper opens a SpaceMouse or a keyboard at construction "
-            "and ur5ePegInHoleGymEnv.__init__ calls glfw and creates a MuJoCo renderer, so the sim backend needs "
-            "a display and input devices and was not run here",
+            "but draws its randomized TCP start from numpy's global generator "
+            "(ur5e_pick_gym_connector.py:257 and :337-338), so one seed gives different starting states",
             "the observation is the flattened 27-value array of the six kept members; its values are placeholder "
             "test data and were not compared with a MuJoCo run",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
-            "snapshot and restore are not offered: the environment exposes get_state but no set_state, and the "
-            "bridge requires both",
+            "no wall-clock pacing: realtime_factor 0, ticks advance the fake by its placeholder step only",
+            "snapshot and restore are not offered: the fake exposes reset and step only",
+            "no physical device is modelled and the fake was not compared with the upstream simulator",
         ],
+    }
+    #: The real simulator's complete contract (spec 05-fidelity, FID-002 and FID-015), served by the ``sim``
+    #: factory above.  Every value cites the upstream line at the pinned commit.
+    #:
+    #: ``engine``: MuJoCo.  MjModel.from_xml_path loads the model (mujoco_sim/mujoco_gym_env.py:30) and the
+    #: step advances it with mujoco.mj_step (ur5e_pick_gym_connector.py:460-466).
+    #: ``fidelity_level`` F1: rigid-body dynamics with contacts, without a claimed actuator/sensor/noise model
+    #: or a comparison against a physical UR5e or Robotiq Hand-e, so F2/F3 are not claimed.
+    #: ``determinism`` none: reset accepts a seed (ur5e_pick_gym_connector.py:257) but never uses it; the easy
+    #: variant's randomized TCP start is drawn with np.random.uniform from numpy's global generator
+    #: (ur5e_pick_gym_connector.py:337-338; tcp_xyz_randomize True at mujoco_sim/__init__.py:49-52).  The
+    #: constructor builds a RandomState from config ENV_CONFIG seed 0 (mujoco_sim/mujoco_gym_env.py:38;
+    #: mujoco_sim/config/config.py:16) but reset draws from the global generator, not from it.  The
+    #: SpacemouseIntervention wrapper also consults the wall clock and a physical input device each step
+    #: (mujoco_sim/envs/wrappers.py:229-235), so no seed control is served.
+    #: ``timestep_ms`` 2.0: physics_dt 0.002 s (mujoco_sim/config/config.py:14) is assigned to
+    #: model.opt.timestep (mujoco_sim/mujoco_gym_env.py:34); one control call runs n_substeps =
+    #: int(control_dt // physics_dt) = 10 mj_step calls (mujoco_sim/mujoco_gym_env.py:36;
+    #: ur5e_pick_gym_connector.py:460-466), so the control period is the 20 ms control_dt
+    #: (mujoco_sim/config/config.py:13).  FID-015 makes timestep_ms the physics timestep and reads the control
+    #: period from the notes/gaps.
+    #: ``realtime_factor`` 0: step does not sleep or pace itself (ur5e_pick_gym_connector.py:406-476).
+    #: ``clock`` lockstep: simulated time advances only in the step's mj_step loop.
+    #: ``reset`` full: reset calls mj_resetData, rewrites the home qpos, randomizes and returns the observation
+    #: (ur5e_pick_gym_connector.py:268-271 and :391-393).
+    #: ``snapshot_restore`` false: the class defines get_state (ur5e_pick_gym_connector.py:395-401) but no
+    #: set_state, and the bridge requires both.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco:ur5ePegInHoleGymEnv_easy-v0 (mujoco.mj_step)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "reset accepts a seed (ur5e_pick_gym_connector.py:257) but never reads it. The easy "
+                         "variant draws its randomized TCP start with np.random.uniform from numpy's global "
+                         "generator (ur5e_pick_gym_connector.py:337-338; tcp_xyz_randomize True at "
+                         "mujoco_sim/__init__.py:49-52), and the RandomState built from the config seed "
+                         "(mujoco_sim/mujoco_gym_env.py:38) is not used by reset. The SpacemouseIntervention "
+                         "wrapper also consults the wall clock and a physical input device each step "
+                         "(mujoco_sim/envs/wrappers.py:229-235), so a seed does not repeat a trajectory.",
+            },
+            "timestep_ms": 2.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts only: step advances MuJoCo with mujoco.mj_step "
+                "(ur5e_pick_gym_connector.py:460-466) but no actuator, sensor or noise model is claimed beyond "
+                "the custom controller and the MuJoCo sensors, and the controller gains are the config defaults "
+                "(mujoco_sim/config/config.py:59-74), so F2 is not claimed",
+                "contact, friction and actuator parameters are model-file choices (mujoco_sim/envs/xmls/"
+                "ur5e_demos.xml, ur5e1.xml and hande/hande.xml); they were not measured on a physical UR5e or "
+                "Robotiq Hand-e, so no physical device was compared and F3/hardware equivalence is not claimed",
+                "determinism is none: reset(seed) ignores the seed and the TCP start comes from numpy's global "
+                "generator (ur5e_pick_gym_connector.py:257 and :337-338), and the SpacemouseIntervention wrapper "
+                "consults the wall clock and a physical input device each step "
+                "(mujoco_sim/envs/wrappers.py:229-235)",
+                "timestep_ms 2.0 is the physics timestep assigned to model.opt.timestep "
+                "(mujoco_sim/config/config.py:14; mujoco_sim/mujoco_gym_env.py:34); one served tick is one "
+                "control call of n_substeps 10 physics steps, a 20 ms control period "
+                "(mujoco_sim/mujoco_gym_env.py:36; ur5e_pick_gym_connector.py:460-466)",
+                "no wall-clock pacing: realtime_factor 0, the step does not sleep or pace itself "
+                "(ur5e_pick_gym_connector.py:406-476); clock is lockstep because simulated time advances only "
+                "inside the step's mj_step loop",
+                "reset is full: it calls mj_resetData, rewrites the home qpos, randomizes and settles "
+                "(ur5e_pick_gym_connector.py:268-393). snapshot_restore is false: the class has get_state "
+                "(ur5e_pick_gym_connector.py:395-401) but no set_state",
+                "the easy variant's SpacemouseIntervention wrapper opens a physical SpaceMouse or a keyboard "
+                "window and can replace the policy action with expert input "
+                "(mujoco_sim/envs/wrappers.py:207-235; mujoco_sim/devices/keyboard.py:21-22), so the sim backend "
+                "needs a display and the expert input is not part of the model",
+                "the served observation is the flattened 27-value array of the six kept members; no physical "
+                "sensor or camera was compared with it",
+            ],
+        },
     }

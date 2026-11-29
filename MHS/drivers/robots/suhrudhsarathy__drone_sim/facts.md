@@ -32,16 +32,32 @@ Every fact cites its source at commit `1a324f178a5719676bdb0caaa2a2d545a7158fdd`
 | normalise_theta keeps an angle in the -pi to pi range | upstream_code | drone_sim/sim/drone.py:231-241 |
 
 Limits: the driver declares none of its own. The only action bound is derived by the Gymnasium bridge from the
-environment's action space `Box(low=0, high=1, shape=(4,))` (`simple_drone_env.py:35`): every element of
-`action.values` is bounded 0 to 1. `ticks` is bounded 1 to the bridge's `max_ticks` (10000). The device is simulated
-(R0), so no limit is `operator_required` and there is no site-limit overlay.
+environment's action space `Box(low=0, high=1, shape=(4,))` (`simple_drone_env.py:35`), cited by the driver's
+`action_space_ref`: every element of `action.values` is bounded 0 to 1. `ticks` is bounded 1 to the bridge's
+`max_ticks` (10000). The device is simulated (R0), so no limit is `operator_required` and there is no site-limit
+overlay.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `custom:drone_sim.sim.drone`, level F1 (rigid-body
-dynamics with an ideal rotor-to-thrust and rotor-to-torque mapping), determinism `seeded` with `seed_control`
-`parameter` (the upstream reset() takes no seed and restores a fixed state, so the seed is recorded but does not
-change the trajectory), timestep 4 ms (`DT = 0.004`, `parameters.py:4`), `realtime_factor` 0, clock `lockstep`,
-reset `full`, no snapshot and restore. The gaps say what is not modelled and that this package's fake was not
-compared with an upstream run.
+Fidelity contracts (`driver.py`). The class-level `fidelity` is the fake backend's own contract: F0, because
+`fake.py` re-implements the equations in pure Python and never calls the upstream step `Drone.step`
+(`drone_sim/sim/drone.py:117-122`) or `Drone.update` (`drone_sim/sim/drone.py:199-228`). Its engine says it is the
+analytic stand-in; its gaps say what it leaves out (the upstream step, numpy arrays, rendering, the partial reset,
+and that it was not compared with an upstream run). Its determinism is `exact` with `seed_control` `none`: the
+upstream has no seeding code, `reset` takes no seed and restores a fixed state (`simple_drone_env.py:86-97`;
+`drone.py:101-115`), and the served environment attaches no sensor (`simple_drone_env.py:19-25`). The timestep is
+4 ms (`DT = 0.004`, `parameters.py:4`), `realtime_factor` 0 and clock `lockstep` because `step` calls `Drone.step`
+once and returns (`simple_drone_env.py:42-46` and `:84`), reset is `partial` because `Drone.__reset__` leaves
+acceleration and rotor speeds (`drone.py:101-115`) and the reset observation reads the acceleration row
+(`simple_drone_env.py:89-95`), and no snapshot/restore is offered (`simple_drone_env.py:86-108`).
+
+The real simulator's complete contract is `fidelity_by_backend["sim"]`: F1, engine
+`custom:drone_sim.sim.drone:Drone (numpy Euler integration; no external physics engine)`, because
+`SimpleDroneEnv.step` calls the repository's own numpy `Drone.update` (`simple_drone_env.py:42-46`;
+`drone.py:117-122` and `:199-228`) and the only numerical dependency is numpy (`requirements.txt:1-2`). Its
+determinism, timestep, clock, reset and snapshot fields cite the same lines; its gaps say that there is no contact,
+ground or obstacle model (`simple_drone_env.py:64-78`), the rotor input has no motor, battery or aerodynamic model
+(`drone.py:163-185`; `parameters.py:8-25`), the noisy GPS/IMU sensors are not attached (`simple_drone_env.py:19-25`),
+the upstream states no determinism/seed control or realtime factor, reset is partial, and no physical device was
+compared (so F3 is not claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

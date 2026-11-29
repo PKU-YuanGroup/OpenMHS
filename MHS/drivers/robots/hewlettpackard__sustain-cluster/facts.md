@@ -36,15 +36,35 @@ Limits: the driver declares none. The only bound is the action space, which the 
 simulated (R0), so no limit is `operator_required`. The fake's five datacenters, its start time, its task sizes and its
 resource totals are test data marked `# placeholder` in `fake.py`; they are not facts and not limits.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `sustain-cluster:TaskSchedulingEnv`, level F0 (kinematic
-and analytic: the environment advances a scheduler clock and state transitions, not rigid-body dynamics, contacts,
-actuators or sensors), determinism `seeded` with `seed_control` `parameter`, timestep 900000 ms (15 minutes,
-`envs/task_scheduling_env.py:37`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The
-gaps say that the fake does not run the cluster manager, SustainDC, the workload trace, the reward engine or the
-energy, carbon and thermal models. The sim backend builds that stack through the same constructors as
+Fidelity contract (`driver.py`). The class-level `fidelity = {...}` is the FAKE backend's contract: engine
+`analytic:FakeTaskSchedulingEnv` (the pure-Python stand-in of `fake.py`, which never runs the upstream step), level
+F0, determinism `seeded` with `seed_control` `parameter` (the fake reseeds Python's `random.Random` at `fake.py:106-114`),
+timestep 900000 ms copied from `envs/task_scheduling_env.py:37` (also `configs/env/sim_config.yaml:7`), `realtime_factor`
+0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps say that the fake models one fixed
+five-datacenter test configuration with placeholder tasks and does not run `DatacenterClusterManager`, `SustainDC`,
+the workload trace, the reward engine or the energy, battery, carbon, weather and thermal models, and that it was
+not compared with the simulator.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's own contract: engine
+`custom:sustain-cluster:DatacenterClusterManager/SustainDC` (pandas workload replay and analytic models, no physics
+engine; the served step is `envs/task_scheduling_env.py:359` -> `simulation/cluster_manager.py:186, :248-251` ->
+`envs/sustaindc/sustaindc_env.py:362`), level F0 (analytic scheduler and state transitions, no rigid-body dynamics,
+contacts, actuators or sensors), determinism `seeded` with `seed_control` `parameter` (reset seeds gymnasium's
+`env.np_random` and Python's `random` at `envs/task_scheduling_env.py:239-240`, passes the seed to
+`DatacenterClusterManager.reset` at `:242`, which seeds numpy and each `SustainDC` at
+`simulation/cluster_manager.py:103-113, :122`; `SustainDC.reset` seeds numpy, Python and torch at
+`envs/sustaindc/sustaindc_env.py:246-256, :277` and seeds its managers at `:307-316`), timestep 900000 ms (15 minutes,
+`envs/task_scheduling_env.py:37, :372`), `realtime_factor` 0 (the step never sleeps), clock `lockstep` (only reset or
+step advances `current_time`), reset `full` (`envs/task_scheduling_env.py:226-252`), no snapshot and restore (no
+`get_state`/`set_state`). Its gaps say there are no dynamics; the datacenter plant, battery, HVAC, weather, carbon
+and price models are analytic (`envs/sustaindc/sustaindc_env.py:362-497`, `utils/managers.py:118-180, :267-287, :411-450, :547-565`); the workload
+is the pinned Alibaba 2020 pickle with numpy-drawn task origins and sizes (`configs/env/sim_config.yaml:9`;
+`simulation/cluster_manager.py:358-362`; `utils/workload_utils.py:41, :91-94`); there is no wall-clock pacing and the
+source states no wall-clock duration for reset or a step; there is no snapshot/restore; and no physical device was
+modelled or compared (F3 is not claimed). The sim backend builds that stack through the same constructors as
 `train_SAC_agent.make_env` (`train_SAC_agent.py:63-95`) and reads the workload zip in place
-(`simulation/cluster_manager.py:358-362`, `README.md:846-848`). The workspace that wrote the driver did not install
-or run the upstream, so the fake was not compared with it.
+(`simulation/cluster_manager.py:358-362`, `README.md:846-848`). The workspace that wrote this file did not install
+or run the upstream, so neither backend was compared with a live cluster.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

@@ -14,10 +14,11 @@ The device is simulated (R0): the repository's own documentation says it has no 
 
 MuJoCo is not installed and cannot be installed where the gate runs (no network, no pip), so ``backends["fake"]``
 is this package's stand-in ``mujoco`` module (fake.py).  It reads the same MJCF file for the actuator control ranges
-and the qpos/qvel dimensions, but its integration is a placeholder, not MuJoCo's physics; the fidelity ``gaps``
-list every difference.  A backend name that ``backends`` does not list (``sim``) imports the real ``mujoco`` module
-and loads the same model file; that path was not run here.  This package is model-authored and unreviewed: it is
-checked on the fake backend only.
+and the qpos/qvel dimensions, but its integration is a placeholder, not MuJoCo's physics.  The class-level
+``fidelity`` is the fake's F0 contract; ``fidelity_by_backend["sim"]`` is the real simulator's F1 contract, with
+each value cited to the upstream at the pinned commit.  A backend name that ``backends`` does not list (``sim``)
+imports the real ``mujoco`` module and loads the same model file; that path was not run where this package was
+authored.  This package is model-authored and unreviewed: the acceptance gate checks the fake backend only.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -27,6 +28,9 @@ from .fake import fake_mujoco
 MODEL = "src/retriever_src_kitchen/_scene/output/robots/panda.xml"
 SCENE = "src/retriever_src_kitchen/_scene/scene.json"
 MANIFEST = "src/retriever_src_kitchen/_scene/output/robots/manifest.json"
+MOTION_DEMO = "src/retriever_src_kitchen/_scene/motion_demo.py"
+BUILD_SCENE = "src/retriever_src_kitchen/_scene/build_scene.py"
+PYPROJECT = "pyproject.toml"
 #: The card's models[0], relative to this package directory: the read-only clone under robots/ at the pinned commit.
 MODEL_PATH = "../../../../robots/openretriever/stanford-robotics-kitchen/" + MODEL
 
@@ -69,21 +73,41 @@ class StanfordRoboticsKitchen(MujocoDriver):
              ref="README.md:112-113"),
         Fact("The repository documents no real-device or hardware access and no implicit simulator, viewer, socket "
              "or network startup during import", source="vendor_doc", ref="README.md:104-106"),
+        Fact("The scene metadata names MuJoCo as the physics engine", source="vendor_doc", ref=f"{SCENE}:8"),
+        Fact("The simulation optional dependency pins mujoco==3.3.1", source="upstream_code",
+             ref=f"{PYPROJECT}:15-17"),
+        Fact("The kitchen scene builder sets the physics timestep to 0.002 s and the implicitfast integrator",
+             source="upstream_code", ref=f"{BUILD_SCENE}:24"),
+        Fact("panda.xml sets no <option> block, so the standalone model file states no timestep or integrator",
+             source="upstream_code", ref=f"{MODEL}:1-3"),
+        Fact("Each arm joint sets damping, frictionloss and armature", source="upstream_code",
+             ref=f"{MODEL}:151-205"),
+        Fact("The finger pad collision geoms set friction, solref and condim, so MuJoCo resolves contacts",
+             source="upstream_code", ref=f"{MODEL}:232-247"),
+        Fact("panda.xml declares a force and a torque sensor at the gripper frame", source="upstream_code",
+             ref=f"{MODEL}:262-265"),
+        Fact("The scripted cup-transfer demo resets with mujoco.mj_resetData and then mujoco.mj_forward",
+             source="upstream_code", ref=f"{MOTION_DEMO}:99-102"),
+        Fact("The scripted cup-transfer demo advances physics with mujoco.mj_step inside a loop and never sleeps or "
+             "paces to the wall clock", source="upstream_code", ref=f"{MOTION_DEMO}:136-146"),
+        Fact("The scripted cup-transfer demo sets its own model timestep to 0.001 s", source="upstream_code",
+             ref=f"{MOTION_DEMO}:59"),
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the time step and the lockstep clock; the gaps below are this package's.
+    #: The FAKE backend's contract (spec 05-fidelity section 2).  It describes the stand-in in fake.py, not MuJoCo:
+    #: ``mj_step`` is a placeholder velocity proportional to the control value (fake.py:198-205), so the level is F0.
+    #: The real simulator's contract is ``fidelity_by_backend["sim"]`` below and does not inherit these gaps.
     fidelity = {
-        "engine": "mujoco:panda",
-        "fidelity_level": "F1",
+        "engine": "analytic:fake_mujoco (placeholder velocity integration, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from the model defaults, and the driver's reset "
-                     "restores those defaults; the driver takes no seed, so a reset always returns to the same model "
-                     "state and a run repeats on the same engine. The fake backend is a deterministic stand-in, "
-                     "not MuJoCo.",
+            "notes": "The stand-in has no randomness: mj_resetData restores its plain Python state and mj_step is a "
+                     "fixed velocity update from the controls (fake.py:183-205). cap.world.reset.v1 accepts a seed "
+                     "only for the class contract and the bridge records it without using it, so no seed controls "
+                     "this state. This is the fake's determinism, not a MuJoCo trajectory.",
         },
         "timestep_ms": 2.0,
         "realtime_factor": 0,
@@ -91,14 +115,17 @@ class StanfordRoboticsKitchen(MujocoDriver):
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it reads the model's MJCF text for "
-            "the actuator control ranges and the qpos/qvel dimensions, but integrates a placeholder velocity "
-            "proportional to each control value; it loads no mesh, texture, camera or sensor and resolves no "
-            "contact, equality, tendon or actuator constraint",
-            "panda.xml sets no <option timestep>; the 2 ms step is MuJoCo's library default used by the stand-in, "
-            "and this package did not verify the engine default because the engine was never imported",
-            "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine",
+            "absence of dynamics: the fake is not MuJoCo and never calls mj_step; it integrates a placeholder joint "
+            "velocity proportional to each control value (fake.py:198-205), so there are no rigid-body dynamics, "
+            "contacts, friction, equality, tendon or actuator constraints, and it loads no mesh, texture, camera or "
+            "sensor",
+            "timestep_ms 2.0 is a placeholder from MuJoCo's 2 ms library default; panda.xml sets no <option "
+            "timestep> (panda.xml:1-3) and the fake never validates the engine default",
+            "the fake exposes the bridge's basic checkpoint (plain Python qpos/qvel/ctrl/time), not a MuJoCo "
+            "integration-state snapshot; snapshot_restore is true only for that stand-in state",
+            "the fake reads the model's actuator ctrlranges and joint dimensions from panda.xml (panda.xml:3-12 and "
+            ":151-242) but its motion is not the model's dynamics",
+            "no wall-clock pacing: realtime_factor 0; time advances by timestep_ms only inside a step",
             "only the card's first model, the fixed-base Panda arm panda.xml, is served; the tiago.xml and "
             "ur5e.xml robot models, the kitchen scene files and the Mobile ALOHA staging are other models and are "
             "not part of this driver",
@@ -106,5 +133,83 @@ class StanfordRoboticsKitchen(MujocoDriver):
             "exposes only the model's ctrl vector and integration state",
             "there is no viewer, rendering, camera or sensor output",
             "no physical Franka Panda or Mobile ALOHA is modelled and nothing here was validated against hardware",
+            "the fake was not compared with the MuJoCo engine or the upstream scene; MuJoCo was never imported "
+            "where the gate ran",
         ],
+    }
+    #: The SIM backend's own contract: the real ``mujoco`` module loads panda.xml through MujocoBridge.  Every value
+    #: cites the upstream at the pinned commit (546fd4b108f093f776a1a7c5919547233945dc88):
+    #: * engine mujoco 3.3.1: README.md:112-113 pins MuJoCo 3.3.1, pyproject.toml:15-17 pins ``mujoco==3.3.1`` in
+    #:   the simulation extra and scene.json:8 names MuJoCo as the physics; the served step is ``mujoco.mj_step``
+    #:   at motion_demo.py:145.
+    #: * fidelity_level F1: panda.xml gives the links inertial mass and inertia (panda.xml:150, :155, :160, ...),
+    #:   collision geoms (panda.xml:148-153), damping, frictionloss and armature on the joints (panda.xml:151-205)
+    #:   and contact parameters on the finger pads (panda.xml:232-247), so MuJoCo integrates rigid bodies with
+    #:   contacts.  No actuator, sensor or noise model was validated against a physical Panda, so F2 is not claimed.
+    #: * determinism exact / seed_control none: the upstream has no seeding code for the served model; the step is
+    #:   ``mujoco.mj_step`` (motion_demo.py:145) and the reset is ``mj_resetData`` + ``mj_forward``
+    #:   (motion_demo.py:99-102).  The reset seed is recorded, not used.  The upstream states no determinism or seed
+    #:   control; this claim rests on MuJoCo's deterministic step with no RNG in the served model.
+    #: * timestep_ms 2.0: the upstream's composed kitchen scene sets timestep 0.002 s (build_scene.py:24); panda.xml,
+    #:   the served standalone model, declares no <option> block (panda.xml:1-3), so the sim backend takes MuJoCo's
+    #:   0.002 s library default.  The upstream does not state the timestep for panda.xml itself.
+    #: * realtime_factor 0 and clock lockstep: create_scene starts no clock (README.md:85-86); the upstream demo
+    #:   advances only by calling ``mj_step`` in its loop (motion_demo.py:136-146) and never sleeps or paces to the
+    #:   wall clock.
+    #: * reset full: ``mj_resetData`` + ``mj_forward`` (motion_demo.py:99-102), as the bridge's reset does.
+    #: * snapshot_restore true: the SDK MuJoCo bridge serves mhs.snapshot/mhs.restore over the MuJoCo
+    #:   integration-state checkpoint; the upstream clone states no snapshot API, so this is the driver's served
+    #:   capability, not an upstream claim.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco:3.3.1 (panda.xml)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "exact",
+                "seed_control": "none",
+                "notes": "The upstream has no seeding code for the served model: the step is mujoco.mj_step "
+                         "(motion_demo.py:145) and the reset is mj_resetData + mj_forward (motion_demo.py:99-102); "
+                         "cap.world.reset.v1's seed is recorded but not used, so no seed controls the state. "
+                         "MuJoCo's deterministic step with no RNG in the served model is the basis; the upstream "
+                         "states no determinism or seed control and no repeated-hash test on this simulator is "
+                         "recorded for this package.",
+            },
+            "timestep_ms": 2.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts: MuJoCo integrates the model's inertial bodies and collision "
+                "geoms (panda.xml:148-153 and :232-247), but the contact parameters are the MJCF's and MuJoCo's "
+                "defaults and no contact or actuator trajectory was compared with a physical Panda, so F2/F3 are "
+                "not claimed",
+                "the model's force and torque sensors (panda.xml:262-265) are not exposed as observation or "
+                "artifacts and there is no sensor noise model, so F2 is not claimed",
+                "panda.xml sets no <option> block (panda.xml:1-3), so timestep_ms 2.0 and the integrator are "
+                "MuJoCo's defaults; the upstream states 0.002 s and implicitfast only for its composed kitchen "
+                "scene (build_scene.py:24) and does not state a timestep or integrator for panda.xml itself",
+                "the upstream's scripted cup-transfer demo sets its own model timestep to 0.001 s "
+                "(motion_demo.py:59) and a 1/50 s control period (motion_demo.py:23); that controller and its "
+                "initial pose (motion_demo.py:99-102) are not served",
+                "reset restores the MJCF model defaults with mj_resetData + mj_forward (motion_demo.py:99-102); "
+                "the demo's reset then overwrites qpos with its initial pose (motion_demo.py:101), which this "
+                "driver does not do",
+                "no wall-clock pacing: realtime_factor 0 and clock lockstep; create_scene starts no clock "
+                "(README.md:85-86) and the demo only calls mj_step in a loop (motion_demo.py:136-146). The "
+                "upstream states no realtime factor",
+                "snapshot and restore are the SDK bridge's MuJoCo integration-state checkpoint; the upstream "
+                "clone states no snapshot or restore API, so this is the driver's served capability and it does "
+                "not certify plugins, callbacks or RNG state",
+                "only the card's first model, panda.xml, is served; the kitchen scene, tiago.xml and ur5e.xml, the "
+                "scripted demonstrations, the five-Flow pipeline and the Mobile ALOHA staging are not",
+                "there is no viewer, rendering, camera image or sensor output in the served contract",
+                "no physical Franka Panda or Mobile ALOHA was compared: the upstream says no hardware access "
+                "(README.md:104 and scene.json:14) and calls the reconstruction estimated, not a surveyed digital "
+                "twin (README.md:9)",
+                "the upstream states no determinism or seed control for this model; the exact claim rests on "
+                "MuJoCo's step with no RNG in the served model, and no repeated-hash test on the real simulator is "
+                "recorded for this package",
+            ],
+        },
     }

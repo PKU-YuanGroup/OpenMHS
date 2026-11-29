@@ -38,11 +38,38 @@ environment (`Box(-1, 1, (1,))`: `action.values` from -1 to 1 per element, sourc
 `building_energy_storage_simulation/environment.py:45`, the line where the clone states the bound), and `ticks` (1 to
 `max_ticks`, 10000 by default). The device is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `analytic:building-energy-storage-simulation`, level F0
-(analytic energy accounting: one profile row per step, an ideal battery with a state of charge, no dynamics), determinism
-`seeded` with `seed_control` `parameter`, `timestep_ms` 0 (the Environment class declares no duration for one step),
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled and that
-this package's fake was never compared with the upstream environment.
+Fidelity contract: the class-level `fidelity` is the FAKE backend's contract, not the simulator's. It is F0 (a pure
+Python stand-in for `Environment`, `BuildingSimulation` and `Battery`), engine `analytic:FakeEnvironment (...)`,
+determinism `seeded` with `seed_control` `parameter` because `reset(seed)` seeds the fake's private `random.Random`,
+`timestep_ms` 0 (the fake gives one step no duration), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
+and restore. Its gaps say the profile rows are placeholders, that it returns Python lists where upstream returns numpy
+arrays, and that it was never compared with the upstream environment.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's complete contract, each value cited at the pinned commit:
+
+- engine `analytic:building_energy_storage_simulation.BuildingSimulation`: a step calls
+  `BuildingSimulation.simulate_one_step` (`environment.py:106`), which indexes numpy profile rows
+  (`building_simulation.py:86-88`) and calls `Battery.use` (`building_simulation.py:90`, `battery.py:24-52`); no
+  physics engine is stepped.
+- fidelity level F0: analytic energy accounting with one state of charge, no forces, contacts, actuator or sensor
+  dynamics (`environment.py:104-110`, `building_simulation.py:86-97`).
+- determinism `exact` with `seed_control` `none`: `reset` accepts `seed` and `options` but never reads them
+  (`environment.py:61-77`), and the served constructor leaves `randomize_start_time_step` and
+  `randomize_forecasts_in_observation` at their False defaults (`environment.py:31-32`), so the served path draws no
+  random number. The optional random start (`environment.py:74-76`) and forecast noise (`environment.py:136-144`) use
+  numpy's global generator and are not seed-controlled.
+- `timestep_ms` 0: the source states no duration for one time step; a step consumes one row of the load, solar and
+  price profiles and increments `step_count` (`building_simulation.py:86-96`).
+- `realtime_factor` 0 and clock `lockstep`: a step is a direct call with no sleep or wall-clock pacing
+  (`environment.py:104-110`), and only commands advance the world.
+- reset `full`: reset restores the battery state of charge (`battery.py:54-58`) and `step_count` to 0
+  (`building_simulation.py:51-61`); `start_index` stays at its default 0 (`building_simulation.py:49`) because the
+  served constructor never randomizes it.
+- `snapshot_restore` false: `Environment` exposes `reset` (`environment.py:61`) and `step` (`environment.py:79`) and no
+  `get_state`/`set_state`.
+
+The sim gaps say the model is analytic energy accounting only, that the source states no step duration, that render is
+a no-op, that snapshot and restore are not offered, and that no physical device was modelled or compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

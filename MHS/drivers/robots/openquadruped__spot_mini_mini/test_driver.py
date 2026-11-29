@@ -115,7 +115,7 @@ class SpotMicroCases(unittest.TestCase):
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["safety"]["risk_class"], "R0")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("pybullet:SpotMicroEnv-v0", "F1"))
+                         ("analytic:FakeSpotGymEnv (placeholder kinematic integration, no PyBullet)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (10.0, 0, "lockstep"))

@@ -126,14 +126,18 @@ class G1Cases(unittest.TestCase):
             self.assertEqual(refused["error"]["mhs_code"], ESTOP)
         self.assertEqual(self.state(client)["tick"], 1)          # readable, and not advanced
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
+        # The class-level contract is the fake backend's own: fake.py is a pure-Python stand-in for the mujoco
+        # module, not MuJoCo, so the fake is F0 and says so (the real simulator's F1 contract is
+        # fidelity_by_backend["sim"] in driver.py).
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:g1_29dof_rev_1_0", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "exact")
+                         ("analytic:FakeMujoco (placeholder torque integration, no MuJoCo)", "F0"))
+        self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]),
+                         ("exact", "none"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (TIMESTEP_MS, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))

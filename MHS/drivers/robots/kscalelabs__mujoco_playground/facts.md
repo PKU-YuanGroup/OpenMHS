@@ -37,13 +37,32 @@ The device is simulated (R0), so no limit is `operator_required` and there is no
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `mujoco:kbot_feetonly_flat_terrain`, level F1 (rigid-body MJCF, no
-rendering or sensor publication), determinism `exact` with seed control `none`, timestep 2 ms (the MuJoCo engine
-default, because `kbot.xml` declares no `<option timestep>`), `realtime_factor` 0, clock `lockstep`, reset `full`,
-snapshot and restore supported through the bridge's integration state. The gaps say that the fake backend is not
-the engine, that the 2 ms step is the engine default rather than a value in the model file, that reset does not
-apply a keyframe, that nothing paces wall-clock time, that no rendering or sensor stream is served, that the meshes
-are not loaded by the stand-in, and that no physical robot is modelled.
+The two backends publish two contracts, because the package's `fake` stand-in and the real `sim` simulator are
+different implementations. `reference.json` is generated on the fake backend, so it publishes the class-level
+`fidelity` only.
+
+* **Fake backend (`fidelity = {...}`, F0).** `fake.py` is a stand-in `mujoco` module, not MuJoCo: it parses the
+  scene for the coordinates, the actuator control ranges and the fallback step, then moves each actuated joint
+  toward its control target. The contract is engine `analytic:fake_mujoco`, level F0, determinism `exact` with seed
+  control `none` (its own fixed arithmetic, not MuJoCo's), timestep 2 ms (the MuJoCo engine default, because the
+  scene and `kbot.xml` declare no `<option timestep>`), `realtime_factor` 0, clock `lockstep`, reset `full`, and
+  snapshot/restore through the stand-in's own state codec. Its gaps say that it computes no inertias, contacts,
+  friction, meshes or actuator dynamics, that it loads no mesh or texture, that the 2 ms step is not a value the
+  upstream states, that reset applies no keyframe, that nothing paces wall-clock time, that no camera or sensor
+  stream is served, that it was not compared with the real engine, and that no physical robot is modelled.
+* **Real simulator (`fidelity_by_backend["sim"] = {...}`, F1).** The implicit `sim` backend imports the real
+  `mujoco` library and loads the same scene with `MjModel.from_xml_path`; it steps with `mujoco.mj_step` and resets
+  with `mj_resetData` + `mj_forward`. The contract is engine `mujoco`, level F1 (rigid-body dynamics with contacts
+  from `kbot.xml:68-160`, `:136`, `:162` and the floor at `scene_mjx_feetonly_flat_terrain.xml:22-25`; position
+  actuators at `kbot.xml:175-196`), determinism `none` with seed control `none` (the raw MJCF declares no random
+  draw, and the reset ignores the class-contract seed), timestep 2 ms (MuJoCo's default, not an upstream-stated
+  value; the upstream ZBot environment's `sim_dt` 0.002 s at `playground/zbot/joystick.py:22` belongs to a
+  different robot), `realtime_factor` 0, clock `lockstep`, reset `full`, and snapshot/restore through the SDK MuJoCo
+  bridge's integration checkpoint. Its gaps say that the upstream runner also imports `mujoco.mjx`
+  (`playground/common/runner.py:17-23`) while this backend steps the raw MJCF with the C MuJoCo library, that no sensor or
+  noise value is published so F2 is not claimed, that the 2 ms step and the timing/clock/reset/snapshot behaviour
+  are served deployment rather than upstream constants, that no camera or sensor stream is served, and that no
+  physical K-Bot was compared.
 
 ## Safety
 

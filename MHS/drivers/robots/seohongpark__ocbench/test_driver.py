@@ -3,7 +3,7 @@
 Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): MuJoCo, dm_control,
 Gymnasium and ocbench are not installed where the gate runs, so nothing here compares the fake with the upstream
 environment.  The 7 action values and 28 observation values are the fake's test data; the sourced shapes are in
-facts.md.
+facts.md.  The simulator contract is read from the driver class only; no simulator is opened.
 """
 
 import math
@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.driver.loader import driver_class
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -96,12 +97,25 @@ class BlockSingleTask1Cases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:block-cpu-single-task1-v0", "F1"))
+                         ("analytic:FakeBlockEnv (pure Python kinematic stand-in, no MuJoCo)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (20.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_simulator_contract_is_declared_and_distinct(self) -> None:
+        cls = driver_class(HERE)
+        fake = cls.fidelity
+        sim = cls.fidelity_by_backend["sim"]
+        self.assertEqual(fake["fidelity_level"], "F0")
+        self.assertTrue(fake["engine"].startswith("analytic:FakeBlockEnv"))
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("mujoco", "F1"))
+        self.assertEqual(sim["determinism"]["kind"], "seeded")
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]),
+                         (2.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertNotEqual(fake, sim)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

@@ -11,9 +11,11 @@ and :48-49), and the bridge writes it before running ``mj_step`` for ``ticks``. 
 The device is simulated (R0): there is no hardware backend and no physical robot is driven.  The MJCF is read from the
 read-only clone at the pinned commit and is not copied into this package.  MuJoCo is not installed where the acceptance
 gate runs, so ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py), which reads the model shape
-from the same MJCF but integrates a placeholder motion instead of the engine's physics; the fidelity ``gaps`` below
-state every difference.  A backend name that ``backends`` does not list (``sim``) imports the real ``mujoco`` module
-and loads the same file; that path was not run here.
+from the same MJCF but integrates a placeholder motion instead of the engine's physics.  The class-level ``fidelity``
+is that stand-in's F0 contract and its ``gaps`` state every difference.  A backend name that ``backends`` does not list
+(``sim``) imports the real ``mujoco`` module and loads the same file; ``fidelity_by_backend["sim"]`` is the real
+engine's F1 contract.  The fake and the sim backend are different implementations, so an agent can tell the stand-in
+from the simulator in the manifest; that path was not run here.
 
 Every Fact cites a line of the clone at commit 863bd473bc478e93cb05bbef22fcbf5905fb977d.  This package is
 model-authored and unreviewed: it is checked on the fake backend only, and nothing here ran the MuJoCo engine or a
@@ -80,42 +82,116 @@ class PlanarReach(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: after an e-stop no step or reset is accepted until "
                   "mhs.safety.reset clears the latch, and the integration state stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity FID-002).  The bridge derives the engine,
-    #: the determinism kind, the timestep and the lockstep clock; the gaps below are this package's.
+    #: The fake backend's contract (the gate serves this backend).  The stand-in in fake.py is not MuJoCo and its
+    #: integration is a placeholder, so the level is F0 (driver-authoring.md, the fidelity_by_backend paragraph;
+    #: 05-fidelity.md FID-002 and FID-041).  The real simulator's contract is ``fidelity_by_backend["sim"]`` and
+    #: does not inherit these gaps.
     fidelity = {
-        "engine": "mujoco:planar_reach",
-        "fidelity_level": "F1",
+        "engine": "analytic:fake_mujoco (placeholder first-order joint motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates the MJCF deterministically from the reset state and the model has no random "
-                     "element, so the same ctrl sequence and tick count repeat the trajectory.  The bridge takes no "
-                     "seed input: a reset restores the model defaults and no seed selects a different start.  The "
-                     "package's fake backend is deterministic too, but its placeholder motion is not the engine's "
-                     "physics.",
+            "notes": "fake.py draws no random number: mj_resetData restores fixed zeros and mj_step applies the same "
+                     "placeholder first-order update for the same ctrl sequence, so a reset repeats the stand-in "
+                     "exactly. That repeatability is fake.py's, not MuJoCo's; cap.world.reset.v1 accepts a seed for "
+                     "the class contract and ignores it, so no seed selects a different state.",
         },
+        #: fake.py parses the model's <option timestep="0.002"/> (planar_reach.xml:3) and steps that value; the
+        #: placeholder fraction 0.05 is fake.py's own.
         "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses planar_reach.xml for the "
-            "2 ms step, the two hinge coordinates and the two motor ctrlranges and gears, then moves each joint "
-            "toward gear * ctrl; it resolves no inertia, contact, friction, damping, armature or RK4 integration, "
-            "so no trajectory here is a MuJoCo result",
-            "the bridge's reset calls mj_resetData and starts from the model defaults (zero qpos and qvel), not "
-            "from the upstream environment's reset: env.py:116-117 draws both joint positions from -0.35 to 0.35 rad "
-            "and both velocities from a normal distribution with scale 0.02, and env.py:195-206 samples and writes "
-            "a target that the bridge never moves",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses "
+            "planar_reach.xml for the 2 ms step, the two hinge coordinates and the two motor ctrlranges and gears, "
+            "then moves each joint toward gear * ctrl; it resolves no inertia, contact, friction, damping, armature "
+            "or RK4 integration, so no trajectory here is a MuJoCo result",
+            "the fake resets to zero qpos and qvel with mj_resetData and does not apply the upstream environment's "
+            "seeded start: env.py:109 seeds self.np_random through Gymnasium's reset(seed), and env.py:116-117 draws "
+            "the joint positions from -0.35 to 0.35 rad and the velocities from a normal distribution with scale "
+            "0.02; env.py:195-206 samples and writes a target the fake never moves",
             "the upstream environment's 12-number observation (env.py:49-51), its reward shaping "
-            "(env.py:227-235) and its 0.035 m success threshold (env.py:35, :144) are not served: "
-            "cap.world.step.v1 returns the bridge's {time, qpos, qvel} observation and the world state "
-            "{time_ms, qpos, qvel, ctrl, tick, timestep_ms, seed}",
+            "(env.py:227-235), its 0.035 m success threshold and truncation (env.py:35, :144-146) and its "
+            "frame_skip 10 control period (env.py:33, :134-135) are not served: cap.world.step.v1 advances one "
+            "2 ms placeholder step per tick and returns the bridge's {time, qpos, qvel} observation and the world "
+            "state {time_ms, qpos, qvel, ctrl, tick, timestep_ms, seed}",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the model's 2 ms step only; "
             "the environment's render_fps 50 (env.py:57) is a rendering rate, not the integration rate",
-            "no rendering, camera, viewer or sensor publication is served, only the integration state",
-            "the model is a simulation asset for a two-link planar arm: no physical robot is modelled or controlled "
-            "and nothing here was validated against hardware",
+            "no rendering, camera, viewer or sensor publication is served, only the integration state (the "
+            "upstream render method is env.py:162-178)",
+            "snapshot and restore use the stand-in's own integration state (time, qpos, qvel and ctrl), not "
+            "MuJoCo's full integration state, and the upstream defines no snapshot or restore",
+            "the fake was not compared with MuJoCo and the model is a simulation asset for a two-link planar arm: "
+            "no physical robot is modelled or controlled and nothing here was validated against hardware",
         ],
+    }
+    #: The real simulator's complete contract, served by the real ``mujoco`` module.  The upstream imports MuJoCo
+    #: (env.py:24), loads the MJCF with mujoco.MjModel.from_xml_path and creates MjData (env.py:76-77), and steps it
+    #: with mujoco.mj_step (env.py:134-135); the model declares the RK4 integrator at a 0.002 s timestep
+    #: (planar_reach.xml:3).  The served sim backend is the MuJoCo bridge, which advances only on cap.world.step.v1;
+    #: every value below cites the pinned upstream, and the values the upstream does not state are named in gaps.
+    fidelity_by_backend = {
+        "sim": {
+            #: MuJoCo is the engine: env.py:24 imports it, env.py:76-77 loads MjModel/MjData, env.py:134-135 calls
+            #: mujoco.mj_step; planar_reach.xml:1 names the model and :3 sets the integrator and timestep.
+            "engine": "mujoco:planar_reach",
+            #: F1: the MJCF has a floor plane, masses, joint damping/armature and contact/friction geoms
+            #: (planar_reach.xml:3-8, :22-45) integrated by mj_step (env.py:134-135).  No actuator, sensor or noise
+            #: model beyond the direct motor ctrl (planar_reach.xml:47-50), so F2 is not claimed; no physical device
+            #: was compared, so F3 is not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "exact",
+                "seed_control": "none",
+                "notes": "mujoco.mj_step advances one model from its data state without a random draw "
+                         "(env.py:134-135), and the served bridge reset is mj_resetData, so one reset and step "
+                         "sequence repeats on the same MuJoCo build.  The upstream Gymnasium reset(seed) calls "
+                         "super().reset(seed=seed) (env.py:109), which seeds self.np_random, then draws qpos and "
+                         "qvel (env.py:116-117) and the target (env.py:195-198); the served sim backend is the raw "
+                         "MuJoCo world, not PlanarReachEnv, and its reset takes no seed, so seed_control is none and "
+                         "the upstream random start is not applied.",
+            },
+            #: FID-015 physics timestep: the MJCF sets 0.002 s (planar_reach.xml:3) and env.py:134-135 calls
+            #: mj_step; the environment's frame_skip 10 (env.py:33) makes its control period 20 ms, noted in gaps.
+            "timestep_ms": 2.0,
+            #: The upstream step loops frame_skip mj_step calls and returns without sleeping (env.py:129-137);
+            #: render_fps 50 (env.py:57) is a rendering rate.  The bridge does not pace either.
+            "realtime_factor": 0,
+            #: mjData.time advances only inside mj_step (env.py:134-135); the bridge is lockstep.
+            "clock": "lockstep",
+            #: The upstream reset calls mj_resetData (env.py:110); the served bridge reset calls mj_resetData +
+            #: mj_forward, a full reset to the model defaults.
+            "reset": "full",
+            #: The upstream defines reset (env.py:103) and step (env.py:129) but no snapshot/restore; the SDK
+            #: MuJoCo bridge checkpoints mj_getState/mj_setState integration state (sim.lock.json resolves
+            #: mujoco 3.17.0), which this driver serves on the sim backend.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts: mj_step integrates the model's floor plane, masses, joint "
+                "damping and armature, and the geoms' contact and friction parameters (planar_reach.xml:3-8, "
+                ":22-45; env.py:134-135).  There is no actuator, sensor or noise model beyond the direct motor "
+                "controls (planar_reach.xml:47-50), so F2 is not claimed",
+                "timestep_ms 2.0 is the MJCF physics timestep (planar_reach.xml:3); the upstream environment applies "
+                "frame_skip 10 mj_step calls per control step (env.py:33 and :134-135), a 20 ms control period this "
+                "raw-world driver does not apply: one cap.world.step.v1 tick is one mj_step of 2 ms",
+                "the served sim backend is the raw MuJoCo world, not PlanarReachEnv: its 12-number observation "
+                "(env.py:49-51), reward shaping (env.py:227-235), 0.035 m success threshold and truncation "
+                "(env.py:35, :144-146), target sampling (env.py:195-198) and optional domain randomization "
+                "(env.py:208-218) are not applied",
+                "the upstream reset(seed) seeds self.np_random through Gymnasium's reset (env.py:109) and draws "
+                "random qpos and qvel (env.py:116-117) and a target (env.py:195-198); the served reset is "
+                "mj_resetData and takes no seed, so the random start and its seed control are not applied",
+                "no wall-clock pacing: realtime_factor 0 and clock lockstep, because mj_step is called as fast as "
+                "the command runs (env.py:129-137); render_fps 50 (env.py:57) is a rendering rate, not the "
+                "integration rate",
+                "no rendering, camera, viewer or sensor publication is served; the upstream render method "
+                "(env.py:162-178) is not part of this backend",
+                "snapshot_restore is the SDK MuJoCo bridge's mj_getState/mj_setState integration checkpoint, not an "
+                "upstream method: the upstream defines reset (env.py:103) and step (env.py:129) only",
+                "no physical planar arm was compared and no validation record exists: F3 is not claimed",
+            ],
+        },
     }

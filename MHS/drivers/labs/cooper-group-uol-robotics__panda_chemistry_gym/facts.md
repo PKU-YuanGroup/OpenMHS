@@ -36,12 +36,25 @@ environment (`Box(-1.0, 1.0)` with four elements: `action.values`, with no sourc
 `action_space of the fake backend .fake:FakeCappingEnv`). `ticks` is bounded by the bridge (1 to `max_ticks`, 10000 by
 default). The device is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `pybullet:panda_chemistry_gym/Capping-v1`, level F1
-(PyBullet rigid-body dynamics with contacts in the upstream model), determinism `seeded` with `seed_control`
-`parameter` on the fake (the upstream task draws its offsets from Python's global random, `Capping_Task.py:172-173`),
-physics timestep 2 ms with 50 substeps (100 ms control interval, `pybullet.py:25-54`), `realtime_factor` 0, clock
-`lockstep`, reset `full`, no snapshot and restore. The gaps say what the fake does not model and that it was not
-compared with the upstream environment.
+Fidelity contract (`driver.py`): the class-level `fidelity = {...}` is the FAKE backend's own F0 contract: engine
+`analytic:FakeCappingEnv (pure Python kinematic stand-in, no PyBullet)`, no dynamics, determinism `seeded` with
+`seed_control` `parameter` on the fake (its `reset(seed)` reseeds Python's `random.Random`; `cap.world.seed.v1`
+stores the seed for the next reset), timestep 2 ms copied from the upstream physics step as a placeholder,
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot/restore, and gaps saying what the stand-in leaves
+out and that it was not compared with the upstream environment.
+
+`fidelity_by_backend["sim"]` is the REAL upstream simulator's complete contract: engine `pybullet`
+(`pybullet.py:34,38,39-40,51-54`), level F1 (PyBullet rigid-body dynamics with contacts;
+`Capping_Task.py:206-209` reads the cap/cap-holder contact points), determinism `statistical` with `seed_control`
+`none` (`reset(seed)` seeds `task.np_random` at `core.py:269-274`, but `Capping.reset` draws its placement offsets
+from Python's global random at `Capping_Task.py:11,172-173` and the constructor calls `reset()` without a seed at
+`core.py:232`), physics timestep 2 ms with 50 substeps and a 100 ms control interval (`pybullet.py:38-40,46-54`),
+`realtime_factor` 0 (step does not sleep, `pybullet.py:51-54`; only human rendering sleeps, `pybullet.py:117-119`),
+clock `lockstep`, reset `full` (`core.py:269-274`, `panda.py:95-99`, `Capping_Task.py:169-188`) and no
+snapshot/restore (the upstream's `save_state`/`restore_state` are PyBullet state ids, `core.py:276-287` and
+`pybullet.py:60-75`, not the bridge's JSON checkpoint). Its gaps say the real simulator does not model actuator or
+sensor dynamics, is not wall-clock paced, does not expose rendering through the `cap.world.*` classes, and was not
+compared with a physical Panda or laboratory task.
 
 Sim path (`driver.py`): `env_module = "custom_envs"` names the module whose import runs the module-level
 registration at `custom_envs/__init__.py:6-19` (the id is looked up in legacy `gym`). The `sim` backend

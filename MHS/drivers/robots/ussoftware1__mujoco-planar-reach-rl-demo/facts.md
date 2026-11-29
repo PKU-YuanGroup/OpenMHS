@@ -40,14 +40,27 @@ The device is simulated (R0), so no limit is `operator_required` and there is no
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `mujoco:planar_reach`, level F1 (rigid-body MJCF, no rendering or sensor
-publication), determinism `exact` with seed control `none`, timestep 2 ms
-(`mujoco_planar_reach_rl/assets/planar_reach.xml:3`), `realtime_factor` 0, clock `lockstep`, reset `full`, snapshot
-and restore supported through the bridge's integration state.  The gaps say that the fake backend is not the engine,
-that the bridge's reset does not reproduce the environment's random start
-(`mujoco_planar_reach_rl/env.py:116-117`) or its sampled target (`:195-206`), that the environment's 12-number
-observation, reward and success threshold are not served, that nothing paces wall-clock time, that no rendering or
-sensor stream is served, and that no physical arm is modelled.
+`driver.py` declares two contracts.  The class-level `fidelity` is the fake backend's F0 contract: engine
+`analytic:fake_mujoco (placeholder first-order joint motion, no MuJoCo)`, level F0 because the stand-in does not
+integrate MuJoCo's dynamics, determinism `exact` with seed control `none` (fake.py makes no random draw and the bridge
+reset ignores the seed), timestep 2 ms (`mujoco_planar_reach_rl/assets/planar_reach.xml:3`), `realtime_factor` 0,
+clock `lockstep`, reset `full`, and snapshot/restore through the stand-in's own time/qpos/qvel/ctrl state.  Its gaps
+say that the fake is not the engine, that its reset does not apply the upstream seeded start
+(`mujoco_planar_reach_rl/env.py:109` and `:116-117`) or the sampled target (`:195-206`), that the environment's
+12-number observation, reward, success threshold and frame-skip control period are not served, that nothing paces
+wall-clock time, that no rendering or sensor stream is served, and that no physical arm is modelled or compared.
+
+`fidelity_by_backend["sim"]` is the real simulator's complete F1 contract: engine `mujoco:planar_reach` (the upstream
+loads `MjModel` with `mujoco.MjModel.from_xml_path` at `mujoco_planar_reach_rl/env.py:76-77` and steps it with
+`mujoco.mj_step` at `:134-135`), level F1 for the rigid-body model with contacts, timestep 2 ms
+(`mujoco_planar_reach_rl/assets/planar_reach.xml:3`), `realtime_factor` 0, clock `lockstep`, reset `full` (the
+upstream `mj_resetData` is at `env.py:110`), and snapshot/restore through the SDK MuJoCo bridge's integration-state
+checkpoint (the upstream defines no such method).  Its determinism is `exact` with seed control `none`: the served
+backend is the raw MuJoCo world, whose reset is `mj_resetData`, so the upstream `reset(seed)` at `env.py:109` and its
+random start and target (`:116-117`, `:195-198`) are not applied.  Its gaps state the F1 limits (rigid-body and
+contact dynamics only; no actuator, sensor or noise model beyond the direct motors), the 20 ms `frame_skip` control
+period and the upstream seeded random reset/target that are not applied, no wall-clock pacing, no rendering, no
+upstream snapshot method, and no physical arm comparison, so F2 and F3 are not claimed.
 
 ## Safety
 

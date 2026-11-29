@@ -45,13 +45,23 @@ derives from `Box(-1, 1)` (`action.values` per element, with the source `upstrea
 device is simulated (R0, isolated simulation stepping), so no limit is `operator_required` and no `site-limits.example.json`
 is needed.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): the default (fake) backend's engine is
-`pybullet:KukaBlockStackParallelGripSparseReward-v0 (kinematic fake stand-in)`, level F0 (placeholder kinematic
-transitions, no PyBullet, contacts, actuators or sensors), determinism `seeded` with `seed_control` `parameter`,
-timestep 40 ms (`dt = timestep * frame_skip = 0.002 * 20`, `base_env.py:112-118`), `realtime_factor` 0, clock
-`lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled and that the fake was not
-compared with the upstream environment. The `sim` backend runs the real PyBullet environment, which this F0 contract
-does not describe; the gaps say so and no sim trajectory was measured here.
+Fidelity contract (`driver.py`): the class-level `fidelity` is the fake backend's own F0 contract. Its engine is
+`analytic:FakeKukaBlockStackEnv (pure Python stand-in; upstream KukaBlockStackEnv.step not called)`, its level F0
+(placeholder kinematic transitions, no PyBullet, contacts, actuators or sensors), determinism `seeded` with
+`seed_control` `parameter`, timestep 40 ms (`dt = timestep * frame_skip = 0.002 * 20`, `base_env.py:112-118`),
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot or restore. Its gaps say what the stand-in leaves out
+and that it was not compared with the simulator.
+
+The `sim` backend's own contract is `fidelity_by_backend["sim"]`: engine `pybullet:KukaBlockStackParallelGripSparseReward-v0`
+(`base_env.py:203-220`, `kuka.py:222-225`), level F1 (PyBullet rigid-body dynamics with contacts, no actuator, sensor or
+noise model claimed), determinism `seeded` with `seed_control` `parameter` (`base_env.py:15-24,120-122`;
+`kuka_multi_step_base_env.py:223-240`; `kuka_multi_step_envs.py:34-46`), timestep 40 ms (`dt = 0.002 * 20 = 0.04 s`,
+`base_env.py:112-118`, also the PyBullet `fixedTimeStep` with `numSubSteps` 20 at `base_env.py:217-219`),
+`realtime_factor` 0 (`base_env.py:38,220`), clock `lockstep`, reset `full` (`base_env.py:124-128`), no snapshot or
+restore. Its gaps name the omissions (five `p.stepSimulation` calls per action, no per-action duration stated, the
+gym `TimeLimit` horizon, the non-image configuration) and that no physical device was compared; the fake is a
+separate F0 stand-in. The `sim` backend runs the real PyBullet environment; no sim trajectory was measured here and
+the orchestrator's `--backend sim` run is the evidence.
 
 The `sim` backend is `_build_sim_env` in `driver.py`: it calls the upstream's documented
 `make_env(task='block_stack')` (`README.md:62`, `pybullet_multigoal_gym/__init__.py:4-11,178`). Importing

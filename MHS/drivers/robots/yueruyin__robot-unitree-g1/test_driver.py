@@ -7,7 +7,7 @@ installed where the gate runs, so nothing here compares the stand-in with the re
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -114,11 +114,24 @@ class UnitreeG1Cases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:g1_53dof scene", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        self.assertEqual(fidelity["fidelity_level"], "F0")       # the stand-in has no dynamics
+        self.assertIn("analytic:FakeMujoco", fidelity["engine"])
+        self.assertEqual(fidelity["determinism"]["kind"], "none")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (2.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+
+    def test_the_real_simulator_has_its_own_fidelity_contract(self) -> None:
+        driver = load_driver(HERE, backend="fake")
+        self.addCleanup(driver.close)
+        sim = type(driver).fidelity_by_backend["sim"]
+        fake = type(driver).fidelity
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("mujoco", "F1"))
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("none", "none"))
+        self.assertNotEqual(dict(sim), dict(fake))
+        for member in ("fidelity_level", "engine", "timestep_ms", "realtime_factor", "clock", "reset",
+                       "snapshot_restore", "gaps"):
+            self.assertIn(member, sim)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

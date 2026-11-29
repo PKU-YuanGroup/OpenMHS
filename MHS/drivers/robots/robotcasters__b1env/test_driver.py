@@ -151,7 +151,7 @@ class UnitreeB1Cases(unittest.TestCase):
         self.assertEqual(fidelity["determinism"]["seed_control"], "none")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 240.0, places=6)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
-        self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("partial", False))
+        self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:

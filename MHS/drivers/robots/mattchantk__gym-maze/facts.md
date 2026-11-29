@@ -31,15 +31,24 @@ environment (`Discrete(4)`: `action.index` from 0 to 3, with no source and the r
 `action_space of the fake backend .fake:FakeMazeEnvSample5x5`). The device is simulated (R0), so no
 limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gym_maze:maze-v0`, level F0 (a kinematic
-grid transition, no physics and no continuous time, so `timestep_ms` is 0 and the model is event
-driven), determinism `exact` with `seed_control` `none` (the fixed sample maze does not draw from the
-generator that `MazeEnv.seed` installs; the bridge's state hash also counts the episode, so two runs
-compare from a fresh world or the same episode ordinal), `realtime_factor` 0, clock `lockstep`, reset
-`full`, no snapshot and restore. The gaps say what is not modelled: physics, wall-clock pacing, the
-pygame viewer and the rgb_array image, the raw class's four-tuple step versus the fake's emulation of
-the registered 2000-step TimeLimit, the random/portal/loop variants, and that the fake was never
-compared with a run of the upstream environment.
+Fidelity contract: `driver.py` `fidelity` is the FAKE backend's contract. The fake is a pure-Python
+grid stand-in with no gym, pygame or numpy, so it is F0; engine
+`analytic:FakeMazeEnvSample5x5`, determinism `exact` with `seed_control` `none` (its `seed()` stores a
+Python generator that reset and step never draw from), `timestep_ms` 0 (event driven),
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot/restore. Its gaps name the missing
+dynamics, wall-clock pacing and rendering, the fact that it was never compared with the upstream
+environment, its emulation of the registered 2000-step TimeLimit, the fixed 5x5 sample only, and that
+no physical device is modelled.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's own contract: `maze-v0` builds
+`MazeEnvSample5x5` on the fixed `maze2d_5x5.npy` maze, and `MazeEnv.step` calls
+`MazeView2D.move_robot` (numpy grid transitions, no physics engine), so it is also F0. It is
+deterministic (`exact`, `seed_control` `none`): the maze is fixed and the `np_random` generator that
+`MazeEnv.seed` installs is never used by reset or step. `timestep_ms` 0 is the event-driven value; the
+upstream states no timestep or frame-skip constant. `realtime_factor` 0 and clock `lockstep`; reset
+`full`; snapshot/restore false (no get_state/set_state). The gaps say what the real simulator does not
+model (dynamics, contacts, actuators, sensors, wall-clock pacing, rendering through the served
+contract, the random/portal/loop variants) and that no physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (there is no native stop); after
 it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state stays

@@ -42,12 +42,25 @@ class contract but MuJoCo does not use it.
 
 ## Fidelity
 
-`driver.py` publishes engine `mujoco:g1_29dof`, level F1, determinism `seeded` with `seed_control` `none`,
-`realtime_factor` 0, clock `lockstep`, reset `full` and snapshot/restore available (the bridge's qpos/qvel/ctrl/time
-fallback; the stand-in implements no `mj_getState`/`mj_setState`). The time step is derived from the loaded model: the
-scene and the included model declare no `<option timestep>`, the stand-in reports MuJoCo's default, and the upstream
-simulator overwrites `model.opt.timestep` with 0.005 s (`mujoco.py:148`). The `gaps` in `driver.py` list every
-difference between the stand-in and MuJoCo, and no trajectory was compared with the real engine.
+`driver.py` publishes two contracts. The class-level `fidelity` is the fake backend's: engine
+`analytic:FakeMujoco (stand-in mujoco module, placeholder velocity integration, no MuJoCo)`, level F0, determinism
+`exact` with `seed_control` `none`, `timestep_ms` 2 (the stand-in's placeholder copy of MuJoCo's library default,
+because the scene and included model declare no `<option timestep>`), `realtime_factor` 0, clock `lockstep`, reset
+`full` and snapshot/restore available through the bridge's basic checkpoint profile (the stand-in implements no
+`mj_getState`/`mj_setState`). Its `gaps` list every difference between the stand-in and MuJoCo.
+
+`fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco:g1_29dof`, level F1, determinism
+`none` with `seed_control` `none` (the upstream `seeding()` helper at `humanoidverse/utils/common.py:100-108` is not
+called: its only call is commented out at `humanoidverse/hydra_server.py:160-165`, and the reset/domain randomization
+use unseeded torch RNG), `timestep_ms` 5 ms (the upstream `load_assets` overwrites `model.opt.timestep` with 0.005 s at
+`humanoidverse/simulator/mujoco/mujoco.py:148`; `setup` derives `sim_dt = 1/fps` at `:57` with fps 200 in
+`humanoidverse/config/simulator/mujoco.yaml:15`), control period 20 ms (`control_decimation` 4 in
+`humanoidverse/config/simulator/mujoco.yaml:16`; the loop at
+`humanoidverse/envs/legged_base_task/legged_robot_base.py:235`), `realtime_factor` 0, clock `lockstep`, reset `full`,
+snapshot/restore through the bridge's MuJoCo integration-state codec, and gaps that include the direct-load caveat
+(the served bridge loads the MJCF directly and the model declares no `<option timestep>`, so it would take MuJoCo's
+2 ms default), the upstream control loop that this package does not run, no seed control, no wall-clock pacing, and no
+physical G1 comparison.
 
 ## Safety
 

@@ -8,7 +8,7 @@ import math
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -117,13 +117,28 @@ class SimpleDroneCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("custom:drone_sim.sim.drone", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        # The fake is a pure-Python stand-in, not the upstream step: its published contract is F0.  The real
+        # simulator's F1 contract is the separate fidelity_by_backend["sim"] entry, which this fake run cannot see.
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertIn("FakeSimpleDroneEnv", fidelity["engine"])
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
+        self.assertEqual(fidelity["determinism"]["seed_control"], "none")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (4.0, 0, "lockstep"))
-        self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
-        self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+        self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("partial", False))
+        self.assertTrue(any("absence of the upstream's own dynamics step" in gap for gap in fidelity["gaps"]))
+        driver = load_driver(HERE, backend="fake")
+        self.addCleanup(driver.close)
+        sim = driver.fidelity_for("sim")
+        self.assertEqual(sim["fidelity_level"], "F1")
+        self.assertIn("custom:drone_sim.sim.drone:Drone", sim["engine"])
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("exact", "none"))
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (4.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("partial", False))
+        self.assertTrue(any("no contact, ground or obstacle model" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("no physical device" in gap.lower() for gap in sim["gaps"]))
+        self.assertNotEqual(sim["engine"], fidelity["engine"])
+        self.assertNotEqual(sim["gaps"], fidelity["gaps"])
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

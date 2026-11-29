@@ -32,12 +32,15 @@ position actuator, `actuator_ctrlrange`). The intervals are declared in
 The class source is `upstream_code` and the reference is the model file, so no driver-declared or
 `operator_required` bound is needed.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not MuJoCo. It reads the model file
-for the joint dimensions, the actuator count and the control ranges, but its integration is a placeholder
-motion of each actuated hinge toward its control value, and it resolves no mesh, contact, equality or tendon
-constraint. The model's base free joint is commented out and the only free body is a ball. MuJoCo was not
-importable where the gate ran, so no trajectory was compared with the real engine. The gaps are listed in the
-`fidelity` attribute of `driver.py`; a site that needs MuJoCo's physics runs the driver with a backend that
-imports MuJoCo.
+Fidelity: the class-level `fidelity` is the fake backend's own contract (F0). The fake is a stand-in for the
+MuJoCo library (fake.py), not MuJoCo: it reads the model file for the joint dimensions, the actuator count, the
+control ranges and the 2 ms timestep, but its integration is a placeholder motion of each actuated hinge toward
+its control value, and it resolves no mesh, contact, equality, tendon or sensor constraint. The real simulator's
+contract is `fidelity_by_backend["sim"]` (F1, the `mujoco` library stepping `Adroit_hand.xml` with
+`mujoco.mj_step`); it does not inherit the fake's engine or gaps. The model's base free joint is commented out
+and the only free body is a ball, so the 4-DOF arm of the README is not in this scene. The clone states no seed
+control or determinism claim; the served reset restores the model defaults with `mj_resetData`/`mj_forward` and
+does not use a seed. `sim.lock.json` records the real-simulator run; the fake was not compared with MuJoCo or
+with physical hardware.
 
 Tags: adroit, dexterous-hand, mujoco, robot, shadow-hand, simulation, tendon-driven

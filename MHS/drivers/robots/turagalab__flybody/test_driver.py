@@ -73,10 +73,14 @@ class FlyBodyCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco", "F1"))
+        # The class-level contract is the fake's: the stand-in publishes F0, not the real simulator's MuJoCo F1
+        # contract (that one is fidelity_by_backend["sim"] and is checked by the sim gate).
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:fake_mujoco (stand-in mujoco module, no MuJoCo engine)", "F0"))
+        self.assertEqual((fidelity["determinism"]["kind"], fidelity["determinism"]["seed_control"]), ("exact", "none"))
         self.assertEqual(fidelity["timestep_ms"], 0.1)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"], fidelity["reset"]), (0, "lockstep", "full"))
-        self.assertGreaterEqual(len(fidelity["gaps"]), 5)           # the stand-in, the meshes, the ctrlrange, dm_control
+        self.assertGreaterEqual(len(fidelity["gaps"]), 5)           # absence of dynamics, ctrlrange, meshes, dm_control
 
     def test_the_step_is_bounded_by_the_model_control_ranges(self) -> None:
         # fruitfly.xml:11 makes every actuator ctrl-limited and the default classes give the ranges; the stand-in

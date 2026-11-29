@@ -93,6 +93,13 @@ DEFAULT_SEED = 77
 #: (1/240 s); both are constructor defaults (template_env.py:42-43), so the
 #: deployed value is configurable and the fake repeats the defaults.
 TIMESTEP_MS = 1000.0 * 10.0 / 240.0
+#: The real simulator's physics step: ``time_step`` defaults to 1/240 s
+#: (template_env.py:42) and is installed with p.setTimeStep because the world
+#: is constructed with real_time_sim False (template_env.py:59-61;
+#: world.py:222-225).  One environment call runs ``sim_steps`` of them
+#: (template_env.py:43, :176-177), so ``timestep_ms`` names the physics step
+#: and the sim gaps state the control period (FID-015).
+PHYSICS_TIMESTEP_MS = 1000.0 / 240.0
 #: Camera fields of an upstream sensor observation (template_env.py:197-202).
 CAMERA_FIELDS = frozenset({"rgb", "depth", "seg"})
 #: Camera arrays at or above this many elements use the lossless envelope.
@@ -214,6 +221,10 @@ class GripPickAndPlace(Driver):
     resource_id = "world"
     mode = "simulated"
     risk = "R0"
+    #: This driver publishes a different fidelity contract per backend (the class contract is the fake; the sim
+    #: contract is in ``fidelity_by_backend``). The gate therefore needs an instance to read the selected
+    #: backend's contract; building one does not open the backend or import pybullet.
+    _needs_instance = True
     native = "grip.environments.pick_and_place_env:PickAndPlaceEnvironment"
     backends = {"fake": ".fake:FakePickAndPlaceEnvironment", "sim": ".sim:open_sim"}
     display_name = "Grip PickAndPlaceEnvironment (pybullet)"
@@ -304,6 +315,97 @@ class GripPickAndPlace(Driver):
             "no physical device is modelled and nothing was validated against one",
         ],
     }
+    #: The REAL simulator's contract, selected on ``--backend sim``.  It is separate from the class-level
+    #: fake contract above because ``sim.py`` builds the upstream ``PickAndPlaceEnvironment``; the two
+    #: implementations do not share a fidelity claim.
+    #: ``engine`` pybullet: the clone imports pybullet (template_env.py:7; world.py:2) and the world's
+    #: step is ``p.stepSimulation`` (world.py:200-208), called once per world.step from step
+    #: (template_env.py:176-177).
+    #: ``fidelity_level`` F1: pybullet integrates the free duck body (pick_and_place_env.py:55-69;
+    #: object.py:228-230 sets its base mass) with friction (object.py:300-315) and contacts
+    #: (bullet_robot.py:1295-1308 reads p.getContactPoints).  No actuator, sensor or noise model is
+    #: declared, so F2 is not claimed.
+    #: ``determinism`` seeded/none: the constructor reads seed (default 77) and calls random.seed and
+    #: np.random.seed once (template_env.py:34-37); reset takes no seed (template_env.py:148) and only
+    #: restores the saved world state (template_env.py:149; world.py:325-342) without reseeding.  The
+    #: driver serves no cap.world.seed.v1, so the seed is fixed at construction; see the notes.
+    #: ``timestep_ms`` 1/240 s: ``time_step`` defaults to 1/240 (template_env.py:42) and is installed
+    #: with p.setTimeStep because real_time_sim is False (template_env.py:59-61; world.py:222-225).
+    #: One native step runs ``sim_steps`` (10) of those steps (template_env.py:43, :176-177), a
+    #: 41.666... ms control period; the gaps name it because FID-015 makes timestep_ms the physics step.
+    #: ``realtime_factor`` 0 and ``clock`` lockstep: step loops p.stepSimulation with no sleep or
+    #: real-time thread (template_env.py:59-61, :176-177; world.py:200-208, :222-225).
+    #: ``reset`` full: reset restores the world state and resets the panda (template_env.py:148-155;
+    #: world.py:336-342; panda_robot.py:86-91).
+    #: ``snapshot_restore`` false: the driver binds no snapshot/restore; BulletWorld's save/restore
+    #: state (world.py:325-342) is internal and used by reset, not the served checkpoint.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet:BulletWorld (p.stepSimulation)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "none",
+                "notes": "The constructor reads seed (default 77) and calls random.seed(seed) and "
+                         "np.random.seed(seed) once (grip/environments/template_env.py:34-37). reset() takes no "
+                         "seed argument (grip/environments/template_env.py:148) and restores the saved world state "
+                         "(grip/environments/template_env.py:149; grip/robot/world.py:336-342) without reseeding, "
+                         "and the driver serves no cap.world.seed.v1, so the seed is fixed at construction and no "
+                         "run-time seed control is exposed. The served step advances pybullet by the fixed "
+                         "1/240 s physics step with real_time_sim False (grip/environments/template_env.py:42, "
+                         ":59-61, :176-177; grip/robot/world.py:200-208, :222-225), so no wall-clock pacing or "
+                         "unseeded RNG is involved. The clone states no further determinism guarantee and no "
+                         "upstream trajectory was run or compared here.",
+            },
+            "timestep_ms": PHYSICS_TIMESTEP_MS,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts: step calls p.stepSimulation for every sim_steps world step "
+                "(grip/environments/template_env.py:176-177; grip/robot/world.py:200-208). The free duck body is "
+                "loaded with a non-zero base mass (grip/environments/pick_and_place_env.py:55-69; "
+                "grip/robot/object.py:228-230), friction is set through changeDynamics "
+                "(grip/robot/object.py:300-315) and contact points are read from p.getContactPoints "
+                "(grip/robot/bullet_robot.py:1295-1308). Actuator, sensor and noise dynamics are not modelled: "
+                "joints are position-controlled with fixed gains (grip/robot/bullet_robot.py:859-910), the camera "
+                "renders with hardware OpenGL (grip/sensors/camera.py:153-218), and the reward is 0.0 unless a "
+                "reward function is set (grip/environments/template_env.py:181), so F2 is not claimed",
+                "at the constructor defaults, timestep_ms is the 1/240 s physics step "
+                "(grip/environments/template_env.py:42; grip/robot/world.py:225); one cap.world.step.v1 tick is "
+                "one native environment call, which runs sim_steps (10) world steps "
+                "(grip/environments/template_env.py:43, :176-177), a 41.666... ms control period at those "
+                "defaults. Both numbers are configurable per environment instance; the served instance's values "
+                "are appended below (FID-015 names the physics step)",
+                "determinism is seeded, not a replay guarantee: the constructor seeds Python's random and NumPy "
+                "once (grip/environments/template_env.py:34-37), reset has no seed argument "
+                "(grip/environments/template_env.py:148-155) and does not reseed, and the driver serves no "
+                "cap.world.seed.v1. The clone states no determinism guarantee for pybullet and no upstream "
+                "trajectory was run or compared here",
+                "reset is full for the simulation state: it restores the state saved by the first world.step "
+                "(grip/environments/template_env.py:149; grip/robot/world.py:205-206, :325-342) and resets the "
+                "panda joints to home (grip/environments/template_env.py:150; grip/robot/panda_robot.py:86-91; "
+                "grip/robot/bullet_robot.py:687-698). It does not rebuild the world or reseed the RNG",
+                "snapshot_restore is false: the driver binds no mhs.snapshot/mhs.restore. BulletWorld has internal "
+                "saveState/restoreState used by reset (grip/robot/world.py:325-342), not a portable checkpoint",
+                "camera observations are the upstream 512x512 rgb, depth and seg arrays "
+                "(grip/sensors/camera.py:18-19, :153-218; grip/environments/template_env.py:190-204), carried by "
+                "this driver as lossless base64 envelopes with dtype, shape and raw bytes rather than a physical "
+                "sensor model; the fake omits cameras",
+                "no wall-clock pacing: real_time_sim is False (grip/environments/template_env.py:59-61; "
+                "grip/robot/world.py:222-225) and step has no sleep; clock is lockstep because only world.step "
+                "advances the simulation (grip/environments/template_env.py:176-177; grip/robot/world.py:200-208). "
+                "The 'open'/'close' gripper path that sleeps (grip/robot/panda_gripper.py:69-88) is not exposed by "
+                "this driver's numeric gripper command",
+                "the real environment needs pybullet, NumPy, open3d, OpenCV and Matplotlib (pyproject.toml:10-24) "
+                "and was not installed or run where the fake gate ran; sim.lock.json records the 2026-11-28 "
+                "simulator run and this contract is from the pinned source, not a new trajectory",
+                "no physical Franka Panda, gripper, tray or duck was modelled or compared, so F3 is not claimed and "
+                "contact/actuator fidelity is not validated against a measured device",
+            ],
+        },
+    }
 
     # ------------------------------------------------------------------ hooks
     def __init__(self, **kwargs):
@@ -312,23 +414,33 @@ class GripPickAndPlace(Driver):
         super().__init__(**kwargs)
         self.options = MappingProxyType(dict(self._config))
 
+    def _fidelity_contract(self, backend=None):
+        """The class fake contract, the selected backend's override and the served configuration."""
+        selected = self.backend if backend is None else backend
+        contract = copy.deepcopy(dict(type(self).fidelity or {}))
+        contract.update(copy.deepcopy(dict(type(self).fidelity_by_backend.get(selected, {}))))
+        contract["gaps"] = list(contract.get("gaps") or [])
+        if selected == "sim":
+            contract["timestep_ms"] = 1000.0 * self._config["time_step"]
+            contract["gaps"].append(
+                "the served instance uses time_step "
+                f"{self._config['time_step']!r} s and sim_steps {self._config['sim_steps']}, so one "
+                "cap.world.step.v1 tick is "
+                f"{1000.0 * self._config['sim_steps'] * self._config['time_step']!r} ms of simulated "
+                "time; timestep_ms names the physics step")
+            contract["gaps"].append(
+                "A tick is one native environment call; physics receipts are not yet L14-accounted")
+        else:
+            contract["timestep_ms"] = 1000 * self._config["sim_steps"] * self._config["time_step"]
+        return contract
+
+    def fidelity_for(self, backend=None):
+        """The contract of the backend being served: the class-level fake, or the sim override."""
+        return self._fidelity_contract(backend)
+
     def _driver_model(self):
         model = copy.deepcopy(super()._driver_model())
-        model.fidelity = copy.deepcopy(model.fidelity)
-        model.fidelity["timestep_ms"] = 1000 * self._config["sim_steps"] * self._config["time_step"]
-        model.fidelity["gaps"].append("A tick is one native environment call; physics receipts are not yet L14-accounted")
-        if self.backend == "sim":
-            model.fidelity.update(engine="pybullet:grip PickAndPlaceEnvironment (unverified live deployment)",
-                                  fidelity_level="F1")
-            model.fidelity["gaps"] = [
-                "real dependency import/construction not executed by this package review",
-                "numeric Panda control only; no open/close strings with extra physics steps",
-                "non-realtime world configured with default Panda gripper; no hardware",
-                "constructor seed is recorded; reset does not reseed or restore RNG state",
-                "one environment call per tick; physics receipt accounting remains unverified",
-                "camera rgb/depth/seg arrays are preserved losslessly as base64 envelopes (dtype, shape, raw "
-                "bytes); the fake omits them",
-                "no portable snapshot/restore or hardware fidelity validation"]
+        model.fidelity = self._fidelity_contract(self.backend)
         return model
 
     def setup(self) -> None:

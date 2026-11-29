@@ -15,9 +15,10 @@ body calls ``register_mw_envs()`` (metaworld/__init__.py:823) and so registers `
 (metaworld/__init__.py:696-706) -- and then ``gymnasium.make(env_id, **env_kwargs)`` through
 ``GymnasiumDriver.open_native``.  That path was not run here.
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002):
-every member of ``device.schema.json`` that applies to a simulator without a physical counterpart.  Every constant
-and rule cites a line of the clone at the pinned commit (c0dafaf1557f31cad3b96ba2b62462f45638f5a5).  This package
+``fidelity`` is the fake backend's contract (F0: a pure-Python kinematic stand-in, no MuJoCo).
+``fidelity_by_backend["sim"]`` is the real simulator's own contract (F1: the MuJoCo model stepped through
+``gymnasium.envs.mujoco.MujocoEnv``).  Every value cites a line of the clone at the pinned commit
+(c0dafaf1557f31cad3b96ba2b62462f45638f5a5), or says in ``gaps`` where the upstream states nothing.  This package
 is model-authored and unreviewed.
 """
 
@@ -78,38 +79,114 @@ class MetaWorldAssembly(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, "Choosing the shape").
+    #: ``backends["fake"]`` is this package's pure-Python kinematic stand-in (fake.py), not MuJoCo: it translates
+    #: the hand and never calls ``mujoco.mj_step``.  The real step is ``SawyerXYZEnv.step`` ->
+    #: ``do_simulation`` (metaworld/sawyer_xyz_env.py:595), inherited from gymnasium.envs.mujoco.MujocoEnv
+    #: (metaworld/sawyer_xyz_env.py:13 and :25).  The real simulator's contract is
+    #: ``fidelity_by_backend["sim"]`` below; it does not inherit this engine, level or gaps.
     fidelity = {
-        "engine": "mujoco:metaworld/SawyerNutAssemblyEnvV3",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakeSawyerNutAssemblyEnvV3 (pure-Python kinematic stand-in, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "assembly-v3 is seeded at construction: Meta-World/goal_observable passes env_kwargs seed 0 "
-                     "into the wrapper, which seeds numpy before the scene is built and calls env.seed(seed) "
-                     "(metaworld/env_dict.py:184-199).  SawyerXYZEnv.reset ignores its seed argument "
-                     "(metaworld/sawyer_xyz_env.py:664-682), so cap.world.seed and the seed of cap.world.reset are "
-                     "recorded by the bridge but cannot reseed the upstream environment.  The fake is a fixed, "
-                     "deterministic stand-in and does not reseed either.",
+            "notes": "fake.py draws no random numbers: reset restores its fixed start (fake.py:69-77) and step "
+                     "applies the same kinematic hand translation to the same action sequence (fake.py:79-94), so "
+                     "a run repeats exactly. It ignores reset's seed like upstream SawyerXYZEnv.reset "
+                     "(metaworld/sawyer_xyz_env.py:664-682) and never reseeds, so cap.world.seed.v1 records a value "
+                     "but cannot change the fake.",
         },
+        # fake.py copies the scene's 2.5 ms physics timestep (metaworld/assets/scene/basic_scene.xml:2) and
+        # frame_skip 5 (metaworld/sawyer_xyz_env.py:175-183, :595); it advances no physics, so this is the
+        # copied step unit, not a fake integration step.
         "timestep_ms": 2.5,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the F1 claim is the MuJoCo rigid-body scene of the task; there is no validated actuator, sensor or "
-            "noise model and no hardware counterpart was measured",
-            "the physics timestep is 2.5 ms (basic_scene.xml:2) but step() advances frame_skip=5 frames, so one "
-            "cap.world.step.v1 tick is a 12.5 ms control period; timestep_ms names the physics timestep (FID-015)",
-            "no wall-clock pacing: realtime_factor 0, only commands advance simulated time",
-            "the fake backend is a pure-Python kinematics stand-in: it has no contacts, rigid-body dynamics, "
-            "gripper or object motion, and was not compared with the upstream environment (metaworld, MuJoCo and "
-            "numpy are not installed where the gate runs); it returns the declared 39-element observation",
-            "reset() ignores its seed argument upstream, so the bridge's seed control does not reseed the "
-            "environment (see determinism.notes)",
-            "snapshot_restore is false: the environment has get_env_state/set_env_state, not the get_state/"
-            "set_state pair the Gymnasium bridge snapshots",
+            "absence of dynamics: the fake is a pure-Python kinematic stand-in with no MuJoCo dynamics, contacts, "
+            "rigid-body integration, gripper or object motion; it translates the hand by action_scale and clips it "
+            "to the task's hand bounds (fake.py:79-94) and returns the declared 39-element observation",
+            "timestep_ms 2.5 copies the scene physics timestep (metaworld/assets/scene/basic_scene.xml:2) and "
+            "frame_skip 5 (metaworld/sawyer_xyz_env.py:175-183, :595) without integrating physics; one fake step is "
+            "one 12.5 ms control period, and the copied number is not a validated fake integration step",
+            "no wall-clock pacing: realtime_factor 0; only commands advance the fake's tick count",
+            "reset ignores its seed like upstream SawyerXYZEnv.reset (metaworld/sawyer_xyz_env.py:664-682), so the "
+            "fake is repeatable without a seed but cap.world.seed.v1 cannot reseed it",
+            "snapshot_restore is false: the fake has no get_state/set_state pair or checkpoint profile",
+            "the fake was not compared with the upstream environment (metaworld, MuJoCo and numpy are not installed "
+            "where the gate runs) or with a physical device; no hardware counterpart was measured",
         ],
+    }
+    #: The real simulator's complete contract (MHS-005 section 2.3 F1; driver-authoring.md, the
+    #: ``fidelity_by_backend`` paragraph).  ``sim`` is not in ``backends``, so ``GymnasiumDriver.open_native``
+    #: imports ``env_module`` and builds ``gymnasium.make("Meta-World/goal_observable", env_name="assembly-v3",
+    #: seed=0)``, which returns the real ``SawyerNutAssemblyEnvV3``.  Its step is ``SawyerXYZEnv.step``
+    #: (metaworld/sawyer_xyz_env.py:580-642) -> ``do_simulation`` (:595) inherited from
+    #: gymnasium.envs.mujoco.MujocoEnv (:13 and :25), which integrates the MuJoCo model with ``mj_step``.
+    #: Every value cites the upstream line that states it; where the clone states nothing, the gaps say so.
+    fidelity_by_backend = {
+        "sim": {
+            # MuJoCo: the module imports mujoco (metaworld/sawyer_xyz_env.py:10), SawyerMocapBase is
+            # gymnasium.envs.mujoco.MujocoEnv (:13 and :25), and step calls its do_simulation (:595). The
+            # mj_step call itself is inside the installed gymnasium package, not a line of this clone.
+            "engine": "mujoco:gymnasium.envs.mujoco.MujocoEnv",
+            # F1: SawyerNutAssemblyEnvV3 loads sawyer_assembly_peg.xml
+            # (metaworld/envs/sawyer_assembly_peg_v3.py:66-67), which includes basic_scene.xml
+            # (metaworld/assets/sawyer_xyz/sawyer_assembly_peg.xml:3), and MuJoCo integrates its rigid bodies and
+            # contacts through step/do_simulation (metaworld/sawyer_xyz_env.py:595). No validated actuator, sensor
+            # or noise model is declared, so F2 is not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "none",
+                "notes": "Meta-World/goal_observable passes env_kwargs seed 0 to the observable-goal wrapper "
+                         "(metaworld/__init__.py:696-706); the wrapper seeds numpy before construction and calls "
+                         "env.seed(seed) after the first reset (metaworld/env_dict.py:184-199), and seed() seeds "
+                         "np_random and the action, observation and goal spaces "
+                         "(metaworld/sawyer_xyz_env.py:275-290). SawyerXYZEnv.reset ignores its seed and options "
+                         "(metaworld/sawyer_xyz_env.py:664-682), so cap.world.seed.v1 and the seed of "
+                         "cap.world.reset.v1 are recorded by the bridge but cannot reseed the upstream environment; "
+                         "the construction seed is the only seed control.",
+            },
+            # The scene's <option timestep='0.0025'> is the MuJoCo physics step
+            # (metaworld/assets/scene/basic_scene.xml:2); step() calls do_simulation with n_frames=frame_skip
+            # (metaworld/sawyer_xyz_env.py:177 and :595), so one cap.world.step.v1 tick is a 12.5 ms control
+            # period (FID-015).
+            "timestep_ms": 2.5,
+            # step() calls do_simulation and the clone has no sleep or wall-clock pacing; the clone states no
+            # realtime factor, so 0 declares that the served simulator is not paced.
+            "realtime_factor": 0,
+            # Simulated time advances only inside do_simulation (metaworld/sawyer_xyz_env.py:595); the clone
+            # states no separate clock.
+            "clock": "lockstep",
+            # reset() sets curr_path_length=0, runs reset_model() and super().reset()
+            # (metaworld/sawyer_xyz_env.py:664-682); the served reset restores the full task state.
+            "reset": "full",
+            # No checkpoint profile is configured, and the upstream exposes get_env_state/set_env_state
+            # (metaworld/sawyer_xyz_env.py:87-107), not the bridge's JSON checkpoint pair.
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics only: MuJoCo integrates the task's rigid bodies and contacts, but there is "
+                "no validated actuator, sensor or noise model (F2 is not claimed), and no physical Sawyer arm or "
+                "assembly task was compared",
+                "the physics timestep is 2.5 ms (metaworld/assets/scene/basic_scene.xml:2) but step() advances "
+                "frame_skip=5 frames (metaworld/sawyer_xyz_env.py:175-183 and :595), so one cap.world.step.v1 tick "
+                "is a 12.5 ms control period; timestep_ms names the physics timestep (FID-015)",
+                "no wall-clock pacing: the clone states no realtime factor and step() calls no sleep; "
+                "realtime_factor 0 and clock lockstep are the served deployment, not an upstream constant",
+                "reset ignores its seed argument (metaworld/sawyer_xyz_env.py:664-682), so cap.world.seed.v1 and "
+                "the seed of cap.world.reset.v1 are recorded but do not reseed the environment; only the "
+                "construction seed controls the task's random start (metaworld/env_dict.py:184-199)",
+                "snapshot_restore is false: no checkpoint profile is configured and the upstream exposes "
+                "get_env_state/set_env_state (metaworld/sawyer_xyz_env.py:87-107), not the bridge's JSON checkpoint "
+                "pair",
+                "the engine step is the installed gymnasium.envs.mujoco.MujocoEnv.do_simulation "
+                "(metaworld/sawyer_xyz_env.py:13, :25 and :595), not a line of this clone, so the exact mj_step "
+                "call cannot be cited from the pin",
+                "no physical device is modelled and no hardware counterpart was measured",
+            ],
+        },
     }

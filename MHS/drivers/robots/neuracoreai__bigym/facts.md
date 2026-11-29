@@ -46,12 +46,26 @@ fake's 15 values are 3 floating-base deltas, 10 arm/wrist deltas and 2 Robotiq g
 model and the constructor's action mode (`bigym/action_modes.py:208-232`), so its exact shape and bounds are a
 deployment configuration, not a constant of the task class.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `analytic:bigym-DrawerTopOpen`, level F0 (analytic task
-model; no dynamics), determinism `seeded` with `seed_control` `parameter`, timestep 2 ms (the default 500 Hz control
-period and PHYSICS_DT 0.002 s at `bigym/bigym_env.py:25-28`), `realtime_factor` 0, clock `lockstep`, reset `full`,
-no snapshot and restore. The gaps say that the fake has no rigid-body dynamics, that its observation arrays are
-shorter than upstream's, that the action space is a stand-in, that the fake does not import the upstream stack, and
-that truncation and camera observations are not modelled.
+Fidelity contract (`driver.py`): the class-level `fidelity = {...}` is the fake backend's contract: engine
+`analytic:bigym-DrawerTopOpen`, level F0 (analytic task model; no dynamics), determinism `seeded` with `seed_control`
+`parameter`, timestep 2 ms (the default 500 Hz control period and PHYSICS_DT 0.002 s at
+`bigym/bigym_env.py:25-28`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps
+say that the fake has no rigid-body dynamics, that its observation arrays are shorter than upstream's, that the
+action space is a stand-in, that the fake does not import the upstream stack, and that truncation and camera
+observations are not modelled.
+
+The real simulator's contract is `fidelity_by_backend["sim"]`: engine
+`mujoco:bigym.envs.cupboards.DrawerTopOpen` (`bigym/bigym_env.py:8`, `:100`; `bigym/action_modes.py:90`, `:250`),
+level F1 (rigid-body dynamics with contacts; no separate actuator, sensor or noise model, so F2 is not claimed),
+determinism `seeded` with `seed_control` `parameter` (`bigym/bigym_env.py:84-88`, `:371-390`, `:392-406`),
+`timestep_ms` 2.0 (PHYSICS_DT 0.002 s at `bigym/bigym_env.py:28`, `:100`; one 2 ms control step at the default
+500 Hz, `:25`, `:59`, `:95-98`), `realtime_factor` 0, clock `lockstep` (the step runs synchronously,
+`bigym/bigym_env.py:420-447`, `:466-472`), reset `full` (`bigym/bigym_env.py:392-406`), no snapshot and restore (the
+lifecycle is reset, step and close at `bigym/bigym_env.py:392`, `:420`, `:498`; there is no environment
+`get_state`/`set_state`). Its gaps state that contacts and actuators are MuJoCo's, that no physical device was
+compared, that it is not wall-clock paced, that snapshot and restore are not offered, that the served action space
+depends on the loaded model and action mode, that the default observation has no cameras, and that the upstream
+states no wall-clock duration.
 
 Sim backend: the clone does not register `bigym:DrawerTopOpen`. `bigym/__init__.py:3-5` only reads the installed
 version, `bigym/envs/__init__.py:1` is a docstring, and `README.md:82` says to instantiate the task. `driver.py`
@@ -61,8 +75,8 @@ required (`bigym/bigym_env.py:53-55`); those two flags are the constructor defau
 and `tests/test_envs.py:47-48` builds a floating-base task the same way. The import is inside the factory. The
 renderer module that construction imports (`bigym/bigym_renderer.py:6-10`) pulls in Gymnasium's MuJoCo renderer, and
 `pyproject.toml:34-50` does not declare `packaging`, which that renderer imports in the Gymnasium 1.4.0 the last
-install resolved. Install the PyPI distribution `packaging>=23.0` for that renderer import. The real simulator was
-not run where this package was authored.
+install resolved. Install the PyPI distribution `packaging>=23.0` for that renderer import. The sim backend has been
+run on the real upstream; `sim.lock.json` records that run, and the simulator's contract is `fidelity_by_backend["sim"]`.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step,
 reset or seed is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and

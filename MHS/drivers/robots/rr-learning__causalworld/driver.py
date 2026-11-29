@@ -21,11 +21,13 @@ constructor default (causalworld.py:27) and the reaching test's choice
 the constructor defaults (causalworld.py:29-32), the normalized structured joint-position reaching task the fake
 stands in for.  The factory does not wrap the environment or replace any of its values.
 
-The ``fidelity`` block describes the model as deployed on the checked fake backend (spec 05-fidelity FID-002): the
-fake is an analytic kinematic stand-in, level F0, seeded, 40 ms control step, lockstep clock, full reset, no
-snapshot.  The upstream PyBullet model, its contacts and its 4 ms physics substeps are not modelled and are named in
-the gaps.  This package is model-authored and unreviewed.  The fake is the checked stand-in; the sim backend is the
-upstream environment and was not run in this workspace.
+The class-level ``fidelity`` block describes the checked fake backend (spec 05-fidelity FID-002): the fake is an
+analytic kinematic stand-in, level F0, seeded, 40 ms control step, lockstep clock, full reset, no snapshot.  The
+upstream PyBullet model, its contacts and its 4 ms physics substeps are not modelled and are named in the fake's
+gaps.  ``fidelity_by_backend["sim"]`` is the real simulator's own contract: engine PyBullet, level F1, seeded,
+one 40 ms control tick over 10 PyBullet substeps of 4 ms, lockstep clock, full reset, no protocol snapshot.  This
+package is model-authored and unreviewed.  The fake is the checked stand-in; the sim backend is the upstream
+environment and was not run in this workspace.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -156,4 +158,75 @@ class CausalWorld(GymnasiumDriver):
             "set_state (causalworld.py:492-521); the fake does not implement them, so determinism is declared "
             "seeded rather than exact",
         ],
+    }
+    #: The sim backend's own complete contract (FID-002/FID-005), selected by ``fidelity_by_backend["sim"]``.
+    #: Every value below is stated by the pinned source:
+    #: * engine: PyBullet.  ``causalworld.py:3`` imports ``pybullet``; with visualization off the client connects
+    #:   with ``pybullet.DIRECT`` (``causalworld.py:962-967``), and ``TriFingerRobot.step_simulation`` calls
+    #:   ``pybullet.stepSimulation`` (``trifinger.py:310-321``).
+    #: * fidelity_level F1: ``CausalWorld._create_world`` sets gravity, the fixed timestep and loads the plane and
+    #:   the TriFinger URDF (``causalworld.py:760-775``); ``apply_action`` sends clipped PD torques and steps
+    #:   PyBullet (``trifinger.py:163-179``, ``:325-346``, ``:416-439``).  That is rigid-body dynamics with
+    #:   contacts, not validated actuator, sensor and noise dynamics, so F2 and F3 are not claimed.
+    #: * determinism seeded: the constructor calls ``self.seed(seed)`` with the default seed 0
+    #:   (``causalworld.py:24-35``, ``:92``); ``seed`` reseeds gym's ``np_random`` and numpy's global generator and
+    #:   returns the seed in a list (``causalworld.py:333-344``).  ``reset`` takes no seed (``causalworld.py:346-372``),
+    #:   so ``cap.world.seed.v1`` stores the seed for the next reset and the bridge calls ``env.seed(seed)`` before
+    #:   that reset.  The PyBullet clients use ``deterministicOverlappingPairs=1`` (``causalworld.py:959-961``).
+    #: * timestep_ms 40.0 is one control step: ``_simulation_time = 1/250`` s (``causalworld.py:93``) times the
+    #:   default ``skip_frame`` 10 (``causalworld.py:26``, product at ``:96``).  ``apply_action`` runs that many
+    #:   PD-torque plus ``pybullet.stepSimulation`` substeps (``trifinger.py:341-346``).  The PyBullet physics
+    #:   timestep itself is 1/250 s = 4 ms, set by ``pybullet.setTimeStep`` (``causalworld.py:765``).
+    #: * realtime_factor 0 and clock lockstep: step and reset advance the simulation synchronously and the source
+    #:   states no wall-clock pacing or sleep (``causalworld.py:274-290``; ``trifinger.py:341-346``).
+    #: * reset full: ``reset`` resets the episode counter and restores the task's starting state
+    #:   (``causalworld.py:346-372``; ``base_task.py:857-859``).
+    #: * snapshot_restore false: the upstream class has ``get_state``/``set_state``
+    #:   (``causalworld.py:492-521``), but this driver declares no ``checkpoint_by_backend``, so the bridge serves
+    #:   no protocol snapshot or restore.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "the constructor calls self.seed(seed) with the default seed 0 (causalworld.py:24-35, "
+                         ":92); seed reseeds gym's np_random and numpy's global generator and returns the seed in a "
+                         "list (causalworld.py:333-344). reset takes no seed (causalworld.py:346-372), so "
+                         "cap.world.seed.v1 stores the seed for the next reset and the bridge calls env.seed(seed) "
+                         "before that reset. The PyBullet clients use deterministicOverlappingPairs=1 "
+                         "(causalworld.py:959-961). One seed and action sequence is expected to repeat on one "
+                         "PyBullet build; exact replay and cross-build equality were not tested here",
+            },
+            "timestep_ms": 40.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body PyBullet dynamics with contacts: _create_world sets gravity, the 1/250 s fixed "
+                "timestep and loads the plane and the TriFinger URDF (causalworld.py:760-775), and each control "
+                "step runs 10 PD torque commands and pybullet.stepSimulation calls (trifinger.py:341-346). "
+                "Contacts, friction, the ideal PD torque controller (trifinger.py:163-179) and the hard torque "
+                "clip (trifinger.py:416-439) are not validated against a physical TriFinger, and no motor, sensor "
+                "or noise dynamics are modelled, so F2 and F3 are not claimed",
+                "timestep_ms 40.0 is the control period, not the PyBullet physics timestep: _simulation_time is "
+                "1/250 s and skip_frame defaults to 10 (causalworld.py:26, :93-96), so one cap.world.step.v1 tick "
+                "runs 10 pybullet.stepSimulation substeps (trifinger.py:341-346) and PyBullet's own timestep is "
+                "1/250 s = 4 ms (pybullet.setTimeStep at causalworld.py:765)",
+                "no wall-clock pacing: realtime_factor 0 and clock lockstep; step and reset advance the simulation "
+                "only when called and the source states no pacing or sleep (causalworld.py:274-290; "
+                "trifinger.py:341-346)",
+                "snapshot and restore are not offered on this backend: the upstream class has get_state/set_state "
+                "(causalworld.py:492-521), but this driver declares no checkpoint_by_backend, so the bridge serves "
+                "no protocol snapshot or restore",
+                "the seed controls numpy and gym's np_random (causalworld.py:342-344); PyBullet is configured with "
+                "deterministicOverlappingPairs=1 (causalworld.py:959-961), but exact replay, cross-build equality "
+                "and determinism of the PyBullet solver were not tested in this workspace",
+                "no physical TriFinger was compared with this simulator: F3 is not claimed",
+                "this contract is the sim backend only; the fake backend is the separate F0 analytic stand-in and "
+                "was not compared with this simulator",
+            ],
+        },
     }

@@ -31,12 +31,31 @@ Limits: the driver declares none. The only bounds are derived by the bridge from
 0 to 255 from the fake's `Discrete(256)` action space; the reset and seed inputs are non-negative integers. The
 device is simulated (R0), so no limit is `operator_required` and no site-limits overlay is needed.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `nes-py:NESEnv`, level F0 (the fake is a kinematic
-stand-in with no emulated CPU, PPU, mapper, memory or audio dynamics), determinism `seeded` with `seed_control`
-`parameter`, timestep 16.67 ms (one frame at the declared `render_fps` 60, `nes_py/nes_env.py:54`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled,
-that the fake returns a 24 x 32 x 3 downscale of the real 240 x 256 x 3 frame, and that no run was compared with the
-upstream environment. The sim backend passes the absolute path of `nes_py/tests/games/super-mario-bros-1.nes`
+Fidelity contracts (`driver.py`). The class-level `fidelity` describes the FAKE backend: engine
+`analytic:FakeNESEnv (pure Python stand-in, no NES emulator core)`, level F0 (it has no emulated CPU, PPU, mapper,
+memory or audio dynamics), determinism `seeded` with `seed_control` `parameter` (the fake accepts a seed at any time
+and always returns the same start frame), timestep 16.67 ms copied from the upstream metadata's declared `render_fps`
+60 (`nes_py/nes_env.py:52-54`) as placeholder test data, `realtime_factor` 0, clock `lockstep`, reset `full`, no
+snapshot and restore. Its gaps say what the fake leaves out, that it returns a 24 x 32 x 3 downscale of the real
+240 x 256 x 3 frame, and that it was never compared with the upstream environment.
+
+`fidelity_by_backend = {"sim": {...}}` describes the REAL simulator served by `make_sim_env`: engine
+`nes_emu:NES::Emulator` (the clone's C++ emulator core; `nes_emu/include/nes_emu/emulator.hpp:23-26`,
+`nes_emu/src/nes_emu/emulator.cpp:115-122`), level F0 (it advances digital CPU/PPU cycles,
+`nes_emu/src/nes_emu/emulator.cpp:80-90` and `:115-122`; no forces, contacts, actuators or sensors), determinism
+`seeded` with `seed_control` `parameter` (`reset` accepts a seed at any time, `nes_py/nes_env.py:264` and `:278`,
+while the native reset at `:285` ignores it and the emulator has no random source), timestep 16.67 ms (one
+`frame_advance` per step, `nes_py/nes_env.py:313-317`, `nes_py/_native.pyx:440-445`; 29781 CPU cycles per frame,
+`nes_emu/include/nes_emu/emulator.hpp:30-31`; declared `render_fps` 60, `nes_py/nes_env.py:54`), `realtime_factor` 0
+(no sleep or wall-clock pacing, `nes_py/nes_env.py:313-334`), clock `lockstep` (only reset and step advance it),
+reset `full` (a fresh environment starts with `_has_backup` false, `nes_py/nes_env.py:117`, so reset calls the
+native reset, `nes_py/nes_env.py:282-285`; `nes_emu/include/nes_emu/emulator.hpp:131-132`) and
+`snapshot_restore` false (the bridge does not use `dump_state`/`load_state`, `nes_py/nes_env.py:214-225`). Its gaps
+state the absence of dynamics, the base class's zero reward and no termination (`nes_py/nes_env.py:336-351`), the
+lack of wall-clock pacing and of a stated step duration, the seed's non-effect on the native reset, and that no
+physical NES or other device was compared or validated (F3 is not claimed).
+
+The sim backend passes the absolute path of `nes_py/tests/games/super-mario-bros-1.nes`
 (`nes_py/tests/test_nes_env.py:42-45`); the installed wheel omits that file (`pyproject.toml:64`). The fake still
 accepts an optional path and does not read it.
 

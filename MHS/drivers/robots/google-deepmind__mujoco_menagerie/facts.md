@@ -38,10 +38,15 @@ position actuator inherits the range of the joint it drives; the seven intervals
 `piper.xml:128`, `:134`, `:171`, `:204`, `:214`, `:226` and `:232`. The class source is `upstream_code` and the
 reference is the model file, so no driver-declared or `operator_required` bound is needed.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not MuJoCo. It reads the model file for
-the joint count, the actuator count and the control ranges, but its integration is a placeholder first-order motion,
-and it resolves no mesh, contact, equality or tendon constraint. MuJoCo was not importable where the gate ran, so no
-trajectory was compared with the real engine. The gaps are listed in the `fidelity` attribute of `driver.py`; a site
-that needs MuJoCo's physics runs the driver with a backend that imports MuJoCo.
+Fidelity: two contracts, one per backend. The class-level `fidelity` is the fake backend's own: F0, this package's
+stand-in `mujoco` module (fake.py), which reads the model file for the joint count, the actuator count and the control
+ranges but integrates a placeholder first-order motion and resolves no mesh, contact, equality or tendon constraint.
+Its 2 ms step is a placeholder copy of MuJoCo's library default, and the model states no timestep
+(`agilex_piper/piper.xml:4`). `fidelity_by_backend["sim"]` is the real simulator's own: F1, the pinned `mujoco`
+library stepping the same `agilex_piper/scene.xml` with `mujoco.mj_step`, 2 ms (the library default, because
+`piper.xml:4` sets none), lockstep, a full reset with `mj_resetData`/`mj_forward`, snapshot/restore through the
+bridge, determinism `none` (the clone states no seed control), and gaps for contact and actuator fidelity, no
+physical PiPER comparison, the home keyframe (`piper.xml:272-273`) not being applied, no rendering and no controller.
+Every value is cited at the pinned commit in `driver.py`; where the clone states nothing, the gap says so.
 
 Tags: agilex, arm, manipulator, menagerie, mujoco, piper, robot, simulation

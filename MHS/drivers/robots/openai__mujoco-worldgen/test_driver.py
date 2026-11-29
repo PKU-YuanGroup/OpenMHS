@@ -101,8 +101,11 @@ class WorldgenParticleCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:worldgen-particle", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        # The reference is generated on the fake backend: its contract is the F0 stand-in, not MuJoCo.
+        self.assertTrue(fidelity["engine"].startswith("analytic:"), fidelity["engine"])
+        self.assertIn("no MuJoCo", fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (5.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))

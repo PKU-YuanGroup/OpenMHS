@@ -35,11 +35,17 @@ step without `action` keeps the controls as they are. `site-limits.example.json`
 (-10 to 10 for every control), not a bound of the model; the package invents none. No bound was copied from a catalogue
 default or invented. The derived per-actuator dimension is the model's actuator count, not a safety bound.
 
-Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not MuJoCo. It reads the model file for
-the joint dimensions (a free root joint plus 44 hinges in this model) and the actuator list (34 motors), but its
-integration is a placeholder first-order motion and it resolves no mesh, contact, equality, tendon or sensor.
-MuJoCo was not importable where the gate ran, so no trajectory was compared with the real engine. The gaps are
-listed in the `fidelity` attribute of `driver.py`; a site that needs MuJoCo's physics runs the driver with a
-backend that imports MuJoCo.
+Fidelity: the class-level `fidelity` is the fake backend's contract only. The fake is a stand-in for the MuJoCo
+library (fake.py), not MuJoCo: F0, engine `analytic:FakeMujoco`, and gaps that say it integrates a placeholder
+first-order motion and resolves no mesh, contact, equality, tendon or sensor. It reads the model file for the joint
+dimensions (a free root joint plus 44 hinges in this model), the actuator list (34 motors) and the 1 ms timestep
+(`xml/jvrc1.xml:8`). The real simulator's complete contract is `fidelity_by_backend["sim"]`: MuJoCo (`README.md:5`)
+as the engine, F1 rigid-body dynamics with contacts (`xml/jvrc1.xml:143-200`), `timestep_ms` 1.0 from
+`<option timestep="0.001">` (`xml/jvrc1.xml:8`, included by `xml/scene.xml:3`), a `none` determinism claim because
+the clone states no seed control (its only `<option>` is that line and the repository has no controller or step
+loop), `realtime_factor` 0 and lockstep because the clone states no pacing, `reset` full through the bridge's
+`mj_resetData`/`mj_forward`, and `snapshot_restore` true through the bridge's integration-state codec. The sim path
+was not run here, so no trajectory was compared with the real engine; the gaps say which values the clone does not
+state and that no physical JVRC1 was measured (F3 not claimed).
 
 Tags: humanoid, jvrc1, mujoco, robot, simulation, whole-body

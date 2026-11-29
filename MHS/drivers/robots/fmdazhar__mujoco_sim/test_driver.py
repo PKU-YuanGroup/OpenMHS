@@ -101,7 +101,7 @@ class UR5ePegInHoleCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:ur5ePegInHoleGymEnv_easy-v0", "F1"))
+                         ("analytic:FakeUR5ePegInHoleEnv (pure-Python kinematic stand-in, no MuJoCo)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (20.0, 0, "lockstep"))

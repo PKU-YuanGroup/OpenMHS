@@ -43,7 +43,7 @@
    "matplotlib==3.10.9",
    "mujoco==3.17.0",
    "numpy==2.2.6",
-   "packaging==26.3",
+   "packaging==26.4",
    "pillow==12.3.0",
    "pynput==1.8.2",
    "pyopengl==3.1.10",
@@ -63,7 +63,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:adf15cff8cd4aa0cb9730379c3c982478bfe44ec9b6301bdb99fdc9c99ec22c7",
+  "digest": "sha256:715f1af495c88d6ca001016ec2d7169ad9fb20282a19391eefb227876d5772a2",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -73,5 +73,5 @@
   ]
  },
  "fake_gate_digest": "sha256:12ea9f851665d39cdf2a85aa2e5484dc3b9ed776b7672a8f488403e39a89a8a6",
- "checked_at": "2026-11-17"
+ "checked_at": "2026-11-28"
 }

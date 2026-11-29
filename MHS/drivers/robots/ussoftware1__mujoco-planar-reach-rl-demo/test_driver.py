@@ -87,12 +87,13 @@ class PlanarReachCases(unittest.TestCase):
         self.assertEqual(receipt["output"]["observation"]["qpos"], [0.0] * NQ)
         self.assertEqual(receipt["output"]["observation"]["time"], 0.0)
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:planar_reach", "F1"))
+        self.assertTrue(fidelity["engine"].startswith("analytic:"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"]), (2.0, 0))
         self.assertEqual((fidelity["clock"], fidelity["reset"]), ("lockstep", "full"))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)

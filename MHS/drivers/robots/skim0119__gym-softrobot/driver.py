@@ -18,11 +18,13 @@ backend name that ``backends`` does not list (``sim``) is served by ``gymnasium.
 ``GymnasiumDriver.open_native`` after importing ``env_module``.  Importing ``gym_softrobot`` runs the module-level
 ``register(...)`` call for ``OctoMuscleCrawl-v0`` (``gym_softrobot/__init__.py:1``, ``:27-30``); the upstream example
 imports the package for that reason before ``gym.make`` (``examples/octopus_crawling/replay_policy.py:18`` and
-``README.md:70-73``).  That upstream path was not run here.  The fidelity contract therefore describes the fake as
-deployed (F0, kinematic/analytic) and its gaps say what it does not model.
+``README.md:70-73``).  ``sim.lock.json`` records that upstream path's run on the real simulator.  The class-level
+``fidelity`` therefore describes the FAKE backend (F0, kinematic/analytic) and its gaps say what it does not model;
+``fidelity_by_backend["sim"]`` is the REAL simulator's complete contract (F1, PyElastica Cosserat-rod dynamics with
+contact) and does not inherit the fake's engine, determinism note or gaps.
 
-This package is model-authored and unreviewed; it is checked on the fake backend only.  Every Fact cites a text file
-of the clone at the pinned commit e4a73ed86191747f4d0af56e612a6e339e952448.
+This package is model-authored and unreviewed.  Every Fact cites a text file of the clone at the pinned commit
+e4a73ed86191747f4d0af56e612a6e339e952448.
 """
 
 from mhs.driver import Action, Fact, GymnasiumDriver
@@ -30,6 +32,7 @@ from mhs.driver import Action, Fact, GymnasiumDriver
 ENV = "gym_softrobot/envs/octopus/muscle_crawl_env.py"
 CONFIG = "gym_softrobot/envs/octopus/crawling_simulation/config.py"
 PHASE = "gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py"
+MUSCLE = "gym_softrobot/envs/octopus/crawling_simulation/muscle_simulation.py"
 DOC = "docs/envs/octopus_muscle.md"
 REGISTER = "gym_softrobot/__init__.py"
 
@@ -75,8 +78,17 @@ class OctoMuscleCrawl(GymnasiumDriver):
              "translational velocity (3 values)", source="vendor_doc", ref=f"{DOC}:123-130"),
         Fact("One step advances the simulation by one control interval, control_dt", source="upstream_code",
              ref=f"{ENV}:103"),
-        Fact("advance integrates max(1, ceil(duration / time_step)) substeps of the configured timestepper",
-             source="upstream_code", ref=f"{PHASE}:299-302"),
+        Fact("advance takes max(1, ceil(duration / time_step)) substeps, sets step_dt = duration / substeps and "
+             "calls the configured timestepper for each substep", source="upstream_code", ref=f"{PHASE}:299-302"),
+        Fact("The simulation imports PyElastica as elastica", source="upstream_code", ref=f"{PHASE}:8"),
+        Fact("The elastica simulator collection is a BaseSystemCollection with Constraints, Forcing, Damping, "
+             "CallBacks and Contact", source="upstream_code", ref=f"{PHASE}:43-50"),
+        Fact("Each rod receives a COOMM ApplyMuscleActuations forcing and a SuckerActuation spring-damper",
+             source="upstream_code", ref=f"{MUSCLE}:44-66"),
+        Fact("Rod-plane contact uses anisotropic friction and the sphere gets a YSurfaceBallwGravity ground contact",
+             source="upstream_code", ref=f"{PHASE}:179-238"),
+        Fact("OctoMuscleCrawlEnv defines reset, step, render and close and no get_state or set_state method",
+             source="upstream_code", ref=f"{ENV}:87-171"),
         Fact("The default control interval control_dt is 1/60 s", source="upstream_code", ref=f"{CONFIG}:95"),
         Fact("The default horizon is the number of control intervals in episode_duration_s",
              source="upstream_code", ref=f"{ENV}:47-49"),
@@ -89,8 +101,9 @@ class OctoMuscleCrawl(GymnasiumDriver):
         Fact("lateral_penalty is 0.5", source="upstream_code", ref=f"{CONFIG}:106"),
         Fact("A non-finite simulation sets terminated and reaching the horizon sets truncated",
              source="upstream_code", ref=f"{ENV}:111-112"),
-        Fact("reset(seed) seeds the environment random generator and returns the observation with an info dict that "
-             "reports time", source="upstream_code", ref=f"{ENV}:87-95"),
+        Fact("reset(seed) calls gymnasium Env.reset(seed), builds a new muscle simulation from the config and "
+             "returns the observation with an info dict that reports time", source="upstream_code",
+             ref=f"{ENV}:87-95"),
         Fact("The simulation assigns the Position Verlet timestepper", source="upstream_code",
              ref=f"{PHASE}:123"),
         Fact("The default physics timestep is 3.0e-4 s", source="upstream_code", ref=f"{CONFIG}:94"),
@@ -114,17 +127,24 @@ class OctoMuscleCrawl(GymnasiumDriver):
     }
     safe_state = ("the simulation stops advancing: after an e-stop no step, reset or seed is accepted until "
                   "mhs.safety.reset clears the latch, and the last observation stays readable")
-    #: Fidelity of the model as deployed: the fake is a kinematic point-mass surrogate, not the upstream elastica
-    #: simulation.  The constants that remain are the upstream control interval and the lockstep clock.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the ``fidelity_by_backend``
+    #: paragraph).  ``fake.py`` is a pure Python point-mass stand-in: it never calls PyElastica, COOMM or the
+    #: upstream environment.  The REAL simulator's complete contract is ``fidelity_by_backend["sim"]`` below and
+    #: does not inherit this engine, determinism note or these gaps.
+    #: ``timestep_ms`` 1000/60 copies the upstream control interval (config.py:95); the fake advances one
+    #: placeholder step per bridge tick and runs no physics substeps (fake.py:207-227).
     fidelity = {
-        "engine": "gymnasium:OctoMuscleCrawl-v0",
+        "engine": "analytic:FakeOctoMuscleCrawlEnv (pure Python point-mass stand-in, no PyElastica or COOMM)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) or cap.world.seed.v1 reseeds the fake's Python random.Random; the fake then "
-                     "integrates deterministically.  The upstream environment uses numpy's generator, so the same "
-                     "seed does not reproduce the same trajectory across the two implementations",
+            "notes": "reset(seed) or cap.world.seed.v1 reseeds the fake's Python random.Random (fake.py:193-204) "
+                     "and draws the per-arm thrust bias (fake.py:102-103); after that the fake integrates "
+                     "deterministically. The upstream environment seeds gymnasium's np_random in reset "
+                     "(muscle_crawl_env.py:91) and builds the PyElastica simulation from the config at :92, but the "
+                     "fake's RNG and state are its own, so one seed does not reproduce an upstream trajectory on "
+                     "the fake",
         },
         "timestep_ms": 1000.0 / 60.0,
         "realtime_factor": 0,
@@ -132,25 +152,109 @@ class OctoMuscleCrawl(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "F0 kinematic/analytic surrogate: the fake integrates a point-mass central body with a hand-written "
-            "force map; there are no Cosserat rods, no PyElastica or COOMM, and no contact, friction, suction or "
-            "muscle dynamics, so forces and contacts are not modelled",
+            "absence of dynamics: the fake integrates a point-mass central body with a hand-written force map "
+            "(fake.py:91-159); it never calls PyElastica, COOMM or the upstream environment, and there are no "
+            "Cosserat rods, contact, friction, suction or muscle dynamics, so forces and contacts are not modelled",
             "the action-to-force map is test data: the fake averages channels 0, 1, 2, 3, 4, 7 and 8 as one muscle "
             "command and channels 5 and 6 as suction, the index list at muscle_crawl_env.py:83-85, and does not "
-            "apply the upstream TM, LM and OM stresses",
+            "apply the upstream TM, LM and OM stresses (muscle_simulation.py:61-66)",
+            "the fake's gains, drag, start bias and strain scale are placeholder test data (fake.py:40-46 and "
+            ":99-104), not calibrated values",
             "the six-value observation is the surrogate body's displacement and velocity, not the elastica sphere "
-            "pose; arm shape, muscle activation and suction state are not modelled",
+            "pose; arm shape, muscle activation and suction state are not modelled (docs/envs/octopus_muscle.md:132)",
             "the fake was not compared with the upstream environment: gym_softrobot needs gymnasium, numpy, "
-            "PyElastica and COOMM (pyproject.toml:20-29) and was not importable where the gate ran; the sim "
-            "backend was not run",
-            "the fake does not render: render() returns None, while the upstream rgb_array renderer needs "
-            "matplotlib",
-            "snapshot and restore are not offered: the environment exposes no get_state/set_state pair",
+            "PyElastica and COOMM (pyproject.toml:20-29) and was not importable where the fake gate ran; the sim "
+            "backend is a separate implementation",
+            "the fake does not render: render() returns None (fake.py:229-230), while the upstream rgb_array "
+            "renderer needs matplotlib (muscle_crawl_env.py:123-168)",
+            "snapshot and restore are not offered: the environment exposes no get_state/set_state pair "
+            "(muscle_crawl_env.py:87-171)",
             "no wall-clock pacing: realtime_factor 0, only steps advance simulated time by timestep_ms",
             "one upstream step calls advance(control_dt) (muscle_crawl_env.py:103), which takes "
-            "max(1, ceil(duration / time_step)) substeps (phase_simulation.py:299-302) of the Position Verlet "
-            "timestepper (phase_simulation.py:123); max_duration_ms 600000 is that binding's execution budget "
+            "max(1, ceil(duration / time_step)) substeps of the Position Verlet timestepper "
+            "(phase_simulation.py:123 and :299-302); max_duration_ms 600000 is that binding's execution budget "
             "(CORE-100), not a wall-clock bound of the simulator: when it passes, the server records unknown "
             "and this synchronous bridge cannot interrupt the native call (SAFE-017)",
         ],
+    }
+    #: The REAL simulator's complete contract (MHS-005 section 2.3 F1; driver-authoring.md, the
+    #: ``fidelity_by_backend`` paragraph).  ``sim`` is the Gymnasium family default:
+    #: ``gymnasium.make("OctoMuscleCrawl-v0")`` after importing ``env_module`` (registered at
+    #: gym_softrobot/__init__.py:27-30).  Every value below cites the upstream line that states it.
+    #: ``engine`` PyElastica: the clone imports ``elastica as ea`` (phase_simulation.py:8), the simulator inherits
+    #: the Elastica collections (phase_simulation.py:43-50), assigns ``ea.PositionVerlet``
+    #: (phase_simulation.py:123) and advances it with ``self.timestepper.step`` (phase_simulation.py:302).
+    #: ``fidelity_level`` F1: the step integrates the eight Cosserat rods and the rigid sphere with gravity,
+    #: rod-plane anisotropic friction and sphere-plane contact (phase_simulation.py:179-238; config.py:35-37 and
+    #: :51).  Muscle actuation is an idealised COOMM BatchMuscle force model and suction a spring-damper
+    #: (muscle_simulation.py:12 and :44-66), and the observation has no sensor or noise model
+    #: (phase_simulation.py:312-320), so F2 is not claimed.
+    #: ``determinism`` seeded/parameter: reset(seed) calls gymnasium Env.reset(seed=seed) (muscle_crawl_env.py:91)
+    #: and builds PhaseOctopusMuscleSimulation from the config (muscle_crawl_env.py:92).  The served simulation
+    #: draws no random number: the simulator is built from the config defaults (phase_simulation.py:150-285) and
+    #: the policy from its default parameters (phase_simulation.py:162), so the same state and actions repeat and
+    #: the seed does not change the trajectory.  cap.world.seed.v1 stores the seed for the next reset, so a seed
+    #: can be set at any time.
+    #: ``timestep_ms`` 0.3 is the configured physics timestep time_step = 3.0e-4 s (config.py:94); one environment
+    #: step calls advance(control_dt) (muscle_crawl_env.py:103) with control_dt = 1/60 s (config.py:95), which takes
+    #: max(1, ceil(duration / time_step)) = 56 substeps of step_dt = duration / substeps (phase_simulation.py:299-302),
+    #: a 1/60 s control period.
+    #: ``realtime_factor`` 0 and ``clock`` lockstep: step calls advance and returns without sleeping
+    #: (muscle_crawl_env.py:97-121), and simulated time advances only inside advance
+    #: (phase_simulation.py:294-302).  render_fps 60 (muscle_crawl_env.py:33) is metadata, not pacing.
+    #: ``reset`` full: reset rebuilds the simulation, zeroes the step counter and previous progress and returns
+    #: the new observation (muscle_crawl_env.py:87-95).
+    #: ``snapshot_restore`` false: OctoMuscleCrawlEnv defines reset, step, render and close and no get_state or
+    #: set_state (muscle_crawl_env.py:87-171).
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pyelastica:elastica.PositionVerlet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls gymnasium Env.reset(seed=seed) (muscle_crawl_env.py:91), which seeds "
+                         "the environment's np_random, and then builds PhaseOctopusMuscleSimulation from the config "
+                         "(muscle_crawl_env.py:92). The served simulation draws no random number: the simulator is "
+                         "built from the config defaults (phase_simulation.py:150-285) and the policy from its "
+                         "default parameters (phase_simulation.py:162), so the same state and action sequence "
+                         "repeats and the seed does not change the trajectory. cap.world.seed.v1 stores the seed "
+                         "for the next reset, so seed_control is parameter.",
+            },
+            "timestep_ms": 0.3,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 dynamic soft-body simulation with contact: the eight arms are elastic Cosserat rods "
+                "(phase_simulation.py:198-207; docs/envs/octopus_muscle.md:57-59) stepped by PositionVerlet "
+                "(phase_simulation.py:123 and :302) with rod-plane anisotropic friction and sphere-plane contact "
+                "(phase_simulation.py:179-238; config.py:35-37 and :51). Actuator, sensor and noise dynamics are "
+                "not validated, so F2 is not claimed",
+                "rod-rod contact is disabled by default (config.py:87), so the arms do not collide with one "
+                "another; only the rod-plane and sphere-plane contacts are added (phase_simulation.py:179-238)",
+                "the observation is the six-value sphere displacement and translational velocity "
+                "(muscle_crawl_env.py:58-63; phase_simulation.py:312-320); arm shape, muscle activation and "
+                "suction state are not observed (docs/envs/octopus_muscle.md:132), and no sensor or "
+                "measurement-noise model is simulated",
+                "muscle forces use the idealised COOMM BatchMuscle model (muscle_simulation.py:12 and :61-66; "
+                "docs/envs/octopus_muscle.md:68-86) and suction a spring-damper SuckerActuation "
+                "(muscle_simulation.py:44-59; docs/envs/octopus_muscle.md:88-93); no electro-mechanical, tendon "
+                "or delayed actuator dynamics are modelled, and the stiffness and damping coefficients are config "
+                "defaults (config.py:38-48), not measured values",
+                "timestep_ms 0.3 is the configured physics timestep time_step = 3.0e-4 s (config.py:94); one "
+                "environment step advances control_dt = 1/60 s (muscle_crawl_env.py:103; config.py:95) in "
+                "max(1, ceil(duration / time_step)) = 56 substeps of step_dt = duration / substeps "
+                "(phase_simulation.py:299-302), so one cap.world.step.v1 tick is a 1/60 s control interval and the "
+                "actual integration substep is 1/60/56 s, slightly below the configured 3.0e-4 s",
+                "no wall-clock pacing: realtime_factor 0; step calls advance and returns without sleeping "
+                "(muscle_crawl_env.py:97-121), and the source states no wall-clock duration for a step; the full "
+                "model can be expensive (docs/envs/octopus_muscle.md:192)",
+                "snapshot and restore are not offered: OctoMuscleCrawlEnv defines reset, step, render and close "
+                "(muscle_crawl_env.py:87-171) and no get_state or set_state pair",
+                "no physical octopus or soft robot was compared with this simulator, and no measured geometry, "
+                "material or actuator values were validated: F3 is not claimed",
+            ],
+        },
     }

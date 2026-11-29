@@ -14,8 +14,10 @@ read in place from the read-only clone at the pinned commit and are never copied
 
 MuJoCo is not installed where the acceptance gate runs, so ``backends["fake"]`` is this package's stand-in
 ``mujoco`` module (fake.py), which reads the same MJCF for the model shape and integrates a placeholder motion
-instead of the engine's physics; the fidelity ``gaps`` below state every difference.  Every Fact cites a line of
-the clone at commit d82844dcec242c82d6b82628ccc45933c3ad5cbd.  This package is model-authored and unreviewed: it is
+instead of the engine's physics.  The class-level ``fidelity`` below is that stand-in's own F0 contract;
+``fidelity_by_backend["sim"]`` is the real MuJoCo simulator's F1 contract for the same model, and each value cites
+the upstream line that states it or says in its gaps that the clone states none.  Every Fact cites a line of the
+clone at commit d82844dcec242c82d6b82628ccc45933c3ad5cbd.  This package is model-authored and unreviewed: it is
 checked on the fake backend only, and nothing here ran the MuJoCo engine or a physical robot.
 """
 
@@ -97,44 +99,150 @@ class G1Locomanip(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: after an e-stop no step or reset is accepted until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity FID-002).  The bridge derives the engine
-    #: timestep, the determinism kind and the lockstep clock from the loaded model; the gaps below are this package's.
+    #: The fake backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the ``fidelity_by_backend``
+    #: paragraph).  ``fake`` is this package's stand-in ``mujoco`` module (fake.py), not MuJoCo: it parses the
+    #: card's MJCF and moves each actuated hinge a placeholder fraction toward its control value.  The real
+    #: simulator's contract is ``fidelity_by_backend["sim"]`` below; it does not inherit this engine or gaps.
     fidelity = {
-        "engine": "mujoco:g1_29dof_with_hand_rev_1_0",
-        "fidelity_level": "F1",
+        # Not MuJoCo.  The real simulator's step is mujoco.mj_step on the loaded MJCF; fake.py replaces the engine.
+        "engine": "analytic:FakeMujoco (stand-in mujoco module, placeholder first-order joint motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            # fake.py draws no random number: mj_resetData restores the parsed model defaults and mj_step applies
+            # the same fixed first-order update for the same ctrl sequence.
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates the loaded MJCF deterministically from the reset state and the model has no "
-                     "random element; the bridge takes no seed and a reset restores the model defaults.  The "
-                     "package's fake is deterministic too, but its placeholder motion is not the engine's physics.",
+            "notes": "the stand-in has no RNG and no seed: its mj_resetData restores the parsed model defaults and "
+                     "its mj_step applies the same fixed first-order update for the same ctrl sequence, so a reset "
+                     "repeats the placeholder. That repeatability is fake.py's, not MuJoCo's mj_step.",
         },
+        # 2.0 ms is fake.py's placeholder fallback (_TIMESTEP_S): the model sets no <option timestep>, so no
+        # upstream line states the step (see gaps).
+        "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the card's MJCF for one "
-            "free joint and 29 hinge joints (36 qpos, 35 dof), the 29 motor actuators and their ctrlranges, then "
-            "moves each actuated hinge a placeholder fraction toward its control value; it computes no inertias, "
-            "contacts, friction, actuator or sensor dynamics and was never compared with the engine",
-            "the model file sets no <option timestep>; the published timestep_ms is MuJoCo's library default "
-            "(0.002 s) supplied by the fake's fallback, not a value stated by the model",
-            "models[0] is a robot asset, not a full scene: it has one free-floating base and no floor, arena or "
-            "camera.  The upstream environments compose it with a separate ground arena (GroundArena loads "
-            "arenas/ground_arena.xml), so the bare model falls under gravity in the real engine",
-            "the three-finger hands are separate MJCF fragments attached by the upstream environment as grippers; "
-            "the loaded model has 29 body actuators and no hand joints, so the seven position actuators of each "
-            "hand are not part of this world",
-            "the stand-in loads no mesh or texture (the model's asset section names 33 STL files) and resolves no "
-            "contact, tendon or equality constraint; a real engine load needs the meshes beside the model, which "
-            "the pinned clone provides",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the model step only",
-            "no rendering, cameras or sensor publication: the four IMU sensors of the model are not exposed; the "
-            "observation is only the bridge's time, qpos, qvel and ctrl",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo, and never "
+            "calls mujoco.mj_step; it parses the card's MJCF for one free joint and 29 hinge joints (36 qpos, "
+            "35 dof), the 29 motor actuators and their ctrlranges, then moves each actuated hinge a placeholder "
+            "fraction toward its control value; it computes no inertias, contacts, friction, actuator or sensor "
+            "dynamics, so no trajectory here is a MuJoCo result",
+            "the stand-in loads no mesh or texture (the model's asset section names 33 STL files at "
+            "g1_29dof_rev_1_0.xml:23-57) and resolves no contact, tendon or equality constraint; the model's free "
+            "base and collision geoms are not simulated",
+            "timestep_ms 2.0 is the stand-in's placeholder fallback; the model sets no <option timestep> "
+            "(g1_29dof_rev_1_0.xml:1-2 states only the model name and radian angle unit), so no upstream line "
+            "states the step",
+            "the stand-in has no keyframe and no scene: reset restores the parsed model defaults (free joint at "
+            "the identity quaternion, zero hinge qpos and qvel), not an upstream environment start state",
+            "the four IMU sensors of the model (g1_29dof_rev_1_0.xml:422-427) are not read or published; the "
+            "bridge exposes only time, qpos, qvel and ctrl",
+            "no wall-clock pacing: realtime_factor 0; ticks advance simulated time by the placeholder 2 ms step only",
+            "the stand-in snapshot uses the bridge's basic checkpoint profile: it restores time, qpos, qvel, ctrl "
+            "and actuator activation, not MuJoCo's full integration state",
             "the card's five entry symbols are RoboSuite environments; they are not imported or run, and their "
             "task, object, randomization and success logic is not modelled",
-            "MuJoCo itself was not installed where the gate ran, so no trajectory of this package was compared "
-            "with the real engine; no physical G1 is modelled and nothing was validated against the robot",
+            "no physical G1 is modelled and nothing was validated against hardware; the stand-in was not compared "
+            "with the real MuJoCo engine",
         ],
+    }
+    #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the ``fidelity_by_backend``
+    #: paragraph).  ``backends`` does not name ``sim``, so that backend leaves ``native`` None and the SDK MuJoCo
+    #: bridge imports the pinned real ``mujoco`` library and steps the card's MJCF with ``mujoco.mj_step``.  Each
+    #: value cites the upstream line that states it; where the clone states nothing, the gaps say so instead of
+    #: inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # Engine: the upstream imports mujoco (humanoidmimicgen/locomanipulation/envs/base.py:22) and pins
+            # mujoco==3.2.6 (pyproject.toml:22); the G1 robot loads g1_29dof_rev_1_0.xml (g1_robot.py:25-32) and
+            # the served MuJoCo bridge steps that model with mujoco.mj_step.
+            "engine": "mujoco",
+            # F1: a rigid-body MJCF with a free base (g1_29dof_rev_1_0.xml:59-61), collision geoms and 29 direct
+            # motor actuators (:390-419) stepped by MuJoCo.  The bridge exposes no actuator, sensor or noise model
+            # (the four IMU sensors at :422-427 are not read), so F2 is not claimed; no physical G1 was compared,
+            # so F3 is not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone's seeding code belongs to the RoboSuite environment reset this backend never calls:
+                # LocoManipEnv.reset(seed) assigns self.env.rng = np.random.default_rng(seed)
+                # (wbc/envs/locomanipulation/utils/locomanip_env.py:83-87), and LocoManipulationEnv._reset_internal
+                # draws the robot initialization noise from self.rng (locomanipulation/envs/base.py:154-175).  The
+                # served bridge reset is mj_resetData + mj_forward and uses no seed.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone states no determinism or seed claim for the served raw MJCF. Its seeding code "
+                         "is LocoManipEnv.reset(seed), which assigns self.env.rng = np.random.default_rng(seed) "
+                         "(wbc/envs/locomanipulation/utils/locomanip_env.py:83-87), and "
+                         "LocoManipulationEnv._reset_internal draws the robot initialization noise from self.rng "
+                         "(locomanipulation/envs/base.py:154-175); the MuJoCo bridge reset restores the model "
+                         "defaults with mj_resetData + mj_forward and never calls that reset, so no seed selects "
+                         "or replays a trajectory. cap.world.reset.v1's seed is accepted for the class contract "
+                         "and does not control the served reset",
+            },
+            # The model sets no <option timestep> (g1_29dof_rev_1_0.xml:1-2 carries only the model name and the
+            # radian compiler option), so the bridge reads MuJoCo's library default 0.002 s.  2.0 is that engine
+            # default, not a value the clone states (see gaps).  The WBC wrapper's HMG_SIMULATION_TIMESTEP default
+            # 0.005 s (locomanip_env.py:35) and control_freq 20 (:50) are not applied by this raw-MJCF path.
+            "timestep_ms": 2.0,
+            # The served bridge calls mj_step as fast as the caller steps and never sleeps.  The clone states no
+            # wall-clock pacing for the locomanipulation environments; the WBC demo loop's time.sleep
+            # (scripts/demo_random_action.py:286) is a different loop and is not served.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step; the clone declares no independent
+            # clock for these environments.
+            "clock": "lockstep",
+            # The bridge reset is mj_resetData + mj_forward: the full model defaults, not a keyframe (the model
+            # declares none).  The upstream environment's _reset_internal (base.py:154-186) additionally samples
+            # robot initialization noise and is not served.
+            "reset": "full",
+            # The SDK MuJoCo bridge captures and restores mjSTATE_INTEGRATION with mj_getState/mj_setState; the
+            # pinned mujoco 3.2.6 provides them (pyproject.toml:22).  The upstream environment exposes get_state
+            # (base.py:416-417) but no set_state, so this is the driver's served mechanism, not an upstream feature.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts stepped by mujoco.mj_step on the bare robot MJCF: the model "
+                "declares collision geoms but no floor or arena (g1_29dof_rev_1_0.xml:59-61 and below), while the "
+                "upstream environment composes a separate GroundArena (locomanipulation/envs/locomanip.py:92-93; "
+                "locomanipulation/envs/base.py:188-199), so the ground contact and task scene are not served; "
+                "contact and actuator parameters are the MJCF's and were not compared with a physical G1, so F3 "
+                "is not claimed",
+                "the served model is models[0] only: the three-finger hands are separate MJCF fragments "
+                "(locomanipulation/models/grippers/g1_threefinger_hands.py:26-33 and :106-113) attached as "
+                "grippers by the upstream environment; the served file has 29 body actuators and no hand joints, "
+                "so the seven position actuators of each hand "
+                "(g1_threefinger_left_hand.xml:122-140, g1_threefinger_right_hand.xml:122-142) are not part of "
+                "this world",
+                "the model sets no <option timestep> (g1_29dof_rev_1_0.xml:1-2), so timestep_ms 2.0 is MuJoCo's "
+                "library default that the bridge reads from model.opt.timestep, not a value the clone states; the "
+                "clone's WBC wrapper states a different HMG_SIMULATION_TIMESTEP default of 0.005 s "
+                "(wbc/envs/locomanipulation/utils/locomanip_env.py:35) and control_freq 20 (:50), which this "
+                "raw-MJCF backend does not apply, and the clone states no frame skip or control period for the "
+                "served model",
+                "the clone states no determinism or seed claim for the served raw MJCF: the upstream seeding code "
+                "is LocoManipEnv.reset(seed) assigning self.env.rng = np.random.default_rng(seed) "
+                "(wbc/envs/locomanipulation/utils/locomanip_env.py:83-87) and LocoManipulationEnv._reset_internal "
+                "drawing robot initialization noise from self.rng (locomanipulation/envs/base.py:154-175), but "
+                "the bridge reset is mj_resetData + mj_forward and never calls that reset; no seed selects or "
+                "replays a trajectory",
+                "the upstream environment reset randomization, scene and object placement "
+                "(locomanipulation/utils/scene/scene.py:110 and :166 use env.rng), observation, reward, success "
+                "and task logic are not served; the card's five entry symbols are RoboSuite environments that "
+                "the package does not import or run",
+                "no rendering, cameras or sensor publication: the four IMU sensors of the model "
+                "(g1_29dof_rev_1_0.xml:422-427) are not read, the ground arena's four cameras "
+                "(assets/arenas/ground_arena.xml:14-27) are not part of the loaded model, and the bridge exposes "
+                "only time, qpos, qvel and ctrl",
+                "no wall-clock pacing: realtime_factor 0 and clock lockstep; the clone states no pacing for the "
+                "served environments, and the WBC demo loop's time.sleep (scripts/demo_random_action.py:286) is "
+                "not served",
+                "snapshot_restore true is the SDK MuJoCo bridge's mj_getState/mj_setState integration-state "
+                "codec for mujoco 3.2.6 (pyproject.toml:22), not an upstream feature: the upstream environment "
+                "exposes get_state (locomanipulation/envs/base.py:416-417) but no set_state",
+                "no physical G1 is modelled or driven and no physical device was compared, so F3 is not claimed; "
+                "the real MuJoCo engine was not run where this contract was authored and the package's trajectory "
+                "was not compared with the engine",
+            ],
+        },
     }

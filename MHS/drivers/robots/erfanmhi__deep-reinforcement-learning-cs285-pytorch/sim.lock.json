@@ -43,7 +43,7 @@
    "kiwisolver==1.5.1",
    "matplotlib==3.7.5",
    "numpy==1.26.4",
-   "packaging==26.3",
+   "packaging==26.4",
    "pillow==12.3.0",
    "pyparsing==3.3.3",
    "python-dateutil==3.0.0",
@@ -56,7 +56,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:9efae49f5091155169d73e126cc4bae6da2e6f976b363f6c8edabf474e92af16",
+  "digest": "sha256:b7cc2a9462f0d215d7dd4c7b1c2285646f1192e54f4586755bc8727cc5a80911",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -66,5 +66,5 @@
   ]
  },
  "fake_gate_digest": "sha256:6645a871b2d7d464bc241a503a032b6dabe7a25a2927c938673f63f0e9728a75",
- "checked_at": "2026-11-18"
+ "checked_at": "2026-11-28"
 }

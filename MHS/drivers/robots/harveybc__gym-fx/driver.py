@@ -15,9 +15,11 @@ path; it substitutes no physics, observation or reward value.  The ``fake`` back
 Python stand-in (``fake.py``); it mirrors the default spaces, ``reset(seed=..., options=...)`` and
 ``step(action)`` only.
 
-The ``fidelity`` attribute is the contract of the model as deployed (spec 05-fidelity FID-002), not of the
-upstream engine: the fake is an analytic price walk, so the level is F0 and the gaps say what is missing.  Facts
-cite the clone at commit 1eeecb789965f3e01e9e51f479c6f89265b03859.  This package is model-authored and unreviewed.
+The class-level ``fidelity`` is the FAKE backend's contract (spec 05-fidelity FID-002): the fake is an analytic
+price walk, so its level is F0 and its gaps say what it leaves out.  ``fidelity_by_backend["sim"]`` is the REAL
+simulator's own contract: the upstream environment runs a backtrader Cerebro, so its engine, determinism and gaps
+differ from the stand-in's.  Every value cites a line of the clone at commit
+1eeecb789965f3e01e9e51f479c6f89265b03859.  This package is model-authored and unreviewed.
 """
 
 from pathlib import Path
@@ -156,30 +158,36 @@ class GymFx(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: after an e-stop no step, reset or seed is accepted until "
                   "mhs.safety.reset clears the runtime latch, and the last observation stays readable")
-    #: Fidelity contract of the deployed model (spec 05-fidelity section 2): an analytic stand-in for the
-    #: backtrader environment, not the engine itself.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: fake.py is a pure Python stand-in: it never calls the upstream backtrader Cerebro or the six plugins
+    #: (app/env.py:326-338; app/bt_bridge.py:425-447), so its level is F0.  The REAL simulator's complete contract
+    #: is fidelity_by_backend["sim"] below and does not inherit this engine, determinism note or these gaps.
     fidelity = {
-        "engine": "gym-fx:backtrader",
+        # Not backtrader: the fake's own analytic price walk and position/equity arithmetic (fake.py:147-166).
+        "engine": "analytic:FakeGymFxEnv (pure Python stand-in; upstream backtrader Cerebro not called)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed=...) reseeds GymFxEnv's numpy generator (app/env.py:311-314); the fake reseeds "
-                     "Python's random.Random from the same seed, so its synthetic price series repeats for one "
-                     "seed.  The fake and upstream do not share a random stream, so one seed does not replay the "
-                     "same trajectory on both.",
+            "notes": "the fake's reset(seed) reseeds Python's random.Random (fake.py:105-108), which draws the "
+                     "synthetic price series (fake.py:147-152); upstream reset(seed) reseeds GymFxEnv's numpy "
+                     "generator (app/env.py:311-314) instead, so one seed does not replay the same trajectory on "
+                     "both. cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter",
         },
+        # The fake advances one synthetic bar per step (fake.py:120-140); a bar has no stated fixed duration
+        # (app/env.py:666-684).
         "timestep_ms": 0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "no dynamics are modelled: prices are an analytic placeholder random walk, positions change directly "
-            "from the action, and no order book, fill, commission, slippage, margin, stop-loss, take-profit or "
-            "solvency accounting runs (the upstream wraps a backtrader Cerebro, app/env.py:4-6)",
+            "absence of dynamics: prices are an analytic placeholder random walk, positions change directly from "
+            "the action, and no order book, fill, commission, slippage, margin, stop-loss, take-profit or solvency "
+            "accounting runs (the upstream wraps a backtrader Cerebro, app/env.py:1-6 and :326-338; "
+            "app/bt_bridge.py:425-447)",
             "the reward is a synthetic equity delta ((new_equity - prev_equity) / initial_cash), not the configured "
-            "reward plugin of the upstream",
+            "pnl_reward plugin of the upstream (reward_plugins/pnl_reward.py:26)",
             "the fake covers only the default discrete action space and the default six-block observation; "
             "continuous actions, feature_columns, stage_b force-close, OANDA calendar and execution-cost "
             "observation blocks are not modelled",
@@ -189,8 +197,81 @@ class GymFx(GymnasiumDriver):
             "min_equity termination rule; truncated is always false",
             "snapshot and restore are not offered: GymFxEnv declares no get_state/set_state, and the fake "
             "declares none either",
-            "the fake was not compared with the sim backend, and this workspace never imported or executed the "
-            "upstream; the fidelity contract above describes the fake only, while the sim backend is the upstream "
-            "environment itself",
+            "the fake was not compared with the sim backend and this workspace never imported or executed the "
+            "upstream; the real simulator's complete contract is fidelity_by_backend['sim'] below, not this one",
         ],
+    }
+    #: The REAL simulator's complete contract (MHS-005 section 2.3 F0).  The sim factory builds the pinned
+    #: app.env:GymFxEnv with the six default plugins (make_sim_env above; app/env.py:107-124), and the environment
+    #: drives a backtrader Cerebro (app/env.py:1-6, :326-338 and :591-594; app/bt_bridge.py:413-447).  Every value
+    #: below cites the upstream line that states it; where the clone states nothing, the gaps say so instead of
+    #: inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # Engine: backtrader's event-driven Cerebro with a bt.brokers.BackBroker and a pandas CSV feed
+            # (app/env.py:1-6 and :326-338; app/bt_bridge.py:425-427; data_feed_plugins/default_data_feed.py:36-40).
+            "engine": "backtrader:Cerebro",
+            # F0: the upstream replays historical OHLCV bars through backtrader's simulated broker
+            # (app/env.py:1-6; broker_plugins/default_broker.py:35-52) and integrates no rigid-body, contact,
+            # actuator or sensor model, so F1 (rigid-body dynamics with contacts) is not claimed.
+            "fidelity_level": "F0",
+            "determinism": {
+                # reset calls super().reset(seed=seed) and reseeds _np_random when a seed is given
+                # (app/env.py:311-314); cap.world.seed.v1 stores that seed for the next reset.
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls super().reset(seed=seed) and, for a non-None seed, reassigns "
+                         "_np_random to numpy.random.default_rng(seed) (app/env.py:311-314); cap.world.seed.v1 "
+                         "stores the seed for the next reset, so seed_control is parameter.  No code path in the "
+                         "clone reads _np_random, and the served flat driver and CSV feed draw no random numbers "
+                         "(strategy_plugins/default_strategy.py:48-49); the optional random driver uses its own "
+                         "random.Random seeded from the config's seed key, not from reset(seed) "
+                         "(strategy_plugins/default_strategy.py:29 and :35-47).  The same data and actions therefore "
+                         "repeat the served trajectory, and the seed does not change it",
+            },
+            # The clone states no fixed wall-clock duration for a bar.  DEFAULT_VALUES sets timeframe M1
+            # (app/config.py:20), but _infer_timeframe_hours accepts a trailing unit (1m/1h/1d) and returns 0.0
+            # for the "M1" label (app/env.py:666-684), so one step is one event-driven bar and timestep_ms is 0.
+            "timestep_ms": 0,
+            # step waits on threading.Event primitives, not on the wall clock (app/env.py:336-338 and :591-594;
+            # app/bt_bridge.py:4-14); it runs as fast as the backtrader thread.
+            "realtime_factor": 0,
+            # Only step advances the backtrader run; the strategy thread waits for the next action
+            # (app/bt_bridge.py:4-14 and :184-230).
+            "clock": "lockstep",
+            # reset tears the runner down, builds a new BTBridge and Cerebro and waits for the first observation
+            # (app/env.py:311-340).
+            "reset": "full",
+            # The served lifecycle is reset (app/env.py:311), step (:342) and close (:418); no get_state/set_state.
+            "snapshot_restore": False,
+            "gaps": [
+                "absence of dynamics: the simulator is an event-driven replay of historical OHLCV bars through "
+                "backtrader's Cerebro and simulated BackBroker (app/env.py:1-6 and :326-338; "
+                "broker_plugins/default_broker.py:35-52), with no rigid-body, contact, actuator or sensor model; "
+                "F1 and F2 are not claimed",
+                "market data is a fixed CSV file, not a market model: the data feed reads config['input_data_file'] "
+                "with pandas (data_feed_plugins/default_data_feed.py:36-45) and the served factory uses "
+                "examples/data/eurusd_sample.csv (tools/smoke_test.py:37-46); there is no order book, market "
+                "impact, liquidity or counterparty model",
+                "fills are backtrader's BackBroker with the served config's commission 0.0 and slippage 0.0 "
+                "(broker_plugins/default_broker.py:35-52; tools/smoke_test.py:40-55), a simplified fill model and "
+                "not a reproduction of a trading venue",
+                "the upstream states no fixed wall-clock duration for a bar in this deployment: DEFAULT_VALUES "
+                "sets timeframe M1 (app/config.py:20) but _infer_timeframe_hours returns 0.0 for that label "
+                "(app/env.py:666-684), so timestep_ms is 0 rather than an invented duration",
+                "no wall-clock pacing: realtime_factor is 0; step advances the backtrader thread through "
+                "threading.Event handshakes (app/env.py:336-338 and :591-594; app/bt_bridge.py:4-14) and the only "
+                "timeout is the 30 s observation wait (app/env.py:608-610)",
+                "snapshot and restore are not offered: the served lifecycle is reset (app/env.py:311), step (:342) "
+                "and close (:418), and the class declares no get_state/set_state",
+                "the reset seed has no observable effect on the served trajectory: reset(seed) reseeds _np_random "
+                "(app/env.py:311-314), but no code path in the clone reads it; only the optional random driver "
+                "uses an RNG, its own random.Random seeded from the config's seed "
+                "(strategy_plugins/default_strategy.py:29 and :35-47), and the served driver_mode is flat "
+                "(driver.py make_sim_env; tools/smoke_test.py:40-55)",
+                "the reward is the configured pnl_reward plugin (reward_plugins/pnl_reward.py:26), a trading "
+                "objective, not a physical reward, and it is not calibrated against a market or a device",
+                "no physical device is modelled and no physical device was compared: F3 is not claimed",
+            ],
+        },
     }

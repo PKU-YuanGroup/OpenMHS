@@ -53,13 +53,22 @@ base ``Box(-1.0, 1.0)``, so ``action.values`` is three numbers each in [-1, 1] w
 plus the bridge's ``ticks`` bound (1 to 10000). The device is simulated (R0), so no limit is
 ``operator_required``.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `mujoco:ur5ePegInHoleGymEnv_easy-v0`, level F1
-(MuJoCo rigid-body dynamics with contacts, no validation), determinism `seeded` with `seed_control`
-`parameter`, timestep 20 ms (one control step of `control_dt` 0.02 s,
-`mujoco_sim/config/config.py:13`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
-restore. The observation is the 27-value flattened easy-variant array (six kept members of 6, 6, 3, 3, 3 and
-6 values). The gaps say what the fake does not model and that it was never compared with the upstream
-environment.
+Fidelity contract: the class-level `fidelity` in `driver.py` is the fake backend's contract: F0, engine
+`analytic:FakeUR5ePegInHoleEnv (pure-Python kinematic stand-in, no MuJoCo)`, deterministic for its own
+Python `random.Random` seed, timestep 20 ms (the upstream control period copied as a placeholder, `config.py:13`),
+`realtime_factor` 0, clock `lockstep`, reset full and no snapshot/restore. Its gaps name the absent dynamics, the
+missing task/reward/success model, the unseeded upstream reset and the fact that no physical device was compared.
+
+The real simulator's complete contract is `fidelity_by_backend["sim"]`: engine MuJoCo (`mujoco.mj_step` at
+`ur5e_pick_gym_connector.py:460-466` over the model loaded at `mujoco_gym_env.py:30`), level F1 (rigid-body
+dynamics with contacts, no validated actuator/sensor/noise model), determinism `none` (reset accepts a seed at
+`ur5e_pick_gym_connector.py:257` but never uses it, and the easy variant's TCP start comes from numpy's global
+generator at `:337-338`), physics `timestep_ms` 2.0 (`physics_dt` 0.002 s at `config.py:14`, assigned to
+`model.opt.timestep` at `mujoco_gym_env.py:34`; one control step is `n_substeps` 10 physics steps, a 20 ms control
+period, `mujoco_gym_env.py:36`), `realtime_factor` 0, clock `lockstep`, reset full and snapshot/restore false (the
+class has `get_state` at `ur5e_pick_gym_connector.py:395` but no `set_state`). Its gaps say what the simulator does
+not model and that no physical UR5e or Robotiq Hand-e was compared. The observation is the 27-value flattened
+easy-variant array (six kept members of 6, 6, 3, 3, 3 and 6 values).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no
 step or reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that),

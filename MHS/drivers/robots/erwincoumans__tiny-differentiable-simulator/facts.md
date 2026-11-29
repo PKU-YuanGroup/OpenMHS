@@ -38,10 +38,23 @@ simulated (R0), so no limit is `operator_required`.  The C++ environment clips t
 (`cartpole_environment2.h:172-173`, `:285-291`), so the runtime refusal is a stricter duplicate of the device's own
 clip, not a new limit.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `tds:pytinydiffsim.CartpoleEnv`, level F1, determinism
-`seeded` with `seed_control` `parameter`, timestep 1000/60 ms (`cartpole_environment2.h:27`), `realtime_factor` 0,
-clock `lockstep`, reset `full`, no snapshot and restore.  The gaps say that the fake is an analytic cart-pole, not the
-TDS engine, that its random stream differs from upstream, and that the 200-step TimeLimit wrapper is not reproduced.
+Fidelity contract on the fake backend (`driver.py`, class-level `fidelity`): engine
+`analytic:FakeCartpolePyTinyDiffSim (standard cart-pole equations, no TDS)`, level F0, determinism `seeded` with
+`seed_control` `parameter`, timestep 1000/60 ms (`cartpole_environment2.h:27`), `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot and restore.  The fake integrates a standard analytic cart-pole with the URDF
+masses and the clone's timestep; it never calls the upstream step, so it is F0.  The gaps say that it does not run
+the TDS `forward_dynamics`/`integrate_euler`, that its Python random stream differs from upstream's C++ `std::rand`,
+and that the 200-step TimeLimit wrapper is not reproduced.
+
+Fidelity contract on the sim backend (`driver.py`, `fidelity_by_backend["sim"]`): engine
+`tds:Tiny Differentiable Simulator (tds::forward_dynamics + tds::integrate_euler)`
+(`cartpole_environment2.h:86-93`, on the URDF multibody parsed at `:46-53`), level F1, determinism `seeded` with
+`seed_control` `parameter` (`std::srand` at `cartpole_environment2.h:216-219`, `std::rand` reset at `:182-192`,
+wrapper seed at `cartpole_tds_env.py:49-55`), timestep 1000/60 ms with `num_timesteps` 1 (`cartpole_environment2.h:26-27`),
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.  Its gaps say that no contact solver,
+actuator model or sensor/noise model runs, that the declared observation order differs from the returned
+`[q0, q1, qd0, qd1]` order, that the 200-step episode limit is the gym TimeLimit wrapper, that there is no
+snapshot/restore or wall-clock pacing, and that no physical device was modelled or compared.
 
 Mock path: the card prefers `upstream-sim`; the upstream simulator is the `sim` backend that GymnasiumDriver opens
 with `gym.make("CartpolePyTinyDiffSim-v0")` after the driver's `env_module` imports `tds_environments`

@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.driver.loader import driver_class
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -131,14 +132,33 @@ class CappingCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
+        # The served backend is the package's F0 stand-in (fake.py), not the real PyBullet simulator: its own
+        # contract says so, and the simulator's contract is declared separately as fidelity_by_backend["sim"].
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("pybullet:panda_chemistry_gym/Capping-v1", "F1"))
+                         ("analytic:FakeCappingEnv (pure Python kinematic stand-in, no PyBullet)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (2.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
+        self.assertTrue(any("absence of dynamics" in gap for gap in fidelity["gaps"]))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_sim_backend_has_its_own_contract(self) -> None:
+        # Read the class attribute only: the gate never opens the real simulator here.
+        driver = driver_class(HERE)
+        fake = driver.fidelity
+        sim = driver.fidelity_by_backend["sim"]
+        self.assertNotEqual(fake, sim)
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("pybullet", "F1"))
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]),
+                         ("statistical", "none"))
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]),
+                         (2.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        joined = " ".join(sim["gaps"])
+        self.assertIn("Capping_Task.py:11,172-173", joined)
+        self.assertIn("no physical device", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

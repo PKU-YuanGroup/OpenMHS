@@ -122,12 +122,13 @@ class DescentCases(unittest.TestCase):
         self.assertEqual(output["observation"]["altitude"], start["altitude"])   # vz 0 keeps the altitude
         self.assertEqual(self.step(client, [0.0])["error"]["mhs_code"], PRECONDITION)
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("bluesky:DescentEnv-v0", "F0"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeDescentEnv (pure-Python kinematic stand-in, no BlueSky)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (30000.0, 0, "lockstep"))

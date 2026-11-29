@@ -48,14 +48,16 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:8291cf6022c3c96c5fe2a621495d384928468d54083cfdca8c54bf124afc7848",
+  "digest": "sha256:14c78006a303c7fab6054d22d177642e57659015ee60be60e7e19bad830e1086",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:a0efa7d2dab4831cba2b7f74c22613c82acb234aac9719f8f9177e0c1460ede4",
- "checked_at": "2026-11-17"
+ "checked_at": "2026-11-28",
+ "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): humanoid-description, limxsdk-lowlevel, robot-joystick"
 }

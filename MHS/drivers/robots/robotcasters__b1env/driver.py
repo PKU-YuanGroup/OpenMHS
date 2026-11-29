@@ -22,11 +22,13 @@ installs it with conda before the package (README.md:12-16).  ``b1_env.py`` does
 installs that package for the other examples (README.md:18-24).  The upstream PyBullet environment was not run in
 this workspace and the fake was never compared with it.
 
-The ``fidelity`` attribute is the fidelity contract of the model as deployed (spec 05-fidelity FID-002): the tested
-backend is the kinematic fake, so it is F0.  The bridge's derived contract calls the environment "seeded"; the
-upstream reset draws no random values and this package claims no seed-controlled replay.  Every fact cites a line of
-the clone at the pinned commit cdf57676193c1bbe15960157aac059a291c0e89c.  This package is model-authored and
-unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is the fake backend's contract (spec 05-fidelity FID-002): the tested backend is the
+per-joint kinematic stand-in, so it is F0.  ``fidelity_by_backend["sim"]`` is the real simulator's own contract:
+``B1Sim`` steps PyBullet (``p.stepSimulation``, B1Env/b1_env.py:133), which is F1.  The bridge's derived contract calls
+the environment "seeded" because the class contract carries a reset seed input; the upstream reset accepts seed and
+options but draws nothing from them (B1Env/b1_env.py:97-121), so both contracts declare determinism none.  Every fact
+cites a line of the clone at the pinned commit cdf57676193c1bbe15960157aac059a291c0e89c.  This package is
+model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -134,42 +136,118 @@ class UnitreeB1(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: the runtime latches the e-stop, no further step or reset is "
                   "accepted until mhs.safety.reset clears the latch, and the last joint state stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine
-    #: and clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's contract (spec 05-fidelity FID-002).  The tested stand-in integrates each joint on its
+    #: own with one scalar inertia (fake.py:31 and :82-90), so it is F0: no contacts, floating-base dynamics,
+    #: inertia coupling, gravity, friction, actuator or sensor model.  ``engine`` names that stand-in, not PyBullet.
+    #: determinism none: the fake reset accepts seed and options and ignores them, like the upstream reset
+    #: (B1Env/b1_env.py:97-121); it zeroes its own 12 joints and velocities, so resets repeat, but this contract
+    #: claims no seed-controlled or bit-identical replay.  timestep_ms 1000/240 copies the upstream PyBullet step
+    #: (B1Env/b1_env.py:39).  realtime_factor 0 and clock lockstep: the fake advances only when
+    #: cap.world.step.v1 calls step.  reset full: the stand-in zeroes all of its own state (fake.py:61-72); the
+    #: upstream reset is partial (B1Env/b1_env.py:113-116) and is described by the sim contract below.
+    #: snapshot_restore false: neither backend serves snapshot or restore.
     fidelity = {
         "engine": "analytic:B1Sim-fake",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "none",
             "seed_control": "none",
-            "notes": "the upstream reset accepts seed and options but draws nothing from them: it zeroes the 12 "
-                     "actuated joints and leaves the floating base and the PyBullet world in place, so a reset does "
-                     "not restore a known initial state. The dynamics are deterministic given the same state and "
-                     "torques, but no seed-controlled or reset-based replay is claimed; the fake follows the same "
-                     "zeroing",
+            "notes": "the fake reset accepts seed and options and ignores them, like the upstream reset "
+                     "(B1Env/b1_env.py:97-121). It zeroes its own 12 joint positions and velocities, so a reset "
+                     "repeats, but this contract makes no seed-controlled or bit-identical replay claim",
         },
         "timestep_ms": 1000.0 / 240.0,
         "realtime_factor": 0,
         "clock": "lockstep",
-        "reset": "partial",
+        "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the tested fake backend is a per-joint kinematic stand-in: no contacts, floating-base dynamics, "
-            "inertia coupling, gravity, friction, actuator or sensor model, and no mesh or plane scene; it was "
-            "never compared with the upstream PyBullet environment, which was not run",
-            "the upstream reset zeroes only the 12 actuated joints (b1_env.py:113-116) and does not restore the "
-            "PyBullet world or the floating base, so reset is partial; the fake mirrors that zeroing",
-            "the upstream reset and step return only {'q', 'dq'} (b1_env.py:118-121 and :132-138); the fake converts "
-            "q and dq into the 24-element observation and returns reward 0 with terminated and truncated false so "
-            "the Gymnasium bridge can serve the environment",
-            "the upstream reset sets every active joint to 0.0 (b1_env.py:113-116) while the four knees have the "
-            "URDF upper limit -0.6 (b1_raw.urdf:176), so the reset observation lies outside the observation Box for "
-            "those joints; the bridge carries the observation as returned and does not reject it",
+            "absence of dynamics: the fake is a per-joint kinematic stand-in with one placeholder inertia "
+            "(fake.py:31 and :82-90); it has no contacts, floating-base dynamics, inertia coupling, gravity, "
+            "friction, actuator or sensor model, or mesh and plane scene, and it was never compared with the "
+            "upstream PyBullet simulator, which was not run",
+            "the fake's reset zeroes its own 12 joint positions and velocities (fake.py:61-72), which is full for "
+            "the stand-in. The upstream reset zeroes only the 12 actuated joints (B1Env/b1_env.py:113-116) and "
+            "restores neither the floating base nor the PyBullet world, so the sim contract's reset is partial",
+            "the upstream reset and step return only {'q', 'dq'} (B1Env/b1_env.py:118-121 and :132-138); the fake "
+            "converts q and dq into the 24-element observation and returns reward 0 with terminated and truncated "
+            "false so the Gymnasium bridge can serve the environment",
+            "the upstream reset sets every active joint to 0.0 (B1Env/b1_env.py:113-116) while the four knees have "
+            "the URDF upper limit -0.6 (B1Env/robots/b1_raw.urdf:176), so the reset observation lies outside the "
+            "observation Box for those joints; the fake carries the same zero state and the bridge does not reject "
+            "it",
             "the package is checked on the fake backend only: the upstream needs pybullet, gymnasium, numpy, "
             "pinocchio and bullet_utils (setup.cfg:18-22, README.md:12-24) and no upstream run was made",
-            "no wall-clock pacing (realtime_factor 0); only cap.world.step.v1 advances simulated time, one 1/240 s "
-            "PyBullet step per tick",
-            "rendering (render_mode 'human', b1_env.py:31-34) is not exposed by the cap.world.* classes",
+            "no wall-clock pacing (realtime_factor 0); only cap.world.step.v1 advances simulated time, one "
+            "1000/240 ms step per tick",
+            "rendering (render_mode 'human', B1Env/b1_env.py:31-34) is not exposed by the cap.world.* classes",
             "snapshot and restore are not offered: B1Sim exposes get_state but no set_state",
+            "no physical Unitree B1 is modelled by the stand-in and no physical device was compared",
         ],
+    }
+    #: The sim backend's own contract: ``_build_sim_b1`` constructs the upstream ``B1Sim`` (B1Env/b1_env.py:19)
+    #: with its constructor defaults (:20-21), so the served engine is PyBullet (``import pybullet as p`` at
+    #: B1Env/b1_env.py:4) and ``step`` calls ``p.stepSimulation()`` (:133).
+    #: engine ``pybullet``: B1Env/b1_env.py:4 imports it; the constructor sets gravity (0, 0, -9.81) and the time
+    #: step 1/240 s (:38-39), loads plane.urdf (:42-43) and b1_raw.urdf (:46-52), and step advances it (:132-133).
+    #: fidelity_level F1: rigid-body dynamics with contacts (``p.stepSimulation``, :133), but no actuator model
+    #: beyond direct torque with zero position and velocity gains (:203-219) and no sensor or noise model (the
+    #: observation is ``p.getJointState`` at :162-176 plus a pinocchio kinematics update at :178-201), so F2 is not
+    #: claimed; no physical device was compared, so F3 is not claimed.
+    #: determinism none: ``reset`` accepts seed and options and draws nothing from them, and seeds no generator
+    #: (:97-121); no numpy, Python or PyBullet RNG is seeded.  The source states no determinism guarantee, and
+    #: reset restores only the 12 actuated joints (:113-116), not the floating base or the PyBullet world, so no
+    #: reset-based replay is claimed.
+    #: timestep_ms 1000/240: ``p.setTimeStep(1 / 240)`` (:39); ``step`` calls one ``p.stepSimulation()`` (:132-138)
+    #: and the source has no frame-skip or decimation constant.  realtime_factor 0 and clock lockstep: ``step``
+    #: calls ``p.stepSimulation`` and returns with no sleep or wall-clock sync (:132-138); simulated time advances
+    #: only inside ``cap.world.step.v1``.
+    #: reset partial: only the 12 actuated joints are zeroed (:113-116); the floating base, plane and PyBullet
+    #: world remain.  snapshot_restore false: ``get_state`` (:162-176) exists but there is no ``set_state``,
+    #: snapshot or restore method.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the upstream reset accepts seed and options but draws nothing from them and seeds no "
+                         "generator (B1Env/b1_env.py:97-121); no numpy, Python or PyBullet generator is seeded. "
+                         "The source states no determinism guarantee, and reset leaves the floating base and the "
+                         "PyBullet world in place, so it does not restore a known initial state",
+            },
+            "timestep_ms": 1000.0 / 240.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "partial",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 rigid-body dynamics with contacts only: step calls p.stepSimulation (B1Env/b1_env.py:133) with "
+                "gravity (0, 0, -9.81) (:38) on plane.urdf (:42-43) and b1_raw.urdf (:46-52). There is no actuator "
+                "model beyond direct torque with zero position and velocity gains (:203-219) and no sensor or noise "
+                "model: the observation is p.getJointState (:162-176) plus the pinocchio kinematics update "
+                "(:178-201), so F2 is not claimed",
+                "no physical Unitree B1 was compared or measured; the source states no validation record, so F3 is "
+                "not claimed",
+                "reset is partial: it zeroes only the 12 actuated joints and sets their velocity to 0 "
+                "(B1Env/b1_env.py:113-116); it restores neither the floating base nor the PyBullet world, and it "
+                "ignores seed and options (:97-121), so a reset does not return to a known initial state",
+                "the source states no determinism guarantee and seeds no random generator; determinism.kind none is "
+                "the absence of a claim, not a claim that runs vary",
+                "reset and step return only {'q', 'dq'} (B1Env/b1_env.py:118-121 and :132-138). The driver supplies "
+                "reward 0 and terminated/truncated false for the Gymnasium five-tuple; the upstream models neither a "
+                "reward nor episode termination",
+                "the 0.0 reset angle is inside the observation Box only for the hip and thigh joints: the four knees "
+                "have the URDF upper limit -0.6 (B1Env/robots/b1_raw.urdf:176), so those reset positions lie outside "
+                "the observation Box; the bridge carries the observation as returned and does not reject it",
+                "no wall-clock pacing: realtime_factor 0; simulated time advances only inside cap.world.step.v1, one "
+                "1/240 s PyBullet step per tick (B1Env/b1_env.py:39 and :133), with no frame-skip constant",
+                "snapshot and restore are not offered: B1Sim defines get_state (B1Env/b1_env.py:162-176) but no "
+                "set_state or snapshot/restore method",
+                "rendering (render_mode 'human', B1Env/b1_env.py:31-34) is not exposed by the cap.world.* classes",
+                "the source states no wall-clock duration for a step; 1/240 s is the simulated physics step "
+                "(B1Env/b1_env.py:39), not a measured runtime",
+            ],
+        },
     }

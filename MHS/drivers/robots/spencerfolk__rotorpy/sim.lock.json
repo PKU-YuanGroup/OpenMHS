@@ -70,13 +70,13 @@
    "nvidia-nvjitlink==13.5.37",
    "nvidia-nvshmem-cu13==3.4.5",
    "nvidia-nvtx==13.0.85",
-   "packaging==26.3",
+   "packaging==26.4",
    "pandas==2.3.3",
    "pillow==12.3.0",
    "pyparsing==3.3.3",
    "python-dateutil==3.0.0",
    "pytz==2026.6",
-   "pyyaml==6.0.3",
+   "pyyaml==6.0.4",
    "roma==1.8.0",
    "scipy==1.15.3",
    "setuptools==84.2.1",
@@ -98,7 +98,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:c0b5fa3fd2387b469c3c204b90b04571133d0eac14f9cb77308dd4e7048396b8",
+  "digest": "sha256:74cacca2a2246c08079dcce1329ee6adb9c5fc7c36138cd57e245b6d3bc491b1",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -108,5 +108,5 @@
   ]
  },
  "fake_gate_digest": "sha256:a227fbeafc9781b277da89858d5b9fbe56e08350dc6487f2aa6e714e87b60e28",
- "checked_at": "2026-11-18"
+ "checked_at": "2026-11-28"
 }

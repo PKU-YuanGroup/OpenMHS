@@ -91,13 +91,16 @@ class MyoBimanualArmCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:MuscleMimic MyoBimanualArm", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        # The fake backend publishes its own F0 stand-in contract; the real simulator's F1 contract is
+        # fidelity_by_backend["sim"] and is not what this fake endpoint serves.
+        self.assertTrue(fidelity["engine"].startswith("analytic:FakeMujoco"), fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (TIMESTEP_MS, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+        self.assertTrue(any("absence of dynamics" in gap for gap in fidelity["gaps"]), fidelity["gaps"])
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

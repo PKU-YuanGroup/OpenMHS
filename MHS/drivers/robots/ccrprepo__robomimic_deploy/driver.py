@@ -17,15 +17,18 @@ The upstream real-robot deployment (``deploy_real/deploy_real.py``) is not part 
 
 MuJoCo is not installed and cannot be installed where the acceptance gate runs (no network, no pip), so
 ``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py).  It reads the same scene for the joint
-dimensions, the actuator list and the option time step, but its integration is a placeholder, not MuJoCo's physics;
-the fidelity ``gaps`` list every difference.  A backend name that ``backends`` does not list (``sim``) imports the
-real ``mujoco`` module and loads the same scene; that path was not run here.  This package is model-authored and
-unreviewed: it is checked on the fake backend only.
+dimensions, the actuator list and the option time step, but its integration is a placeholder, not MuJoCo's physics.
+The class-level ``fidelity`` is that stand-in's own F0 contract; ``fidelity_by_backend["sim"]`` is the real
+simulator's F1 contract (MuJoCo stepping the same scene with ``mujoco.mj_step``), so an agent can tell the stand-in
+from the simulator.  A backend name that ``backends`` does not list (``sim``) imports the real ``mujoco`` module and
+loads the same scene; this author's gate cannot import MuJoCo, and the orchestrator's recorded run of that backend is
+in ``sim.lock.json``.  This package is model-authored and unreviewed: it is checked on the fake backend only.
 
-Every Fact cites a line of the clone at commit 3a72ec1a55dcf155be88c9dcc4a32ecb5c11e313.  The upstream simulator
-also overrides the model step with ``simulation_dt`` 0.003 from ``deploy_mujoco/config/mujoco.yaml:2``
-(``deploy_mujoco/deploy_mujoco.py:30, :35``); this package serves the MJCF's own 0.002 s step instead, and the gap
-says so.
+Every Fact cites a line of the clone at commit 3a72ec1a55dcf155be88c9dcc4a32ecb5c11e313.  The upstream deploy loop
+overrides the model step with ``simulation_dt`` 0.003 from ``deploy_mujoco/config/mujoco.yaml:2``
+(``deploy_mujoco/deploy_mujoco.py:30, :35``) and runs ``control_decimation`` 7 physics steps per policy update
+(``deploy_mujoco/config/mujoco.yaml:3``, ``deploy_mujoco/deploy_mujoco.py:84``); this package serves the MJCF's own
+0.002 s step and has no frame skip, and the sim backend's gaps say so.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -87,42 +90,136 @@ class RoboMimicG1(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind, the time step and the lockstep clock; the gaps below are this package's.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: ``fake.py`` is a pure-Python stand-in for the ``mujoco`` library, not MuJoCo: it parses the scene and its
+    #: include for the 29 motor actuators, the joint dimensions and the ``<option timestep="0.002">``
+    #: (g1_description/g1_29dof_rev_1_0.xml:8), then integrates a placeholder joint motion.  That is
+    #: kinematic/analytic, so the level is F0 and its gaps say that dynamics are absent (FID-005).  The real
+    #: simulator's own contract is ``fidelity_by_backend["sim"]`` below; it does not inherit this engine or gaps.
     fidelity = {
-        "engine": "mujoco:g1_scene",
-        "fidelity_level": "F1",
+        "engine": "analytic:fake_mujoco (stand-in mujoco module, placeholder joint motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates the MJCF deterministically from the model defaults; the bridge accepts a "
-                     "seed in the reset input but does not use it, and a reset restores the model defaults, so one "
-                     "ctrl sequence repeats a trajectory on the same engine.  The package's fake is deterministic "
-                     "too, but its placeholder motion is not the engine's physics.",
+            "notes": "fake.py draws no random number: mj_resetData restores the parsed qpos0 and mj_step applies "
+                     "the same placeholder update for the same ctrl sequence, so a run repeats exactly.  The "
+                     "bridge's reset accepts a seed for the class contract but does not use it.  That repeatability "
+                     "is the stand-in's placeholder update, not MuJoCo's mj_step",
         },
+        # fake.py reads the scene's <option timestep="0.002"> (g1_description/g1_29dof_rev_1_0.xml:8) and advances
+        # data.time by that step; the value is the model's, and the fake's integration is still a placeholder.
+        "timestep_ms": 2.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the scene and the included "
-            "robot MJCF for the 29 motor actuators, the joint dimensions and the 0.002 s model step, then moves each "
-            "actuated joint by a placeholder velocity proportional to its control value; it computes no inertia, "
-            "torque, contact, friction, equality or actuator dynamics, leaves the free base fixed and so produces no "
-            "MuJoCo trajectory",
+            "absence of dynamics: the fake backend is a stand-in for the mujoco library, not MuJoCo. It parses the "
+            "scene and the included robot MJCF for the 29 motor actuators, the joint dimensions and the 0.002 s "
+            "option step (g1_description/g1_29dof_rev_1_0.xml:8, :245-275), then moves each actuated joint by a "
+            "placeholder velocity proportional to its control value; it computes no inertia, torque, contact, "
+            "friction, equality or actuator dynamics, leaves the free base fixed and so produces no MuJoCo "
+            "trajectory",
             "the stand-in loads no STL mesh or texture and resolves no collision or contact; it does not apply the "
             "joint damping, armature or frictionloss defaults, the joint ranges or the actuator force ranges of "
             "the model",
-            "the upstream simulation overrides the model step with simulation_dt 0.003 from "
-            "deploy_mujoco/config/mujoco.yaml:2 (deploy_mujoco/deploy_mujoco.py:30, :35), while this package serves "
-            "the MJCF's own 0.002 s step; the control decimation 7, the PD gains and the policy layer are not part "
-            "of this driver",
-            "the upstream simulation also runs the FSM, policy inference, joystick and viewer "
+            "the fake's snapshot is the bridge's basic checkpoint profile (time, qpos, qvel, ctrl and actuator "
+            "activation) because fake.py has no mj_getState/mj_setState/mj_stateSize; warm-start and derived "
+            "quantities are not preserved",
+            "the upstream deploy loop overrides the model step with simulation_dt 0.003 from "
+            "deploy_mujoco/config/mujoco.yaml:2 (deploy_mujoco/deploy_mujoco.py:30, :35) and runs "
+            "control_decimation 7 physics steps per policy update (deploy_mujoco/config/mujoco.yaml:3, "
+            "deploy_mujoco/deploy_mujoco.py:84); this package serves the MJCF's own 0.002 s step and has no frame "
+            "skip",
+            "no wall-clock pacing: realtime_factor 0; the fake advances simulated time by the model's 0.002 s step "
+            "only, and fake.py never sleeps",
+            "the upstream deploy loop also runs the FSM, policy inference, joystick and viewer "
             "(deploy_mujoco/deploy_mujoco.py:43-106); this driver exposes only the MuJoCo ctrl vector and "
             "integration state, with no viewer, joystick or policy",
             "the upstream real-robot deployment (deploy_real/deploy_real.py, unitree_sdk2) is not part of this "
             "simulated driver; no physical G1 is modelled or driven",
             "MuJoCo itself was not importable where the gate ran, so no trajectory of this package was compared "
-            "with the real engine",
+            "with the real engine and the stand-in was not compared with the sim backend",
         ],
+    }
+    #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
+    #: MujocoBridge imports the real ``mujoco`` library and steps the same scene with ``mujoco.mj_step``, the step
+    #: the upstream deploy loop takes (deploy_mujoco/deploy_mujoco.py:82).  Each value cites the upstream line that
+    #: states it; where the clone states nothing, the gaps say so rather than inventing a value.
+    fidelity_by_backend = {
+        "sim": {
+            # The upstream imports mujoco (deploy_mujoco/deploy_mujoco.py:9) and calls mujoco.mj_step(m, d)
+            # (deploy_mujoco/deploy_mujoco.py:82); the served model is g1_description/scene.xml
+            # (deploy_mujoco/config/mujoco.yaml:1, deploy_mujoco/deploy_mujoco.py:33).
+            "engine": "mujoco:g1_scene (mujoco.mj_step on g1_description/scene.xml)",
+            # F1: mj_step integrates the rigid bodies, contacts and direct motor torques of the MJCF
+            # (g1_description/g1_29dof_rev_1_0.xml:49-243 and :245-275; floor at g1_description/scene.xml:20).
+            # Not F2: the served path declares no actuator, sensor or noise model beyond the direct motors; the
+            # model's four IMU sensors (:277-282) are not read by the deploy loop
+            # (deploy_mujoco/deploy_mujoco.py:84-97 reads qpos/qvel).
+            "fidelity_level": "F1",
+            "determinism": {
+                # The clone states no seed control or determinism claim for this simulation: the MuJoCo loop
+                # (deploy_mujoco/deploy_mujoco.py:24-110) calls no seed function and draws no random number.  The
+                # bridge's reset is mj_resetData + mj_forward and takes no seed.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the clone states no seed control and no determinism claim for its MuJoCo simulation: the "
+                         "deploy loop (deploy_mujoco/deploy_mujoco.py:24-110) calls no seed function and draws no "
+                         "random number on the served path. cap.world.reset.v1 accepts a seed for the class "
+                         "contract but restores the model defaults with mj_resetData and does not use it, so no "
+                         "seed selects or replays a trajectory. MuJoCo repeats a run from one state for a fixed "
+                         "build, model and options, but the clone does not state that",
+            },
+            # The served bridge uses the scene's <option timestep="0.002"> (g1_description/g1_29dof_rev_1_0.xml:8)
+            # and issues one mj_step per tick.  The upstream deploy loop overrides the step with simulation_dt
+            # 0.003 (deploy_mujoco/config/mujoco.yaml:2, deploy_mujoco/deploy_mujoco.py:30 and :35) and runs
+            # control_decimation 7 steps per policy update (mujoco.yaml:3, deploy_mujoco.py:84); that loop is not
+            # served, so timestep_ms names the served 2 ms physics step and the gaps state the difference.
+            "timestep_ms": 2.0,
+            # The served bridge issues one mj_step per tick and does not sleep.  The deploy loop paces each step to
+            # m.opt.timestep with time.sleep (deploy_mujoco/deploy_mujoco.py:107-109), but that loop is not served.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step (deploy_mujoco/deploy_mujoco.py:82);
+            # the scene declares no clock.
+            "clock": "lockstep",
+            # The bridge reset is mj_resetData + mj_forward: the full model defaults (qpos, qvel, ctrl, time).  The
+            # deploy loop has no reset command; it constructs a fresh MjData (deploy_mujoco/deploy_mujoco.py:33-34).
+            "reset": "full",
+            # sim.lock.json resolves mujoco==3.17.0, whose mj_getState/mj_setState the bridge's integration
+            # checkpoint uses; the model states nothing about snapshots.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics only: mujoco.mj_step (deploy_mujoco/deploy_mujoco.py:82) integrates the "
+                "MJCF's rigid bodies, contacts and direct motor torques "
+                "(g1_description/g1_29dof_rev_1_0.xml:49-243 and :245-275; floor at "
+                "g1_description/scene.xml:20). No actuator, sensor or noise model beyond the direct motors is "
+                "served, so F2 is not claimed; the model declares four IMU sensors "
+                "(g1_description/g1_29dof_rev_1_0.xml:277-282) but the deploy loop reads qpos/qvel "
+                "(deploy_mujoco/deploy_mujoco.py:84-97)",
+                "contact, friction, inertia and actuator parameters are those of the model file and were not "
+                "compared with a physical G1; no physical device was measured and F3 is not claimed",
+                "the clone states no seed control or determinism claim for its MuJoCo loop "
+                "(deploy_mujoco/deploy_mujoco.py:24-110), and the served reset restores the model defaults with "
+                "mj_resetData/mj_forward and does not use cap.world.reset.v1's seed",
+                "the deploy loop overrides the model step with simulation_dt 0.003 from "
+                "deploy_mujoco/config/mujoco.yaml:2 (deploy_mujoco/deploy_mujoco.py:30, :35) and runs "
+                "control_decimation 7 physics steps per policy update (deploy_mujoco/config/mujoco.yaml:3, "
+                "deploy_mujoco/deploy_mujoco.py:84); this driver loads the scene directly, keeps the MJCF's "
+                "0.002 s step and has no frame skip, so it is not the upstream deploy loop",
+                "the deploy loop also computes a PD torque, runs the FSM and policy inference, reads a joystick "
+                "and opens a viewer (deploy_mujoco/deploy_mujoco.py:43-106); none of that is served, and the "
+                "driver exposes only data.ctrl and the bridge's integration state",
+                "no wall-clock pacing: realtime_factor 0. The deploy loop sleeps the remaining m.opt.timestep "
+                "after each mj_step (deploy_mujoco/deploy_mujoco.py:107-109), but the served bridge does not run "
+                "that loop; the clock is lockstep because time advances only inside cap.world.step.v1",
+                "snapshot/restore is the SDK bridge's MuJoCo integration-state codec (sim.lock.json resolves "
+                "mujoco==3.17.0), not an upstream feature; it does not certify callbacks, plugins, RNG or "
+                "hardware fidelity",
+                "the upstream real-robot deployment (deploy_real/deploy_real.py and unitree_sdk2) is not part of "
+                "this simulated driver, and no physical G1 was modelled or compared",
+            ],
+        },
     }

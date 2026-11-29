@@ -100,8 +100,12 @@ class RoboLabCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:scene_blocks", "F1"))
+        # The served backend here is the fake stand-in, so the class-level contract is the fake's F0 contract.
+        # The real simulator's separate contract is fidelity_by_backend["sim"] on the driver class.
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeMujoco (placeholder first-order motion, no MuJoCo)", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual(fidelity["timestep_ms"], 2.0)
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 

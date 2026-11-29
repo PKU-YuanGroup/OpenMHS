@@ -44,10 +44,34 @@ as metadata of the bridge and does not seed a random draw.
 
 ## Fidelity contract
 
-`driver.py` publishes the contract the bridge derives: engine `mujoco:acrobot`, level F1, timestep 10 ms
-(`acrobot.xml:18`), `realtime_factor` 0, clock `lockstep`, reset `full`, snapshot/restore offered by the bridge, and
-determinism `seeded` with `seed_control` `none`. The gaps state that the fake is a stand-in for the MuJoCo library, not
-the engine, and that the upstream environment's random reset, observation, reward and episode logic are not exposed.
+`driver.py` publishes two contracts, because the two backends are different implementations:
+
+- The class-level `fidelity` is the **fake** backend's contract (the gate serves that backend, so `reference.json`
+  carries it). It is F0: the package's stand-in `mujoco` module (`fake.py`) is not MuJoCo and integrates no
+  rigid-body dynamics. Its engine `analytic:FakeMujoco` names the stand-in, and its gaps say what the stand-in
+  leaves out. The 10 ms timestep is the model's `<option timestep="0.01"/>` (`acrobot.xml:18`), which `fake.py` reads;
+  the deterministic placeholder update is `fake.py`'s, not `mj_step`'s. `realtime_factor` 0, clock `lockstep`, reset
+  `full`, and snapshot/restore through the bridge's basic checkpoint profile are what that backend serves.
+- `fidelity_by_backend["sim"]` is the **real simulator's** complete contract. The engine is the real `mujoco`
+  library: the upstream imports it (`acrobot.py:22`) and loads the MJCF into `mujoco.MjModel` (`acrobot.py:64-67`),
+  and this package's `sim` backend (omitted from `backends`) leaves `native` None, so the SDK's MuJoCo bridge imports
+  the real module and steps the same file with `mujoco.mj_step`. The level is F1 (rigid-body dynamics), with contact
+  and actuator fidelity as gaps: the model disables its constraint solver (`acrobot.xml:19`) and its only actuator is
+  the simple motor with `ctrlrange="-1 1"` (`acrobot.xml:41`). The timestep is 10 ms: `acrobot.xml:18` states it, and
+  the environment writes `sim_dt` (default 0.01, `acrobot.py:35`) into `model.opt.timestep` (`acrobot.py:67`);
+  `ctrl_dt` 0.01 (`acrobot.py:34`) and `sim_dt` 0.01 give `n_substeps` 1 (`mjx_env.py:299-301`), and the default
+  config also sets `action_repeat` 1 (`acrobot.py:37`), so one control step is one 10 ms physics step.
+  `realtime_factor` is 0 and the clock is `lockstep`: `mjx_env.step` is a `jax.lax.scan` over `mjx.step` with no
+  sleep (`mjx_env.py:190-201`; `acrobot.py:105`) and only a step call advances simulated time. Reset is `full`
+  (`mj_resetData` + `mj_forward` restores every model default); snapshot/restore is the bridge's integration-state
+  codec. Determinism is `none` with `seed_control` `none`: the clone states no determinism claim, its only random
+  draw is the environment's reset (`jax.random.uniform` of qpos from -pi to pi, `acrobot.py:80-85`), and the served
+  raw-model reset takes no rng, so no seed selects a trajectory. The sim gaps also state that the upstream
+  environment is stepped through MJX with `impl="warp"` (`acrobot.py:39` and `:68-70`) while this package steps the
+  raw MJCF with the C MuJoCo library, that the environment's observation, reward and NaN terminator are not served,
+  that the engine version comes from `sim.lock.json` rather than the clone (`pyproject.toml:24-38` states only
+  `mujoco>=3.6.0`), that the source states no wall-clock pacing or clock mode, and that no physical device was
+  compared (F3 is not claimed).
 
 ## Safety
 

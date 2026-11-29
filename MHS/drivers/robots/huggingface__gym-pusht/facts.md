@@ -41,12 +41,23 @@ Limits: the driver declares none. The only bound is the action space, which the 
 the ref `gym_pusht/envs/pusht.py:161`), and `ticks` (1 to `max_ticks`, 10000 by default). The device is simulated
 (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:gym_pusht/PushT-v0`, level F1 (pymunk
-rigid-body dynamics with contacts; the collision solver, the friction and the tee inertia of the fake backend are
-approximations), determinism `seeded` with `seed_control` `parameter` (the reset seed drives the environment's random
-generator, `pusht.py:276-284`), timestep 100 ms (one tick = 10 substeps of dt 0.01 s, `pusht.py:242`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled and
-that this package's fake was never compared with the upstream environment.
+Fidelity contracts (`driver.py`): the class-level `fidelity` is the fake backend's own contract, engine
+`analytic:FakePushTEnv (pure Python; no pymunk or Chipmunk2D)`, level F0. The fake never constructs a
+`pymunk.Space` or calls `Space.step` (`pusht.py:430` and `:253`); it integrates a kinematic PD-controlled agent and
+an analytic two-rectangle contact response, so it has no rigid-body dynamics. Its determinism is `seeded` with
+`seed_control` `parameter` (Python's `random.Random`, not upstream's seeded numpy generator, `pusht.py:268-269` and
+`:276-284`); timestep 100 ms (one tick copies 10 substeps of dt 0.01 s, `pusht.py:165-166` and `:242`);
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps say what the stand-in leaves
+out and that it was never compared with the upstream simulator.
+
+`fidelity_by_backend["sim"]` is the real simulator's contract: engine `pymunk:Chipmunk2D (Space.step)` (`pusht.py:14`,
+`:430` and `:253`), level F1 (a dynamic pymunk block with wall contacts, `pusht.py:436-441`, `:452-453` and `:504`;
+the agent stays kinematic, `pusht.py:247-250` and `:475-482`), determinism `seeded` with `seed_control` `parameter`
+(`reset(seed)` seeds `np_random` through gymnasium `Env.reset`, `pusht.py:268-269`, and the start poses come from it,
+`pusht.py:276-284`), timestep 100 ms (the control period: 10 substeps of dt 0.01 s, `pusht.py:165-166` and `:242`;
+the 10 ms physics substep is not separately exposed), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
+and restore. Its gaps say that no physical device was compared (F3 is not claimed), that contact, actuator and sensor
+fidelity are not validated, and that the source states no wall-clock duration or bit-exact replay guarantee.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no hardware stop and no native stop method
 exist); after it no step, reset or seed is accepted until `mhs.safety.reset` clears the latch (a simulator needs no

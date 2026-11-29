@@ -8,10 +8,12 @@ normalised action and observation spaces of ``pcgym.py:69-86`` and the setpoint 
 public members are the ones ``make_env`` has (``reset``, ``step``; gate G7) and the two duck-typed space attributes the
 bridge reads (``action_space``, ``observation_space``).
 
-What this is not: the upstream environment.  Differences, all listed in the fidelity ``gaps`` of the driver:
+What this is not: the upstream environment.  This module is the package's F0 stand-in and does not take the step the
+real simulator takes.  Differences, all listed in the class-level fidelity ``gaps`` of the driver:
 
-* upstream integrates with casadi (or jax) through its integration engine (``pcgym.py:436-440``); this module uses one
-  explicit RK4 step with 0.01 s substeps per environment step, so a trajectory differs from a real pc-gym run;
+* upstream integrates with CasADi's CVODES integrator by default (``pcgym.py:103``, ``integrator.py:181-187``, or JAX
+  through its integration engine at ``pcgym.py:436-440``); this module uses one explicit RK4 step with 0.01 s
+  substeps per environment step, so a trajectory differs from a real pc-gym run;
 * upstream returns numpy arrays and has the full model registry (``pcgym.py:146-166``); this module serves only the
   CSTR quick start and returns Python floats and lists;
 * there is no rendering, no constraint penalty, no noise, no uncertainty and no custom reward.

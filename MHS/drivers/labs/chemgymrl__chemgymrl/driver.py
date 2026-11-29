@@ -12,9 +12,11 @@ not list (``sim``) is served by importing ``env_module = "chemistrylab"``, whose
 call at chemistrylab/__init__.py:15-18, and then ``gymnasium.make("GenWurtzExtract-v2")``
 (GymnasiumDriver.open_native); that path needs the upstream package installed and was not run here.
 
-The ``fidelity`` attribute describes the model as deployed (spec 05-fidelity FID-002).  Every constant and rule
-below cites a line of the clone at the pinned commit (ab8227b6b33f13617b7e551bdf6b894df7eec68d).  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+``fidelity`` is the fake backend's contract: the package stand-in is F0 and runs no chemistrylab dynamics.
+``fidelity_by_backend["sim"]`` is the real upstream simulator's own contract (F0: an event-driven chemistry model
+whose engine is ``chemistrylab`` with numba layer-separation kernels).  Every constant and rule below cites a line
+of the clone at the pinned commit (ab8227b6b33f13617b7e551bdf6b894df7eec68d).  This package is model-authored and
+unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -84,16 +86,18 @@ class GenWurtzExtract(GymnasiumDriver):
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
     fidelity_level = "F0"
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: determinism kind and lockstep clock; they are written out so the whole contract reads in one place.
+    #: The class-level contract is the FAKE backend's (fake.py:1-17: a pure Python stand-in that models the
+    #: interface, not the chemistry).  The real simulator's complete contract is ``fidelity_by_backend["sim"]``
+    #: below.  The bridge derives the lockstep clock; the whole fake contract is written out so it reads in one place.
     fidelity = {
-        "engine": "analytic:GenWurtzExtract-v2",
+        "engine": "analytic:FakeGeneralWurtzExtract (stand-in, no chemistrylab dynamics)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) selects the target and initialises the stand-in's vessels; upstream seeds "
-                     "numpy's global generator and the action space, so one seed does not select the same target "
+            "notes": "the fake's reset(seed) uses Python's random.Random(seed) to choose the target and resets its "
+                     "placeholder vessel fills to fixed values; upstream reset(seed) seeds numpy's global generator "
+                     "and the action space (general_bench.py:235-240), so one seed does not select the same target "
                      "in the fake and upstream, and no trajectory was compared with the upstream environment",
         },
         "timestep_ms": 0.0,
@@ -103,9 +107,11 @@ class GenWurtzExtract(GymnasiumDriver):
         "snapshot_restore": False,
         "gaps": [
             "the fake is a stand-in, not the upstream chemistry simulator: it does not model vessels, material "
-            "amounts, spectra, events or the reward generator, and its layer and target values are placeholders",
-            "the environment is event-driven, not a fixed-timestep integrator: each Action carries its own dt "
-            "(0.01 s for most actions, 0 for the solvent pours and the final mix), so timestep_ms is declared 0",
+            "amounts, spectra, events or the reward generator, and its layer and target values are placeholders; "
+            "it does not run the upstream numba layer-separation kernels (vessel.py:524,553; separate.py:20,175)",
+            "the fake advances a step counter and updates placeholder vessel fills and mix counters only; upstream "
+            "is event-driven, not a fixed-timestep integrator, because each Action carries its own dt (0.01 s for "
+            "most actions, 0 for the solvent pours and the final mix), so timestep_ms is declared 0 for both backends",
             "the action count follows the flattened (Action, parameter row) list and the terminal flag of the last "
             "Action, but the fake does not execute the named events",
             "no physical device is modelled and the model was never validated against one",
@@ -115,4 +121,67 @@ class GenWurtzExtract(GymnasiumDriver):
             "the fake returns the full observation shape (three vessels, each with 100 layer values and a "
             "seven-element target one-hot) but the values are placeholder data",
         ],
+    }
+    #: The sim backend's own contract: the REAL upstream simulator, not the stand-in above.  Each value is read from
+    #: the pinned source at ab8227b6b33f13617b7e551bdf6b894df7eec68d.
+    #: engine: a step applies vessel events and the numba layer-separation kernels
+    #: (chemistrylab/extract_algorithms/separate.py:20,175, called from chemistrylab/vessel.py:524,553); no physics
+    #: engine is stepped.
+    #: fidelity_level F0: the bench applies discrete vessel state transitions (general_bench.py:201-222) and an
+    #: analytic layer map (characterization_bench.py:150-154); it has no rigid-body, contact, actuator or sensor
+    #: dynamics, so F0 of MHS-005 section 2.3 is the claim.
+    #: determinism seeded/parameter: reset(seed) calls np.random.seed(seed) and action_space.seed(seed) and draws
+    #: the target with np.random.choice (general_bench.py:235-240); separate.map_to_state also draws np.random.rand
+    #: (separate.py:126), so the reset seed controls both.  The family's cap.world.seed.v1 stores the seed for the
+    #: next reset, hence seed_control is parameter.
+    #: timestep_ms 0.0: event-driven; each Action carries dt 0.01 s or 0 (extract_bench.py:169-178), passed to
+    #: push_event_to_queue (general_bench.py:184,189).  There is no fixed integration interval.
+    #: realtime_factor 0: step has no sleep or wall-clock pacing (general_bench.py:201-222); render_fps 10
+    #: (extract_bench.py:152-155) is a rendering rate, and the source states no wall-clock step duration.
+    #: clock lockstep: only step advances the vessel state (general_bench.py:201-222); reset restores the start
+    #: (general_bench.py:224-240).
+    #: reset full: reset sets steps=0, calls shelf.reset(target) and rebuilds the action list (general_bench.py:224-240).
+    #: snapshot_restore false: GenBench defines step (general_bench.py:192) and reset (:235) and no get_state/set_state.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "chemistrylab:GenWurtzExtract-v2 (numba layer-separation kernels)",
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) calls np.random.seed(seed) and action_space.seed(seed) and draws the target "
+                         "with np.random.choice (general_bench.py:235-240); the layer view also draws np.random.rand "
+                         "in separate.map_to_state (separate.py:126), so the reset seed controls both. "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. No "
+                         "upstream trajectory was run or compared here; this is the upstream's seeding code.",
+            },
+            "timestep_ms": 0.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F0 analytic chemistry, not a physical device: the bench applies discrete vessel events "
+                "(extract_bench.py:169-178; general_bench.py:201-222) and models no rigid-body dynamics, contacts, "
+                "fluid mechanics, robot actuators or sensors",
+                "the chemistry is simplified separation bookkeeping: mixing and layer placement are the numba "
+                "separate.mix and separate.map_to_state model (vessel.py:524,553; separate.py:20,175), not a "
+                "first-principles thermodynamic or kinetic solver. GeneralWurtzExtract_v2 passes no default_events "
+                "and its actions are drain/pour/mix (extract_bench.py:169-178,183-189), so the Reaction solve_ivp "
+                "path (reaction.py:227) is not stepped by this bench",
+                "the observation is a computed characterization, not a sensor reading: layers from "
+                "separate.map_to_state and a one-hot target (characterization_bench.py:66-70,150-154,177-186; "
+                "extract_bench.py:186), with no spectra in this bench's observation list and no sensor noise",
+                "timestep_ms is 0 because the environment is event-driven: each Action carries dt 0.01 s or 0 "
+                "(extract_bench.py:169-178), passed to push_event_to_queue (general_bench.py:184,189); there is no "
+                "fixed integration interval",
+                "no wall-clock pacing: realtime_factor 0; step contains no sleep (general_bench.py:201-222) and the "
+                "upstream states no wall-clock duration for a step. The metadata's render_fps 10 "
+                "(extract_bench.py:152-155) is a rendering rate, not a step rate",
+                "reset accepts options but does not read them (general_bench.py:235-240)",
+                "snapshot and restore are not offered: GenBench defines step (general_bench.py:192) and reset "
+                "(general_bench.py:235) and no get_state/set_state",
+                "no physical device is modelled and no physical device was compared; F3 is not claimed",
+            ],
+        },
     }

@@ -11,11 +11,12 @@ The device is simulated (R0): there is no hardware backend and no physical OpenA
 includes are read from the read-only clone at the pinned commit and are not copied into this package.  MuJoCo is not
 installed where the acceptance gate runs, so ``backends["fake"]`` is this package's stand-in ``mujoco`` module
 (fake.py), which reads the model shape from the same scene but integrates a placeholder motion instead of the
-engine's physics; the fidelity ``gaps`` below state every difference.
+engine's physics.  The class-level ``fidelity`` is therefore the fake backend's F0 contract; the real simulator's
+contract is ``fidelity_by_backend["sim"]`` (F1, the MuJoCo engine the upstream launcher runs).
 
 Every Fact cites a line of the clone at commit 0e050bb5d3472b75c6bfa00b310a77c7c2c5be79.  This package is
-model-authored and unreviewed: it is checked on the fake backend only, and nothing here ran the MuJoCo engine or a
-physical arm.
+model-authored and unreviewed: the acceptance gate checks the fake backend only; a separate run of the sim backend is
+recorded in sim.lock.json, and nothing in this package edit was run against a physical arm.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -78,40 +79,117 @@ class OpenArm(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: after an e-stop no step or reset is accepted until "
                   "mhs.safety.reset clears the latch, and the world state stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity FID-002).  The bridge derives the engine,
-    #: the determinism kind, the timestep and the lockstep clock; the gaps below are this package's.
+    #: The fake backend's contract (spec 05-fidelity FID-002, FID-005).  ``fake.py`` is a stand-in ``mujoco``
+    #: module: it parses the same MJCF for the step, the coordinate counts and the actuator ctrlranges, then moves
+    #: each actuated joint toward its control target in one placeholder first-order step.  It never loads the
+    #: engine, so the level is F0.  The real simulator's own contract is ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "mujoco:openarm_bimanual",
-        "fidelity_level": "F1",
+        "engine": "analytic:fake_mujoco (placeholder first-order joint motion, no MuJoCo)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "exact",
             "seed_control": "none",
-            "notes": "MuJoCo integrates the MJCF deterministically from the reset state and the model has no "
-                     "random element, so the same ctrl sequence and tick count repeat the trajectory.  The package's "
-                     "fake backend is deterministic too, but its placeholder motion is not the engine's physics.",
+            "notes": "The stand-in has no random element: the same zero reset state and ctrl sequence produce the "
+                     "same trajectory.  The bridge records a seed, but the fake and the served model use none; the "
+                     "upstream launcher has no seeding code (src/openarm_mujoco/v2/launch.py:30-132).",
         },
+        # The stand-in parses the model's timestep (v1/openarm_bimanual.xml:19), so the served scene is 1 ms.
         "timestep_ms": 1.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses v1/scene.xml and its "
-            "included v1/openarm_bimanual.xml for the 1 ms step, the 18 qpos and 18 dof coordinates and the 16 "
-            "actuator ctrlranges, then moves each actuated joint toward its control target; it computes no "
-            "inertias, contacts, tendons, finger equalities or actuator dynamics, so no trajectory here is a "
-            "MuJoCo result",
-            "the meshes and textures under v1/meshes are not loaded by the stand-in; a real engine load needs them "
-            "beside the scene, which the pinned clone provides",
-            "the bridge's reset calls mj_resetData and starts from the model defaults (zero qpos in the stand-in), "
-            "not from the home keyframe of v1/openarm_bimanual.xml:566-572; a client that wants that pose must send "
-            "the keyframe ctrl and step",
-            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the model's 1 ms step only; "
+            "absence of dynamics: the fake never calls MuJoCo; it moves each actuated joint toward its control "
+            "target in one placeholder step and computes no inertias, contacts, tendons, finger equalities or "
+            "actuator dynamics, so no trajectory here is a MuJoCo result",
+            "the stand-in implements mj_stateSize/mj_getState/mj_setState for the bridge's integration-state "
+            "snapshot; the upstream launcher states no snapshot or restore API "
+            "(src/openarm_mujoco/v2/launch.py:30-132)",
+            "the meshes and textures under v1/meshes are not loaded by the stand-in, and no rendering, camera or "
+            "sensor stream is produced; the model's five frame/velocity sensors "
+            "(v1/openarm_bimanual.xml:606-612) are not exposed",
+            "the bridge's reset calls mj_resetData and starts from the model defaults (zero qpos in the "
+            "stand-in), not from the home keyframe of v1/openarm_bimanual.xml:566-572; a client that wants that "
+            "pose must send the keyframe ctrl and step",
+            "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the parsed 1 ms step only; "
             "the upstream launcher's non-static viewer owns real-time pacing "
             "(src/openarm_mujoco/v2/launch.py:114-116), which this package does not use",
-            "no rendering, cameras or sensor publication: the model's sensor section is not exposed as an "
-            "observation, only the bridge's time, qpos, qvel and ctrl state is",
-            "the model is a simulation asset for OpenArm: no physical arm is modelled or controlled and nothing "
-            "here was validated against the hardware",
+            "the model is a simulation asset for OpenArm: no physical arm is modelled or controlled, nothing here "
+            "was compared with the upstream MuJoCo engine, and no hardware run is claimed",
         ],
+    }
+    #: The sim backend's own contract (the real simulator).  Each value is the upstream line that states it at the
+    #: pinned commit, or is named in ``gaps`` as not stated there.
+    #: ``engine``: the launcher imports mujoco and mujoco.viewer
+    #: (src/openarm_mujoco/v2/launch.py:21-22), loads the scene with MjModel.from_xml_path (:72), creates MjData
+    #: (:73) and hands both to mujoco.viewer.launch (:114-116); the scene includes v1/openarm_bimanual.xml
+    #: (v1/scene.xml:17-18).
+    #: ``fidelity_level`` F1: the MJCF declares rigid-body contacts, equality constraints and position actuators
+    #: (v1/openarm_bimanual.xml:539-543 and :547-563); the bridge exposes no sensor or noise model, so F2 is not
+    #: claimed.
+    #: ``determinism`` exact / none: the launcher sets no seed and the clone has no seeding code (:30-132); the
+    #: model has no random element (v1/openarm_bimanual.xml:18-19); the upstream states no determinism guarantee.
+    #: ``timestep_ms`` 1.0 is <option timestep="0.001"> (v1/openarm_bimanual.xml:19).  The upstream states no
+    #: frame-skip or control-decimation constant.
+    #: ``realtime_factor`` 0 and ``clock`` lockstep: the driver advances time only inside cap.world.step.v1; the
+    #: launcher's viewer-owned pacing (:114-116) is not used.
+    #: ``reset`` full: the driver's reset restores the model defaults with mj_resetData + mj_forward; the launcher
+    #: instead starts from the home keyframe (mj_resetDataKeyframe, :83-90), which the driver's reset does not
+    #: apply.
+    #: ``snapshot_restore`` true: the SDK bridge serves MuJoCo's integration-state snapshot
+    #: (mj_getState/mj_setState); the launcher states no snapshot or restore API (:30-132).
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "exact",
+                "seed_control": "none",
+                "notes": "The launcher sets no seed and the clone has no seeding code "
+                         "(src/openarm_mujoco/v2/launch.py:30-132); the MJCF has no random element "
+                         "(v1/openarm_bimanual.xml:18-19) and the driver advances the fixed 1 ms step only when "
+                         "cap.world.step.v1 is invoked. The same model and ctrl sequence therefore step the same "
+                         "state in one MuJoCo build; the upstream states no determinism guarantee.",
+            },
+            # <option timestep="0.001"> in v1/openarm_bimanual.xml:19.  No frame-skip constant is stated upstream.
+            "timestep_ms": 1.0,
+            # The driver's bridge does not pace to the wall clock; the launcher's viewer pacing (:114-116) is not used.
+            "realtime_factor": 0,
+            # Time advances only inside cap.world.step.v1 (the MuJoCo bridge), not on the launcher's viewer clock.
+            "clock": "lockstep",
+            # The driver's reset restores the model defaults; the launcher's home-keyframe reset is a gap below.
+            "reset": "full",
+            # The SDK bridge serves MuJoCo integration-state snapshots; the upstream states no snapshot API.
+            "snapshot_restore": True,
+            "gaps": [
+                "F1 rigid-body dynamics: the MuJoCo engine the upstream launches "
+                "(src/openarm_mujoco/v2/launch.py:114-116) integrates the MJCF scene (v1/scene.xml:17-18), whose "
+                "contacts, equalities and position actuators carry the model parameters "
+                "(v1/openarm_bimanual.xml:539-543 and :547-563). The driver publishes only time, qpos, qvel and "
+                "ctrl; no sensor or noise model is exposed, so F2 is not claimed",
+                "the clone has no direct mj_step call: the non-static launcher delegates stepping and real-time "
+                "pacing to mujoco.viewer.launch (src/openarm_mujoco/v2/launch.py:114-116) and static mode only "
+                "calls mj_forward (src/openarm_mujoco/v2/launch.py:119-131); this driver's sim backend steps "
+                "through the SDK's MuJoCo bridge (MHS/sdk/src/mhs/bridge/mujoco.py), not the viewer",
+                "timestep_ms 1.0 is the model option (v1/openarm_bimanual.xml:19); the upstream states no "
+                "frame-skip or control-decimation constant, and the driver advances one MuJoCo step per tick",
+                "no wall-clock pacing (realtime_factor 0): simulated time advances only inside "
+                "cap.world.step.v1, and the upstream launcher's viewer-owned pacing "
+                "(src/openarm_mujoco/v2/launch.py:114-116) is not used",
+                "reset is full for the model defaults (mj_resetData + mj_forward): the upstream launcher starts "
+                "from the home keyframe with mj_resetDataKeyframe and syncs ctrl "
+                "(src/openarm_mujoco/v2/launch.py:75-90); this driver's reset does not apply the keyframe",
+                "snapshot and restore are the SDK bridge's integration-state feature (mujoco.mj_getState and "
+                "mj_setState); the upstream launcher states no snapshot or restore API "
+                "(src/openarm_mujoco/v2/launch.py:30-132)",
+                "no rendering, cameras or sensor publication: the model declares five frame/velocity sensors on "
+                "world_site (v1/openarm_bimanual.xml:606-612), but the served world state is only time, qpos, "
+                "qvel, ctrl, tick and timestep",
+                "the upstream states no determinism guarantee and contains no seeding code "
+                "(src/openarm_mujoco/v2/launch.py:30-132, v1/openarm_bimanual.xml:18-19); exact is the fixed-step "
+                "MuJoCo integration of this MJCF, not a guarantee written in the clone",
+                "no physical OpenArm was compared with this model: F3 is not claimed and no hardware run was made",
+            ],
+        },
     }

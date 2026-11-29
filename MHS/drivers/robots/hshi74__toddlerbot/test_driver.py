@@ -104,8 +104,9 @@ class ToddlerBotCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:toddlerbot_2xc_scene", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:FakeMujoco (stand-in mujoco module, placeholder joint motion)", "F0"))
+        self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual(fidelity["reset"], "full")
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)

@@ -31,7 +31,7 @@
   "constraints": [],
   "resolved": [
    "absl-py==2.5.1",
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "contourpy==1.3.2",
    "cuda-bindings==13.4.4",
    "cuda-pathfinder==1.8.3",
@@ -68,7 +68,7 @@
    "nvidia-nvjitlink==13.5.37",
    "nvidia-nvshmem-cu13==3.4.5",
    "nvidia-nvtx==13.0.85",
-   "packaging==26.3",
+   "packaging==26.4",
    "pandas==2.3.3",
    "pettingzoo==1.24.3",
    "pillow==12.3.0",
@@ -91,14 +91,15 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:c7a9f9e5f458a25dbf87ab83b7cae1e8e7ff124c169252063417742a35e652fa",
+  "digest": "sha256:db79d3d8e8dd3bf82823c9fea4d8d2d59f1364373d9aba945d1dad70fcf00a29",
   "evidence_state": "contract_checked",
   "warnings": [
+   "G5.BACKEND_SURFACE",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:36477c650a37eab00792ddedf05f18b78600702970dcb20560e06e577c7d5663",
- "checked_at": "2026-11-17"
+ "checked_at": "2026-11-28"
 }

@@ -11,6 +11,9 @@ Every fact cites its source at commit `8d7d79c63a3dab5de0e7bd8c2afb74737377f2e5`
 | The training example passes render_mode=None to gym.make | vendor_doc | README.md:43 |
 | DescentEnv.__init__ defaults render_mode to None | upstream_code | bluesky_gym/envs/descent_env.py:47 |
 | When bs.sim is None the constructor calls bs.init(mode='sim', detached=True) | upstream_code | bluesky_gym/envs/descent_env.py:67-68 |
+| The environment imports bluesky as bs | upstream_code | bluesky_gym/envs/descent_env.py:4 |
+| The package declares bluesky-simulator>=1.0.7 as a dependency | upstream_code | pyproject.toml:10 |
+| The README says BlueSky-Gym is built on BlueSky and Gymnasium | vendor_doc | README.md:3 |
 | pygame.display.set_mode runs only when render_mode is human | upstream_code | bluesky_gym/envs/descent_env.py:211-214 |
 | DescentEnv is a gymnasium.Env subclass | upstream_code | bluesky_gym/envs/descent_env.py:31 |
 | The action space is a Box from -1 to 1 with shape (1,) | upstream_code | bluesky_gym/envs/descent_env.py:61 |
@@ -21,7 +24,8 @@ Every fact cites its source at commit `8d7d79c63a3dab5de0e7bd8c2afb74737377f2e5`
 | The environment sends BlueSky the stack command 'DT 1;FF' | upstream_code | bluesky_gym/envs/descent_env.py:71 |
 | ACTION_FREQUENCY is 30 | upstream_code | bluesky_gym/envs/descent_env.py:29 |
 | step calls bs.sim.step() ACTION_FREQUENCY times before it reads the observation | upstream_code | bluesky_gym/envs/descent_env.py:187-194 |
-| A reset draws the initial altitude with np.random.randint(ALT_MIN, ALT_MAX) and the target altitude as that altitude plus np.random.randint(-TARGET_ALT_DIF, TARGET_ALT_DIF) | upstream_code | bluesky_gym/envs/descent_env.py:169-170 |
+| A reset calls super().reset(seed=seed) and then draws the initial altitude with np.random.randint(ALT_MIN, ALT_MAX) and the target altitude as that altitude plus np.random.randint(-TARGET_ALT_DIF, TARGET_ALT_DIF); the clone calls no np.random.seed | upstream_code | bluesky_gym/envs/descent_env.py:161-170 |
+| DescentEnv defines reset, step and close and no get_state or set_state | upstream_code | bluesky_gym/envs/descent_env.py:161-276 |
 | ALT_MIN is 2000, ALT_MAX is 4000 and TARGET_ALT_DIF is 500 | upstream_code | bluesky_gym/envs/descent_env.py:23-25 |
 | A reset creates KL001 as an A320 at the drawn altitude with speed AC_SPD and switches VNAV off | upstream_code | bluesky_gym/envs/descent_env.py:172-173 |
 | AC_SPD is 150 | upstream_code | bluesky_gym/envs/descent_env.py:27 |
@@ -38,11 +42,30 @@ environment (`Box(-1, 1, (1,))`: `action.values` from -1 to 1, with no source an
 `action_space of the fake backend .fake:FakeDescentEnv`), and `ticks` (1 to `max_ticks`, 10000 by default). The
 device is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `bluesky:DescentEnv-v0`, level F0 (an analytic aircraft
-motion with no force, contact, actuator, sensor or noise model), determinism `seeded` with `seed_control`
-`parameter`, timestep 30000 ms per tick (`ACTION_FREQUENCY` 30 BlueSky steps at the `DT 1` setting,
-`descent_env.py:29` and `:71`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The
-gaps record the fake's placeholder runway geometry and the differences from BlueSky and from numpy's random stream.
+Fidelity contract. The class-level `fidelity` is the FAKE backend's contract: engine
+`analytic:FakeDescentEnv (pure-Python kinematic stand-in, no BlueSky)` (`fake.py:81` and `:146-159`), level F0, and
+determinism `seeded` with `seed_control` `parameter` (the fake's `reset(seed)` reseeds Python's `random.Random`,
+`fake.py:106-117`). Its timestep is 30000 ms per fake tick (the copied `ACTION_FREQUENCY` 30 and `DT 1` period,
+`descent_env.py:29` and `:71`; the clone states no unit for `DT`), `realtime_factor` 0, clock `lockstep`, reset
+`full`, no snapshot or restore. Its gaps record the absence of BlueSky and dynamics, the placeholder runway
+geometry, the fake's ignored selected-altitude switch and the difference from numpy's random stream.
+
+`fidelity_by_backend["sim"]` is the REAL simulator's contract. Engine `bluesky-simulator:bs.sim.step (BlueSky
+air-traffic simulation)`: `README.md:3` (built on BlueSky), `pyproject.toml:10` (`bluesky-simulator>=1.0.7`),
+`descent_env.py:4` (import bluesky as bs), `:68` (`bs.init(mode='sim', detached=True)`) and `:189`
+(`bs.sim.step()`). Level F0: the agent commands a selected altitude and vertical speed (`descent_env.py:145-159`)
+and BlueSky advances a kinematic aircraft-performance model (`:187-189`); the clone shows no force, contact,
+actuator, sensor or noise model, so F1/F2 are not claimed. Determinism `statistical` with `seed_control` `none`:
+`reset(seed)` calls `super().reset(seed=seed)` (`:163`), but the altitude and target are drawn with
+`np.random.randint` from numpy's global generator (`:169-170`) and the clone calls no `np.random.seed`, so the
+seed does not control the reset. Timestep 30000 ms per tick: `ACTION_FREQUENCY` 30 (`:29`) times the `DT 1`
+setting (`:71`) per `cap.world.step.v1` tick (`:187-189`); the clone does not state DT's unit. `realtime_factor` 0
+and clock `lockstep`: step runs 30 `bs.sim.step()` calls and returns without a sleep or wall-clock loop
+(`:187-194`). Reset `full` recreates the controlled aircraft and clears the episode totals (`:161-181`). Snapshot
+and restore are not offered: the served lifecycle is reset, step and close (`:161`, `:183` and `:276`) with no
+`get_state`/`set_state`. The sim gaps state the absent rigid-body/contact/actuator/sensor/noise model, the
+unstated DT unit, the unseeded reset, the absent snapshot support, and that no physical aircraft was compared
+(F3 is not claimed).
 
 Safety: simulated R0 device. An e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

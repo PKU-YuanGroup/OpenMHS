@@ -48,7 +48,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:30fc5416a8a8d053d854781d93d4779d0f5391f4d43d6e0b8561c7688cedd9fe",
+  "digest": "sha256:d9ef65c2713844f2079eb128dba10d3a0bea1abcba5d30156a1acd06b8f19eef",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -58,6 +58,6 @@
   ]
  },
  "fake_gate_digest": "sha256:2331d8c609e20f350a1e5b8a52e5cea056a961e78cb1307a80e7ac8bb8923bbe",
- "checked_at": "2026-11-17",
+ "checked_at": "2026-11-28",
  "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it)"
 }

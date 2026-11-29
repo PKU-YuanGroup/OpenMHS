@@ -50,16 +50,27 @@ The device is simulated (R0), so no limit is `operator_required` and there is no
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `mujoco:g1_29dof_with_hand_rev_1_0`, level F1 (a rigid-body MJCF, with no
-rendering or sensor publication), determinism `seeded` with seed control `none`, `realtime_factor` 0, clock
-`lockstep`, reset `full`, snapshot and restore offered through the bridge. The model file sets no
-`<option timestep>`; the reference's `timestep_ms` (2.0) is MuJoCo's library default supplied by the fake's
-placeholder fallback, not a value stated by the model.
+`driver.py` publishes two contracts. The class-level `fidelity = {...}` is the fake backend's contract: engine
+`analytic:FakeMujoco (stand-in mujoco module, placeholder first-order joint motion, no MuJoCo)`, level F0 (no
+dynamics), determinism `exact` with seed control `none` (fake.py draws no random number), `timestep_ms` 2.0 from
+the stand-in's placeholder fallback because the model sets no `<option timestep>`, `realtime_factor` 0, clock
+`lockstep`, reset `full`, snapshot/restore through the bridge's basic checkpoint profile. Its gaps say the stand-in
+is not MuJoCo, loads no mesh and resolves no contact, actuator or sensor dynamics.
 
-The gaps say that the fake is not the engine, that the model is a bare robot asset with no floor or arena, that the
-three-finger hands are separate fragments not included in `models[0]`, that the meshes and the four IMU sensors are
-not loaded, that nothing paces wall-clock time, that the card's RoboSuite environment symbols are not run, and that
-no physical G1 is modelled.
+`fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco` (the clone imports mujoco at
+`humanoidmimicgen/locomanipulation/envs/base.py:22` and pins `mujoco==3.2.6` at `pyproject.toml:22`; the G1 model
+loads `g1_29dof_rev_1_0.xml` at `.../g1_robot.py:25-32`), level F1 (rigid-body MJCF with a free base at
+`g1_29dof_rev_1_0.xml:59-61`, collision geoms and 29 direct motor actuators at `:390-419`, stepped by
+`mujoco.mj_step`), determinism `none` with seed control `none` because the clone's seeding code belongs to the
+RoboSuite environment reset the served raw-MJCF path never calls (`wbc/envs/locomanipulation/utils/locomanip_env.py:83-87`
+sets `self.env.rng = np.random.default_rng(seed)` and `.../envs/base.py:154-175` draws the robot initialization
+noise from `self.rng`), `timestep_ms` 2.0 from MuJoCo's library default (the model states no `<option timestep>`;
+the WBC wrapper's 5 ms default at `locomanip_env.py:35` and `control_freq` 20 at `:50` are not applied),
+`realtime_factor` 0, clock `lockstep`, reset `full`, and snapshot/restore through the bridge's
+`mj_getState`/`mj_setState` integration-state codec. Its gaps say the bare model omits the ground arena, the
+three-finger hands, the four IMU sensors, the four arena cameras and the upstream task/randomization logic, that
+no timestep or frame skip is stated by the clone for the served model, that no deterministic reset is served, and
+that no physical G1 was compared.
 
 ## Safety
 

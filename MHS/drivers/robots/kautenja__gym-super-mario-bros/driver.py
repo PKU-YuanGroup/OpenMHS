@@ -16,8 +16,10 @@ imports it before ``gymnasium.make``.  The registration passes no kwargs (``_reg
 constructor's ``render_mode`` defaults to None (``smb_env.py:39``), so the sim path does not open a window.  That
 path needs the upstream package, its native emulator and the bundled ROM, and was not run here.
 
-Every Fact cites a line of the clone at commit 7ba17c778e1df8240fd1cf99dbe5238d0e9b93aa.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` is the fake backend's own F0 contract; ``fidelity_by_backend['sim']`` is the real
+environment's contract, which cites the nes-py step and metadata the pinned clone runs through.  Every Fact cites
+a line of the clone at commit 7ba17c778e1df8240fd1cf99dbe5238d0e9b93aa.  This package is model-authored and
+unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -77,10 +79,14 @@ class SuperMarioBros(GymnasiumDriver):
     ]
     safe_state = ("a step or reset is refused once the runtime's e-stop latch is engaged; the world state is kept "
                   "and stays readable, and the latch is cleared only by mhs.safety.reset")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The FAKE backend's contract (MHS-005 section 2.3 F0; driver-authoring.md, the fidelity_by_backend paragraph).
+    #: The fake is this package's pure Python stand-in (fake.py), not the NES emulator: it assigns positions and
+    #: state transitions directly and never steps a ROM.  The bridge derives the lockstep clock and the seeded
+    #: determinism; they are written out so the contract reads in one place.  The REAL simulator's complete
+    #: contract is ``fidelity_by_backend["sim"]`` below and does not inherit this engine, level, timing or gaps.
     fidelity = {
-        "engine": "gymnasium:SuperMarioBros-v0",
+        # Not the registered environment and not nes-py: the stand-in's own analytic engine.
+        "engine": "analytic:FakeSuperMarioBrosEnv (pure Python stand-in, no NES emulator)",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
@@ -89,16 +95,17 @@ class SuperMarioBros(GymnasiumDriver):
                      "deterministically; upstream registers nondeterministic=True (_registration.py:41), so the "
                      "upstream emulator's own random number generator is not claimed to follow this seed",
         },
+        # The fake's tick is a placeholder counter, not an emulator frame; it has no frame clock.
         "timestep_ms": 0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "no dynamics are claimed (F0): the fake assigns positions and state transitions directly and does "
-            "not integrate forces or contacts",
-            "the pinned clone does not state a frame duration; one step advances one NES frame, and timestep_ms "
-            "is 0 because the emulator's frame rate lives outside this clone",
+            "absence of dynamics (F0): no forces, contacts, emulated CPU/PPU or game rules are integrated; the fake "
+            "assigns positions and state transitions directly and never calls the NES emulator",
+            "the fake's tick is a placeholder counter, not an emulator frame; timestep_ms is 0 because the "
+            "stand-in has no frame clock",
             "the fake is a compact stand-in for the NES/nes-py emulator, not the emulator: it models the "
             "reset/step interface, the 256-action space, a monotone horizontal position and the in-game clock, "
             "not the game rules, collisions, enemies or level geometry",
@@ -106,8 +113,74 @@ class SuperMarioBros(GymnasiumDriver):
             "_native.pyx:21-22,31 and nes_env.py:61-65 at commit 8d27b099f24a57afaac7339fab7ec0f1f96a59c8); the "
             "fake returns a 2 x 2 x 3 uint8 stand-in of the same type and rank",
             "no wall-clock pacing and no rendering: realtime_factor 0 and the fake has no render()",
-            "no physical device is modelled and the model was never validated against one",
+            "no physical device is modelled and the fake was never validated against one",
             "snapshot and restore are not offered: the bridge requires get_state/set_state, which the upstream "
             "class does not expose (the emulator's own save_state/load_state is not that interface)",
         ],
+    }
+    #: The REAL simulator's complete contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
+    #: paragraph).  The ``sim`` backend is the registered environment served by GymnasiumDriver.open_native:
+    #: gymnasium.make("SuperMarioBros-v0") builds SuperMarioBrosEnv, which subclasses nes-py's NESEnv
+    #: (smb_env.py:3,29) and passes it the SMB1 ROM path (smb_env.py:57-59).  NESEnv is the LaiNES-based NES
+    #: emulator (nes-py nes_env.py:48-49 at commit 8d27b099f24a57afaac7339fab7ec0f1f96a59c8); pyproject.toml:38-41
+    #: requires nes-py>=9.0.1.  Every value below cites the line that states it; a value the pinned clone does
+    #: not state is named in ``gaps`` instead of invented.
+    #: engine: NESEnv.step calls self._env.frame_advance(action) (nes-py nes_env.py:297-317), the LaiNES emulator.
+    #: fidelity_level F1: the emulator executes the game's own motion and collisions frame by frame; this is not a
+    #: rigid-body physics engine and its contact response is the ROM's tile/sprite logic, named as a gap.  F2 is
+    #: not claimed because no actuator, sensor or noise model is exposed.
+    #: determinism: reset(seed) seeds only gymnasium's np_random (nes-py nes_env.py:278); the emulator is restored
+    #: from the constructor backup (nes-py nes_env.py:282-283; the backup is taken at smb_env.py:77-82) or reset
+    #: (nes-py nes_env.py:285), and the registration declares nondeterministic=True (_registration.py:41), so no
+    #: seeded or exact replay is claimed.
+    #: timestep_ms: one NESEnv.step advances one emulator frame (nes-py nes_env.py:317) and NESEnv metadata declares
+    #: render_fps 60 (nes-py nes_env.py:52-55), so the nominal frame interval is 1000/60 ms.  SuperMarioBrosEnv's
+    #: _did_step may advance extra frames while Mario is busy, dying or the world ends (smb_env.py:553-562), so one
+    #: step is at least one frame and not a fixed duration.
+    #: realtime_factor 0: the served step does not sleep, and render_fps is rendering metadata only.
+    #: clock lockstep: only step advances the emulator (nes-py nes_env.py:317); reset restores the backup (:282-283).
+    #: reset full: reset restores the complete constructor backup (smb_env.py:77-82; nes-py nes_env.py:282-283).
+    #: snapshot_restore false: NESEnv has dump_state/load_state (nes-py nes_env.py:214-225), not the get_state/set_state
+    #: pair the Gymnasium bridge publishes.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "nes-py:NESEnv (LaiNES NES emulator)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "reset(seed) seeds only gymnasium's np_random (nes-py nes_env.py:278); the emulator is "
+                         "restored from the constructor backup (nes-py nes_env.py:282-283, taken at "
+                         "smb_env.py:77-82) or reset (nes-py nes_env.py:285), so the seed does not select a start "
+                         "state. The registration declares nondeterministic=True (_registration.py:41), so no "
+                         "seeded or exact replay is claimed. The fake backend's seeded contract is separate.",
+            },
+            "timestep_ms": 1000.0 / 60.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1 is the emulator executing the game's own motion and collisions, not a rigid-body physics "
+                "engine: there is no contact solver or force model, and a collision response is the emulated NES "
+                "ROM's tile/sprite logic (nes-py nes_env.py:297-317)",
+                "no actuator, sensor or noise model is exposed: the action is the 8-button joypad bitmap and the "
+                "observation is the emulator screen, so F2 is not claimed",
+                "no physical device is modelled and nothing was validated against one: F3 is not claimed",
+                "one step advances one NES frame (nes-py nes_env.py:317) at the declared 60 fps "
+                "(nes-py nes_env.py:52-55), but _did_step may advance extra frames while Mario is busy, dying or "
+                "the world ends (smb_env.py:553-562), so a step's simulated duration is at least one frame and is "
+                "not a fixed multiple of timestep_ms",
+                "the pinned clone states no frame duration itself; 1000/60 ms comes from the nes-py dependency's "
+                "render_fps 60 (nes-py nes_env.py:54), required at pyproject.toml:38-41 and pinned to 9.0.1 by "
+                "sim.lock.json",
+                "no wall-clock pacing: realtime_factor 0; render_fps 60 is rendering metadata only",
+                "no rendering is served on this path: the registration passes no kwargs and render_mode defaults "
+                "to None (smb_env.py:39; _registration.py:93), so no window is opened",
+                "snapshot and restore are not offered: NESEnv exposes dump_state/load_state "
+                "(nes-py nes_env.py:214-225), not the get_state/set_state pair the bridge publishes",
+                "the seed reaches only gymnasium's RNG and the registration declares the environment "
+                "nondeterministic (_registration.py:41), so no replay claim is made",
+            ],
+        },
     }

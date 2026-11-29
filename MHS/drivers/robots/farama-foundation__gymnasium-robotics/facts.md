@@ -35,11 +35,21 @@ is imported by the bridge before `gymnasium.make(env_id)` on the sim backend, be
 `:33-38`. The fake backend is built directly from `.fake:FakeFetchSlideEnv` (`driver.py:backends`) and ignores
 `env_module`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium-robotics:FetchSlide-v4`, level F1 (a kinematic
-stand-in, no contacts, friction, actuator, sensor or noise model), determinism `seeded` with `seed_control` `parameter`,
-timestep 40 ms (20 substeps of 0.002 s, `slide.py:49`), `realtime_factor` 0, clock `lockstep`, reset `full`, no
-snapshot and restore. The gaps say what is not modelled and that this package's fake was not compared with the upstream
-environment.
+Fidelity contracts (`driver.py`): the class-level `fidelity` is the FAKE backend's contract and the sim backend has
+its own entry in `fidelity_by_backend`. The fake is `analytic:FakeFetchSlideEnv`, a pure Python kinematic stand-in
+that never calls `mujoco.mj_step` (`gymnasium_robotics/envs/robot_env.py:341`), so its level is F0; its step is one
+40 ms control period copied from `gymnasium_robotics/envs/fetch/slide.py:49`, determinism is `seeded` with
+`seed_control` `parameter` through Python's `random.Random`, `realtime_factor` 0, clock `lockstep`, reset `full`, no
+snapshot and restore, and its gaps say that dynamics are absent and that it was not compared with the upstream
+environment. The sim backend is `engine` MuJoCo (`gymnasium_robotics/envs/robot_env.py:293-294` loads it and `:341`
+steps it), level F1 (rigid-body contacts and friction, `gymnasium_robotics/envs/assets/fetch/slide.xml:19` and `:24`,
+`slide.py:45`), determinism `seeded` through `reset(seed)` -> `Env.reset` (`robot_env.py:177`) and the `np_random`
+draws of the object (`fetch_env.py:389-391`) and target (`fetch_env.py:155-159`), `timestep_ms` 2.0 (the model's
+physics timestep, `slide.xml:4`) with a 40 ms control period (20 substeps, `slide.py:49` and `:178`, `robot_env.py:341`),
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps say that no actuator, sensor or
+noise model beyond MuJoCo's defaults is claimed (so F2 is not claimed), that the gripper is blocked closed
+(`slide.py:177`), that the source states no wall-clock duration for a step, and that no physical device was compared
+(so no F3 validation is claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

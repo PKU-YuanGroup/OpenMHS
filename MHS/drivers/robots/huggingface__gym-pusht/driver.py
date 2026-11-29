@@ -19,10 +19,13 @@ bridge imports it and runs the module-level registration (``gym_pusht/__init__.p
 upstream lock selects pymunk 6.8.0 (``poetry.lock:681-682``); keep pymunk below 7 because the environment calls
 ``Space.add_collision_handler`` (``gym_pusht/envs/pusht.py:452``).
 
-The ``fidelity`` attribute is the complete fidelity contract of the model as deployed (spec 05-fidelity FID-002):
-every member of ``device.schema.json`` that applies to a simulator without a physical counterpart.  Every constant and
-rule cites a line of the clone at the pinned commit (1dce32970bc3d25e7fad5872c3020159bc5eb31f).  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` attribute is the fake backend's contract (spec 05-fidelity FID-002): a pure Python
+stand-in that never calls ``pymunk.Space.step``, so it has no rigid-body dynamics and is F0.
+``fidelity_by_backend["sim"]`` is the real simulator's own contract: ``gymnasium.make`` builds the registered
+environment, whose ``pymunk.Space`` is the Chipmunk2D rigid-body engine (``gym_pusht/envs/pusht.py:14``, ``:430``
+and ``:253``), so that backend is F1.  Every constant and rule cites a line of the clone at the pinned commit
+(1dce32970bc3d25e7fad5872c3020159bc5eb31f).  This package is model-authored and unreviewed: it is checked on the
+fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -98,20 +101,20 @@ class PushT(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step, reset or seed is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: the determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The fake backend's contract (spec 05-fidelity FID-002 and FID-005).  The stand-in integrates a kinematic
+    #: agent with a PD controller and an analytic two-rectangle contact response in pure Python; it never
+    #: constructs a ``pymunk.Space`` or calls ``Space.step`` (the real step is gym_pusht/envs/pusht.py:253), so it
+    #: has no rigid-body dynamics and is F0.  The real simulator's contract is ``fidelity_by_backend["sim"]``.
     fidelity = {
-        "engine": "gymnasium:gym_pusht/PushT-v0",
-        "fidelity_level": "F1",
+        "engine": "analytic:FakePushTEnv (pure Python; no pymunk or Chipmunk2D)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) or cap.world.seed.v1 fixes the environment's random generator, which draws the "
-                     "agent and block start poses (gym_pusht/envs/pusht.py:276-284), and the pymunk rigid-body "
-                     "solver is deterministic, so one implementation repeats a trajectory for the same seed and "
-                     "actions; this package's fake draws the start poses with Python's random.Random while "
-                     "upstream draws them from numpy's generator, so one seed gives different start poses on the "
-                     "two",
+            "notes": "the fake's reset(seed) or cap.world.seed.v1 reseeds Python's random.Random, which draws the "
+                     "agent and block start poses (gym_pusht/envs/pusht.py:276-284); upstream reset(seed) seeds the "
+                     "environment's numpy generator through gymnasium Env.reset (gym_pusht/envs/pusht.py:268-269), "
+                     "so one seed gives different start poses on the two",
         },
         "timestep_ms": 100.0,
         "realtime_factor": 0,
@@ -119,20 +122,85 @@ class PushT(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "pymunk rigid-body dynamics with contacts: the collision solver, the collision friction and the exact "
-            "moment of inertia of the tee are approximated in the fake backend by a two-rectangle contact "
-            "resolution, an inelastic wall stop and a worked-out area overlap, so trajectories differ from the "
-            "upstream environment and were never compared with it",
-            "the fake backend clamps the agent and the block at the wall segments (gym_pusht/envs/pusht.py:436-441); "
+            "absence of dynamics: the fake never constructs a pymunk.Space or calls Space.step (upstream "
+            "gym_pusht/envs/pusht.py:430 and :253); its PD-controlled kinematic agent and its two-rectangle "
+            "analytic contact response replace Chipmunk2D's rigid-body contacts, impulses, friction and tee "
+            "inertia, so trajectories differ from the upstream simulator and were never compared with it",
+            "the fake clamps the agent and the block at the wall segments (gym_pusht/envs/pusht.py:436-441); "
             "upstream resolves the wall collisions in pymunk and its kinematic agent is not stopped by a wall",
             "the reward and the terminal state follow the coverage definition "
             "(gym_pusht/envs/pusht.py:232-238, :256-258) exactly for the geometry, but which block poses the fake "
             "reaches is decided by its simplified contacts",
-            "no wall-clock pacing: realtime_factor 0, one tick runs 10 physics substeps of dt 0.01 s and advances "
-            "0.1 s of simulated time (gym_pusht/envs/pusht.py:242)",
+            "no wall-clock pacing: realtime_factor 0; one fake tick copies 10 substeps of dt 0.01 s "
+            "(gym_pusht/envs/pusht.py:165-166 and :242) and advances 0.1 s of simulated time",
             "no rendering and no image observation: only the obs_type state observation is served; render(), the "
-            "human window and the pixels, pixels_agent_pos and environment_state_agent_pos observation types are "
-            "not modelled",
+            "human window and the pixels, pixels_agent_pos and environment_state_agent_pos observation types "
+            "(gym_pusht/envs/pusht.py:59-65 and :333-361) are not modelled",
+            "no physical device is modelled and the fake was never compared with a measured device",
             "snapshot and restore are not offered: PushTEnv exposes no get_state or set_state",
         ],
+    }
+    #: The sim backend's own contract.  ``sim`` is not a ``backends`` entry, so ``GymnasiumDriver.open_native``
+    #: returns None and the bridge builds the registered environment with ``gymnasium.make``: the real
+    #: ``gym_pusht/PushT-v0``.  Each value cites the line of the clone at the pinned commit that states it.
+    fidelity_by_backend = {
+        "sim": {
+            # pymunk is imported at :14, the space is built at :430 and stepped at :253; pymunk is the Python
+            # binding of the Chipmunk2D 2D rigid-body engine.
+            "engine": "pymunk:Chipmunk2D (Space.step)",
+            # F1: the block is a dynamic pymunk body (:504) with wall contacts (:436-441 and :452-453); the agent
+            # is a kinematic circle moved by the PD loop (:247-250 and :475-482).  There is no actuator, sensor or
+            # noise model, so F2 is not claimed.
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                # reset calls gymnasium Env.reset(seed) at :269 and draws the start poses from that generator at
+                # :276-284; cap.world.seed.v1 stores the seed for the next reset.
+                "notes": "reset(seed) seeds the environment's np_random through gymnasium Env.reset "
+                         "(gym_pusht/envs/pusht.py:268-269), and reset draws the agent and block start poses from "
+                         "that generator (gym_pusht/envs/pusht.py:276-284); cap.world.seed.v1 stores the seed for "
+                         "the next reset.  The source states no bit-exact replay guarantee across pymunk/Chipmunk2D "
+                         "versions or platforms",
+            },
+            # dt is 0.01 s (:166); metadata render_fps is 10 (:135) and control_hz takes it (:165); one step runs
+            # int(1 / (dt * control_hz)) = 10 Space.step substeps (:242), so one cap.world.step tick is 100 ms.
+            "timestep_ms": 100.0,
+            # The only clock.tick is the human render path (:358).  step runs its substep loop without sleeping
+            # (:240-253), so the simulation is not wall-clock paced.
+            "realtime_factor": 0,
+            # Simulated time advances only inside the command's step loop (:242-253) and the one substep that
+            # reset performs (:456-465); no thread advances the space.
+            "clock": "lockstep",
+            # reset calls gymnasium Env.reset, rebuilds the space and state, and returns the observation (:268-294,
+            # :429-454 and :456-465).
+            "reset": "full",
+            # PushTEnv defines close (:363-366) and no get_state or set_state; the driver declares no
+            # checkpoint_by_backend, so this backend serves no snapshot or restore.
+            "snapshot_restore": False,
+            "gaps": [
+                "no physical device is modelled or compared: the agent is a kinematic circle moved by a PD "
+                "controller (gym_pusht/envs/pusht.py:247-250 and :475-482) and the block is a pymunk rigid body "
+                "(gym_pusht/envs/pusht.py:504), so F3 is not claimed",
+                "contact fidelity is not validated: pymunk resolves contacts against the four wall segments "
+                "(gym_pusht/envs/pusht.py:436-441 and :452-453), and the source states no material, restitution or "
+                "friction calibration; gravity is 0 and damping 0.0 (gym_pusht/envs/pusht.py:430-432)",
+                "actuator and sensor dynamics are not modelled: the action is the target agent position through "
+                "the fixed k_p 100 and k_v 20 gains (gym_pusht/envs/pusht.py:164 and :247-250); there is no motor, "
+                "sensor, noise or latency model, so F2 is not claimed",
+                "only obs_type state is served: the other observation types pixels, pixels_agent_pos and "
+                "environment_state_agent_pos (gym_pusht/envs/pusht.py:59-65 and :183-225) and render() "
+                "(gym_pusht/envs/pusht.py:333-361) are not served by this package",
+                "no wall-clock pacing: step advances its 10 substeps without sleeping (gym_pusht/envs/pusht.py:"
+                "240-253); realtime_factor 0 and clock lockstep are this family's deployment, and the source "
+                "states no wall-clock duration for a step",
+                "timestep_ms is the 100 ms control period: dt is 0.01 s (gym_pusht/envs/pusht.py:166) and one step "
+                "runs 10 Space.step substeps (gym_pusht/envs/pusht.py:242) at control_hz 10 "
+                "(gym_pusht/envs/pusht.py:135 and :165); the 10 ms physics substep is not separately exposed",
+                "snapshot and restore are not offered: PushTEnv exposes close (gym_pusht/envs/pusht.py:363-366) "
+                "and no get_state or set_state",
+                "the source states no bit-exact replay guarantee across pymunk/Chipmunk2D versions or platforms; "
+                "the seeded claim is the environment RNG (gym_pusht/envs/pusht.py:268-284) on one build",
+            ],
+        },
     }

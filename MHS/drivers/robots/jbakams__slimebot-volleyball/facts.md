@@ -44,11 +44,32 @@ action space in a meaningful way. There is no `site-limits.example.json`.
 
 ## Fidelity contract
 
-`driver.py` declares the complete fidelity contract: engine `slimebot-volleyball:VolleyBotEnv (1_vs_1)`, level F1,
-determinism `seeded` with `seed_control` `parameter`, timestep 1000/30 ms (`TIMESTEP = 1/30.`, `volleybot.py:36`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps disclose the reduced fake
-physics, the Python random generator, the static baseline opponent, the ignored reset options, the absence of
-rendering, pixels, Webots and 2-vs-2, the lack of any upstream comparison, and the simplified scoring.
+`driver.py` declares two separate contracts. The class-level `fidelity` is the fake backend's: engine
+`analytic:FakeVolleyBotEnv (placeholder particle model, no upstream Game.step physics)`, level F0 (it never
+integrates the upstream's own dynamics), determinism `seeded` with `seed_control` `parameter` (the fake reseeds
+Python's `random.Random`), timestep 1000/30 ms as test data copied from `TIMESTEP = 1/30.` (`volleybot.py:36`),
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps disclose the absence of
+dynamics, the placeholder step, the Python random generator and float lists, the static baseline opponent, the
+ignored reset options, the absence of rendering, pixels, Webots and 2-vs-2, the lack of any upstream comparison,
+the simplified scoring and the lack of wall-clock pacing.
+
+`fidelity_by_backend["sim"]` is the real simulator's complete contract: engine
+`custom:slimevolleygym-derived particle dynamics (VolleyBotEnv Game.step, volleybot.py:621-661)` (the upstream
+integrates its own particles in `Game.step`; `README.md:3` and `README.md:30` call the physics
+slimevolleygym-derived, and Webots is optional visualization, `volleybot.py:24-29`), level F1 (velocities are
+integrated under gravity and contacts exchange momentum, but there is no actuator, sensor or noise model),
+determinism `seeded` with `seed_control` `parameter` (`VolleyBotEnv.seed` calls
+`gym.utils.seeding.np_random` and rebuilds `Game` with it, `volleybot.py:765-769`; `Game.reset` draws the ball
+velocities from it, `volleybot.py:588-604`), timestep 1000/30 ms (`TIMESTEP = 1/30.`, `volleybot.py:36`, added
+to every position and velocity at `:180-193` and `:461-478`), `realtime_factor` 0 and clock `lockstep` (outside
+Webots nothing sleeps in `step`; `supervisor.step(TIME_STEP)` is only in `WEBOTS_MODE`, `volleybot.py:795-799`),
+reset `full` (`init_game_state` sets `t` and `ret` to 0 and calls `Game.reset`, `volleybot.py:853-870` and
+`:588-604`), and no snapshot and restore (`VolleyBotEnv` defines seed, step and reset at `:765`, `:787` and `:866`
+and no `get_state`/`set_state`). Its gaps disclose the custom contact impulse with multiplicative `FRICTION`
+(`volleybot.py:275-315` and `:195-255`), the direct velocity actions with no actuator or sensor model
+(`:420-455`, `:474-519`, `:369-374`), the engine and the optional Webots visualization, the lack of wall-clock
+pacing and that the source states no wall-clock step duration or realtime factor, the full reset, the absent
+snapshot methods, and that no physical device was compared (F3 is not claimed).
 
 ## Safety
 
