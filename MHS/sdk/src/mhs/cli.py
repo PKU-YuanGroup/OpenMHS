@@ -1516,9 +1516,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="build and serve a simulator package on the upstream its sim.lock.json records",
         description="Run a simulator package on the real upstream recorded in sim.lock.json. "
                     "plan prints the image and the container arguments and changes nothing. "
-                    "build exports the pinned commit, installs it (the only step with a network) and runs the gate "
-                    "with no network. serve replaces this process with that container (stdio or the MCP projection) "
-                    "and publishes no port. list and rm manage built environments; rm keeps the state directory. "
+                    "build exports the pinned commit, installs it and runs the gate with no network. "
+                    "A record that names git-lfs objects or assets downloads those bytes on the host during the build; "
+                    "plan, serve, list and rm do not use the network. "
+                    "serve replaces this process with that container (stdio or the MCP projection) "
+                    "and publishes no port. list and rm manage built environments; rm keeps the state directory "
+                    "and the download caches. "
                     "See MHS/sdk/docs/sim-environments.md.",
     )
     p.set_defaults(func=_cmd_sim)
@@ -1544,6 +1547,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="a clone that holds the pinned commit, used only to export the source")
     sp.add_argument("--rebuild", action="store_true",
                     help="discard the built source and environment and start again")
+    sp.add_argument("--max-lfs-bytes", type=int, default=None,
+                    help="refuse a git-lfs total above this many bytes before downloading (default: 4 GiB)")
+    sp.add_argument("--max-asset-bytes", type=int, default=None,
+                    help="refuse a declared asset total above this many bytes before downloading (default: 8 GiB)")
 
     sp = sim_sub.add_parser("serve", parents=[sim_common],
                             help="serve the package on the recorded simulator (stdio by default)")
@@ -1562,7 +1569,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="list built environments and whether they still match the record")
 
     sp = sim_sub.add_parser("rm", parents=[sim_common],
-                            help="remove the source, environment and build record (keeps the state directory)")
+                            help="remove the source, environment, assets and build record (keeps state and caches)")
     sp.add_argument("package", help="market id, unique name, or driver directory")
 
     p = sub.add_parser("version", help="print the SDK, specification and protocol versions")
