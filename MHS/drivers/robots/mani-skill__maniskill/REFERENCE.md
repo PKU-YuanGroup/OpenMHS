@@ -133,7 +133,7 @@ Outputs:
 - The TriFingerPro URDF declares the finger materials (upstream_code: mani_skill/assets/robots/trifinger/trifingerpro.urdf:16-29)
 - The table URDF declares a material and assigns it to the table visual (upstream_code: mani_skill/assets/robots/trifinger/table_without_border.urdf:9-19)
 - The constructor resets with the fixed seeds 2022..2022+num_envs-1 (upstream_code: mani_skill/envs/sapien_env.py:318-325)
-- reset(seed) sets the main RNG and the episode RNG; a reset without a seed samples an episode seed from the main RNG (upstream_code: mani_skill/envs/sapien_env.py:892-895)
+- reset(seed) sets the main RNG, the episode RNG and torch's RNG for episode initialization (upstream_code: mani_skill/envs/sapien_env.py:911-953)
 - TriFingerPro adds tip_poses (21 values) and tip_velocities (9 values) to the default qpos/qvel proprioception (upstream_code: mani_skill/agents/robots/trifingerpro/trifingerpro.py:157-164)
 
 Tags: mani-skill, trifinger, rotate-cube, reinforcement-learning, simulation, gymnasium.

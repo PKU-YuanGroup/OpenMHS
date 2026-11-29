@@ -59,7 +59,8 @@ _SIM_SCENE = "roscon_2024_workshop_world.yaml"
 #: below describes the analytic fake.  Every statement cites the pinned clone line.
 _SIM_FIDELITY = {
     "engine": "pyrobosim 5.0.1: 2D world model with collision geometry "
-              "(pyrobosim/pyproject.toml:5-7; pyrobosim/pyrobosim/core/world.py:26-63)",
+              "(docs/source/index.rst:6; pyrobosim/pyproject.toml:5-7; "
+              "pyrobosim/pyrobosim/core/world.py:26-92)",
     "fidelity_level": "F0",
     "determinism": {
         "kind": "seeded",
@@ -70,24 +71,30 @@ _SIM_FIDELITY = {
     },
     "timestep_ms": 0,
     "realtime_factor": 0,
-    "reset": "full",
+    "reset": "partial",
     "snapshot_restore": False,
     "gaps": [
         "the driver serves the world-level interface only (reset, location/hallway open and close, the "
          "inflation radius and read-only state); it binds no step action and never advances simulated time, so "
-         "timestep_ms is 0 and no dynamics or contact is integrated (pyrobosim/pyrobosim/core/world.py:26-63; "
-         "pyrobosim/pyrobosim/core/dynamics.py:40-66)",
+         "timestep_ms is 0 and no dynamics or contact is integrated (pyrobosim/pyrobosim/core/world.py:26-92; "
+         "pyrobosim/pyrobosim/core/dynamics.py:46-70)",
         "the scene is the packaged roscon_2024_workshop_world.yaml loaded unchanged; the driver adds no "
          "location, object or robot and builds no scene of its own (pyrobosim/pyrobosim/core/yaml_utils.py:93-108)",
-        "World.reset reloads source_yaml_file and resamples object and robot poses with NumPy, so state hashes "
-         "repeat only for the same reset seed; open and close themselves are deterministic "
-         "(pyrobosim/pyrobosim/core/world.py:100-125; pyrobosim/pyrobosim/core/yaml_utils.py:107)",
-        "snapshot_restore is false: the driver binds no mhs.snapshot/mhs.restore and World has no snapshot API "
-         "(pyrobosim/pyrobosim/core/world.py:26-63)",
+        "World.reset reloads source_yaml_file and, with deterministic=False, resamples object and robot poses "
+         "from the seeded global NumPy RNG; the served reads expose entity names and open states but no pose, so "
+         "that resampling is not visible in the state hash.  The reload does not reapply the YAML params to the "
+         "existing World and add_robot only raises the inflation radius to the robot radius, so the reset does "
+         "not restore inflation_radius to the YAML value and a written value above the robot radius survives it; "
+         "open and close themselves are deterministic "
+         "(pyrobosim/pyrobosim/core/world.py:100-125, 846-868, 1110-1115, 1145-1158, 674-715, 717-771; "
+         "pyrobosim/pyrobosim/core/yaml_utils.py:119-127)",
+        "snapshot_restore is false: the driver binds no mhs.snapshot/mhs.restore, and the pinned source states "
+         "no World snapshot or restore method (searched pyrobosim/pyrobosim/core/world.py:26-1811; the only "
+         "snapshot in the core is robot.py:335-341, about planner graphs)",
         "no wall-clock pacing: the actions return when their world update is done; the YAML-started lidar "
          "sensor thread only computes measurements and is stopped by World.shutdown "
          "(pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:33; "
-         "pyrobosim/pyrobosim/core/world.py:130-143)",
+         "pyrobosim/pyrobosim/sensors/lidar.py:75-115; pyrobosim/pyrobosim/core/world.py:130-143)",
     ],
 }
 

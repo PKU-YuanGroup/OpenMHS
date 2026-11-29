@@ -144,26 +144,41 @@ class FlyCraft(GymnasiumDriver):
     #: Linux x86-64 flight-model libraries (flycraft/planes/utils/f16Classes.py:122-126, :194-198).
     fidelity_by_backend = {
         "sim": {
+            # ControlLaw loads f16cl.so (flycraft/planes/utils/f16Classes.py:122-126); PlaneModel loads f16model.so
+            # (:194-198).  Both C++ models get the environment's stepTime (f16Classes.py:145, :244).
             "engine": "custom:flycraft-f16 (upstream C++ ControlLaw and PlaneModel)",
+            # F1: the C++ model supplies rigid-body/aerodynamic flight dynamics; it has no contact model and no
+            # validation against a physical aircraft (gaps below).
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "reset(seed) reseeds the environment's numpy Generator and hands it to the task and goal "
-                         "sampler (flycraft/env.py:91-94); the goal draws then use that Generator "
-                         "(flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51), and the "
-                         "C++ flight model has no random source.  reset(seed=None) keeps the constructor's unseeded "
-                         "Generator, so only a seeded reset is replayable.",
+                "notes": "the bridge passes a supplied seed to FlyCraftEnv.reset, defaulting to 0 on the first "
+                         "reset (MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2166); reset calls super().reset(seed) "
+                         "and, when seed is not None, points the task and goal sampler at that numpy Generator "
+                         "(flycraft/env.py:91-94), which the goal draws use "
+                         "(flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51).  The "
+                         "pinned source contains no replay or state-hash equality test, and the bridge's state hash "
+                         "includes an incrementing episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so no seeded determinism kind is "
+                         "claimed; a later reset(seed=None) keeps the previous Generator.",
             },
-            "timestep_ms": 100.0,  # 1/step_frequence (flycraft/planes/f16_plane.py:143-145; NMR.json:8)
+            # stepTime = 1/step_frequence is passed to both C++ initializers
+            # (flycraft/planes/f16_plane.py:35-38, :143-145; flycraft/planes/utils/f16Classes.py:145, :244; NMR.json:8).
+            "timestep_ms": 100.0,
+            # no sleep in flycraft/env.py:112-234; the Gymnasium family derives 0.
             "realtime_factor": 0,
+            # the Gymnasium family declares lockstep.
             "clock": "lockstep",
-            "reset": "full",  # FlyCraftEnv.reset resets the plane and the task (flycraft/env.py:91-107)
+            # FlyCraftEnv.reset rebuilds the plane and resets the task (flycraft/env.py:96-97).
+            "reset": "full",
+            # no get_state/set_state; see the snapshot gap.
             "snapshot_restore": False,
             "gaps": [
-                "F1: the upstream C++ F16 model supplies rigid-body/aerodynamic flight dynamics and a control law, "
-                "but it is not a higher-fidelity or validated model: no validation against a physical aircraft is "
-                "included (F3 absent)",
+                "F1: the upstream C++ F16 model supplies rigid-body/aerodynamic flight dynamics and a control law "
+                "(flycraft/planes/utils/f16Classes.py:122-126, :194-198, :206-216, :259-267; README.md:346), but it "
+                "is not a higher-fidelity or validated model: no validation against a physical aircraft is included "
+                "in the pinned source (F3 absent)",
                 "no contact or collision model: the only crash check compares height with h0 "
                 "(flycraft/terminations/crash_termination.py:30-33), so terrain, ground contact and crash geometry "
                 "are not simulated",
@@ -171,19 +186,34 @@ class FlyCraft(GymnasiumDriver):
                 "NMR.json is the goal-sampling noise (flycraft/configs/NMR.json:12-27), and the file configures no "
                 "sensor, actuator-noise or wind/gust model",
                 "one tick is one ControlLaw/PlaneModel step at 1/step_frequence = 100 ms "
-                "(flycraft/planes/f16_plane.py:112-145, flycraft/configs/NMR.json:8); the C++ library may substep "
-                "internally and the contract does not inspect that integrator",
+                "(flycraft/planes/f16_plane.py:35-38, :112-145, flycraft/planes/utils/f16Classes.py:145, :244, "
+                "flycraft/configs/NMR.json:8); the pinned clone ships f16cl.so/f16model.so compiled and does not "
+                "state their internal integration or any substep count, so 100 ms names the stepTime passed to "
+                "both initializers",
                 "reset constructs a new ControlLaw and PlaneModel and samples a new goal "
-                "(flycraft/env.py:96-97, flycraft/planes/f16_plane.py:35-38); it is a full reset, not a replay of "
-                "the previous episode",
-                "the episode timeout is max_simulate_time * step_frequence = 40 * 10 = 400 steps "
-                "(flycraft/terminations/termination_base.py:106-107, flycraft/configs/NMR.json:7-8)",
-                "snapshot and restore are not offered: FlyCraftEnv exposes no get_state/set_state and the C++ "
+                "(flycraft/env.py:96-97, flycraft/planes/f16_plane.py:35-38, "
+                "flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51); it is a full "
+                "reset, not a replay of the previous episode",
+                "the timeout termination fires when step_cnt >= max_simulate_time * step_frequence - 1 "
+                "(flycraft/terminations/timeout_termination.py:22-26, "
+                "flycraft/terminations/termination_base.py:106-107, flycraft/configs/NMR.json:8-9): max_episode_steps "
+                "is 400, and the first truncation is on step 399",
+                "snapshot and restore are not offered: FlyCraftEnv exposes no get_state/set_state, the C++ "
                 "saveStates/loadStates functions only have ctypes signatures "
-                "(flycraft/planes/utils/f16Classes.py:229-230), so the bridge declares snapshot_restore=False",
-                "no wall-clock pacing: realtime_factor 0, and only cap.world.step.v1 advances simulated time",
-                "rendering is not part of the contract: FlyCraftEnv defines no render method and the driver passes "
-                "no render_mode",
+                "(flycraft/planes/utils/f16Classes.py:229-230), and the driver configures no JSON checkpoint "
+                "profile, so the bridge declares snapshot_restore=False",
+                "no wall-clock pacing: realtime_factor 0, and only cap.world.step.v1 advances simulated time "
+                "(no sleep in flycraft/env.py:112-234; the Gymnasium family declares realtime_factor 0 and lockstep "
+                "at MHS/sdk/src/mhs/driver/families.py:2077-2078)",
+                "rendering is not part of the contract: FlyCraftEnv defines no render method "
+                "(flycraft/env.py:20-234) and the driver passes no render_mode",
+                "no seeded determinism claim: a supplied seed reseeds the numpy Generator used by the task and "
+                "goal sampler (flycraft/env.py:91-94, "
+                "flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51), but the pinned "
+                "source contains no replay or state-hash equality test, and the MHS Gymnasium bridge includes an "
+                "incrementing episode counter in every state hash "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a second reset on one endpoint changes "
+                "the hash even when the native trajectory repeats",
             ],
         },
     }

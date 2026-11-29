@@ -72,13 +72,21 @@ force integration and contacts, the 390-number placeholder tactile vector and th
 `random.Random` and the upstream numpy generator.
 
 The sim backend publishes `fidelity_by_backend["sim"]` instead (spec 05-fidelity FID-002): engine
-`redmax:DiffRedMax redmax_py (pusher.xml)`, level F1, determinism `seeded` with `seed_control` `parameter`
-(`envs/redmax_torch_env.py:48-50`; draws at `envs/tactile_push_env.py:136,144-146,185-190`), timestep 25 ms
-(frame_skip 5 at `envs/tactile_push_env.py:66-67` times 5e-3 s at `envs/assets/pusher/pusher.xml:2`),
-`realtime_factor` 0, clock `lockstep`, reset `full` (`envs/tactile_push_env.py:133-172`), and no snapshot/restore
+`redmax:DiffRedMax redmax_py (pusher.xml)`, level F1, determinism `none` with `seed_control` `parameter`
+(`envs/redmax_torch_env.py:48-50`; the bridge stores `cap.world.seed.v1` for the next reset and falls back
+to `env.seed` for this legacy reset: `MHS/sdk/src/mhs/bridge/gymnasium.py:1789-1800,2172-2175`; draws at
+`envs/tactile_push_env.py:136,144-146,185-190`; the MHS Gymnasium bridge includes an incrementing episode
+counter in each state hash, so no seeded hash-equality claim is made:
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226`), timestep 5 ms (the model integration step at
+`envs/assets/pusher/pusher.xml:2`; the constructor reads it into `_options->_h` at
+`externals/DiffHand/core/projects/redmax/Simulation_Constructor.cpp:107-108` and forward passes it to
+`integration_BDF1` at `externals/DiffHand/core/projects/redmax/Simulation.cpp:1077-1078`; one environment
+tick is frame_skip 5 at `envs/tactile_push_env.py:66-67,195`, i.e. a 25 ms control period), `realtime_factor`
+0, clock `lockstep`, reset `full` (`envs/tactile_push_env.py:133-172`), and no snapshot/restore
 (`envs/redmax_torch_env.py:77-87`). Its gaps name the unvalidated contact/actuator/tactile parameters, the
-legacy four-value step mapping, the `tactile_flatten` choice, the every-step force draw (the counter is never
-incremented), the unexercised viewer and the absence of wall-clock pacing.
+absence of a seeded determinism claim, the legacy four-value step mapping, the `tactile_flatten` choice, the
+every-step force draw (the counter is never incremented), the unexercised viewer and the absence of wall-clock
+pacing.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend is

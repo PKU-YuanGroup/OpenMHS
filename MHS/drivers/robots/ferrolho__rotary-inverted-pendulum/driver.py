@@ -251,45 +251,60 @@ class RotaryInvertedPendulum(GymnasiumDriver):
         ],
     }
     #: The real MuJoCo environment behind ``backends["sim"]``.  The class-level ``fidelity`` above stays the fake's
-    #: F0 contract; this entry replaces it for the sim endpoint.  Every value cites the upstream line that states it.
+    #: F0 contract; this entry replaces it for the sim endpoint.  Upstream values cite the pinned line; bridge-owned
+    #: timing and determinism values cite the SDK line.
     fidelity_by_backend = {
         "sim": {
-            "engine": "mujoco:rotary_inverted_pendulum",
-            "fidelity_level": "F1",
+            "engine": "mujoco:rotary_inverted_pendulum",  # policy/pendulum_env.py:342, :664-666
+            "fidelity_level": "F1",  # rigid arm/pendulum bodies and actuator, policy/pendulum_env.py:353-381
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "reset(seed) seeds gym.Env.np_random (policy/pendulum_env.py:750-751) and then samples the "
-                         "initial motor position and pendulum angle (policy/pendulum_env.py:808-817); with the same "
-                         "seed, action sequence and MuJoCo build/CPU the trajectory repeats, but no bit-identical "
-                         "claim is made across MuJoCo versions or platforms",
+                "notes": "reset(seed) seeds gym.Env.np_random (policy/pendulum_env.py:750-751) and the reset draws "
+                         "the initial motor position and pendulum angle from it (policy/pendulum_env.py:808-817), so "
+                         "a recorded seed selects the next reset's initial state, and the default constructor "
+                         "disables domain randomisation (policy/pendulum_env.py:502).  No determinism kind is "
+                         "claimed: the MHS Gymnasium bridge includes an incrementing episode counter in every state "
+                         "hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760, :2226), so a second reset on one "
+                         "endpoint changes the hash even when the native trajectory repeats; no replay comparison "
+                         "across MuJoCo versions or platforms was run",
             },
-            "timestep_ms": 1.0,
-            "realtime_factor": 0,
-            "clock": "lockstep",
-            "reset": "full",
-            "snapshot_restore": False,
+            "timestep_ms": 1.0,  # policy/pendulum_env.py:343
+            "realtime_factor": 0,  # no sleep in the step loop, policy/pendulum_env.py:1131-1134
+            "clock": "lockstep",  # physics_ticks_v1 contract, MHS/sdk/src/mhs/driver/families.py:1976-1977
+            "reset": "full",  # mj_resetData and every episode state reinitialised, policy/pendulum_env.py:750-832
+            "snapshot_restore": False,  # no get_state/set_state, policy/pendulum_env.py:750, :943, :1164, :1173
             "gaps": [
                 "contacts are disabled on every geom (contype 0, conaffinity 0, policy/pendulum_env.py:347), so the "
                 "rigid-body arm/pendulum dynamics carry no contact, ground or hard-stop contact model; F1 is claimed "
                 "for those dynamics, not for contacts",
                 "the motor is a position actuator with kp 1000 and critical damping (policy/pendulum_env.py:338-339, "
                 ":378-381), not a stepper/gearbox model; the pendulum hinge uses the rig-1 sysid viscous and Coulomb "
-                "friction (policy/pendulum_env.py:364-366, policy/sysid_params_rig1.json) and the arm joint uses "
-                "damping 1e-4 (policy/pendulum_env.py:356), so actuator and friction fidelity are not validated",
-                "the observation is the direct MuJoCo state stacked over obs_history_len 4 frames "
-                "(policy/pendulum_env.py:426, :731-744); firmware_obs_model defaults False "
+                "friction (policy/pendulum_env.py:364-366, policy/sysid_params_rig1.json:14,17) and the arm joint "
+                "uses damping 1e-4 (policy/pendulum_env.py:356), so actuator and friction fidelity are not validated",
+                "the observation reads MuJoCo qpos/qvel directly and stacks obs_history_len 4 frames "
+                "(policy/pendulum_env.py:426, :1212-1269); firmware_obs_model defaults False "
                 "(policy/pendulum_env.py:444), so encoder quantisation, the 8 ms finite-difference velocity window "
-                "and observation staleness are modelled only when the constructor enables that option",
+                "(policy/pendulum_env.py:103, :1187-1210) and observation staleness are modelled only when the "
+                "constructor enables that option",
                 "domain_randomization defaults False (policy/pendulum_env.py:502), so the randomized training "
                 "distribution is not reproduced by the default constructor",
-                "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
+                "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only; the "
+                "default control step runs 20 physics steps of 1 ms (policy/pendulum_env.py:668-672, :1131-1134), "
+                "so the control period is 20 ms and wall-clock time is not modelled",
+                "no seeded determinism claim: the MHS Gymnasium bridge includes an incrementing episode counter in "
+                "every state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760, :2226), so a second reset on one "
+                "endpoint changes the hash even when the seeded native trajectory repeats; no replay comparison "
+                "was run",
                 "snapshot and restore are not offered: the class has reset/step/render/close "
                 "(policy/pendulum_env.py:750, :943, :1164, :1173) and no get_state/set_state",
-                "the physical rig path RealRotaryInvertedPendulumEnv in policy/real_env.py:76 uses LowLevelClient "
-                "and the binary serial firmware; it is not part of this simulator endpoint",
-                "the environment was not compared with the physical rig; the level claims rigid-body dynamics (F1) "
-                "and does not claim actuator/sensor/noise validation (F2) or a physical validation record (F3)",
+                "the physical rig path RealRotaryInvertedPendulumEnv in policy/real_env.py:48,76,79 uses "
+                "LowLevelClient and the binary serial firmware; it is not part of this simulator endpoint",
+                "the contract carries no F2/F3 validation record: the pinned source includes sim-vs-real comparison "
+                "and sysid validation tooling (policy/sim_vs_real.py:1-6, policy/freeswing_probe.py:1-7, "
+                "policy/sysid_wizard.py:13-14), but no validation record with against_device, metrics, evidence_ref "
+                "and validated_at is stated for the default MuJoCo environment; F1 is claimed for rigid-body "
+                "dynamics only",
             ],
         },
     }

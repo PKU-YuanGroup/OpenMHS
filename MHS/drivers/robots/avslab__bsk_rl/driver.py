@@ -36,6 +36,7 @@ SATS_DOC = "src/bsk_rl/sats/__init__.py"
 DATA = "src/bsk_rl/data/unique_image_data.py"
 TEST_ENV = "tests/integration/test_int_gym_env.py"
 SIMULATOR = "src/bsk_rl/sim/simulator.py"
+DYN_BASE = "src/bsk_rl/sim/dyn/base.py"
 WORLD = "src/bsk_rl/sim/world.py"
 CI_BUILD = ".github/actions/build/action.yml"
 
@@ -154,11 +155,15 @@ class BskSatelliteTasking(GymnasiumDriver):
         Fact("The upstream integration test configures SatelliteTasking-v1 with a DoNothingSatellite (Time "
              "observation, Drift action), UniformTargets(n_targets=0), NoReward, sim_rate=1.0, "
              "max_step_duration=10.0 and time_limit=100.0", source="upstream_code", ref=f"{TEST_ENV}:12-31"),
-        Fact("The simulator is a Basilisk SimulationBaseClass", source="upstream_code", ref=f"{SIMULATOR}:9-21"),
+        Fact("The simulator is a Basilisk SimulationBaseClass", source="upstream_code", ref=f"{SIMULATOR}:21"),
         Fact("The simulator constructs the world model from the configured world type", source="upstream_code",
              ref=f"{SIMULATOR}:155-165"),
         Fact("The simulator propagates for at most max_step_duration and stops earlier at an FSW event or the time "
              "limit", source="upstream_code", ref=f"{SIMULATOR}:167-189"),
+        Fact("The simulator passes sim_rate to each satellite's dynamics and FSW models", source="upstream_code",
+             ref=f"{SIMULATOR}:61-64"),
+        Fact("The dynamics model creates its Basilisk task with dyn_rate as the task step", source="upstream_code",
+             ref=f"{DYN_BASE}:82-86"),
         Fact("The environment reports each step's elapsed simulation time as latest_step_duration",
              source="upstream_code", ref=f"{GYM}:525-527"),
         Fact("reset deletes the previous simulator and constructs a new one with sim_rate, max_step_duration and "
@@ -211,55 +216,67 @@ class BskSatelliteTasking(GymnasiumDriver):
     }
     #: The real environment's contract, selected when the gate runs --backend sim.  The class-level contract above
     #: describes the fake; FID-002 says the contract must describe the model as deployed, so the sim backend
-    #: publishes this one instead.  Every value names the upstream line that states it.
+    #: publishes this one instead.  Each value is cited to the source line or test that supports it.
     fidelity_by_backend = {
         "sim": {
             "engine": (
-                "basilisk:bsk_rl SatelliteTasking-v1 (Basilisk SimulationBaseClass at "
-                "src/bsk_rl/sim/simulator.py:9-21; the simulator is constructed in src/bsk_rl/gym.py:377-386)"
+                "basilisk:bsk_rl SatelliteTasking-v1 (Simulator subclasses "
+                "SimulationBaseClass.SimBaseClass at src/bsk_rl/sim/simulator.py:21; constructed at "
+                "src/bsk_rl/gym.py:377-386)"
             ),
-            "fidelity_level": "F1",
+            "fidelity_level": "F1",  # rigid-body orbital/attitude dynamics; no contact or noise, not validated
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": (
-                    "reset stores the seed, calls gymnasium's Env.reset(seed) and numpy.random.seed "
-                    "(src/bsk_rl/gym.py:341-346); the satellite, scenario and world randomizers draw from numpy's "
-                    "global generator (src/bsk_rl/utils/orbital.py:83-90, :132-153), so a reset with the same "
-                    "seed and the same actions rebuilds the same simulation.  No cross-version or bit-identical "
-                    "replay claim is made for Basilisk."
+                    "reset(seed) stores the seed, calls gymnasium's Env.reset(seed) and numpy.random.seed "
+                    "(src/bsk_rl/gym.py:341-346); the initial orbit, epoch, attitude, target and satellite "
+                    "component draws use numpy's global generator (src/bsk_rl/utils/orbital.py:83-90, :132-153; "
+                    "src/bsk_rl/utils/attitude.py:20-21; src/bsk_rl/scene/targets.py:87,148; "
+                    "src/bsk_rl/sim/dyn/base.py:270-271, :589, :715), so the same seed reproduces those draws.  "
+                    "The pinned source does not establish bit-identical Basilisk state hashes: its "
+                    "reproducibility test for this environment compares generated arguments, not state hashes "
+                    "(tests/integration/test_int_gym_env.py:56-70), and the MHS Gymnasium state hash also counts "
+                    "episodes (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395), so no seeded replay claim is made.  "
+                    "cap.world.seed.v1 still selects the seed of the next reset."
                 ),
             },
-            "timestep_ms": 0.0,
+            "timestep_ms": 1000.0,  # sim_rate=1.0 is the Basilisk task step (src/bsk_rl/sim/dyn/base.py:83-86)
             "realtime_factor": 0,
-            "clock": "lockstep",
-            "reset": "full",
-            "snapshot_restore": False,
+            "clock": "lockstep",  # env.step calls simulator.run synchronously (src/bsk_rl/gym.py:525-527)
+            "reset": "full",  # deletes and rebuilds the simulator (src/bsk_rl/gym.py:338-386)
+            "snapshot_restore": False,  # no get_state/set_state on the environment
             "gaps": [
-                "the sim backend is the real Basilisk environment, not the F0 kinematic fake; the class-level "
-                "fidelity describes the fake and this override describes the simulator",
-                "rigid-body orbital and attitude dynamics, actuator, instrument, power and storage models are "
-                "Basilisk's; contact/friction and actuator or sensor noise are not modelled, and the model is not "
-                "validated against a physical satellite, so the level is F1",
-                "one bridge tick is one env.step: it propagates to the next FSW event or at most max_step_duration "
-                "and reports a variable elapsed time (src/bsk_rl/sim/simulator.py:167-189; "
-                "src/bsk_rl/gym.py:525-527), so timestep_ms is 0 rather than a fixed step interval; the Basilisk "
-                "task period is sim_rate=1.0 s (src/bsk_rl/gym.py:83, :234; src/bsk_rl/sim/simulator.py:178-185), "
-                "which is not the environment-step duration",
-                "no wall-clock pacing: realtime_factor is 0 and steps run as fast as the CPU executes them",
+                "the model is Basilisk rigid-body orbital and attitude dynamics with ideal reaction-wheel, "
+                "thruster, instrument, power and storage components (src/bsk_rl/sim/dyn/base.py:526-552; "
+                "src/bsk_rl/sim/dyn/ground_imaging.py:25-54); it is the F1 rigid-body level, but it has no "
+                "contact surfaces, so no contact, friction or collision response is modelled, and it has no "
+                "actuator or sensor noise, so F2/F3 are not claimed; it is not validated against a physical "
+                "satellite",
+                "timestep_ms is the 1000 ms Basilisk task/integration step fixed by sim_rate=1.0 "
+                "(src/bsk_rl/sim/simulator.py:63; src/bsk_rl/sim/dyn/base.py:83-86; "
+                "src/bsk_rl/sim/world.py:101-104); one cap.world.step.v1 tick is one env.step, which runs one "
+                "or more such steps until the next FSW event or at most max_step_duration=10.0 s "
+                "(src/bsk_rl/sim/simulator.py:176-189; src/bsk_rl/gym.py:525-527; the factory sets "
+                "sim_rate=1.0 and max_step_duration=10.0 at driver.py:72-73), so ticks do not map to a fixed "
+                "simulated duration",
+                "no wall-clock pacing: realtime_factor is 0 and steps run as fast as the CPU executes them "
+                "(src/bsk_rl/sim/simulator.py:167-189)",
                 "no protocol snapshot or restore: the environment class exposes reset, step and close but no "
                 "get_state/set_state (src/bsk_rl/gym.py:315-411, :576-579)",
-                "reset is full: it deletes the previous simulator and constructs a new one with the same world "
-                "and satellite arguments (src/bsk_rl/gym.py:338-386)",
-                "the simulator needs the Basilisk support data files GGM03S.txt, de430.bsp, naif0012.tls, "
-                "de-403-masses.tpc and pck00010.tpc (src/bsk_rl/sim/world.py:178-191); the upstream CI fetches "
-                "them with bskLargeData after pip install (.github/actions/build/action.yml:24-26), and this "
-                "package supplies them as assets and points BSK_SUPPORT_DATA_CACHE at the read-only mount",
-                "the sim satellite is the upstream integration test's DoNothingSatellite with a Time observation "
-                "and one Drift action (tests/integration/test_int_gym_env.py:12-31), so the live action space is "
-                "Discrete(1); the fake's 11-action test configuration is test data, not the simulator's space",
-                "the satellite is constructed in the sim factory because SatelliteTasking requires a configured "
-                "satellite object as its first argument (src/bsk_rl/gym.py:582-595)",
+                "the simulator needs the support data it resolves for GGM03S.txt and de430.bsp and the default "
+                "SPICE kernels loaded through the interface created at src/bsk_rl/sim/world.py:178-191; the sim "
+                "lock names naif0012.tls, de-403-masses.tpc and pck00010.tpc and supplies all five as assets "
+                "under BSK_SUPPORT_DATA_CACHE (upstream fetches them with bskLargeData, "
+                ".github/actions/build/action.yml:24-26), so a deployment without that mount cannot reset",
+                "the served configuration is the upstream integration test's DoNothingSatellite: a Time "
+                "observation and one Drift action (tests/integration/test_int_gym_env.py:12-31), so the live "
+                "action space is Discrete(1) and the imaging/downlink tasking paths are not exercised; the fake's "
+                "11-action test configuration is test data, not the simulator's space",
+                "the pinned source does not establish bit-identical state hashes for the Basilisk engine: it "
+                "seeds numpy's global generator (src/bsk_rl/gym.py:341-346) and its test for this environment "
+                "compares generated arguments (tests/integration/test_int_gym_env.py:56-70), but the source has "
+                "no replay or state-hash equality test; determinism is therefore none",
             ],
         },
     }

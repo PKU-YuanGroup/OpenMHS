@@ -130,9 +130,13 @@ class QuadrupedRl(MujocoDriver):
         ],
     }
     #: The real MuJoCo model's contract (spec 05-fidelity FID-002).  The sim backend imports the real ``mujoco``
-    #: module and loads the same scene; the scene's <option> states no timestep, so MuJoCo's 0.002 s default applies
-    #: (go1_mujoco_env.py:37 states dt = 0.002 s for this scene).  The bridge steps ``mj_step`` and resets with
-    #: ``mj_resetData`` + ``mj_forward``.
+    #: module (requirements.txt:7 pins 2.3.0) and loads the same scene (unitree_go1/scene_torque.xml:1).  The
+    #: model's <option> (unitree_go1/go1_torque.xml:4) sets no timestep, so the pinned source's model files state
+    #: no physics step; the upstream wrapper comment at go1_mujoco_env.py:37 gives 0.002 s and loading the scene
+    #: with the pinned engine yields its 0.002 s default, so ``timestep_ms`` is 2.0 from that comment and the
+    #: pinned engine default, and the gap says the model files do not state it.  The bridge steps ``mj_step``
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:546-569) and resets with ``mj_resetData`` + ``mj_forward`` (:522-529);
+    #: its capabilities publish determinism ``none`` (:449-462).
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:go1 scene",
@@ -151,24 +155,35 @@ class QuadrupedRl(MujocoDriver):
             "reset": "full",
             "snapshot_restore": True,
             "gaps": [
-                "F1: MuJoCo rigid-body dynamics with contacts, not F2/F3: the actuator gears, damping, armature, "
-                "friction loss and contact parameters are the MJCF defaults (unitree_go1/go1_torque.xml:2-7, "
-                ":14-23, :212-228) and the model was never validated against a physical Go1",
-                "one tick is one mj_step of 0.002 s (the <option> states no timestep, so MuJoCo's default "
-                "applies; go1_mujoco_env.py:37 states dt=0.002). The upstream Go1MujocoEnv repeats frame_skip=10 "
-                "such steps per action (go1_mujoco_env.py:37) and computes the reward and 48-value observation "
-                "(go1_mujoco_env.py:145-169, :383-415); the bridge exposes data.ctrl, qpos, qvel and time instead, "
-                "so this is not the RL episode",
-                "the bridge resets to the model defaults with mj_resetData + mj_forward, not the upstream "
-                "reset_model, which adds 0.1 uniform noise to qpos and ctrl and samples a desired velocity "
-                "(go1_mujoco_env.py:417-440); the upstream 15 s episode limit (go1_mujoco_env.py:53) is not applied",
+                "F1: MuJoCo rigid-body dynamics with contacts, not F2/F3: the actuator gears "
+                "(unitree_go1/go1_torque.xml:212-228), the joint damping, armature and friction loss (:10, :14-23) "
+                "and the contact model (:4, :9) are the values the MJCF sets, not a validated actuator, sensor or "
+                "contact model, and the model was never validated against a physical Go1",
+                "the pinned source's model files do not state the physics timestep: the robot model's <option> "
+                "(unitree_go1/go1_torque.xml:4) sets only cone and impratio, and neither the scene "
+                "(unitree_go1/scene_torque.xml:1-22) nor the robot model (unitree_go1/go1_torque.xml:1-233) sets "
+                "a timestep; the upstream wrapper comment at go1_mujoco_env.py:37 states dt=0.002 s for the same "
+                "scene and loading it with the pinned MuJoCo 2.3.0 (requirements.txt:7) yields the engine default "
+                "0.002 s, so timestep_ms is 2.0 from that comment and the pinned engine default; the served model "
+                "files themselves state no physics step",
+                "one tick is one mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:546-569); the upstream Go1MujocoEnv "
+                "repeats frame_skip=10 such steps per action (go1_mujoco_env.py:37) and computes the reward and "
+                "48-value observation (go1_mujoco_env.py:145-169, :383-415); the bridge exposes data.ctrl, qpos, "
+                "qvel and time instead, so this is not the RL episode",
+                "the bridge resets to the model defaults with mj_resetData + mj_forward "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529), not the upstream reset_model, which adds uniform noise "
+                "in [-0.1, 0.1] to qpos and 0.1-scale Gaussian noise to ctrl (go1_mujoco_env.py:117, :417-428) and "
+                "samples a desired velocity from a fresh numpy generator (:431, :449-453); the upstream 15 s "
+                "episode limit (go1_mujoco_env.py:53) is not applied",
                 "the scene is unitree_go1/scene_torque.xml (go1_mujoco_env.py:32-33 defaults ctrl_type to "
                 "'torque'); the position-control scene and the pretrained models are not served",
-                "MuJoCo 2.3.0 (requirements.txt:7) has no mj_getState/mj_setState, so snapshot/restore use the "
-                "bridge's basic profile (exact time plus qpos/qvel/act/ctrl), not the full integration state; the "
-                "upstream environment exposes no get_state/set_state",
+                "MuJoCo 2.3.0 (requirements.txt:7) has no mj_getState/mj_setState/mj_stateSize, so snapshot/restore "
+                "use the bridge's basic profile (exact time plus qpos/qvel/act/ctrl), not the full integration "
+                "state (MHS/sdk/src/mhs/bridge/mujoco.py:488-502, :608-617, :785-812); the upstream environment "
+                "exposes no get_state/set_state",
                 "no rendering, viewer or wall-clock pacing: realtime_factor 0 and only ticks advance simulated "
-                "time; the upstream render modes (go1_mujoco_env.py:10-18, :24-30) are not used",
+                "time (MHS/sdk/src/mhs/bridge/mujoco.py:546-569); the upstream render modes and default camera "
+                "config (go1_mujoco_env.py:10-18, :24-30) are not used",
             ],
         },
     }

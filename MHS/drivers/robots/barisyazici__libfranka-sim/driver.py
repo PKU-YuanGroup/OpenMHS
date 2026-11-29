@@ -24,7 +24,7 @@ This package is model-authored and unreviewed.  It has no hardware backend:
 the upstream is a simulator and every served mode is ``simulated``.  The fake
 backend is the local acceptance check.  The ``sim`` backend builds the upstream
 ``FrankaHandPhysics`` over the upstream's default MuJoCo FR3 + Franka Hand scene
-(``franka_sim/mujoco_franka_sim.py:244-250``).  The scene's physics loop
+(``franka_sim/mujoco_franka_sim.py:244-251``).  The scene's physics loop
 (``MujocoFrankaSim.run_simulation``, ``franka_sim/mujoco_franka_sim.py:1109-1153``)
 runs in a daemon thread only while a command is in flight; the driver stops it
 before returning, because the upstream loop steps while ``running`` is set and
@@ -68,7 +68,7 @@ def _open_sim_hand(**_options):
     The scene is the server's default single-arm backend, built with the hand
     attached (``franka_sim/franka_sim_server.py:300-305``), which compiles the
     Menagerie FR3 and grafts the Menagerie Franka Hand onto it
-    (``franka_sim/mujoco_franka_sim.py:244-250``).  The model paths come from
+    (``franka_sim/mujoco_franka_sim.py:244-251``).  The model paths come from
     ``$FR3_MJCF`` and ``$FRANKA_HAND_MJCF`` (``franka_sim/mujoco_franka_sim.py:178-184``
     and ``:201-207``), which the sim environment points at the unmodified
     Menagerie export mounted read-only at ``/assets``.
@@ -197,7 +197,7 @@ class FrankaHand(Driver):
         Fact("The physics gripper is FrankaHandPhysics over the server's scene",
              source="upstream_code", ref="franka_sim/franka_sim_server.py:338-343"),
         Fact("build_model compiles the Menagerie FR3 and, with enable_hand, attaches the Menagerie Franka Hand",
-             source="upstream_code", ref="franka_sim/mujoco_franka_sim.py:244-250"),
+             source="upstream_code", ref="franka_sim/mujoco_franka_sim.py:244-251"),
         Fact("$FR3_MJCF overrides the FR3 model path and skips robot_descriptions' network fetch",
              source="upstream_code", ref="franka_sim/mujoco_franka_sim.py:178-184"),
         Fact("$FRANKA_HAND_MJCF overrides the hand model path and skips robot_descriptions' network fetch",
@@ -245,48 +245,59 @@ class FrankaHand(Driver):
     }
     #: The real backend is the upstream physics hand over the upstream MuJoCo
     #: scene: the engine, the scene contents and the 1 ms step are the
-    #: upstream's own (``franka_sim/mujoco_franka_sim.py:244-250`` and ``:51``),
-    #: not the fake's.  The upstream loop is wall-clock paced
-    #: (``franka_sim/mujoco_franka_sim.py:1109-1153``), and the driver runs it
-    #: only for the duration of a command (``:1123`` and ``:1180-1190``), so
-    #: the clock is lockstep at the package level while the number of steps a
-    #: command takes still depends on wall time.  That is why determinism is
-    #: honestly ``none`` (MHS-005 FID-009).
+    #: upstream's own (``franka_sim/mujoco_franka_sim.py:244-251``; the step is
+    #: ``DEFAULT_DT`` at ``:51``, assigned to ``self.dt`` at ``:384`` and set on
+    #: the compiled model at ``:253`` through the served call at ``:488``), not
+    #: the fake's.  The upstream loop is wall-clock paced
+    #: (``franka_sim/mujoco_franka_sim.py:1109-1153``; the RTF target is ~1.0,
+    #: ``docs/backends.md:61-64``), and the driver runs it only for the duration
+    #: of a command (``:1123`` and ``:1180-1190``), so the clock is lockstep at
+    #: the package level while the number of steps a command takes still depends
+    #: on wall time.  That is why determinism is honestly ``none`` (MHS-005
+    #: FID-009).
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco: franka_sim.mujoco_franka_sim.MujocoFrankaSim over the Menagerie FR3 v2 and Franka "
-                      "Hand MJCF (franka_sim/mujoco_franka_sim.py:244-250)",
+                      "Hand MJCF (franka_sim/mujoco_franka_sim.py:169-184, :193-207 and :244-251)",
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "MuJoCo integrates the compiled MJCF deterministically and the hand path draws no random "
-                         "numbers, but the upstream physics loop is wall-clock paced "
-                         "(franka_sim/mujoco_franka_sim.py:1109-1153) and the number of steps before the fingers "
-                         "settle depends on the host, so this package claims no replay equality (MHS-005 FID-009).",
+                "notes": "the hand path draws no random numbers, but the upstream physics loop is wall-clock paced "
+                         "(franka_sim/mujoco_franka_sim.py:1109-1153) and the settle poll is wall-clock timed "
+                         "(franka_sim/gripper/physics.py:131-141), so the number of steps a command runs depends "
+                         "on the host and this package claims no replay equality (MHS-005 FID-009).",
             },
+            #: 1 ms physics step: DEFAULT_DT (:51) -> self.dt (:384) -> the served build_model call (:488)
+            #: -> the compiled model.opt.timestep (:253); one mj_step per loop iteration.
             "timestep_ms": 1.0,
+            #: Wall-clock paced to one dt of sim time per dt of real time (:1142-1147); the RTF is ~1.0
+            #: when physics keeps up (docs/backends.md:61-64).
             "realtime_factor": 1.0,
+            #: The driver starts this loop only in _sim_enter and stops it in _sim_leave, so only commands advance it.
             "clock": "lockstep",
             "reset": "none",
             "snapshot_restore": False,
             "gaps": [
                 "only the hand is served: the scene is the FR3 with the hand attached and the arm is held at its "
-                "initial pose; no arm command is exposed (franka_sim/franka_sim_server.py:300-305)",
+                "initial pose; no arm command is exposed (franka_sim/mujoco_franka_sim.py:244-251, :436 and :852)",
                 "the scene contains no graspable body, so a free-space grasp closes the fingers on each other and "
-                "answers false (docs/robot-state.md:209-211; franka_sim/gripper/physics.py:185-188)",
+                "answers false for a non-zero commanded width; a grasp at exactly 0 m passes the band in free "
+                "space (docs/robot-state.md:209-211 and :246-249; franka_sim/gripper/physics.py:185-188)",
                 "the commanded grasp force is not a limit and the commanded speed does not pace the motion; the "
                 "finger servo saturates at FINGER_FORCE_LIMIT 100 N whatever force the client asks for "
-                "(franka_sim/mujoco_franka_sim.py:74 and :858-863; franka_sim/gripper/physics.py:189-196)",
-                "the finger contact and actuator model is the sim's own PD servo (kp 1000, kd 20, 100 N cap), not "
-                "the real hand's mechanics (franka_sim/mujoco_franka_sim.py:67-74 and :858-863)",
+                "(franka_sim/mujoco_franka_sim.py:74 and :858-863; franka_sim/gripper/physics.py:159-160 and "
+                ":189-196)",
+                "the finger actuator is the sim's own PD servo (kp 1000, kd 20, 100 N cap) and the contact model "
+                "is MuJoCo's, not the real hand's mechanics (franka_sim/mujoco_franka_sim.py:67-74, :235-237 "
+                "and :858-863)",
                 "no reset and no snapshot/restore: neither MujocoFrankaSim (franka_sim/mujoco_franka_sim.py:368-1189) nor "
                 "FrankaHandPhysics (franka_sim/gripper/physics.py:20-231) defines a reset or a state setter, and the "
                 "driver's e-stop only drives the fingers open",
-                "the upstream server runs the physics loop continuously, while this driver runs it only for the "
-                "duration of a command and stops it before the receipt is taken so the receipt's state hash is the "
-                "state the next read returns (franka_sim/mujoco_franka_sim.py:1123 and :1180-1190); between "
-                "commands the scene does not advance",
+                "the upstream server runs the physics loop continuously (franka_sim/server/lifecycle.py:228), "
+                "while this driver runs it only for the duration of a command and stops it before the receipt is "
+                "taken so the receipt's state hash is the state the next read returns "
+                "(franka_sim/mujoco_franka_sim.py:1123 and :1180-1190); between commands the scene does not advance",
                 "the model was never validated against a physical Franka Hand",
             ],
         },

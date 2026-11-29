@@ -136,21 +136,29 @@ class InvertedPendulum(GymnasiumDriver):
         ],
     }
     #: The real simulator: the bridge imports ``env_module`` and makes the registered legacy-gym environment.  The
-    #: bridge's legacy reset path calls ``env.seed(seed)`` before ``env.reset()``, which reaches BaseBulletEnv._seed
-    #: (env_bases.py:41-44); the scene timestep is 0.0165 s times frame_skip 1 (inverted_pendulum_env.py:13-14).
+    #: bridge's legacy reset path calls ``env.seed(seed)`` before ``env.reset()`` (MHS/sdk/src/mhs/bridge/
+    #: gymnasium.py:1792-1812), which reaches BaseBulletEnv._seed
+    #: (pybulletgym/envs/roboschool/envs/env_bases.py:41-44); the scene sets the engine fixed timestep to 0.0165 s
+    #: with one substep and steps it with stepSimulation
+    #: (pybulletgym/envs/roboschool/scenes/scene_bases.py:73,76).
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet-gym:InvertedPendulumPyBulletEnv-v0",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "the bridge's legacy reset path calls env.seed(seed) before env.reset(); "
-                         "BaseBulletEnv._seed draws gym.utils.seeding.np_random(seed) and shares it with the robot "
-                         "(env_bases.py:41-44), and InvertedPendulum.robot_specific_reset draws the pole angle from "
-                         "it (interted_pendulum.py:16-18).  PyBullet's direct-mode solver is the system of record; "
-                         "InvertedPendulumBulletEnv.reset restores its own saved state on later resets "
-                         "(inverted_pendulum_env.py:16-24)",
+                "notes": "the seed path is complete for the reset draw: the bridge's legacy reset path calls "
+                         "env.seed(seed) before env.reset() (MHS/sdk/src/mhs/bridge/gymnasium.py:1792-1812), "
+                         "BaseBulletEnv._seed builds gym.utils.seeding.np_random(seed) and shares that generator "
+                         "with the robot (pybulletgym/envs/roboschool/envs/env_bases.py:41-44), and "
+                         "InvertedPendulum.robot_specific_reset draws the pole angle from it "
+                         "(pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18).  The pinned "
+                         "source states no bit-exact PyBullet replay, and the MHS Gymnasium bridge includes an "
+                         "incrementing episode counter in each state hash "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396, :1862), so a second reset on one "
+                         "endpoint changes the hash even when the native trajectory repeats; no determinism kind "
+                         "is claimed",
             },
             "timestep_ms": 16.5,
             "realtime_factor": 0,
@@ -159,14 +167,22 @@ class InvertedPendulum(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "rigid-body PyBullet dynamics only: apply_action commands the slider with TORQUE_CONTROL directly "
-                "(interted_pendulum.py:25; robot_bases.py:363-367), with no actuator dynamics, friction "
-                "identification or sensor noise; the MJCF only declares a default motor ctrlrange of -3..3 "
-                "(inverted_pendulum.xml:7) and PyBullet is not given an actuator model",
-                "one MHS tick is one Bullet step of 0.0165 s (inverted_pendulum_env.py:13-14, :26-39); the bridge "
-                "does not render, and the environment's default render=False opens a direct BulletClient "
-                "(env_bases.py:21,50-53), so there is no camera or HUD",
+                "(pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:25; "
+                "pybulletgym/envs/roboschool/robots/robot_bases.py:363-367), with no actuator dynamics, friction "
+                "identification or sensor noise; the MJCF's only actuator declaration is a motor that inherits a "
+                "ctrlrange of -3..3 (pybulletgym/envs/assets/mjcf/inverted_pendulum.xml:7,24-25) and PyBullet is "
+                "not given an actuator model; the default geom sets contype=0 "
+                "(pybulletgym/envs/assets/mjcf/inverted_pendulum.xml:5), so the model has no contact response",
+                "one MHS tick is one Bullet step of 0.0165 s: the scene sets fixedTimeStep=0.0165 with one substep "
+                "(pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:13-14; "
+                "pybulletgym/envs/roboschool/scenes/scene_bases.py:73), stepSimulation is called once per env.step "
+                "(pybulletgym/envs/roboschool/scenes/scene_bases.py:76; "
+                "pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:26-29), and the bridge does not "
+                "render or expose a camera or HUD output "
+                "(pybulletgym/envs/roboschool/envs/env_bases.py:21,50-53,109-110)",
                 "no snapshot/restore through the bridge: the environment keeps an internal saveState/restoreState "
-                "id (inverted_pendulum_env.py:16-24) but the driver declares no checkpoint profile",
+                "id (pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:16-24) but the driver "
+                "declares no checkpoint profile",
                 "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
                 "no physical device is modelled and the model was never validated against one",
             ],

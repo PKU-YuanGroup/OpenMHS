@@ -63,12 +63,14 @@ integrates no physics, determinism `none` because its map comes from Python's `r
 seed, `timestep_ms` 0 (one discrete transition per step), `realtime_factor` 0, clock `lockstep`, reset `full`, no
 snapshot and restore, and gaps that say it is a re-implementation whose random stream differs from upstream.
 `fidelity_by_backend["sim"]` describes the real environment that the registration builds: engine
-`gym:explorer-v01`, level F0 (a kinematic grid world: one discrete move, no forces, contacts, actuators or sensors;
-`explorer.py:111-141`, `:207-216`), determinism `none` (the map is drawn from numpy's global RNG,
-`randomMapGenerator.py:71-72`, and `reset()` takes no seed, `explorer.py:38`), `timestep_ms` 0 (one step is one
-control transition; `explorer.py:164-173`, `:207-216`), `realtime_factor` 0, clock `lockstep`, reset `full`
-(`explorer.py:38-92`), no snapshot and restore, and the real gaps: no physics, no consumed seed, no wall-clock
-pacing, the flattened 21 x 21 x 1 observation, the unbound pygame viewer, and no validation against a device.
+`gym:explorer-v01`, level F0 (a kinematic grid world: one discrete move, no forces, velocities, contacts or actuator
+dynamics; the lidar is deterministic geometric ray casting with no noise; `explorer.py:111-141`, `:155-168`,
+`:207-216`; `lidarSensor.py:20-68`), determinism `none`
+(the map is drawn from numpy's global RNG, `randomMapGenerator.py:71-72`, `:38-39`, and `reset()` takes no seed,
+`explorer.py:38`; the MHS seed does not control the map), `timestep_ms` 0 (one step is one control transition;
+`explorer.py:164-173`, `:207-216`), `realtime_factor` 0, clock `lockstep`, reset `full` (`explorer.py:38-92`), no
+snapshot and restore, and the real gaps: no physics, the MHS seed not controlling the map, no wall-clock pacing,
+the nested 21 x 21 x 1 observation (441 numbers), the unbound pygame viewer, and no validation against a device.
 The sim contract does not publish the fake's contract.
 
 Limits: the driver declares none. The only bound is the action space, which the Gymnasium bridge derives from

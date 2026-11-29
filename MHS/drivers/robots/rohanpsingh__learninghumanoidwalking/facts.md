@@ -47,13 +47,20 @@ applies placeholder acceleration from motor controls, using each joint's distinc
 motor control is not a zero-position target. Mass matrices, gravity, damping, coupled motion, meshes, contacts,
 constraints, tendons and sensors are omitted on the fake.
 
-The sim backend imports the real mujoco module and loads the same scene: the option timestep is 1 ms
-(`models/jvrc_mj_description/xml/jvrc1.xml:8`), the scene includes jvrc1.xml
-(`models/jvrc_mj_description/xml/scene.xml:3`) and resolves its meshes from `../meshes`
-(`models/jvrc_mj_description/xml/jvrc1.xml:4`), and a reset restores the model defaults through mj_resetData plus
-mj_forward (`envs/common/mujoco_env.py:113-116`, `:127`). The bridge serves no camera and opens no window. No real
-MuJoCo trajectory or hardware execution was performed where this package was written. The lockstep software stop
-freezes stepping; a safety reset releases the latch without stepping or resetting the world. State remains readable.
+The sim backend imports the real mujoco module and loads the same scene: the scene includes jvrc1.xml
+(`models/jvrc_mj_description/xml/scene.xml:3`), whose option sets the 1 ms timestep
+(`models/jvrc_mj_description/xml/jvrc1.xml:8`), and it resolves its meshes from `../meshes`
+(`models/jvrc_mj_description/xml/jvrc1.xml:4`). `cap.world.step.v1` ticks are those 1 ms physics steps; the upstream
+environment's 25 ms control period (`envs/jvrc/configs/base.yaml:2`) is not served. The bridge's reset restores the
+model defaults through `mj_resetData` plus `mj_forward` (`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`), so it resets to
+the MJCF qpos0; the upstream `MujocoEnv.reset` starts from `mj_resetData`
+(`envs/common/mujoco_env.py:113-116`) but its `reset_model` sets the nominal pose
+(`envs/common/base_humanoid_env.py:247-269`). The bridge declares determinism `none`: reset accepts a seed input for
+the class contract but does not use it, and the endpoint serves no `cap.world.seed.v1`
+(`MHS/sdk/src/mhs/driver/families.py:2101-2103`, `MHS/sdk/src/mhs/bridge/mujoco.py:439-462`). The bridge serves no
+camera and opens no window. No upstream trajectory comparison or hardware execution was performed where this package
+was written. The lockstep software stop freezes stepping; a safety reset releases the latch without stepping or
+resetting the world. State remains readable.
 
 ## Sim backend install
 

@@ -58,18 +58,30 @@ asks for linux/amd64 so those objects can be loaded, and the default configurati
 (`flycraft/env.py:27`, `flycraft/configs/NMR.json:3-9`).
 
 The real simulator's contract is `fidelity_by_backend["sim"]`: engine `custom:flycraft-f16 (upstream C++
-ControlLaw and PlaneModel)`, level F1 (the upstream rigid-body/aerodynamic model, not validated against a physical
-aircraft), determinism `seeded` with `seed_control` `parameter` (a seeded `reset` reseeds the numpy Generator and
-hands it to the task and goal sampler: `flycraft/env.py:91-94`,
-`flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51`), timestep 100 ms
-(`flycraft/planes/f16_plane.py:143-145`, `flycraft/configs/NMR.json:8`), `realtime_factor` 0, clock `lockstep`,
-reset `full`, no snapshot and restore. Its gaps say that the crash model is only a height check
-(`flycraft/terminations/crash_termination.py:30-33`); the observation is the plane state vector
-(`flycraft/env.py:74-79`) and the only noise in the default NMR.json is goal-sampling noise
-(`flycraft/configs/NMR.json:12-27`), with no sensor, actuator-noise or wind/gust model; the C++ integrator may
-substep inside one 100 ms tick; the timeout is 400 steps (`flycraft/terminations/termination_base.py:106-107`,
-`flycraft/configs/NMR.json:7-8`); and the env exposes no get_state/set_state while the C++ saveStates/loadStates
-functions only have ctypes signatures (`flycraft/planes/utils/f16Classes.py:229-230`).
+ControlLaw and PlaneModel)`, level F1 (the upstream rigid-body/aerodynamic model:
+`flycraft/planes/utils/f16Classes.py:206-216`, `:259-267`, not validated against a physical aircraft), determinism
+`none` with `seed_control` `parameter` (the bridge defaults the first reset to seed 0; a seeded `reset` reseeds the
+numpy Generator and hands it to the task and goal sampler: `flycraft/env.py:91-94`,
+`flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51`; the MHS Gymnasium bridge includes
+an incrementing episode counter in every state hash: `MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:2226`, so
+no state-hash equality is claimed), timestep 100 ms (the `stepTime` passed to both C++ initializers:
+`flycraft/planes/f16_plane.py:35-38`, `:143-145`, `flycraft/planes/utils/f16Classes.py:145`, `:244`,
+`flycraft/configs/NMR.json:8`), `realtime_factor` 0 and clock `lockstep` (the Gymnasium family derives both at
+`MHS/sdk/src/mhs/driver/families.py:2077-2078`), reset `full` (`flycraft/env.py:96-97`), no snapshot and restore
+(`flycraft/planes/utils/f16Classes.py:229-230`). Its gaps say that the crash model is only a height check
+(`flycraft/terminations/crash_termination.py:30-33`); the
+observation is the plane state vector (`flycraft/env.py:74-79`) and the only noise in the default NMR.json is
+goal-sampling noise (`flycraft/configs/NMR.json:12-27`), with no sensor, actuator-noise or wind/gust model; the
+pinned clone ships `f16cl.so`/`f16model.so` compiled and does not state their internal integration or any substep
+count, so 100 ms names the `stepTime` passed to the initializers; the timeout termination fires when
+`step_cnt >= max_simulate_time * step_frequence - 1`, i.e. on step 399 of the 400-step maximum
+(`flycraft/terminations/timeout_termination.py:22-26`, `flycraft/terminations/termination_base.py:106-107`,
+`flycraft/configs/NMR.json:8-9`); the env exposes no get_state/set_state while the C++ saveStates/loadStates
+functions only have ctypes signatures (`flycraft/planes/utils/f16Classes.py:229-230`); rendering is not exercised
+(no render method in `flycraft/env.py:20-234`, and the driver passes no `render_mode`); no wall-clock pacing applies
+(`realtime_factor` 0 and only `cap.world.step.v1` advances simulated time); and no seeded determinism is claimed
+because the bridge's incrementing episode counter changes the state hash on a second reset even when the native
+trajectory repeats (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:2226`).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step,
 reset or seed is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and

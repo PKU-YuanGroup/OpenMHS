@@ -19,7 +19,7 @@ Every fact cites its source at commit `158e40f4631e64d731f16f81641f629fa7b2a986`
 | CtrlAviary's action space is a Dict with one Box per drone, its low from that drone's MIN_PWM and its high from MAX_PWM | upstream_code | dronesim/envs/CtrlAviary.py:111-116 |
 | The default tello drone has four actuators (actuator_nr=4) | upstream_code | dronesim/assets/tello.urdf:30 |
 | The tello URDF's PWM limit is 0 to 1 per actuator | upstream_code | dronesim/assets/tello.urdf:47 |
-| CtrlAviary declares a per-drone observation Dict {state: Box(16), neighbors: MultiBinary(NUM_DRONES)} | upstream_code | dronesim/envs/CtrlAviary.py:196-208 |
+| CtrlAviary declares a per-drone observation Dict {state: Box(16), neighbors: MultiBinary(NUM_DRONES)} | upstream_code | dronesim/envs/CtrlAviary.py:156-208 |
 | The observation state vector stacks position (3), quaternion (4), roll-pitch-yaw (3), velocity (3), angular velocity (3) and the last motor command (4 for tello); its docstring declares it (20,) | upstream_code | dronesim/envs/BaseAviary.py:764-783 |
 | BaseAviary.reset() takes no seed or options argument | upstream_code | dronesim/envs/BaseAviary.py:406 |
 | BaseAviary.step returns the four-value tuple obs, reward, done, info | upstream_code | dronesim/envs/BaseAviary.py:555 |
@@ -33,7 +33,7 @@ Every fact cites its source at commit `158e40f4631e64d731f16f81641f629fa7b2a986`
 | BaseAviary.__init__ parses each URDF into a Drone and keeps the results in self.drones; the commented block that assigned self.L, self.COLLISION_H and self.COLLISION_Z_OFFSET is not executed | upstream_code | dronesim/envs/BaseAviary.py:198-219 |
 | When initial_xyzs is None, BaseAviary.__init__ reads self.L, self.COLLISION_H and self.COLLISION_Z_OFFSET to set the default pose, so the default CtrlAviary() constructor raises AttributeError before _housekeeping loads the drones | upstream_code | dronesim/envs/BaseAviary.py:360-367 |
 | The tello collision cylinder has length .041 m and origin z 0, so the default-pose formula gives z = .041/2 - 0 + .1 = 0.1205 and x = y = 0 for drone 0 | upstream_code | dronesim/assets/tello.urdf:69-72 |
-| BaseAviary stores an explicit initial_xyzs unchanged | upstream_code | dronesim/envs/BaseAviary.py:373 |
+| BaseAviary stores an explicit initial_xyzs unchanged | upstream_code | dronesim/envs/BaseAviary.py:373-374 |
 | BaseAviary loads drone i at INIT_XYZS[i, :], so the explicit initial pose must be an array that supports row indexing | upstream_code | dronesim/envs/BaseAviary.py:687 |
 | The upstream example defines INIT_XYZS as a NumPy (1, 3) array | upstream_code | examples/fly_hexa_6DOF.py:149 |
 | The upstream example passes initial_xyzs=INIT_XYZS to CtrlAviary | upstream_code | examples/fly_hexa_6DOF.py:179 |
@@ -73,13 +73,22 @@ The default fake uses no RNG, so a seed repeats the fake trajectory.
 The sim backend publishes its own contract through `fidelity_by_backend["sim"]` (`driver.py`): engine
 `pybullet:Physics.PYB (dronesim CtrlAviary)` (`CtrlAviary.py:20`, `BaseAviary.py:14`), level F1 (PyBullet rigid-body
 dynamics with contacts: the drone URDF is loaded with collision geometry and the plane is loaded from pybullet_data,
-`BaseAviary.py:680-693`; the step calls `p.stepSimulation`, `BaseAviary.py:543`), determinism `statistical` with
-`seed_control` `none` (the quad-copter physics adds unseeded `np.random.normal` force and torque noise on every step,
-`BaseAviary.py:1518-1519`, and reset takes no seed, `:406`), timestep 4.1667 ms, `realtime_factor` 0
-(`p.setRealTimeSimulation(0)`, `BaseAviary.py:674`), clock `lockstep`, reset `full`, no snapshot and restore. Its gaps
-record that the forces are applied by the default `Physics.PYB` path with no aerodynamic, ground-effect, drag or
-downwash model (`BaseAviary.py:522-524`), that the state Box declares 16 values while `_getDroneStateVector` returns
-20 for tello (`CtrlAviary.py:196-208`, `BaseAviary.py:764-783`), that only the default one-tello world is built
+`BaseAviary.py:680-693`, `tello.urdf:68-73`; the step calls `p.stepSimulation`, `BaseAviary.py:543`), determinism
+`statistical` with `seed_control` `none` (the quad-copter physics adds unseeded `np.random.normal` force noise
+(sigma 0.01) and torque noise (sigma 0.001) per actuator on every step, `BaseAviary.py:1518-1525`, and reset takes no
+seed, `:406`; the bridge records a seed for the next reset
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1799,2160-2161`), but the noise uses the global NumPy stream, so the seed
+does not control the trajectory), timestep 4.1667 ms (`CtrlAviary.py:21`, `BaseAviary.py:185-186`, and
+`p.setTimeStep` at `:675`), `realtime_factor` 0 (`p.setRealTimeSimulation(0)`, `BaseAviary.py:674`), clock `lockstep`
+(the Gymnasium family declares it, `MHS/sdk/src/mhs/driver/families.py:2078`; the served world advances only through
+`p.stepSimulation`, `BaseAviary.py:543`), reset `full` (`p.resetSimulation` and `_housekeeping`,
+`BaseAviary.py:416-424`), no snapshot and restore (the environment exposes no `get_state`/`set_state` checkpoint pair,
+only `close()` and PyBullet client/id getters, `BaseAviary.py:606-636`, and no checkpoint profile is configured,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1214-1237`). Its gaps record that the propeller forces are applied as external
+forces (`BaseAviary.py:1528-1536`), that the served default sets `wind = 0` (`BaseAviary.py:1544`) so the wind-drag
+block is not applied and the PYB branch calls only `_physics` (`BaseAviary.py:522-524`), not `_groundEffect` or
+`_downwash`, that the state Box declares 16 values while `_getDroneStateVector` returns 20 for tello
+(`CtrlAviary.py:156-208`, `BaseAviary.py:764-783`), that only the default one-tello world is built
 (`CtrlAviary.py:12-27`), and that the model was never validated against a physical drone.
 
 The sim backend builds the real `CtrlAviary` class with its headless defaults (`CtrlAviary.py:12-27`,
@@ -89,7 +98,7 @@ The sim backend builds the real `CtrlAviary` class with its headless defaults (`
 values in `self.drones` (`BaseAviary.py:198-219`), so `CtrlAviary()` raises
 `AttributeError: 'CtrlAviary' object has no attribute 'L'`. The value is the pose that branch defines for the default
 one-tello world, `(0, 0, .041/2 - 0 + .1) = (0, 0, 0.1205)` (`tello.urdf:69-72`), as a `(1, 3)` NumPy array because
-the constructor stores it unchanged (`BaseAviary.py:373`) and `_housekeeping` indexes it as `INIT_XYZS[i, :]`
+the constructor stores it unchanged (`BaseAviary.py:373-374`) and `_housekeeping` indexes it as `INIT_XYZS[i, :]`
 (`BaseAviary.py:687`); the upstream examples pass an array the same way (`examples/fly_hexa_6DOF.py:149,179`).
 
 Safety: simulated world (mode `simulated`, risk R0, catalogue classes `cap.world.step.v1`, `cap.world.reset.v1` and

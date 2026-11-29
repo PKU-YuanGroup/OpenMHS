@@ -24,9 +24,10 @@ that imports and loads them (base_robot_env.py:11, :41-44).
 
 The ``fidelity`` attribute describes the model as deployed on the checked fake backend (spec 05-fidelity FID-002):
 F0, because the fake is kinematic and has no MuJoCo dynamics.  ``fidelity_by_backend["sim"]`` describes the real
-MuJoCo environment instead.  The upstream environment uses MuJoCo with a 0.002 s timestep and a frame skip of 40,
-i.e. 80 ms per environment step (scene.xml:6, base_robot_env.py:37); the fake uses the same step interval but not the
-engine.  Every constant and rule below cites a line of the clone at the pinned commit
+MuJoCo environment instead.  The upstream environment uses MuJoCo's 0.002 s physics timestep (scene.xml:6) and
+``frame_skip`` 40 (base_robot_env.py:37), so one ``env.step`` runs 40 physics steps and covers an 80 ms control
+period (base_robot_env.py:275-296); the fake uses the same 80 ms step interval but not the engine.  Every constant
+and rule below cites a line of the clone at the pinned commit
 89b7e23cc5acbd9a164222fa548cb0113684523e.  This package is model-authored and unreviewed: the real environment was
 not run where this driver was written.
 """
@@ -123,49 +124,77 @@ class HomestriUR5e(GymnasiumDriver):
         ],
     }
     #: The fidelity contract of the real MuJoCo environment the sim backend opens (spec 05-fidelity section 2.1,
-    #: FID-002).  F1: rigid-body dynamics with contacts; no actuator/sensor noise model and no validation against
-    #: the physical arm, gripper or cable.  Every value cites the line it describes.
+    #: FID-002).  It is F1: rigid-body dynamics with contacts, with no validated actuator/sensor/noise model and no
+    #: validation against the physical arm, gripper or cable.  Each value cites the line it describes:
+    #: * engine mujoco: mujoco_env.py:384 loads the MJCF with MjModel.from_xml_path and :405 calls mj_step.
+    #: * F1: the scene has a floor plane and collision geoms with contact exclusions (scene.xml:158-160, :184-225,
+    #:   :352-359), the controller applies joint torques (operational_space_controller.py:98-104, :144-150) and
+    #:   do_simulation runs mj_step (base_robot_env.py:275-296; mujoco_env.py:402-410).
+    #: * timestep_ms 2.0: scene.xml:6 sets the 0.002 s physics timestep; one env.step runs frame_skip 40 of those
+    #:   steps (base_robot_env.py:37, :275-296), an 80 ms control period named in the gaps below.
+    #: * determinism none: reset restores the fixed init_qpos/init_qvel (base_robot_env.py:313-319) and the
+    #:   reset/step path draws no random number, but the MHS Gymnasium bridge includes an incrementing episode
+    #:   counter in every published state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760, :2226), so replay
+    #:   equality across resets is not established; no replay comparison was run.
+    #: * realtime_factor 0 and clock lockstep: only step and reset advance the model, and neither sleeps or starts a
+    #:   clock (base_robot_env.py:270-303; mujoco_env.py:145-160, :402-410).
+    #: * reset full: reset calls mj_resetData and reset_model restores the fixed qpos/qvel
+    #:   (mujoco_env.py:145-160, :391-392; base_robot_env.py:313-319).
+    #: * snapshot_restore false: the class provides set_state and a qpos/qvel state_vector but no get_state
+    #:   (mujoco_env.py:191-193, :394-400), and this driver declares no checkpoint_by_backend.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
-                "seed_control": "parameter",
-                "notes": "MujocoEnv.reset accepts seed and options and calls gymnasium's super().reset(seed=seed) "
-                         "(mujoco_env.py:145-160); BaseRobot.reset_model then restores the repository's fixed "
-                         "init_qpos/init_qvel with set_state (base_robot_env.py:313-319), so no random state depends "
-                         "on the seed.  The scene uses the deterministic implicitfast integrator (scene.xml:4), so "
-                         "the same initial state and controls advance identically; the seed is accepted but a "
-                         "different seed does not change the trajectory.",
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "BaseRobot.reset restores the repository's fixed init_qpos/init_qvel with set_state "
+                         "(base_robot_env.py:313-319) and the reset/step path draws no random number "
+                         "(mujoco_env.py:145-160; base_robot_env.py:270-303), so a supplied seed changes nothing. "
+                         "The MHS Gymnasium bridge includes an incrementing episode counter in every published "
+                         "state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760, :2226), so a second reset on "
+                         "one endpoint changes the hash even when the native trajectory repeats; no replay "
+                         "comparison was run, so no determinism kind is claimed.",
             },
-            "timestep_ms": 80.0,
+            "timestep_ms": 2.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "rigid-body dynamics with contacts only: the operational-space controller (base_robot_env.py:98-128) "
-                "computes torques from the model's mass matrix and Jacobian, but contacts, friction, actuator and "
-                "sensor fidelity are not validated against a physical UR5e, the Robotiq 2F-85 or the cable",
-                "the seventh action value is written unchanged to ctrl[6] (base_robot_env.py:294), the gripper "
-                "actuator whose ctrlrange is 0 to 255 (scene.xml:404-408), while the action space is [-1, 1] "
-                "(base_robot_env.py:65): only the lower part of the gripper range is reachable",
+                "F1 rigid-body dynamics with contacts: the operational-space controller computes joint torques from "
+                "the model's mass matrix and site Jacobian "
+                "(homestri_ur5e_rl/controllers/operational_space_controller.py:98-104, :144-150), the scene has a "
+                "floor plane and collision geoms with contact exclusions (scene.xml:158-160, :184-225, :352-359), "
+                "and the step loop calls mj_step through do_simulation (base_robot_env.py:275-296; "
+                "mujoco_env.py:402-410). The arm joints use MuJoCo motor actuators and the gripper a general "
+                "actuator (scene.xml:393-408); the force/torque sensors are declared with no noise model "
+                "(scene.xml:410-413), and contacts, friction, the Robotiq 2F-85 actuator model and the flexible "
+                "cable (wire.xml:16-19, :34-64) are not validated against a physical UR5e, gripper or cable; no "
+                "actuator, sensor or measurement-noise dynamics are identified, so F2 and F3 are not claimed",
+                "the seventh action value is written unchanged to ctrl[6] (base_robot_env.py:294) while the "
+                "gripper actuator's ctrlrange is 0 to 255 (scene.xml:404-408) and the action space is [-1, 1] "
+                "(base_robot_env.py:65), so the commanded gripper value stays in [-1, 1]: only the 0..1 part of "
+                "the actuator's control range is available",
                 "step always returns reward 0.0, terminated=False, truncated=False and an empty info dict "
-                "(base_robot_env.py:301-303); no task success, contact event or failure is modelled",
-                "no snapshot or restore: BaseRobot inherits set_state (mujoco_env.py:394-400) but exposes no "
-                "get_state, so only a full reset is offered",
-                "no wall-clock pacing: realtime_factor 0, one tick advances simulated time by timestep_ms only; the "
-                "80 ms is frame_skip 40 (base_robot_env.py:37) at the 0.002 s timestep (scene.xml:6)",
-                "the model includes the built-in elasticity cable plugin (wire.xml:16-19, :56-58), and the "
-                "deployed engine is pinned to mujoco==3.2.7 because the controller calls "
-                "mujoco.mj_fullM(model, M, data.qM) (utils/mujoco_utils.py:33-36), an API the last install's "
-                "mujoco 3.17.0 no longer has",
-                "the environment is loaded from the editable source tree: a non-editable wheel built from "
-                "setup.py:6 (find_packages, no package data) omits the envs/mujoco and utils modules and the "
+                "(base_robot_env.py:301-303); the environment defines no task success, contact event or failure "
+                "signal, even though the physics includes contacts",
+                "no snapshot or restore: the base class provides set_state (mujoco_env.py:394-400) and a qpos/qvel "
+                "state_vector (mujoco_env.py:191-193) but no get_state, and this driver declares no "
+                "checkpoint_by_backend, so only a full reset is offered",
+                "no wall-clock pacing: realtime_factor 0; scene.xml:6 sets the 0.002 s physics timestep (reported "
+                "as timestep_ms 2.0) and one cap.world.step.v1 tick runs frame_skip 40 of those steps "
+                "(base_robot_env.py:37, :275-296), an 80 ms control period",
+                "the cable is a MuJoCo elasticity-cable composite (wire.xml:16-19, :34-64) whose twist, bend and "
+                "vmax parameters (wire.xml:56-61) are model constants, not measured cable properties, and were not "
+                "validated against the physical cable",
+                "deployment: the environment is loaded from the editable source tree; a non-editable wheel built "
+                "from setup.py:6 (find_packages, no package data) omits the envs/mujoco and utils modules and the "
                 "envs/assets MJCF that base_robot_env.py:11, :41-44 imports and loads",
-                "the real environment was not run where this driver was written; the orchestrator's sim gate is "
-                "the execution that checks construction, reset and step",
+                "no physical UR5e, Robotiq 2F-85 or cable was compared with this simulator and no trajectory or "
+                "state hash was recorded for replay; the simulator was not run where this driver was written, so "
+                "F3 and any hardware equivalence are not claimed",
             ],
         },
     }

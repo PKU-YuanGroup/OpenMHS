@@ -13,9 +13,9 @@ upstream environment, built by ``gymnasium.make(env_id)`` (``GymnasiumDriver.ope
 whose decorator registers the id: ``env_module = "mani_skill.envs.tasks.rotate_cube"`` runs the ``@register_env`` at
 ``mani_skill/envs/tasks/rotate_cube.py:351``, whose ``gym.register`` call is
 ``mani_skill/utils/registration.py:242-249``.  ``env_kwargs`` selects the upstream PhysX CPU physics and disables
-rendering (``mani_skill/envs/sapien_env.py:95-109``).  The environment still needs SAPIEN's Vulkan renderer for the
-URDF materials (``mani_skill/assets/robots/trifinger/trifingerpro.urdf:16-29``), which is why the fix directory asks
-for the Mesa lavapipe image.  The sim path is declared here and is exercised by the orchestrator's gate; it was not
+rendering (``mani_skill/envs/sapien_env.py:95-109``).  The pinned source does not state whether SAPIEN still needs a
+Vulkan device to create the URDF render materials when rendering is disabled; the fix directory therefore asks for
+the Mesa lavapipe image.  The sim path is declared here and is exercised by the orchestrator's gate; it was not
 installed or run in this authoring workspace, and the fake remains the backend checked here.
 
 The ``fidelity`` attribute is the contract of the fake model as deployed (spec 05-fidelity FID-002).  The fake is
@@ -126,16 +126,16 @@ class TriFingerRotateCube(GymnasiumDriver):
              ref=f"{TABLE_URDF}:9-19"),
         Fact("The constructor resets with the fixed seeds 2022..2022+num_envs-1", source="upstream_code",
              ref=f"{SAPIEN_ENV}:318-325"),
-        Fact("reset(seed) sets the main RNG and the episode RNG; a reset without a seed samples an episode seed from "
-             "the main RNG", source="upstream_code", ref=f"{SAPIEN_ENV}:892-895"),
+        Fact("reset(seed) sets the main RNG, the episode RNG and torch's RNG for episode initialization",
+             source="upstream_code", ref=f"{SAPIEN_ENV}:911-953"),
         Fact("TriFingerPro adds tip_poses (21 values) and tip_velocities (9 values) to the default qpos/qvel "
              "proprioception", source="upstream_code", ref=f"{TRIFINGER}:157-164"),
     ]
     safe_state = ("the simulation stops advancing: after an e-stop no step or reset is accepted until "
                   "mhs.safety.reset clears the latch; the last world state stays readable")
-    #: The contract of the model as deployed (spec 05-fidelity section 2).  The fake is a kinematic stand-in, not
-    #: SAPIEN; the bridge derives the engine's timestep as 0 (ManiSkill has no ``dt`` attribute), so the 50 ms
-    #: control step of sim 100 Hz / control 20 Hz is written out from the cited lines.
+    #: The contract of the fake model as deployed (spec 05-fidelity section 2).  The fake is a kinematic stand-in,
+    #: not SAPIEN; the bridge derives no timestep for it (it has no ``dt`` attribute), so its one-step-per-call model
+    #: uses the 50 ms control period of the real sim 100 Hz / control 20 Hz, written out from the cited lines.
     fidelity = {
         "engine": "gymnasium:TriFingerRotateCubeLevel0-v1 (custom kinematic stand-in)",
         "fidelity_level": "F0",
@@ -166,49 +166,60 @@ class TriFingerRotateCube(GymnasiumDriver):
         ],
     }
     #: The sim backend is the real SAPIEN environment, not the fake; this entry overrides the class-level fake contract
-    #: for that backend.  Each numeric/behavioural claim carries the clone line that states it where the clone states it.
+    #: for that backend.  Each numeric/behavioural claim carries the clone line that states it where the clone states it;
+    #: a value the pinned source does not state is named as such in the gaps.
     fidelity_by_backend = {
         "sim": {
             "engine": (
-                "sapien:PhysX CPU (physx_cpu) and sapien.render/Vulkan, TriFingerRotateCubeLevel0-v1 "
-                "(mani_skill/envs/sapien_env.py:10-13, :232-236; mani_skill/envs/utils/system/backend.py:58-60)"
+                "sapien:PhysX CPU (physx_cpu), TriFingerRotateCubeLevel0-v1 "
+                "(mani_skill/envs/sapien_env.py:1221-1227; mani_skill/envs/utils/system/backend.py:58-60)"
             ),
+            #: F1: PhysX rigid-body contacts on the dynamic cube (rotate_cube.py:102-109) and the PD joint actuators
+            #: (trifingerpro.py:103-110); no validation against a physical TriFinger.
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": (
-                    "reset(seed) sets the main RNG and the episode RNG (mani_skill/envs/sapien_env.py:892-895, "
-                    ":911-922) and seeds torch's RNG for the episode initialization (:950-953); without a seed an "
-                    "episode seed is sampled from the main RNG (:893). No bit-identical replay claim is made for "
-                    "SAPIEN PhysX CPU."
+                    "reset(seed) sets the main RNG and the episode RNG and seeds torch's RNG for the episode "
+                    "initialization (mani_skill/envs/sapien_env.py:911-922, :950-953); without a seed the episode "
+                    "RNG is only reseeded when enhanced_determinism is enabled, and the served environment leaves "
+                    "it false (:209, :1007-1012). The pinned replay guide reports that replaying actions can fail "
+                    "due to non-determinism in simulation (docs/source/user_guide/datasets/replay.md:107), and the "
+                    "Gymnasium bridge's state hash also carries an incrementing episode counter "
+                    "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760). No bit-identical replay is claimed."
                 ),
             },
-            "timestep_ms": 50.0,
+            #: PhysX integrator step: self.scene.px.timestep = 1.0 / self._sim_freq (sapien_env.py:1236); one
+            #: env.step runs sim_freq/control_freq = 5 of them (sapien_env.py:282,1132-1137; types.py:83-86).
+            "timestep_ms": 10.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "the sim backend is the real SAPIEN 3 PhysX CPU environment, not the F0 kinematic fake; the "
-                "class-level contract describes the fake",
-                "one bridge tick is one env.step, which integrates sim_freq/control_freq = 5 PhysX substeps of 10 ms "
-                "each (100 Hz physics, 20 Hz control; mani_skill/utils/structs/types.py:83-86), so the declared 50 ms "
-                "is the control step, not the 10 ms physics timestep",
-                "rendering is disabled with render_backend=\"none\" (mani_skill/envs/sapien_env.py:102-109); SAPIEN "
-                "still creates render materials for the URDF visuals (mani_skill/assets/robots/trifinger/"
-                "trifingerpro.urdf:16-29), so the run needs Mesa's software Vulkan (lavapipe)",
-                "no camera, sensor data or visual observation mode is served: the default state observation only",
-                "reset is full: it clears the simulation state, resets the agent and re-initializes the actors from "
-                "the episode RNG (mani_skill/envs/sapien_env.py:911-972)",
+                "one bridge tick is one env.step, a 50 ms control period containing sim_freq/control_freq = 5 PhysX "
+                "steps of 10 ms each (100 Hz physics, 20 Hz control; mani_skill/utils/structs/types.py:83-86; "
+                "mani_skill/envs/sapien_env.py:282,1132-1137,1236); timestep_ms is the 10 ms physics step, and a "
+                "client that reasons per bridge tick must use the 50 ms control period",
+                "rendering is disabled with render_backend=\"none\" (mani_skill/envs/sapien_env.py:102-109; "
+                "mani_skill/envs/utils/system/backend.py:87-88), and the scene creates no RenderSystem when the "
+                "render device is None (mani_skill/envs/sapien_env.py:1223-1224), so no rendered frames are served; "
+                "the pinned source does not state whether SAPIEN still requires a Vulkan device to create the URDF "
+                "render materials in this mode (searched sapien_env.py:10-13,102-109,1216-1224 and the URDF "
+                "materials at mani_skill/assets/robots/trifinger/trifingerpro.urdf:16-29 and "
+                "table_without_border.urdf:9-19), and the fix directory's graphics.txt requests Mesa's software "
+                "Vulkan (lavapipe)",
+                "no camera, sensor data or visual observation mode is served: obs_mode defaults to state "
+                "(mani_skill/envs/sapien_env.py:124,284-286), sensors are set up only when the scene can render "
+                "(:749-751), and the state observation is flattened (:536-539)",
                 "no protocol snapshot: snapshot_restore is false and no checkpoint_by_backend is configured, although "
                 "the environment exposes get_state/set_state (mani_skill/envs/sapien_env.py:1281-1320)",
                 "no wall-clock pacing: realtime_factor 0",
-                "contact, actuator and controller fidelity are SAPIEN's and the PD controller's; not validated "
-                "against a physical TriFinger",
-                "the TriFingerPro proprioception adds 21 tip-pose and 9 tip-velocity values to qpos/qvel "
-                "(mani_skill/agents/robots/trifingerpro/trifingerpro.py:157-164), so the real state observation is "
-                "longer than the fake's 32-value stand-in",
+                "contact, actuator and controller fidelity are SAPIEN PhysX and the PD controller's (dynamic cube "
+                "with collision at mani_skill/envs/tasks/rotate_cube.py:102-109; pd_joint_delta_pos at "
+                "mani_skill/agents/robots/trifingerpro/trifingerpro.py:103-110; normalised action space at "
+                "mani_skill/agents/controllers/pd_joint_pos.py:131); not validated against a physical TriFinger",
             ],
         },
     }

@@ -177,28 +177,35 @@ class EvogymWalker(GymnasiumDriver):
     }
     #: The real simulator's contract (spec 05-fidelity FID-002).  Importing evogym.envs registers Walker-v0
     #: (envs/__init__.py:13-20) and gymnasium.make builds evogym.envs.walk:WalkingFlat with the body in env_kwargs.
+    #: The engine integrates one 0.1 ms RK4 step 30 times per environment step (Sim.cpp:23, Environment.cpp:190),
+    #: so timestep_ms is the physics step and the control period is 3 ms.  The native loop has no active RNG, but
+    #: the bridge's state hash includes an incrementing episode counter, so no determinism kind is claimed.
     fidelity_by_backend = {
         "sim": {
             "engine": "custom:evogym.simulator_cpp (C++ point-mass soft-body engine built by CMake)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "exact",
+                "kind": "none",
                 "seed_control": "none",
                 "notes": "the C++ physics loop has no active random source (its only rand() perturbations are "
-                         "commented out, Environment.cpp:175-183) and EvoSim.reset reverts to the snapshot saved at "
-                         "load (evogym/sim.py:245-248); EvoGymBase.reset ignores seed and options (base.py:65-69), "
-                         "so a seed changes nothing and the same action sequence from reset reproduces the same "
-                         "states",
+                         "commented out, Environment.cpp:175-183) and EvoGymBase.reset ignores seed and options "
+                         "(base.py:65-69), so the seed controls no draw; EvoSim.reset reverts to snapshot 0 "
+                         "(evogym/sim.py:245-248).  The pinned source states no bit-exact replay across builds and "
+                         "the package ran no replay comparison; the MHS Gymnasium bridge also includes an "
+                         "incrementing episode counter in each state hash "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1394 and :1862), so a second reset on one "
+                         "endpoint changes the hash even when the native trajectory repeats.  No determinism kind "
+                         "is claimed",
             },
-            "timestep_ms": 3.0,
+            "timestep_ms": 0.1,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
                 "one cap.world.step.v1 tick is one EvoSim.step, which runs physics_updates_per_step=30 RK4 "
-                "updates of 0.0001 s (Sim.cpp:23, Environment.cpp:190), so timestep_ms 3.0 is the control period "
-                "and the physics timestep is 0.1 ms",
+                "updates of 0.0001 s (Sim.cpp:23, Environment.cpp:190); timestep_ms 0.1 is the physics timestep "
+                "and the control period is 3 ms",
                 "the robot is a fixed 5x5 body with one horizontal actuator supplied through env_kwargs because "
                 "WalkingFlat requires a body (walk.py:17-27); the upstream test samples a 5x5 body with "
                 "sample_robot (tests/screen_free/test_baseline_envs.py:29-30), and the observation width follows "

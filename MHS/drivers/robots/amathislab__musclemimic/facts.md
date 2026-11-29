@@ -58,12 +58,14 @@ before the first step because the constructor leaves `_additional_carry` unset: 
 environment unchanged.
 
 The sim contract is published through `fidelity_by_backend["sim"]` and `fidelity_for`: engine `mujoco`, level F1,
-the 10 ms environment step that runs five 2 ms physics substeps (`myofullbody.py:56-57`,
+`timestep_ms` 2 (the physics step the integrator uses, `myofullbody.py:56` and `mujoco_base.py:105-115,1323`); one
+environment step runs five of them, so the control period is 10 ms (`myofullbody.py:57`,
 `mujoco_base.py:1326-1333`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.
-Determinism is `none` because `reset` takes a JAX key and uses `jax.random.key(0)` when none is passed
-(`mujoco_base.py:194-209`); the driver passes no key and exposes no seed. The sim `gaps` in `driver.py` name the
-contact and actuator model without a noise model, the external model package, the absent snapshot support and the
-lack of validation against hardware or a reference trajectory.
+Determinism is `none`: the driver makes no determinism claim or replay comparison, `reset` takes a JAX key and uses
+`jax.random.key(0)` when none is passed (`mujoco_base.py:194-209`), the served default has no domain randomization
+(`mujoco_base.py:95`), the driver passes no key and does not apply an operator seed. The sim `gaps` in `driver.py`
+name the served default without a noise model, the external model package, the absent snapshot support and the lack
+of validation against hardware or a reference trajectory.
 
 ## Safety
 

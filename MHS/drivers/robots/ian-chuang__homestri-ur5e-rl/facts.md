@@ -40,16 +40,23 @@ UR5e was modelled or validated.
 Sim backend inputs: `env_module = "homestri_ur5e_rl"` because the id is registered by the package import
 (`homestri_ur5e_rl/__init__.py:1-6`), as the clone's own test imports it first
 (`scripts/test_base_robot_env.py:1-2`). `driver.py` declares
-`fidelity_by_backend = {"sim": {...}}` for the real MuJoCo environment: engine `mujoco`, level F1, `seeded`/`parameter`
-(reset accepts a seed at mujoco_env.py:145-160 but `reset_model` restores the fixed `init_qpos`/`init_qvel` at
-base_robot_env.py:313-319), timestep 80 ms (frame_skip 40 at base_robot_env.py:37 times 0.002 s at scene.xml:6),
-`realtime_factor` 0, `lockstep`, full reset, no snapshot, and gaps for the unvalidated contacts/actuators, the
-gripper `ctrlrange` 0..255 against the action space [-1, 1] (scene.xml:404-408, base_robot_env.py:65, :294), the
-constant zero reward (base_robot_env.py:301-303), no pacing, the cable plugin (wire.xml:16-19) and the
-`mjData.qM`/`mj_fullM` call (utils/mujoco_utils.py:33-36). Package inputs: `editable.txt` because the README installs
+`fidelity_by_backend = {"sim": {...}}` for the real MuJoCo environment: engine `mujoco`, level F1 (rigid-body
+dynamics with contacts; the controller computes joint torques from the mass matrix and site Jacobian at
+operational_space_controller.py:98-104, :144-150), determinism `none`/`none` because the reset restores the fixed
+`init_qpos`/`init_qvel` (base_robot_env.py:313-319), the reset/step path draws no random number, and the MHS
+Gymnasium bridge includes an incrementing episode counter in its state hash
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760, :2226`), so replay equality across resets is not established;
+timestep 2 ms (scene.xml:6) with one `cap.world.step.v1` tick running `frame_skip` 40 physics steps
+(base_robot_env.py:37, :275-296), an 80 ms control period; `realtime_factor` 0, `lockstep`, full reset, no snapshot
+(no `get_state`, mujoco_env.py:394-400); gaps for the unvalidated contacts/actuators/sensors/cable, the gripper
+`ctrlrange` 0..255 against the action space [-1, 1] (scene.xml:404-408, base_robot_env.py:65, :294), the constant
+zero reward (base_robot_env.py:301-303), no pacing, the cable plugin parameters (wire.xml:16-19, :56-61), the
+editable-install deployment, and the missing validation. Package inputs: `editable.txt` because the README installs
 with `pip install -e .` (README.md:48-50) and a non-editable wheel from `find_packages()` (setup.py:6) omits the
 `envs/mujoco` and `utils` modules and the assets that base_robot_env.py:11, :41-44 imports and loads;
-`constraints.txt` pins `mujoco==3.2.7` and `numpy<2` for that controller call. No `requirements.txt`, `python.txt`,
+`sim.lock.json` constrains `mujoco==3.2.7` and `numpy<2`; the controller calls
+`mujoco.mj_fullM` (utils/mujoco_utils.py:33-36), but the pinned source states no version requirement. No
+`requirements.txt`, `python.txt`,
 `platform.txt`, `display.txt`, `writable-env.txt`, `lfs.txt`, `assets.json` or `run-env.json` entry: the environment
 opens no window at construction (`MujocoRenderer.__init__` only stores its arguments, mujoco_rendering.py:610-627),
 loads only clone files, and the declared dependencies are installed from setup.py:7-12.

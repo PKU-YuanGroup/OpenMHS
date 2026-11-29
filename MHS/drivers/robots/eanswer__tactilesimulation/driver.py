@@ -162,50 +162,73 @@ class TactilePush(GymnasiumDriver):
             "engine": "redmax:DiffRedMax redmax_py (pusher.xml)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "RedMaxTorchEnv.seed replaces self.np_random with gym.utils.seeding.np_random(seed) "
-                         "(envs/redmax_torch_env.py:48-50); reset draws the object y and the goal from it "
-                         "(envs/tactile_push_env.py:136,144-146) and every tenth step draws the external force "
-                         "(envs/tactile_push_env.py:185-190). The integration itself is deterministic, so the same "
-                         "seed, initial state and action sequence repeat a trajectory",
+                         "(envs/redmax_torch_env.py:48-50); the bridge stores cap.world.seed.v1 for the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1789-1800) and this legacy reset reaches env.seed "
+                         "through the fallback (MHS/sdk/src/mhs/bridge/gymnasium.py:2172-2175); reset draws the "
+                         "object y and the goal from self.np_random (envs/tactile_push_env.py:136,144-146) and "
+                         "step draws the external force from it on every step because current_step is set to 0 at "
+                         "reset and never incremented (envs/tactile_push_env.py:167,185-190). The seed therefore "
+                         "controls the native trajectory, but no determinism kind is claimed: the MHS Gymnasium "
+                         "bridge includes an incrementing episode counter in each state hash "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226), so a second reset on one endpoint "
+                         "changes the hash, and no replay comparison was run",
             },
-            "timestep_ms": 25.0,
+            "timestep_ms": 5.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "F1: DiffRedMax integrates rigid-body dynamics with contacts (externals/DiffHand/core/"
-                "CMakeLists.txt:20, externals/DiffHand/core/projects/redmax/CMakeLists.txt:9-29), and the pusher "
-                "model declares the ground/general-primitive contact and tactile sensor parameters "
-                "(envs/assets/pusher/pusher.xml:49-62). Those actuator, contact and tactile parameters are the "
-                "model's defaults and were never validated against a physical tactile sensor, so the model is "
-                "not F2/F3",
-                "one tick is five 5 ms integrations: frame_skip 5 (envs/tactile_push_env.py:66-67) times the "
-                "model timestep 5e-3 s (envs/assets/pusher/pusher.xml:2), i.e. 25 ms; StepSimFunction calls "
-                "sim.set_u and sim.forward(frame_skip) (envs/redmax_torch_functions.py:121-133)",
+                "F1: DiffRedMax integrates rigid-body dynamics (externals/DiffHand/core/projects/redmax/"
+                "Simulation.cpp:255-269,1057-1078) and the pusher model declares ground/general-primitive "
+                "contacts and a 13x10 rect_array tactile sensor (envs/assets/pusher/pusher.xml:49-62). The "
+                "contact, actuator and tactile parameters are XML constants with no noise model "
+                "(envs/assets/pusher/pusher.xml:8-12,49-62) and were never validated against a physical tactile "
+                "sensor, so the model is not F2/F3",
+                "timestep_ms is the 5 ms model integration step: the XML sets timestep 5e-3 "
+                "(envs/assets/pusher/pusher.xml:2), the constructor reads it into _options->_h "
+                "(externals/DiffHand/core/projects/redmax/Simulation_Constructor.cpp:107-108), and forward "
+                "passes _options->_h to integration_BDF1 "
+                "(externals/DiffHand/core/projects/redmax/Simulation.cpp:1077-1078); one tick is five such "
+                "integrations: frame_skip 5 (envs/tactile_push_env.py:66-67,195) times 5e-3 s, i.e. a 25 ms "
+                "control period; StepSimFunction calls sim.set_u and sim.forward(frame_skip) "
+                "(envs/redmax_torch_functions.py:121-133)",
                 "reset is a full state reset: it rebuilds the initial state from sim.get_q_init, sets q[1] and q[4], "
                 "randomizes the goal and updates the goal virtual object, then calls sim.reset and recomputes the "
-                "tactile field (envs/tactile_push_env.py:133-172). It returns the bare observation "
-                "(envs/tactile_push_env.py:172), which the bridge consumes through its legacy reset path",
+                "tactile field (envs/tactile_push_env.py:133-172); sim.reset restores the initial q and qdot and "
+                "clears the histories (externals/DiffHand/core/projects/redmax/Simulation.cpp:999-1033). It "
+                "returns the bare observation (envs/tactile_push_env.py:172), which the bridge consumes through "
+                "its legacy reset path",
                 "step is the legacy four-value return (observation, reward, False, info) "
-                "(envs/tactile_push_env.py:216-232), which the bridge consumes through its legacy step path; the "
-                "third value is mapped to terminated, so the TimeLimit stop at max_episode_steps=100 "
-                "(envs/__init__.py:12) is reported as terminated rather than truncated",
+                "(envs/tactile_push_env.py:216-232); the bridge's legacy step path maps the done flag to "
+                "terminated with truncated false (MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028), so the "
+                "TimeLimit stop at max_episode_steps=100 (envs/__init__.py:12) is reported as terminated rather "
+                "than truncated",
                 "the bridge asks for observation_type tactile_flatten (envs/tactile_push_env.py:21,34-36,114-119) "
                 "so it carries one 393-number vector; the upstream default tactile_map is a (tactile, state) tuple",
                 "the upstream force guard reads self.current_step % 10 (envs/tactile_push_env.py:185), but reset "
                 "only sets current_step to 0 (envs/tactile_push_env.py:167) and step never increments it, so the "
                 "external force is redrawn on every step; the fake increments its own counter and draws every "
                 "tenth step, so the two force sequences and trajectories differ under the same seed",
-                "snapshot and restore are not offered: the base class's reset_from_checkpoint and "
-                "get_simulation_state raise NotImplementedError (envs/redmax_torch_env.py:77-87), so the "
-                "bridge declares snapshot_restore=False",
+                "no seeded determinism claim: reset and step draw only from self.np_random, seeded by "
+                "RedMaxTorchEnv.seed (envs/redmax_torch_env.py:48-50; envs/tactile_push_env.py:136,144-146,185-190), "
+                "so the seed controls the native trajectory, but the MHS Gymnasium bridge includes an incrementing "
+                "episode counter in each state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226), so a "
+                "second reset on one endpoint changes the hash even for the same seed and actions; no replay "
+                "comparison was run",
+                "snapshot and restore are not offered: this driver declares no checkpoint_by_backend profile for "
+                "the sim backend, and the base class's reset_from_checkpoint and get_simulation_state raise "
+                "NotImplementedError (envs/redmax_torch_env.py:77-87), so the bridge declares "
+                "snapshot_restore=False",
                 "rendering is not exercised: RedMaxTorchEnv.render() opens the DiffRedMax OpenGL viewer "
                 "(envs/redmax_torch_env.py:52-70), which construction and step never call, and cap.world.render.v1 "
                 "is unbound",
-                "no wall-clock pacing: realtime_factor 0 and only ticks advance simulated time",
+                "no wall-clock pacing: realtime_factor 0 and only ticks advance simulated time; the step path "
+                "calls sim.forward(num_steps) with no sleep or timer "
+                "(envs/redmax_torch_functions.py:121-133)",
                 "no physical device is modelled and the simulator was never validated against hardware",
             ],
         },

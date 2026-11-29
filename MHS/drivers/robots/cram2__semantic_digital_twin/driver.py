@@ -138,19 +138,23 @@ class SemanticDigitalTwin(MujocoDriver):
             "validated against hardware",
         ],
     }
-    #: The real engine's contract (spec 05-fidelity FID-002).  The official MuJoCo engine loads the same MJCF
-    #: (resources/mjcf/mjx_single_cube_no_mesh.xml:1) through the MHS MujocoBridge; the model states the 5 ms step
-    #: and implicitfast integrator at :118 and the eight actuators at :101-115.  The bridge resets with mj_resetData
-    #: plus mj_forward and steps with mj_step; it was not validated against a physical robot.
+    #: The real engine's contract (spec 05-fidelity FID-002).  The official MuJoCo engine (the clone pins 3.3.5 at
+    #: requirements.txt:34) loads the same MJCF (resources/mjcf/mjx_single_cube_no_mesh.xml:1) through the MHS
+    #: MujocoBridge; the model states the 5 ms step and implicitfast integrator at :118, the eight actuators at
+    #: :101-115, and the floor and box contact scene at :141-153.  The bridge reads model.opt.timestep
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:180-181), resets with mj_resetData plus mj_forward (:522-529) and steps with
+    #: mj_step (:546-570).  It was not validated against a physical robot.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:mjx_single_cube_no_mesh",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "exact",
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "MuJoCo integrates the MJCF deterministically from mj_resetData; the model has no random "
-                         "element, so a fixed ctrl sequence and tick count repeat the trajectory.",
+                "notes": "The MuJoCo bridge publishes determinism none: cap.world.reset.v1 restores the model "
+                         "defaults with mj_resetData plus mj_forward and ignores the seed, the bridge capability "
+                         "declares none because a state API does not establish callback, plugin or RNG determinism, "
+                         "and no repeated-trajectory state-hash comparison was run.",
             },
             "timestep_ms": 5.0,
             "realtime_factor": 0,
@@ -158,19 +162,25 @@ class SemanticDigitalTwin(MujocoDriver):
             "reset": "full",
             "snapshot_restore": True,
             "gaps": [
-                "F1: MuJoCo rigid-body dynamics with contacts, not F2/F3: actuator dynamics, contact parameters and "
-                "sensor noise are the model's defaults and were never validated against a physical robot",
-                "the bridge resets with mj_resetData plus mj_forward, starting from the model defaults (zero qpos), "
-                "not from the home, pickup or pickup1 keyframes of the model (resources/mjcf/"
-                "mjx_single_cube_no_mesh.xml:156-165)",
+                "F1: MuJoCo rigid-body dynamics with contacts, not F2/F3: the MJCF authors the actuator gains and "
+                "contact parameters (resources/mjcf/mjx_single_cube_no_mesh.xml:7-9, 20-32, 97, 101-115, 151-152) "
+                "but declares no sensor or noise model, and nothing was validated against a physical robot",
+                "the bridge resets with mj_resetData plus mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529), "
+                "starting from the model's reference configuration qpos0 (zero arm and finger coordinates and the "
+                "box at its body pose 0.5 0 0.03, resources/mjcf/mjx_single_cube_no_mesh.xml:149-150), not from the "
+                "home, pickup or pickup1 keyframes of the model (resources/mjcf/mjx_single_cube_no_mesh.xml:156-165)",
                 "the package serves the MJCF directly through the MHS MujocoBridge; the upstream's own Multiverse "
                 "connector (src/semantic_digital_twin/adapters/multi_sim.py:11) and its semantic world layer are not "
                 "run",
-                "no rendering, cameras or sensor publication: only the bridge's time, qpos, qvel and ctrl state is "
-                "exposed",
+                "no rendering, cameras or sensor publication: the bridge exposes only its world state (time, qpos, "
+                "qvel, ctrl, tick, timestep and seed) and a native checkpoint "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:488-508), not camera images or sensor arrays",
                 "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the model's 5 ms step only",
                 "the model is a simulation asset: no physical robot is modelled or controlled and nothing here was "
                 "validated against hardware",
+                "the pinned MJCF states no determinism property and the bridge publishes determinism none "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:444-445); reset ignores the seed (MHS/sdk/src/mhs/bridge/"
+                "mujoco.py:690-691) and no repeated-trajectory state-hash comparison was run",
             ],
         },
     }

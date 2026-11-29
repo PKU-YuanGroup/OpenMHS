@@ -140,7 +140,7 @@ Outputs:
 - MujocoFrankaSim is the server's default single-arm physics backend (upstream_code: franka_sim/server/constants.py:181)
 - The server builds that scene with the hand attached when gripper physics is enabled (upstream_code: franka_sim/franka_sim_server.py:300-305)
 - The physics gripper is FrankaHandPhysics over the server's scene (upstream_code: franka_sim/franka_sim_server.py:338-343)
-- build_model compiles the Menagerie FR3 and, with enable_hand, attaches the Menagerie Franka Hand (upstream_code: franka_sim/mujoco_franka_sim.py:244-250)
+- build_model compiles the Menagerie FR3 and, with enable_hand, attaches the Menagerie Franka Hand (upstream_code: franka_sim/mujoco_franka_sim.py:244-251)
 - $FR3_MJCF overrides the FR3 model path and skips robot_descriptions' network fetch (upstream_code: franka_sim/mujoco_franka_sim.py:178-184)
 - $FRANKA_HAND_MJCF overrides the hand model path and skips robot_descriptions' network fetch (upstream_code: franka_sim/mujoco_franka_sim.py:201-207)
 - The MuJoCo scene's default physics step is 1 ms (upstream_code: franka_sim/mujoco_franka_sim.py:51)

@@ -193,9 +193,9 @@ class FishWood(GymnasiumDriver):
                 "info.vector_reward (wrappers.py:72-77); the vector is not in the step receipt",
                 "the upstream wrapper's default weights make [1, 0] and [0, 1] both scalarize to 1, so the receipt's "
                 "reward does not say which resource was collected; info.vector_reward carries the two objectives "
-                "(wrappers.py:72-77)",
-                "no rendering: render_mode defaults to None (fishwood.py:49) and render only prints for 'human' "
-                "(fishwood.py:75-80); no window, pygame surface or image is created",
+                "(wrappers.py:51-52, :72-77)",
+                "no visual rendering: render_mode defaults to None (fishwood.py:49) and render only returns a text "
+                "string for 'human' (fishwood.py:75-80); no window, pygame surface or image is created",
                 "no snapshot/restore: FishWood exposes no get_state/set_state (fishwood.py:9-97)",
                 "F0, not F3: the model was not validated against a physical device",
             ],

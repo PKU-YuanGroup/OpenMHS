@@ -63,9 +63,11 @@ ignores seed and options, timestep 3 ms (30 RK4 updates of 0.0001 s), `realtime_
 `full`, no snapshot and restore. The gaps say that the fake is a kinematic F0 stand-in with no soft-body physics,
 uses four placeholder material points (an observation whose size is not the device's), uses a fixed 5x5 body, and is
 not the upstream environment. `fidelity_by_backend["sim"]` describes the real simulator: engine
-`custom:evogym.simulator_cpp`, level F1, determinism `exact` (`Environment.cpp:175-183`, `evogym/sim.py:245-248`),
-timestep 3 ms per environment step with a 0.1 ms physics step (`Sim.cpp:23`, `Environment.cpp:190`), reset `full`,
-no exposed snapshot/restore, no rendering (`walk.py:21`, `viewer.py:413-419`) and no physical validation.
+`custom:evogym.simulator_cpp`, level F1, determinism `none` (the native loop has no active RNG,
+`Environment.cpp:175-183`, and reset ignores the seed, `base.py:65-69`; the pinned source states no bit-exact replay
+and the SDK's state hash includes an incrementing episode counter), physics timestep 0.1 ms with 30 updates per
+environment step, a 3 ms control period (`Sim.cpp:23`, `Environment.cpp:190`), reset `full`, no exposed
+snapshot/restore, no rendering (`walk.py:21`, `viewer.py:413-419`) and no physical validation.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch; no native stop exists. After it, no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend is

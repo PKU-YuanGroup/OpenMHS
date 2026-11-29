@@ -101,16 +101,25 @@ stays the fake's.
   determinism `none`, `timestep_ms: 0`, `realtime_factor: 0` (not paced), reset `full` and no
   snapshot/restore. It imports neither pyrobosim nor NumPy and runs no physics. Its entity
   names, open states and inflation radius are placeholders; they are not the world YAML.
-- **sim**: engine `pyrobosim 5.0.1: 2D world model with collision geometry`, level F0,
+- **sim**: engine `pyrobosim 5.0.1: 2D world model with collision geometry` (`docs/source/index.rst:6`,
+  `pyrobosim/pyproject.toml:5-7`, `pyrobosim/pyrobosim/core/world.py:26-92`), level F0,
   determinism `seeded` with `seed_control: reset_required` (`World.reset` calls
-  `np.random.seed(seed)` and reloads, `pyrobosim/pyrobosim/core/world.py:100-125`),
-  `timestep_ms: 0` because the driver binds no step and no world-level physics clock exists
-  (`pyrobosim/pyrobosim/core/dynamics.py:46-70`), `realtime_factor: 0` (not paced), reset
-  `full` (`World.reset` reloads `source_yaml_file`, `pyrobosim/pyrobosim/core/world.py:119-120`),
-  and no snapshot/restore (the driver binds neither). Gaps disclose the world-level-only scope,
-  the unchanged packaged scene, the NumPy resampling on reset, the absent snapshot API and the
-  YAML-started lidar thread that `World.shutdown` stops
-  (`pyrobosim/pyrobosim/core/world.py:130-143`).
+  `np.random.seed(seed)` and reloads, `pyrobosim/pyrobosim/core/world.py:100-125`); the sim
+  backend's initial `World` construction is unseeded, so a seeded reset is required before the
+  sampled poses are reproducible. `timestep_ms: 0` because the driver binds no step and no
+  world-level physics clock exists (`pyrobosim/pyrobosim/core/dynamics.py:46-70`),
+  `realtime_factor: 0` (not paced), reset `partial` because `World.reset` reloads the scene
+  entities but does not reapply the world's YAML params to the existing `World`; `add_robot`
+  only raises the inflation radius to the robot radius (0.1 m at
+  `pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:15`), so a written value above
+  0.1 m survives (`pyrobosim/pyrobosim/core/yaml_utils.py:119-127`,
+  `pyrobosim/pyrobosim/core/world.py:1110-1115`), and no snapshot/restore (the driver binds
+  neither and the pinned `World` class states no snapshot or restore method). Gaps disclose
+  the world-level-only scope, the unchanged packaged scene, the hidden pose resampling from
+  the seeded global NumPy RNG (`pyrobosim/pyrobosim/core/world.py:846-868, 1145-1158`), the
+  partial reset, the absent snapshot API and the YAML-started lidar thread that only
+  computes measurements and is stopped by `World.shutdown`
+  (`pyrobosim/pyrobosim/sensors/lidar.py:75-115`, `pyrobosim/pyrobosim/core/world.py:130-143`).
 
 ## Tags
 

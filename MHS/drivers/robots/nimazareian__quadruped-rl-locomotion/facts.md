@@ -33,5 +33,20 @@ The scene's model shape is not copied into a Limit: the bridge derives the step 
 `actuator_ctrlrange`, so the control bound is the MJCF's `-1.0 1.0` (go1_torque.xml:7) and not a number of this
 package.
 
+## Fidelity contract
+
+The class-level `fidelity` is the fake backend's contract (F0, engine `mujoco:go1 scene`, determinism `none`,
+`timestep_ms` 2.0, lockstep clock, full reset and the fake's own gaps); this verification does not change it.
+`fidelity_by_backend["sim"]` is the real MuJoCo 2.3.0 model's F1 contract: engine `mujoco:go1 scene`
+(`unitree_go1/scene_torque.xml:1`; `requirements.txt:7` pins 2.3.0), determinism `none` with `seed_control` `none`
+(the bridge's reset is `mj_resetData` + `mj_forward` and no seed changes a trajectory), `realtime_factor` 0, clock
+`lockstep`, reset `full`, and snapshot/restore supported through the bridge's basic profile.  The pinned model files
+state no physics timestep: the `<option>` at `unitree_go1/go1_torque.xml:4` sets only cone and impratio, so
+`timestep_ms` is 2.0 from the upstream wrapper comment at `go1_mujoco_env.py:37` and the pinned MuJoCo 2.3.0
+default; the model files themselves state no physics timestep, and the gap says so.  Its gaps also disclose that
+the actuator and contact values are the MJCF's and were not validated against a physical Go1, that the raw scene
+is not the RL episode, that the reset is not `reset_model`, that 2.3.0 has no
+`mj_getState`/`mj_setState`/`mj_stateSize`, and that no rendering or wall-clock pacing is served.
+
 Tags (short lowercase keywords): `go1`, `mujoco`, `quadruped`, `reinforcement-learning`, `robot`, `simulation`,
 `unitree`.

@@ -14,8 +14,9 @@ The upstream package registers only in its own ``Registry``, never with ``gymnas
 ``gymnasium.make`` cannot build the id; the factory is the package's published class, not a copy or a wrapper.
 
 ``fidelity_by_backend["sim"]`` is the real PyBullet environment's contract (F1, rigid-body dynamics with contacts,
-20 ms physics/control step, seeded by ``reset(seed)``, DIRECT/headless, no snapshots).  Every fact cites a line of the
-clone at the pinned commit 6b5391d014f36fdfa0f9d22d92c77387e5274308.  This package is model-authored and unreviewed:
+20 ms physics/control step at the constructor defaults, a seed-controlled native reset but no determinism kind because
+the bridge's state hash counts episodes, DIRECT/headless, no snapshots).  Every fact cites a line of the clone at the
+pinned commit 6b5391d014f36fdfa0f9d22d92c77387e5274308.  This package is model-authored and unreviewed:
 the fake is checked here (evidence contract_checked, never an MHS-Device level) and the orchestrator's
 ``--backend sim`` run is the check of the real environment; the upstream was not installed, imported or run here.
 """
@@ -166,27 +167,36 @@ class CartPole(GymnasiumDriver):
             "different trajectories on the two",
         ],
     }
-    #: The real environment's contract.  PyBullet rigid-body dynamics with contacts is F1.  A step advances the
-    #: physics and control clocks together at 1/50 s (benchmark_env.py:64-65, :143-145) on the engine imported at
-    #: cartpole.py:18; reset(seed) reseeds numpy's Generator (benchmark_env.py:193-214, :340-341) before the initial
-    #: state is drawn from it (cartpole.py:323-330), so a fixed seed and action sequence repeat.  reset() rebuilds
-    #: the world with p.resetSimulation (cartpole.py:279-306) and the class exposes no get_state/set_state pair, so
-    #: there is no snapshot.  gui defaults to False and the connection is DIRECT (benchmark_env.py:57,
-    #: cartpole.py:173-178), so no renderer is bound.
+    #: The real environment's contract.  The served factory passes no kwargs, so CartPole keeps the constructor
+    #: defaults: pyb_freq and ctrl_freq are both 50 Hz and one control step runs one PyBullet step of 1/50 s
+    #: (benchmark_env.py:54-86, :143-145; cartpole.py:283), not the README's 1000 Hz headless benchmark configuration.
+    #: reset(seed) reseeds numpy's Generator before the initial state is drawn (benchmark_env.py:193-214, :340-341;
+    #: cartpole.py:286-330), but the MHS Gymnasium bridge includes an incrementing episode counter and the tick in
+    #: every state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a second reset on one endpoint
+    #: changes the hash even when the native trajectory repeats; the pinned source has no replay or state-hash
+    #: equality test, so no determinism kind is claimed.  reset() rebuilds the world with p.resetSimulation
+    #: (cartpole.py:279-306) and the class exposes no get_state/set_state pair, so there is no snapshot.  gui defaults
+    #: to False and the connection is DIRECT (benchmark_env.py:57, cartpole.py:173-178), so no renderer is bound.
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "CartPole.reset(seed) passes the seed to before_reset, which calls BenchmarkEnv.seed and "
-                         "replaces numpy's Generator (benchmark_env.py:193-214, :340-341); the initial state and the "
-                         "inertial randomization (when enabled) draw from that generator (cartpole.py:286-330).  The "
-                         "world is rebuilt with p.resetSimulation, PyBullet is not wall-clock paced "
-                         "(cartpole.py:281-284) and the physics step is fixed at 1/50 s "
-                         "(benchmark_env.py:143-145), so the same seed, actions and PyBullet build reproduce an "
-                         "episode; no comparison with a physical cart-pole was made",
+                "notes": "cap.world.seed.v1 sets the seed used by the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1789-1800) and CartPole.reset(seed) passes it to "
+                         "before_reset, which calls BenchmarkEnv.seed and replaces numpy's Generator "
+                         "(benchmark_env.py:193-214, :340-341); the initial state and the inertial randomization "
+                         "(when enabled) draw from that generator (cartpole.py:286-330).  The world is rebuilt with "
+                         "p.resetSimulation, PyBullet is not wall-clock paced (cartpole.py:281-284) and the physics "
+                         "step is fixed at 1/50 s by the constructor defaults (benchmark_env.py:64-65, :143-145) and "
+                         "p.setTimeStep (cartpole.py:283), one PyBullet step per 20 ms control step.  No determinism "
+                         "kind is claimed: the MHS Gymnasium bridge includes an incrementing episode counter and the "
+                         "tick in every state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so "
+                         "successive resets of one endpoint return different hashes for the same seeded native "
+                         "trajectory, and the pinned source has no replay or state-hash equality test; no comparison "
+                         "with a physical cart-pole was made",
             },
             "timestep_ms": 20.0,
             "realtime_factor": 0,
@@ -195,21 +205,35 @@ class CartPole(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "the URDF is a simplified cart-pole template and reset() replaces the pole inertia with a slender-rod "
-                "estimate (cartpole.py:292-306); the mass, inertia, joint limits and geometry were not identified "
-                "against a physical cart-pole",
-                "the force is applied to the slider joint and no actuator, motor, sensor, noise or disturbance model "
-                "is active by default (cartpole.py:532-600); the input is an ideal clipped force",
-                "contact, friction and solver parameters are PyBullet defaults (cartpole.py:307-330); no contact "
-                "model was identified or validated",
+                "estimate, then overrides the cart and pole masses (cartpole.py:292-322, :764); the mass, inertia, "
+                "joint limits and geometry were not identified against a physical cart-pole "
+                "(assets/cartpole_template.urdf:20-76)",
+                "the force is applied to the slider joint through TORQUE_CONTROL and the served default applies no "
+                "motor/gear dynamics, sensor noise or disturbance (cartpole.py:479-500, :532-600; "
+                "benchmark_env.py:54-86); the input is an ideal clipped force",
+                "contact, friction and solver parameters are not set by the served path: the only engine-parameter "
+                "call disables file caching (cartpole.py:180), reset sets damping, mass and joint motors but no "
+                "friction, contact or solver parameter (cartpole.py:307-322), the served loadURDF call enables no "
+                "self-collision and the template has no ground plane (cartpole.py:301-304; "
+                "assets/cartpole_template.urdf:1-78), so the contact path is not part of the served episode's stated "
+                "model and no contact model was identified or validated",
                 "gui defaults to False and the environment connects PyBullet DIRECT (benchmark_env.py:57, "
-                "cartpole.py:173-178); the bridge binds no cap.world.render.v1 and no frame is produced",
-                "no snapshot/restore: the environment rebuilds the world with p.resetSimulation and exposes no "
+                "cartpole.py:173-178); the bridge leaves cap.world.render.v1 unbound "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1814) and no frame is produced",
+                "no snapshot/restore: reset() rebuilds the world with p.resetSimulation and the class exposes no "
                 "get_state/set_state pair (cartpole.py:279-306)",
                 "upstream step returns the legacy four-tuple (cartpole.py:238-264) and records the time limit only "
-                "in info['TimeLimit.truncated'] (benchmark_env.py:497-502); the bridge maps done to terminated and "
-                "leaves truncated false, so a time-limit end appears as terminated, while the fake returns the "
-                "five-tuple and a separate truncated flag",
-                "no wall-clock pacing: realtime_factor 0, so ticks advance simulated time by timestep_ms (20 ms) only",
+                "in info['TimeLimit.truncated'] (benchmark_env.py:497-502); the bridge maps the four-tuple's done to "
+                "terminated and leaves truncated false (MHS/sdk/src/mhs/bridge/gymnasium.py:2016-2041), so a "
+                "time-limit end appears as terminated, while the fake returns the five-tuple and a separate truncated "
+                "flag (fake.py:140)",
+                "no wall-clock pacing: realtime_factor 0 and p.setRealTimeSimulation(0) at cartpole.py:284; each tick "
+                "advances one 20 ms control period and one PyBullet step at the default 50/50 Hz (PYB_STEPS_PER_CTRL=1; "
+                "benchmark_env.py:64-65, :143-145; cartpole.py:283-284)",
+                "no determinism kind is claimed: the MHS state hash includes an incrementing episode counter and the "
+                "tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a second reset on one endpoint "
+                "changes the hash even when the seeded native trajectory repeats, and the pinned source has no replay "
+                "or state-hash equality test",
                 "no validation against a physical cart-pole was performed and no physical device is modelled",
             ],
         },

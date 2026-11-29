@@ -48,17 +48,24 @@ Fidelity contracts (`driver.py`): the class-level `fidelity = {...}` describes t
 level F0 (two-link Euler approximation, no PyBullet physics), determinism `seeded` with `seed_control` `parameter`,
 timestep 20 ms (1/50 s, `benchmark_env.py:143-145`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
 and restore. `fidelity_by_backend["sim"]` describes the real environment: engine `pybullet`, level F1 (rigid-body
-dynamics with contacts), determinism `seeded` from `reset(seed)` (`benchmark_env.py:193-214`, `:340-341`), timestep
-20 ms, `realtime_factor` 0, `lockstep`, reset `full`, no snapshot. Both gap lists say what is not modelled; the sim
-gaps name the simplified URDF/inertia, the ideal force input, the default contacts and the legacy four-tuple
-truncation mapping.
+dynamics with contacts), determinism `none` with `seed_control` `parameter`: `CartPole.reset(seed)` reseeds numpy's
+Generator (`benchmark_env.py:193-214`, `:340-341`) before the initial state is drawn (`cartpole.py:286-330`), but the
+MHS Gymnasium bridge includes an incrementing episode counter and the tick in every state hash
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:2226`), so successive resets of one endpoint differ and no
+determinism kind is claimed; timestep 20 ms (physics and control are both 50 Hz with one PyBullet step per control step;
+`benchmark_env.py:64-65`, `:143-145`; `cartpole.py:283`), `realtime_factor` 0 (`cartpole.py:284`), `lockstep`, reset
+`full`, no snapshot. Both gap lists say what is not modelled; the sim gaps name the simplified URDF/inertia, the ideal
+force input, the unset contact/friction/solver parameters and unexercised contact path, the unbound renderer, the
+legacy four-tuple truncation mapping, the absent determinism claim and the missing validation.
 
 Sim path: `_build_sim_cartpole` imports `safe_control_gym.envs` (which runs the upstream `register` call) and calls
-`registration.make('cartpole')`; the factory returns the upstream `CartPole` with its constructor defaults (`gui=False`,
-DIRECT PyBullet). The upstream registers in its own `Registry`, not with `gymnasium`, so `env_module`/`gymnasium.make`
-cannot serve it. The installation is the card's `pip install .`, repaired by `apt.txt` (`libgmp-dev` from
-`README.md:66-76`) and the pins in `constraints.txt`; `requirements.txt` adds the undeclared scipy import
-(`controllers/lqr/lqr_utils.py:4`).
+`registration.make('cartpole')`; the factory returns the upstream `CartPole` with its constructor defaults (`gui=False`
+and `pyb_freq=ctrl_freq=50` Hz at `benchmark_env.py:57`, `:64-65`; DIRECT PyBullet at `cartpole.py:173-178`). The
+default 50/50 Hz frequencies are what `make('cartpole')` serves; the README's 1000 Hz headless benchmark configuration
+(`README.md:182-183`) is not loaded by the registry factory and is not the served timestep. The upstream registers in
+its own `Registry`, not with `gymnasium`, so `env_module`/`gymnasium.make` cannot serve it. The installation is the
+card's `pip install .`, repaired by `apt.txt` (`libgmp-dev` from `README.md:66-76`) and the pins in `constraints.txt`;
+`requirements.txt` adds the undeclared scipy import (`controllers/lqr/lqr_utils.py:4`).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (there is no native stop); after it no step,
 reset or seed is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the

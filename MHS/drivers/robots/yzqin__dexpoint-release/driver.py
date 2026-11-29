@@ -13,14 +13,14 @@ class and returns ``AllegroRelocateRLEnv()`` with the constructor defaults.  Tho
 (``use_visual_obs=False``; ``dexpoint/env/sim_env/relocate_env.py:14``).  The engine is SAPIEN at the 0.005 s
 timestep (``dexpoint/env/sim_env/relocate_env.py:29``); a Vulkan renderer is created only when ``use_gui`` or
 offscreen rendering is requested (``dexpoint/env/sim_env/constructor.py:33-40``), so this default backend is
-headless and uses CPU physics.
+headless.
 
 The package is installed editable (``README.md:34``): ``setup.py:17`` uses ``find_packages()``, while the environment
 lives under ``dexpoint/env`` (no ``__init__.py``, so a wheel omits it) and the robot/YCB assets are resolved from the
 package root (``dexpoint/utils/common_robot_utils.py:99-107``, ``dexpoint/utils/ycb_object_utils.py:7-10``), which
 ``setup.py:19-27`` does not ship as package data.  The ``fake`` backend is this package's own pure-Python kinematic
 stand-in (``fake.py``); the class-level ``fidelity`` describes that stand-in (F0), while
-``fidelity_by_backend["sim"]`` describes the real SAPIEN/PhysX environment (F1).
+``fidelity_by_backend["sim"]`` describes the real SAPIEN environment (F1, no determinism claim).
 
 Every Fact cites a line of the clone at the pinned commit (17f1e238bb120d92baabe8207494d48476fea289).  This package
 is model-authored and unreviewed; the fake is checked here and the orchestrator's ``--backend sim`` run is the check
@@ -102,7 +102,7 @@ class DexPointAllegroRelocate(GymnasiumDriver):
              "object height", source="upstream_code", ref=f"{SIM_RELOCATE}:81-88"),
         Fact("The target pose is drawn uniformly in x and y from (-0.2, 0.2) times randomness_scale at height "
              "0.25", source="upstream_code", ref=f"{SIM_RELOCATE}:91-100"),
-        Fact("seed installs the random generator and returns [seed]", source="upstream_code", ref=f"{SIM_BASE}:58-60"),
+        Fact("seed installs the random generator and returns [seed]", source="upstream_code", ref=f"{RL_BASE}:57-59"),
         Fact("The reward gives 0.5 on contact, 10 times the lift clipped to 0..0.2, a 1.0 bonus above 0.02 lift "
              "plus 1/(0.04 + target distance), and divides the total by 10", source="upstream_code",
              ref=f"{RELOCATE}:100-122"),
@@ -169,20 +169,54 @@ class DexPointAllegroRelocate(GymnasiumDriver):
     }
     #: The real simulator's contract (spec 05-fidelity FID-002), selected for ``--backend sim``.  The sim factory
     #: builds the published class with its constructor defaults; the class-level ``fidelity`` above stays the fake's
-    #: honest F0 contract.
+    #: honest F0 contract.  Each value cites the pinned source or the bridge code that executes it:
+    #: * engine ``sapien:2.1.0``: ``setup.py:23`` pins ``sapien==2.1.0``, ``dexpoint/env/sim_env/base.py:6`` imports
+    #:   ``sapien.core`` and ``dexpoint/env/sim_env/relocate_env.py:28`` creates the scene from ``self.engine``.
+    #:   The clone does not name the physics backend below SAPIEN, so no PhysX version is claimed.
+    #: * fidelity_level F1: ``BaseRLEnv.setup`` loads the xArm6/Allegro URDF and collects collision links
+    #:   (``dexpoint/env/rl_env/base.py:87-113``); ``arm_sim_step`` advances the scene ten times per control step
+    #:   (``dexpoint/env/rl_env/base.py:161-164``) and ``update_cached_state`` reads contact impulses
+    #:   (``dexpoint/env/rl_env/relocate_env.py:67-80``, ``dexpoint/env/sim_env/base.py:90-114``).  The actuator is an
+    #:   ideal PD drive and no sensor or measurement-noise model is present, so F2/F3 are not claimed.
+    #: * determinism none, seed_control parameter: ``reset(seed)`` calls ``self.seed(seed)``
+    #:   (``dexpoint/env/rl_env/relocate_env.py:124-127``); the executed ``seed`` is ``BaseRLEnv.seed``
+    #:   (``dexpoint/env/rl_env/base.py:57-59``), which seeds numpy's ``RandomState``
+    #:   (``dexpoint/utils/random_utils.py:10-18``) before the object and target draws
+    #:   (``dexpoint/env/sim_env/relocate_env.py:81-101``).  ``cap.world.seed.v1`` stores the seed and applies it to
+    #:   the next reset (``MHS/sdk/src/mhs/bridge/gymnasium.py:1791-1800``, ``:2160-2166``).  But the bridge's state
+    #:   hash includes an incrementing episode counter and the tick
+    #:   (``MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761``, ``:2226``), so successive seeded resets of one endpoint
+    #:   do not produce identical state hashes; contact-solver replay equality was not tested.
+    #: * timestep_ms 5.0: ``LabRelocateEnv.__init__`` calls ``self.scene.set_timestep(0.005)``
+    #:   (``dexpoint/env/sim_env/relocate_env.py:28-29``); the default ``frame_skip`` 10
+    #:   (``dexpoint/env/rl_env/relocate_env.py:17``) makes one ``env.step`` ten physics steps, a 50 ms control
+    #:   period (``dexpoint/env/rl_env/base.py:111-113``).
+    #: * realtime_factor 0 and clock lockstep: ``arm_sim_step`` advances the scene only when called and contains no
+    #:   sleep (``dexpoint/env/rl_env/base.py:141-164``); the bridge runs one ``env.step`` per tick
+    #:   (``MHS/sdk/src/mhs/bridge/gymnasium.py:1847``).
+    #: * reset full: ``reset`` calls ``reset_internal`` (zeroes ``current_step``, unpacks the first state and
+    #:   re-randomises the object and target), then resets the robot qpos and pose
+    #:   (``dexpoint/env/rl_env/relocate_env.py:124-150``, ``dexpoint/env/rl_env/base.py:186-192``).
+    #: * snapshot_restore false: the clone has no public ``get_state``/``set_state`` method and the driver declares
+    #:   no ``checkpoint_by_backend``; ``scene.pack``/``unpack`` are used only inside ``reset_internal``
+    #:   (``dexpoint/env/rl_env/base.py:186-192``).
     fidelity_by_backend = {
         "sim": {
-            "engine": "sapien:2.1.0 (PhysX)",
+            "engine": "sapien:2.1.0",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset(seed) re-seeds the environment's numpy RandomState before the object and target "
-                         "poses are drawn (dexpoint/env/rl_env/relocate_env.py:124-129, "
-                         "dexpoint/env/sim_env/base.py:58-60, dexpoint/env/sim_env/relocate_env.py:81-101); the "
-                         "0.005 s PhysX step is fixed and the environment has no wall clock.  The seeded claim "
-                         "covers those reset draws; bit-exact replay of the contact solver was not tested here and "
-                         "the environment offers no public snapshot state.",
+                         "poses are drawn (dexpoint/env/rl_env/relocate_env.py:124-127, "
+                         "dexpoint/env/rl_env/base.py:57-59, dexpoint/utils/random_utils.py:10-18, "
+                         "dexpoint/env/sim_env/relocate_env.py:81-101), and step draws no random number; "
+                         "cap.world.seed.v1 stores the seed for the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1791-1800, :2160-2166). No MHS determinism is "
+                         "claimed: the Gymnasium bridge's state hash counts an incrementing episode and the tick "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so successive seeded resets of one "
+                         "endpoint do not produce identical state hashes, and replay equality of the contact solver "
+                         "was not tested here.",
             },
             "timestep_ms": 5.0,
             "realtime_factor": 0,
@@ -192,11 +226,14 @@ class DexPointAllegroRelocate(GymnasiumDriver):
             "gaps": [
                 "one cap.world.step.v1 tick is one upstream control step: frame_skip 10 physics steps of 0.005 s "
                 "(dexpoint/env/rl_env/relocate_env.py:17, dexpoint/env/sim_env/relocate_env.py:29, "
-                "dexpoint/env/rl_env/base.py:111-113), so the control period is 50 ms while timestep_ms names the "
-                "5 ms physics step (FID-015)",
-                "F1, not F3: contact, friction, drive and actuator parameters are the SAPIEN/PhysX defaults plus "
-                "the code's hand-set gains (dexpoint/utils/common_robot_utils.py:119-149); none were identified or "
-                "validated against the physical Allegro hand and xArm6",
+                "dexpoint/env/rl_env/base.py:111-113; the bridge runs one env.step per tick, "
+                "MHS/sdk/src/mhs/bridge/gymnasium.py:1847), so the control period is 50 ms while timestep_ms names "
+                "the 5 ms physics step (FID-015)",
+                "F1, not F3: the rigid-body scene uses the engine's contact solver plus the code's hand-set PD "
+                "gains, collision materials and densities (dexpoint/utils/common_robot_utils.py:119-149, "
+                "dexpoint/utils/ycb_object_utils.py:77-81, dexpoint/env/sim_env/relocate_env.py:129-130, :165); none "
+                "of these were identified from or validated against the physical Allegro hand and xArm6, and no "
+                "sensor or measurement-noise model is simulated",
                 "the default scene is state-only: use_visual_obs is False (dexpoint/env/sim_env/relocate_env.py:14) "
                 "and no renderer is created (dexpoint/env/sim_env/constructor.py:33-40), so no camera, RGB, depth "
                 "or point-cloud observation is bound; day.ktx is only used by the GUI/visual path "
@@ -207,9 +244,20 @@ class DexPointAllegroRelocate(GymnasiumDriver):
                 "no wall-clock pacing: realtime_factor 0 and only commands advance simulated time",
                 "the episode ends when object_lift falls below -0.03 m (dexpoint/env/rl_env/relocate_env.py:13, "
                 ":152-153); at 200 control steps the upstream puts TimeLimit.truncated in info "
-                "(dexpoint/env/rl_env/relocate_env.py:155-157, dexpoint/env/rl_env/base.py:212-216) and the legacy "
-                "4-tuple makes the bridge report that done flag as terminated, not truncated",
+                "(dexpoint/env/rl_env/relocate_env.py:155-157, dexpoint/env/rl_env/base.py:212-217) and the legacy "
+                "4-tuple makes the bridge report that done flag as terminated, not truncated "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028)",
                 "the upstream was not compared with a physical robot and no real-world trajectory was recorded",
+                "the pinned source pins SAPIEN 2.1.0 (setup.py:23) and creates a sapien.Engine "
+                "(dexpoint/env/sim_env/constructor.py:33) but does not name the underlying physics backend, its "
+                "version or its solver settings, so this contract claims no PhysX version",
+                "no determinism claim: reset(seed) seeds numpy's RandomState before the object and target draws "
+                "(dexpoint/env/rl_env/relocate_env.py:124-127, dexpoint/env/rl_env/base.py:57-59, "
+                "dexpoint/utils/random_utils.py:10-18, dexpoint/env/sim_env/relocate_env.py:81-101) and step draws "
+                "no random number, but the Gymnasium bridge's state hash includes an incrementing episode counter "
+                "and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so successive seeded resets of one "
+                "endpoint do not produce identical state hashes; the contact solver's reproducibility and replay "
+                "equality were not tested here",
             ],
         },
     }

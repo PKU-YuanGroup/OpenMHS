@@ -73,7 +73,29 @@ gate-tested backend here. `URReachEnv` needs MuJoCo and a
 dependencies and the unchanged Menagerie files are supplied by the package's
 sim requirements, constraints, asset manifest and run environment. No network access, pip install or
 upstream execution was used while writing this page; the sim-gate run is the evidence for the
-real environment. Copied action
+real environment.
+
+The sim contract is F1. The upstream builds a MuJoCo rigid-body scene with
+contacts from the externally pinned Menagerie arm and gripper
+(`ur_reach_env.py:35-38,52`); the six arm actuators are the Menagerie general
+position servos, the gripper is attached but never commanded
+(`ur_reach_env.py:55,101`), and no sensor or noise model is declared and no
+contact, actuator or hardware validation is claimed. The pinned `render()` has
+only the human viewer branch (`ur_reach_env.py:121-125`) although the class
+metadata lists `rgb_array` (`ur_reach_env.py:29`), and the environment has no
+`get_state`/`set_state`, so no RGB frames or protocol snapshots are offered.
+The 2 ms timestep is
+MuJoCo's library default for the pinned external `ur5e.xml`, which sets no
+`<option timestep>`; neither that number nor the XML file is in the cloned
+repository, and the exact collision, inertia and actuator parameters were not
+read from the clone. Determinism is `none`: the reset seeds Gymnasium's
+`np_random` and step draws no random values (`ur_reach_env.py:81-82,100-104`),
+but the MHS Gymnasium bridge includes an incrementing episode counter in
+`state_hash` (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226`), so a
+later same-seed reset on one endpoint changes the hash; no replay comparison
+was run.
+
+Copied action
 bounds and observation dimensions are sourced declarations. The fake's
 transition/state values marked `# placeholder` are test data, not facts or
 sourced limits. The upstream info key `dist` is preserved.
@@ -118,21 +140,27 @@ simulator launch was performed here.
 
 `fidelity_by_backend` keeps the fake analytical F0 separate from the simulator's
 MuJoCo F1 deployment declaration. The upstream compiles its model and reads
-`model.opt.timestep` (`ur_reach_env.py:52-56`); the Menagerie `ur5e.xml` sets no
-`<option timestep>`, so MuJoCo's default 0.002 s applies and the declaration
-states `timestep_ms: 2.0`. The upstream keeps `_dt` as five physics steps
-(`ur_reach_env.py:56`), and each upstream `env.step` advances those five
-substeps (`:100-104`). There is no wall-clock pacing, exact snapshot or hardware
-calibration claim. The declaration and the run-env/asset wiring were written
-without executing MuJoCo here; the sim-gate run is the evidence.
+`model.opt.timestep` (`ur_reach_env.py:52-56`); the externally pinned Menagerie
+`ur5e.xml` (sim.lock.json assets) sets no `<option timestep>`, so MuJoCo's
+default 0.002 s applies and the declaration states `timestep_ms: 2.0`. The
+number is not a line of the clone, and the exact external model's collision,
+inertia and actuator parameters were not read from the clone. The upstream keeps
+`_dt` as five physics steps (`ur_reach_env.py:56`), and each upstream `env.step`
+advances those five substeps (`:100-104`). There is no wall-clock pacing, exact
+snapshot or hardware calibration claim; determinism is `none` because the MHS
+Gymnasium bridge's state hash counts episodes (see "Fidelity contract"). The
+declaration and the run-env/asset wiring were written without executing MuJoCo
+here; the sim-gate run is the evidence.
 
 ## Physics-tick declaration
 
 Both backends opt into the same `physics_ticks_v1` contract: explicit ticks must
 be positive multiples of five, and K requested physics ticks make K/5 native
 calls. The physics clock is `data.time` and the interval is
-`model.opt.timestep`; the SDK publishes both that interval and the five-step
-control period, with command-local measured timing in receipts. Reset uses
+`model.opt.timestep`; the pinned clone states the attribute but not its numeric
+value, so the 2 ms is the engine default for the external model and the SDK
+publishes both that interval and the five-step control period, with
+command-local measured timing in receipts. Reset uses
 `mj_resetData` and `mj_forward` without `mj_step` (pinned
 `ur_reach_env.py:81-98`); step has five `mj_step` calls and returns without
 native autoreset (`:100-119`). Deployment must exclude any independent clock

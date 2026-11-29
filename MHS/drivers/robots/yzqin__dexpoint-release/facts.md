@@ -25,7 +25,7 @@ clone such as README.md) or `upstream_code` (`path/in/clone.py:LINE`). The same 
 | reset re-seeds when a seed is given, resets the internal state and returns the new observation | upstream_code | dexpoint/env/rl_env/relocate_env.py:124-150 |
 | The object start pose is drawn uniformly in x and y from (-0.1, 0.1) times randomness_scale at the object height | upstream_code | dexpoint/env/sim_env/relocate_env.py:81-88 |
 | The target pose is drawn uniformly in x and y from (-0.2, 0.2) times randomness_scale at height 0.25 | upstream_code | dexpoint/env/sim_env/relocate_env.py:91-100 |
-| seed installs the random generator and returns [seed] | upstream_code | dexpoint/env/sim_env/base.py:58-60 |
+| seed installs the random generator and returns [seed] | upstream_code | dexpoint/env/rl_env/base.py:57-59 |
 | The reward gives 0.5 on contact, 10 times the lift clipped to 0..0.2, a 1.0 bonus above 0.02 lift plus 1/(0.04 + target distance), and divides the total by 10 | upstream_code | dexpoint/env/rl_env/relocate_env.py:100-122 |
 | The thumb's finger reward scale is 0.04 and the other three tips use 0.01 | upstream_code | dexpoint/env/rl_env/relocate_env.py:52-53 |
 | The package requires numpy, transforms3d, gym 0.25.2, sapien 2.1.0, open3d, imageio and torch, and declares Python 3.8 or newer | upstream_code | setup.py:18-27 |
@@ -58,12 +58,18 @@ Sim backend: the clone never calls `register`/`gym.register`, and its example bu
 `AllegroRelocateRLEnv` and returns it with the constructor defaults (`dexpoint/env/rl_env/relocate_env.py:17-19`);
 the bridge receives that pre-built environment and derives the spaces from it. The default path is state-only
 (`use_visual_obs=False`, `dexpoint/env/sim_env/relocate_env.py:14`) and creates no Vulkan renderer
-(`dexpoint/env/sim_env/constructor.py:33-40`), so it needs no display and leaves the physics on SAPIEN/PhysX.
-`fidelity_by_backend["sim"]` publishes the real environment's contract: SAPIEN 2.1.0 PhysX, F1, `seeded` reset draws
-with `seed_control` `parameter`, a 5 ms physics timestep with a 10-step (50 ms) control period
-(`dexpoint/env/sim_env/relocate_env.py:29`, `dexpoint/env/rl_env/base.py:113`), `realtime_factor` 0, lockstep, full
-reset, no public snapshot/restore, and gaps for the unvalidated contact/actuator values, the state-only observation,
-the legacy `TimeLimit.truncated` mapping and the absence of a physical comparison.
+(`dexpoint/env/sim_env/constructor.py:33-40`), so it needs no display and leaves the physics on SAPIEN.
+`fidelity_by_backend["sim"]` publishes the real environment's contract: SAPIEN 2.1.0 (`setup.py:23`,
+`dexpoint/env/sim_env/base.py:6`), F1, no determinism claim (the reset seed controls the numpy draws at
+`dexpoint/env/rl_env/relocate_env.py:124-127`, `dexpoint/env/rl_env/base.py:57-59` and
+`dexpoint/utils/random_utils.py:10-18`, but the Gymnasium bridge's state hash counts the episode and tick at
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761` and `:2226`, so successive seeded resets do not reproduce state
+hashes), `seed_control` `parameter` (the bridge stores the seed for the next reset), a 5 ms physics timestep with a
+10-step (50 ms) control period (`dexpoint/env/sim_env/relocate_env.py:29`, `dexpoint/env/rl_env/base.py:113`),
+`realtime_factor` 0, lockstep, full reset, no public snapshot/restore, and gaps for the unvalidated contact/actuator
+values, the state-only observation, the legacy `TimeLimit.truncated` mapping, the absence of a physical comparison,
+the unstated physics backend below SAPIEN and the missing determinism claim. Re-verified value by value against the
+pinned source on 2026-11-29 by `deepseek-v4.1-flash:1017` (a model, not a human).
 
 Installation: the run installs the pinned export editable (`editable.txt`, `README.md:34`). `setup.py:17` uses
 `find_packages()`, and `dexpoint/env` has no `__init__.py`, so a normal wheel leaves the environment modules out (`dexpoint/env/rl_env/relocate_env.py:16`). The robot and YCB paths are

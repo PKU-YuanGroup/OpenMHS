@@ -197,8 +197,10 @@ class ParticleSimple(GymnasiumDriver):
              source="upstream_code", ref=f"{SIMPLE}:41-43"),
         Fact("The world integrates velocity with damping and force/mass*dt, then position with velocity*dt",
              source="upstream_code", ref=f"{CORE}:158-169"),
-        Fact("An agent's mass is 1.0, its motor noise is None and the world applies noise only when u_noise is set",
-             source="upstream_code", ref=f"{CORE}:47-69"),
+        Fact("An agent's mass is 1.0 and its motor noise is None", source="upstream_code",
+             ref=f"{CORE}:47-69"),
+        Fact("The world applies action noise only when u_noise is set", source="upstream_code",
+             ref=f"{CORE}:138"),
         Fact("MultiAgentEnv.step returns per-agent observation, reward and done lists plus an info dict",
              source="upstream_code", ref=f"{ENVIRONMENT}:80-104"),
         Fact("MultiAgentEnv.reset calls the scenario reset callback and returns a list of per-agent observations",
@@ -262,17 +264,25 @@ class ParticleSimple(GymnasiumDriver):
         ],
     }
     #: The real environment's contract, cited value by value:
-    #: engine: make_env.py:32-44 builds MultiAgentEnv (multiagent/environment.py:9);
+    #: engine: make_env.py:32-44 builds MultiAgentEnv (multiagent/environment.py:9), whose World.step integrates the
+    #: state (multiagent/core.py:117-131);
     #: fidelity_level F1: the world integrates forces, velocity and position (multiagent/core.py:158-169);
     #: determinism none: reset() takes no seed (multiagent/environment.py:106) and draws from numpy's global
-    #: generator (multiagent/scenarios/simple.py:34-38);
-    #: timestep_ms 100: world.dt is 0.1 s (multiagent/core.py:93-94);
-    #: realtime_factor 0 and clock lockstep: there is no wall-clock pacing in the class;
-    #: reset full: reset calls the scenario reset callback (multiagent/environment.py:106-116);
-    #: snapshot_restore false: the class defines no get_state/set_state;
-    #: gaps: each entry names the line it qualifies.  The sim factory builds the upstream ``MultiAgentEnv``
-    #: through ``make_env('simple')`` (make_env.py:32-44); it is not gym.make and does not apply the registration's
-    #: TimeLimit (__init__.py:14).
+    #: generator (multiagent/scenarios/simple.py:34-38); the wrapper accepts the bridge's seed keyword and ignores it
+    #: (driver.py:126-130);
+    #: timestep_ms 100: world.dt is 0.1 s (multiagent/core.py:93-94) and integrate_state applies it once per step
+    #: (multiagent/core.py:161-169);
+    #: realtime_factor 0 and clock lockstep: the class only advances in step() (multiagent/environment.py:80-104;
+    #: multiagent/core.py:117-131), and the GymnasiumDriver derives lockstep with no pacing
+    #: (MHS/sdk/src/mhs/driver/families.py:2077-2078);
+    #: reset full: reset calls the scenario reset callback (multiagent/environment.py:106-116), which resets every
+    #: position and velocity (multiagent/scenarios/simple.py:24-39);
+    #: snapshot_restore false: the class body defines no get_state/set_state (multiagent/environment.py:9-283), and
+    #: the bridge supports snapshots only with a configured checkpoint
+    #: (MHS/sdk/src/mhs/bridge/gymnasium.py:1234-1237);
+    #: gaps: each entry names the source lines it qualifies; the last entry is the evidence caveat.  The sim factory
+    #: builds the upstream ``MultiAgentEnv`` through ``make_env('simple')`` (make_env.py:32-44); it is not gym.make
+    #: and does not apply the registration's TimeLimit (__init__.py:14).
     fidelity_by_backend = {
         "sim": {
             "engine": "multiagent:MultiAgentEnv (simple.py scenario, built by the upstream make_env factory)",
@@ -282,7 +292,7 @@ class ParticleSimple(GymnasiumDriver):
                 "seed_control": "none",
                 "notes": "MultiAgentEnv.reset() takes no seed and draws positions from numpy's global generator "
                          "(environment.py:106; scenarios/simple.py:34-38); the wrapper accepts the bridge's seed "
-                         "keyword but does not use it, so no seed controls a trajectory",
+                         "keyword but does not use it (driver.py:126-130), so no seed controls a trajectory",
             },
             "timestep_ms": 100.0,
             "realtime_factor": 0,
@@ -300,13 +310,16 @@ class ParticleSimple(GymnasiumDriver):
                 "signs on the fake and the real environment",
                 "make_env does not apply the registration's max_episode_steps=100 TimeLimit (__init__.py:14; "
                 "make_env.py:40-44), so the real environment never truncates and truncated is always False",
-                "the simple scenario disables collisions (simple.py:12,18), so the world's contact solver "
-                "(core.py:143-155,180-196) never runs; there is no actuator, sensor or noise model and the agent's "
-                "u_noise is None (core.py:47-69)",
+                "the simple scenario disables collisions (simple.py:12,18), so the collision-force branch returns "
+                "[None, None] before the contact computation (core.py:143-155,180-196); there is no actuator, "
+                "sensor or noise model and the agent's u_noise is None (core.py:47-69), so the action-force noise "
+                "term is 0.0 (core.py:138)",
                 "the world integrates with a fixed 0.1 s timestep and damping 0.25 (core.py:93-96,158-169); the "
-                "sim path does not call render() (environment.py:200-221), imports no renderer and has no "
-                "wall-clock pacing",
-                "no snapshot/restore: the upstream class exposes no get_state/set_state",
+                "sim path does not call render() (environment.py:200-263), imports no renderer because the renderer "
+                "is imported lazily inside render() (environment.py:218-221,225-227,247-249), and has no wall-clock "
+                "pacing: the class advances only in step() (environment.py:80-104; core.py:117-131)",
+                "no snapshot/restore: the upstream class body defines no get_state/set_state "
+                "(environment.py:9-283)",
                 "the real environment was not opened where this file was written; the orchestrator's "
                 "--backend sim run is the check",
             ],

@@ -31,7 +31,8 @@ driver, not from this page.
 | The observation concatenates the agent velocity with each landmark position relative to the agent | upstream_code | `multiagent/scenarios/simple.py:45-50` |
 | The reward is the negative squared distance between the agent and the first landmark | upstream_code | `multiagent/scenarios/simple.py:41-43` |
 | The world integrates velocity with damping and `force/mass*dt`, then position with `velocity*dt` | upstream_code | `multiagent/core.py:158-169` |
-| An agent's mass is 1.0, its motor noise is None and the world applies noise only when `u_noise` is set | upstream_code | `multiagent/core.py:47-69` |
+| An agent's mass is 1.0 and its motor noise is None | upstream_code | `multiagent/core.py:47-69` |
+| The world applies action noise only when `u_noise` is set | upstream_code | `multiagent/core.py:138` |
 | `MultiAgentEnv.step` returns per-agent observation, reward and done lists plus an info dict | upstream_code | `multiagent/environment.py:80-104` |
 | `MultiAgentEnv.reset` calls the scenario reset callback and returns a list of per-agent observations | upstream_code | `multiagent/environment.py:106-116` |
 | A missing done callback makes every done flag False | upstream_code | `multiagent/environment.py:132-135` |
@@ -72,7 +73,8 @@ top-level module and `setup.py:9` only installs `find_packages()`. `editable.txt
 `InteractivePolicy` builds that vector at `multiagent/policy.py:33-40`). The action space stays the upstream
 `Discrete(5)`. The fake applies the other, integer branch, so indices 1-4 drive opposite signs on the two backends;
 the class-level fidelity describes the fake (F0) and `fidelity_by_backend["sim"]` describes the real environment (F1,
-timestep 100 ms, determinism none, no TimeLimit, no contacts, no snapshots).
+timestep 100 ms, determinism none, no TimeLimit, no contacts because the simple scenario sets `collide=False`, no
+rendering or wall-clock pacing, and no snapshots).
 
 The numbers in `fake.py` are placeholder test data, not facts, not limits and not device bounds.
 

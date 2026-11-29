@@ -44,7 +44,7 @@ Tags: `mani-skill`, `trifinger`, `rotate-cube`, `reinforcement-learning`, `simul
 | The TriFingerPro URDF declares the finger materials | upstream_code | `mani_skill/assets/robots/trifinger/trifingerpro.urdf:16-29` |
 | The table URDF declares a material and assigns it to the table visual | upstream_code | `mani_skill/assets/robots/trifinger/table_without_border.urdf:9-19` |
 | The constructor resets with the fixed seeds 2022..2022+num_envs-1 | upstream_code | `mani_skill/envs/sapien_env.py:318-325` |
-| reset(seed) sets the main RNG and the episode RNG; a reset without a seed samples an episode seed from the main RNG | upstream_code | `mani_skill/envs/sapien_env.py:892-895` |
+| reset(seed) sets the main RNG, the episode RNG and torch's RNG for episode initialization | upstream_code | `mani_skill/envs/sapien_env.py:911-953` |
 | TriFingerPro adds tip_poses (21 values) and tip_velocities (9 values) to the default qpos/qvel proprioception | upstream_code | `mani_skill/agents/robots/trifingerpro/trifingerpro.py:157-164` |
 
 ## What is served and what is not
@@ -65,16 +65,19 @@ workspace.
 The `sim` backend is the real upstream environment: ``env_module = "mani_skill.envs.tasks.rotate_cube"`` imports the
 module whose decorator registers the id (`rotate_cube.py:351`, `utils/registration.py:242-249`), and
 ``env_kwargs = {"sim_backend": "physx_cpu", "render_backend": "none"}`` selects SAPIEN's CPU PhysX and disables the
-scene RenderSystem. The real state observation is the agent's proprioception plus the task's extra observations, and
-the environment's URDF materials make SAPIEN create render materials even with rendering disabled, so the run needs
-the Mesa lavapipe Vulkan image (the fix directory's `graphics.txt`). The sim contract is
-`fidelity_by_backend["sim"]`: F1, seeded reset, 50 ms control step (five 10 ms PhysX substeps at sim_freq 100 Hz /
-control_freq 20 Hz), full reset, no protocol snapshot, no cameras or visual observation mode, no wall-clock pacing,
-and no validation against a physical TriFinger. It was not installed or run in this workspace; the orchestrator's
-`--backend sim` gate is the evidence for that path.
+scene RenderSystem. The real state observation is the agent's proprioception plus the task's extra observations. The
+pinned source does not state whether SAPIEN still needs a Vulkan device to create the URDF render materials when
+rendering is disabled; the fix directory's `graphics.txt` requests the Mesa lavapipe Vulkan image. The sim contract is
+`fidelity_by_backend["sim"]`: F1, no determinism claim (reset(seed) seeds the RNGs, but an unseeded reset does not
+reseed the episode RNG at the served default and no bit-identical replay is shown), a 10 ms physics timestep
+(sim_freq 100 Hz) and a 50 ms control period (control_freq 20 Hz) containing five physics steps, full reset, no
+protocol snapshot, no cameras or visual observation mode, no wall-clock pacing, and no validation against a physical
+TriFinger. It was not installed or run in this workspace; the orchestrator's `--backend sim` gate is the evidence for
+that path.
 
 The install fixes are `platform.txt` (`linux/amd64`, because `mplib==0.1.1` and `sapien>=3.0.3` publish x86_64 Linux
-wheels), `graphics.txt` (`vulkan`, for SAPIEN's render materials), `constraints.txt` (`sapien==3.0.3`, `torch==2.7.1`)
+wheels), `graphics.txt` (`vulkan`; the fix directory requests it for SAPIEN's render materials, which the pinned source
+does not state), `constraints.txt` (`sapien==3.0.3`, `torch==2.7.1`)
 and `requirements.txt` (torch plus the OpenCV, matplotlib, Pillow and lxml modules the package imports but `setup.py`
 does not declare).
 

@@ -10,7 +10,7 @@ because the claims come from the source of the clone, not from a manual. The sam
 | The environment is registered as 'cartpole' with max_episode_steps=500, order_enforce=False and disable_env_checker=True | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/__init__.py:31-38 |
 | CartPoleJiminyEnv imports the compiled jiminy_py.core module and jiminy_py.simulator.Simulator | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:11-13 |
 | CartPoleJiminyEnv resolves its URDF from the installed gym_jiminy.envs package data | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:103-110 |
-| The environment step period STEP_DT and the controller update period CONTROL_DT are both 0.02 s | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:20-23 |
+| The environment step period STEP_DT is 0.02 s and CONTROL_DT is 0.02 s | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:20-23 |
 | The failure thresholds are 2.4 for the cart position and 12 degrees for the pole angle | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:24-27 |
 | The sampling ranges of cart position, pole angle, cart velocity and pole velocity are all 0.05 | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:28-35 |
 | The constructor's continuous flag defaults to False, so the discrete action space is selected | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:82-84 |
@@ -26,7 +26,7 @@ because the claims come from the source of the clone, not from a manual. The sam
 | The simulation uses the euler_explicit integrator with dtMax = CONTROL_DT | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:139-147 |
 | A reset samples cart position and pole angle, then cart velocity and pole velocity, from the environment's np_random generator | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:184-195 |
 | BaseJiminyEnv.reset(seed) calls _initialize_seed | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:560-562 |
-| _initialize_seed builds np.random.SeedSequence(seed), derives an SFC64 state and seeds the engine | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:383-388 |
+| _initialize_seed builds np.random.SeedSequence(seed), derives an SFC64 state and seeds the engine | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:381-394 |
 | A discrete action selects its force from AVAIL_CTRL | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:201-208 |
 | The reward is 1.0 if the episode is not terminated and 0.0 otherwise | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:210-216 |
 | By default has_terminated returns terminated=False and truncates when the observation is out of bounds | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:1434-1464 |
@@ -75,12 +75,20 @@ rigid-body Jiminy engine: no contacts, friction, actuator, sensor or noise model
 compared with the upstream environment.
 
 Fidelity contract on the real simulator (`driver.py`, `fidelity_by_backend["sim"]`): engine `jiminy:cartpole`, level
-F1 (the Jiminy engine integrates the rigid-body cart-pole URDF, `cartpole.py:11-13`, `:103-110`, `:139-147`; the toy
-model has no contacts and the motor is a commanded effort with no actuator dynamics), determinism `seeded` with
-`seed_control` `parameter` (`generic.py:383-388`, `:560-562`), timestep 20 ms (`cartpole.py:20-23`), `realtime_factor`
-0, clock `lockstep`, reset `full` (`cartpole.py:184-195`), no snapshot and restore, and the registration's 500-step
-`TimeLimit` (`__init__.py:31-38`) with truncation out of bounds or at `simulation_duration_max`
-(`generic.py:1434-1464`, `:843-849`, `:125`).
+F1 (the Jiminy engine integrates the rigid-body cart-pole URDF, `cartpole.py:11-13`, `:103-110`, `:124`, `:139-147`; contact
+and actuator fidelity are not modelled because the toy URDF has no collision geometry, `cartpole.urdf:1-81`, and its
+only motor is a `SimpleMotor` whose effort is the clamped command without actuator dynamics, `cartpole.py:113-116`,
+`core/src/hardware/basic_motors.cc:83-125`), determinism `seeded` with `seed_control` `parameter`
+(`generic.py:381-394`, `:560-562`; the step uses the fixed `euler_explicit` stepper with `dtMax = CONTROL_DT` and
+draws no random numbers, `cartpole.py:139-147`, `generic.py:810`, `core/src/stepper/euler_explicit_stepper.cc:6-22`),
+timestep 20 ms (`cartpole.py:20-23`, `:139-147`), one tick is one `env.step` of `STEP_DT` (`cartpole.py:20-21`,
+`generic.py:810`), `realtime_factor` 0, clock `lockstep`, reset `full` (`generic.py:552`, `:599`, `:658`;
+`cartpole.py:184-195`), no snapshot and restore (no `checkpoint_by_backend`; the pinned environment defines no
+`get_state`/`set_state`), the registration's 500-step `TimeLimit` (`__init__.py:31-38`) with truncation out of bounds or at `simulation_duration_max`
+(`generic.py:1434-1464`, `:843-849`, `:125`), no rendering exercised (the constructor resolves `render_mode` but
+creates no viewer, `generic.py:127`, `:172-198`; the viewer is created by `render()`, `generic.py:898-917`,
+`python/jiminy_py/src/jiminy_py/simulator.py:763-780`), no wall-clock pacing (`generic.py:810`; only ticks advance the
+simulation), and only the registered `cartpole` id served (`__init__.py:31-38`).
 
 Sim install: `env_module = "gym_jiminy.envs"` is the module whose import runs the registration (`__init__.py:1-12`,
 `:31-38`); the real distributions are the published 1.8.13 wheels (README.md:78-85, `CMakeLists.txt:5`,

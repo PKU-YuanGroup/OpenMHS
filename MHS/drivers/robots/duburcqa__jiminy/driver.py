@@ -39,6 +39,9 @@ ENVS_SETUP = "python/gym_jiminy/envs/setup.py"
 MANYLINUX = ".github/workflows/manylinux.yml"
 WHEEL = "build_tools/cmake/buildPythonWheel.cmake"
 CORE_INIT = "python/jiminy_py/src/jiminy_py/core/__init__.py"
+EULER = "core/src/stepper/euler_explicit_stepper.cc"
+MOTORS = "core/src/hardware/basic_motors.cc"
+SIMULATOR = "python/jiminy_py/src/jiminy_py/simulator.py"
 
 
 class JiminyCartPole(GymnasiumDriver):
@@ -59,7 +62,7 @@ class JiminyCartPole(GymnasiumDriver):
              source="upstream_code", ref=f"{CARTPOLE}:11-13"),
         Fact("CartPoleJiminyEnv resolves its URDF from the installed gym_jiminy.envs package data",
              source="upstream_code", ref=f"{CARTPOLE}:103-110"),
-        Fact("The environment step period STEP_DT and the controller update period CONTROL_DT are both 0.02 s",
+        Fact("The environment step period STEP_DT is 0.02 s and CONTROL_DT is 0.02 s",
              source="upstream_code", ref=f"{CARTPOLE}:20-23"),
         Fact("The failure thresholds are 2.4 for the cart position and 12 degrees for the pole angle",
              source="upstream_code", ref=f"{CARTPOLE}:24-27"),
@@ -88,7 +91,7 @@ class JiminyCartPole(GymnasiumDriver):
              "environment's np_random generator", source="upstream_code", ref=f"{CARTPOLE}:184-195"),
         Fact("BaseJiminyEnv.reset(seed) calls _initialize_seed", source="upstream_code", ref=f"{GENERIC}:560-562"),
         Fact("_initialize_seed builds np.random.SeedSequence(seed), derives an SFC64 state and seeds the engine",
-             source="upstream_code", ref=f"{GENERIC}:383-388"),
+             source="upstream_code", ref=f"{GENERIC}:381-394"),
         Fact("A discrete action selects its force from AVAIL_CTRL", source="upstream_code", ref=f"{CARTPOLE}:201-208"),
         Fact("The reward is 1.0 if the episode is not terminated and 0.0 otherwise", source="upstream_code",
              ref=f"{CARTPOLE}:210-216"),
@@ -157,7 +160,7 @@ class JiminyCartPole(GymnasiumDriver):
     #: The real environment's contract (spec 05-fidelity FID-002), selected for backend "sim" only.  The registration
     #: at ENV_INIT:31-38 makes gymnasium.make build CartPoleJiminyEnv (cartpole.py:38), whose physics is the Jiminy
     #: engine (cartpole.py:11-13, :139-147) on the toy URDF (cartpole.py:103-110); reset(seed) seeds the environment
-    #: and the engine (generic.py:383-388, :560-562).
+    #: and the engine (generic.py:381-394, :560-562).
     fidelity_by_backend = {
         "sim": {
             "engine": "jiminy:cartpole",
@@ -166,9 +169,10 @@ class JiminyCartPole(GymnasiumDriver):
                 "kind": "seeded",
                 "seed_control": "parameter",
                 "notes": "BaseJiminyEnv.reset(seed) calls _initialize_seed, which builds np.random.SeedSequence(seed), "
-                         f"derives an SFC64 state and seeds the engine ({GENERIC}:383-388, {GENERIC}:560-562); the "
-                         f"euler_explicit integrator ({CARTPOLE}:139-147) is deterministic, so one seed and one "
-                         "action sequence repeat a trajectory",
+                         f"sets the environment's SFC64 state and seeds the engine ({GENERIC}:381-394, "
+                         f"{GENERIC}:560-562); the step uses the fixed euler_explicit stepper with "
+                         f"dtMax = CONTROL_DT and draws no random numbers ({CARTPOLE}:139-147, {GENERIC}:810; "
+                         f"{EULER}:6-22), so one seed and one action sequence repeat a trajectory",
             },
             "timestep_ms": 20.0,
             "realtime_factor": 0,
@@ -176,28 +180,32 @@ class JiminyCartPole(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "F1: the Jiminy engine integrates the rigid-body cart-pole URDF "
-                f"({CARTPOLE}:11-13, {CARTPOLE}:103-110, {CARTPOLE}:139-147); the toy model has no contacts and "
-                "the motor is a commanded effort with no actuator dynamics, so contact and actuator fidelity are "
-                "not modelled",
+                "contact and actuator fidelity are not modelled: the toy URDF has no collision geometry "
+                f"({URDF}:1-81) and its only motor is a jiminy.SimpleMotor whose effort is the clamped command "
+                f"with no actuator dynamics ({CARTPOLE}:113-116; {MOTORS}:83-125); the engine still integrates the "
+                f"rigid-body cart-pole ({CARTPOLE}:124, {CARTPOLE}:11-13, {CARTPOLE}:103-110, {CARTPOLE}:139-147)",
                 "one tick is one env.step of STEP_DT = CONTROL_DT = 0.02 s "
-                f"({CARTPOLE}:20-23) integrated by the euler_explicit stepper with dtMax = CONTROL_DT "
-                f"({CARTPOLE}:139-147)",
+                f"({CARTPOLE}:20-23) integrated with the euler_explicit stepper's fixed dtMax = CONTROL_DT "
+                f"({CARTPOLE}:139-147); the step is one synchronous simulator.step call ({GENERIC}:810)",
                 "the registration adds gymnasium's 500-step TimeLimit "
                 f"({ENV_INIT}:31-38); BaseJiminyEnv.has_terminated returns terminated=False and truncates when the "
                 f"observation leaves its box ({GENERIC}:1434-1464), and a step truncates at simulation_duration_max "
                 f"= 86400 s ({GENERIC}:843-849, {GENERIC}:125)",
-                "reset is a full reset: it samples cart position and pole angle, then cart velocity and pole velocity, "
-                f"from the seeded np_random generator ({CARTPOLE}:184-195; {GENERIC}:560-562), rather than replaying "
-                "a recorded episode",
-                "snapshot and restore are not offered: CartPoleJiminyEnv defines no get_state/set_state and the "
-                "bridge publishes snapshot_restore=False",
-                "rendering is not exercised: the constructor's render_mode defaults to None and the environment "
-                f"creates its viewer only when render() is called ({GENERIC}:172-198, {GENERIC}:898-917); the driver "
-                "does not enable a display or call render",
+                "reset is a full reset: it stops the episode "
+                f"({GENERIC}:552), resets the simulator ({GENERIC}:599), then samples cart position and pole angle, "
+                f"then cart velocity and pole velocity, from the seeded np_random generator ({CARTPOLE}:184-195; "
+                f"{GENERIC}:658), re-seeding when a seed is supplied ({GENERIC}:560-562), rather than replaying a "
+                "recorded episode",
+                "snapshot and restore are not offered: the driver declares no checkpoint_by_backend, so the "
+                "Gymnasium bridge publishes snapshot_restore=False, and the pinned CartPoleJiminyEnv/BaseJiminyEnv "
+                "define no get_state/set_state methods",
+                "rendering is not exercised: the constructor resolves a default render_mode from the viewer backend "
+                f"but creates no viewer ({GENERIC}:127, {GENERIC}:172-198), and the viewer is created only by render() "
+                f"({GENERIC}:898-917; {SIMULATOR}:763-780), which the bridge never calls",
                 "the served environment is the registered 'cartpole' only "
                 f"({ENV_INIT}:31-38), not the other ids registered by the same module",
-                "no wall-clock pacing: realtime_factor 0 and only ticks advance simulated time",
+                "no wall-clock pacing: realtime_factor 0 and only ticks advance simulated time "
+                f"({GENERIC}:810; the Gymnasium bridge calls env.step once per tick)",
             ],
         },
     }

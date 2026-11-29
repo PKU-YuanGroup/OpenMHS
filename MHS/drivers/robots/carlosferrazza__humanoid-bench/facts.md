@@ -42,15 +42,20 @@ Fidelity contracts (`driver.py`): the class-level `fidelity` describes the analy
 actuators), determinism `seeded` with `seed_control` `parameter` (Python `random.Random`), timestep 20 ms,
 `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps say what the fake does not
 model. `fidelity_by_backend["sim"]` describes the real environment: engine `mujoco:h1-stand-v0`, level F1
-(MuJoCo rigid-body dynamics with contacts, no physical validation), determinism `seeded` with `seed_control`
-`parameter` (numpy's generator seeded by `MujocoEnv.reset`, `humanoid_bench/env.py:229-242`), timestep 20 ms
-(10 frames of 0.002 s, `humanoid_bench/tasks.py:10` and `humanoid_bench/assets/envs/h1_pos_stand.xml:2`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore; its gaps name the unvalidated
-actuator/contact parameters, the single registered task, rendering and the lack of pacing.
+(MuJoCo rigid-body dynamics with contacts, no physical validation), determinism `none` with `seed_control`
+`parameter` (the bridge passes a supplied seed to `env.reset`,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1796-1807`, and `reset_model` draws qpos noise from `self.np_random`,
+`humanoid_bench/env.py:229-242`, but the pin has no replay/state-hash test and the bridge's state hash counts
+episodes, `MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395` and `:1862`), physics timestep 2 ms
+(`humanoid_bench/assets/envs/h1_pos_stand.xml:2`) with a 20 ms control period per tick from `frame_skip=10`
+(`humanoid_bench/tasks.py:10`, `:60-62`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
+restore; its gaps name the ideal position actuators with configured gains, the unset contact parameters, the
+absent sensor-noise model, the unvalidated model, the missing determinism evidence, the single registered task,
+rendering, snapshots and the lack of pacing.
 
 Configuration: `env_module = "humanoid_bench"` imports the module that runs the registration loop
 (`humanoid_bench/__init__.py:1-21`) before `gymnasium.make("h1-stand-v0")`; `env_kwargs = {"render_mode": None}`
-is the constructor's headless switch (`humanoid_bench/env.py:109-114`), so the viewer is not created
+overrides the constructor's default `rgb_array` (`humanoid_bench/env.py:109-114`), so the viewer is not created
 (`humanoid_bench/tasks.py:25-26`). The tree is installed editable (`README.md:30`) because `find_packages()`
 (`setup.py:31`) leaves out `humanoid_bench/dmc_deps` (imported at `humanoid_bench/env.py:9-16`),
 `humanoid_bench/envs` (imported at `humanoid_bench/env.py:27-56`) and the XML assets; the gate then puts the

@@ -55,15 +55,19 @@ kinematics, that it returns a zero orientation placeholder, and that the sim bac
 
 `fidelity_by_backend["sim"]` publishes the real environment's contract: engine `pybullet`, level **F1** (the upstream
 scene is a PyBullet rigid-body simulation with contacts and ECM inverse kinematics), determinism `statistical`
-because the only per-episode draw is the desired goal from numpy's global generator (`surrol/tasks/ecm_reach.py:32`)
-while `seed()` stores a generator that `_sample_goal` never reads (`surrol/gym/surrol_env.py:160-162`), physics
-timestep 1000/240 ms (`surrol/utils/pybullet_utils.py:18-20`), `realtime_factor` 0, clock `lockstep`, reset `full`,
-no snapshot/restore.  The control period is 100 ms: one `env.step` advances `_duration = 0.1` s, i.e. 24 physics
-steps (`surrol/tasks/ecm_env.py:48`, `surrol/gym/surrol_env.py:102`), and one bridge tick is one `env.step`.  Its gaps
-also record that the EGL plugin is loaded on the DIRECT path but rendering is not served
+because the only random draw in the served code is the desired goal from numpy's global generator
+(`surrol/tasks/ecm_reach.py:32`) while `seed()` stores a generator that `_sample_goal` never reads
+(`surrol/gym/surrol_env.py:160-162`) and the bridge's legacy reset calls `env.seed(seed)` before `env.reset()`
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2175`), physics timestep 1000/240 ms
+(`surrol/utils/pybullet_utils.py:18-20`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot/restore.
+The control period is 100 ms: one `env.step` advances `_duration = 0.1` s, i.e. 24 physics steps
+(`surrol/tasks/ecm_env.py:48`, `surrol/gym/surrol_env.py:102`), and one bridge tick is one `env.step`
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1834-1869`).  Its gaps also record that the joints are driven by PyBullet's
+position-control motor with default gains rather than a dVRK actuator model (`surrol/robots/arm.py:136-152`), that
+the EGL plugin is loaded on the DIRECT path but rendering is not served
 (`surrol/gym/surrol_env.py:45-48,148-158`), and that `gym.make`'s `TimeLimit` reports the 50-step limit as `done`,
 which the bridge maps to `terminated` rather than `truncated` (`surrol/gym/__init__.py:43-47`,
-`surrol/gym/surrol_env.py:109-119`).
+`surrol/gym/surrol_env.py:109-119`, `MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028`).
 
 ## Safety
 

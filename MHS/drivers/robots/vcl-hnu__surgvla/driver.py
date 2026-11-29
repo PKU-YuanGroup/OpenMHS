@@ -154,12 +154,15 @@ class SurgVLAECMReach(GymnasiumDriver):
             "determinism": {
                 "kind": "statistical",
                 "seed_control": "none",
-                "notes": "the rigid-body integration repeats for one state and action sequence, but the only "
-                         "per-episode draw is the desired goal from numpy's global generator "
-                         "(surrol/tasks/ecm_reach.py:32); SurRoLEnv.seed stores a gym.utils.seeding generator "
-                         "(surrol/gym/surrol_env.py:160-162) that _sample_goal never reads, so reset(seed=...) does "
-                         "not repeat a goal and the same seed gives a different uniformly drawn goal each episode "
-                         "(surrol/tasks/ecm_reach.py:29-34)",
+                "notes": "the desired goal, the only random draw in the served code, comes from numpy's global "
+                         "generator (surrol/tasks/ecm_reach.py:32); SurRoLEnv.seed stores a gym.utils.seeding "
+                         "generator (surrol/gym/surrol_env.py:160-162) that _sample_goal never reads, and the "
+                         "bridge's legacy reset calls env.seed(seed) before env.reset() "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2175), so reset(seed=...) does not repeat a "
+                         "goal and the same seed gives a different uniformly drawn goal each episode "
+                         "(surrol/tasks/ecm_reach.py:29-34); the bridge's state hash also holds the incrementing "
+                         "episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761,2226), so no hash-equality "
+                         "claim is made",
             },
             "timestep_ms": 1000.0 / 240.0,
             "realtime_factor": 0,
@@ -168,27 +171,39 @@ class SurgVLAECMReach(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "F1: the upstream is a PyBullet rigid-body scene (surrol/gym/surrol_env.py:8,42,64-66 and "
-                "surrol/tasks/ecm_reach.py:25) with contacts and ECM inverse kinematics; no actuator, sensor, noise or "
-                "tissue model is declared, and the model was never validated against a physical ECM",
+                "surrol/tasks/ecm_reach.py:25) with contacts (surrol/assets/ecm/ecm.urdf:91-96,121-126,151-156) and "
+                "ECM inverse kinematics (surrol/tasks/ecm_env.py:138-145, surrol/robots/arm.py:251-269); the joints "
+                "are driven by PyBullet's position-control motor with default gains (surrol/robots/arm.py:136-152), "
+                "not a model of the dVRK actuators, and no sensor, noise or tissue model is declared; the pinned "
+                "source reports no validation against a physical ECM",
                 "the seed path is not a replay control: SurRoLEnv.seed stores gym.utils.seeding.np_random "
                 "(surrol/gym/surrol_env.py:160-162), but ECMReach._sample_goal draws from numpy's global generator "
-                "(surrol/tasks/ecm_reach.py:32), so the same reset seed does not repeat the desired goal or a "
-                "trajectory; determinism is statistical, not seeded",
+                "(surrol/tasks/ecm_reach.py:32); the bridge's legacy reset calls env.seed(seed) before env.reset() "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2175), so the same reset seed does not repeat the desired "
+                "goal, and the observation/state sequence that contains it differs; determinism is statistical, "
+                "not seeded",
                 "no wall-clock pacing: realtime_factor 0 and lockstep; the physics engine advances only when "
                 "SurRoLEnv.step calls step(self._duration) (surrol/gym/surrol_env.py:102), whose loop calls "
-                "p.stepSimulation() int(duration * 240) times (surrol/utils/pybullet_utils.py:18-20).  The physics "
-                "timestep is 1000/240 ms; the control period is 100 ms because EcmEnv overrides _duration to 0.1 "
+                "p.stepSimulation() int(duration * 240) times (surrol/utils/pybullet_utils.py:18-20), i.e. 240 "
+                "engine steps per simulated second (the served code sets no other step).  The physics timestep is "
+                "1000/240 ms; the control period is 100 ms because EcmEnv overrides _duration to 0.1 "
                 "(surrol/tasks/ecm_env.py:48), i.e. 24 physics steps per environment step, and one bridge tick is one "
-                "environment step",
+                "environment step (MHS/sdk/src/mhs/bridge/gymnasium.py:1834-1869)",
                 "reset rebuilds the whole scene (p.resetSimulation, plane, robot and goal sphere, "
-                "surrol/gym/surrol_env.py:121-141) and returns the bare observation through the legacy tuple path: "
-                "step returns the four-value (observation, reward, done, info) (surrol/gym/surrol_env.py:109-119), "
-                "and gym.make's TimeLimit at max_episode_steps=50 (surrol/gym/__init__.py:43-47) reports the episode "
-                "limit as done, which the bridge maps to terminated rather than truncated",
-                "snapshot and restore are not offered: SurRoLEnv exposes no get_state/set_state pair",
+                "surrol/gym/surrol_env.py:121-141) and returns the bare observation "
+                "(surrol/gym/surrol_env.py:141); step returns the legacy four-value (observation, reward, done, "
+                "info) (surrol/gym/surrol_env.py:109-119), and gym.make's TimeLimit at max_episode_steps=50 "
+                "(surrol/gym/__init__.py:43-47) reports the episode limit as done, which the bridge maps to "
+                "terminated rather than truncated (MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028)",
+                "snapshot and restore are not offered: the driver declares no checkpoint profile, and the served "
+                "classes define no get_state/set_state pair (searched surrol/gym/surrol_env.py:23-240, "
+                "surrol/tasks/ecm_env.py:1-172, surrol/tasks/ecm_reach.py:1-60, surrol/robots/ecm.py:1-207 and "
+                "surrol/robots/arm.py:1-329)",
                 "rendering is not part of the served contract: the constructor loads the EGL plugin on the DIRECT "
                 "path (surrol/gym/surrol_env.py:45-48), but SurRoLEnv.render (surrol/gym/surrol_env.py:148-158) is "
-                "never called and no visual or camera fidelity is claimed",
+                "never called (the bridge passes render_mode only when configured and declares no render/image "
+                "capability, MHS/sdk/src/mhs/bridge/gymnasium.py:1178-1181) and no visual or camera fidelity is "
+                "claimed",
             ],
         },
     }

@@ -156,7 +156,7 @@ class MarsExplorer(GymnasiumDriver):
     }
     #: The contract of the real environment that the registration builds (explorer-v01 -> mars_explorer.envs:Explorer,
     #: __init__.py:3-6).  It is the upstream grid world, still F0: one step is one discrete move and the map is drawn
-    #: from numpy's global RNG with no seed (explorer.py:38, randomMapGenerator.py:71-72); reset() rebuilds the full
+    #: from numpy's global RNG with no seed (explorer.py:38, randomMapGenerator.py:71-72, :38-39); reset() rebuilds the full
     #: map, lidar, position and trajectories (explorer.py:38-92), and there is no get_state/set_state pair
     #: (explorer.py:17-221).
     fidelity_by_backend = {
@@ -166,10 +166,12 @@ class MarsExplorer(GymnasiumDriver):
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "The map generator draws obstacle positions and sizes from numpy's global RNG "
-                         "(randomMapGenerator.py:71-72, :81-84) and Explorer.reset() takes no seed and defines no "
-                         "seed() (explorer.py:38), so cap.world.seed.v1 records a seed for the next reset but the "
-                         "upstream environment does not consume it and two resets do not repeat a trajectory.",
+                "notes": "The map generator draws obstacle positions and sizes from numpy's global RNG in the "
+                         "default no-rows/no-columns branch (randomMapGenerator.py:69-72, :30, :38-39; "
+                         "settings.py:15-16); Explorer never reads the inherited np_random generator "
+                         "(explorer.py:17-221) and reset() takes no seed (explorer.py:38), so cap.world.seed.v1 "
+                         "records a seed for the next reset but does not control the map and the same seed alone "
+                         "does not reproduce a reset.",
             },
             "timestep_ms": 0,
             "realtime_factor": 0,
@@ -178,14 +180,17 @@ class MarsExplorer(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "kinematic grid world only: one step is one discrete move to a neighbouring cell, with no forces, "
-                "velocities, contacts, actuator, sensor or noise dynamics (explorer.py:111-141, :207-216); the "
+                "velocities, contacts or actuator dynamics and no sensor noise; the lidar is deterministic "
+                "geometric ray casting (explorer.py:111-141, :155-168, :207-216; lidarSensor.py:20-68); the "
                 "fidelity level is F0",
-                "the map and lidar come from numpy's global RNG and reset() accepts no seed (explorer.py:38, "
-                "randomMapGenerator.py:71-72), so cap.world.seed.v1 is not consumed by the upstream environment",
+                "the map layout that the lidar scans is drawn from numpy's global RNG (randomMapGenerator.py:71-72, "
+                ":38-39) and reset() accepts no seed (explorer.py:38); the MHS seed is recorded for the next reset "
+                "but is not used to draw the map, so cap.world.seed.v1 alone does not reproduce a trajectory",
                 "no wall-clock pacing and no fixed timestep: one step advances timeStep by one control transition "
                 "(explorer.py:164-173, :207-216), so timestep_ms is 0 (an event-driven analytic model)",
-                "the bridge flattens the 21 x 21 x 1 observation array to 441 numbers in the JSON observation; "
-                "cap.world.render.v1 is not bound and the pygame viewer (viewer.py:15) is not modelled",
+                "the bridge serializes the 21 x 21 x 1 observation array (explorer.py:33, settings.py:5) as "
+                "nested lists (441 numbers), not as a rendered frame; cap.world.render.v1 is not bound and the "
+                "pygame viewer behind Explorer.render (viewer.py:15, explorer.py:100-106) is not served",
                 "snapshot and restore are not offered: Explorer exposes no get_state/set_state pair "
                 "(explorer.py:17-221)",
                 "no physical device is modelled and the model was never validated against one",

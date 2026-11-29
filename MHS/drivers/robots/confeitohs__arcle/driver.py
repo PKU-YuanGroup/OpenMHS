@@ -185,10 +185,10 @@ class RawARC(GymnasiumDriver):
                 "kind": "statistical",
                 "seed_control": "none",
                 "notes": "reset(seed) reaches gym.Env.reset (arcle/envs/base.py:70) and sets np_random, but the "
-                         "sub-problem is drawn with the global numpy random generator (arcle/envs/base.py:99 and "
-                         ":104) and Loader.pick uses the same global generator when its rng is None "
-                         "(arcle/loaders/loader.py:45-51), so a seed does not reproduce the initial problem; the "
-                         "transition model itself is deterministic",
+                         "problem index and the sub-problem are drawn uniformly from numpy's global random "
+                         "generator (arcle/loaders/loader.py:49-53 when its rng is None, arcle/envs/base.py:99 "
+                         "and :104), which reset(seed) does not seed, so a seed does not reproduce the initial "
+                         "problem; the transition model itself is deterministic",
             },
             "timestep_ms": 0,
             "realtime_factor": 0,
@@ -197,14 +197,14 @@ class RawARC(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "no physics or continuous time: each tick applies one discrete ARC operation to the 30x30 int8 grid "
-                "(arcle/envs/base.py:121-138), so timestep_ms is 0 (event-driven analytic) and realtime_factor is 0 "
-                "(no wall-clock pacing)",
-                "the initial problem is not reproducible from the reset seed: the sub-problem comes from numpy's "
-                "global random generator (arcle/envs/base.py:99 and :104) and the problem index from Loader.pick's "
-                "global generator (arcle/loaders/loader.py:45-51), so this backend is statistical, not seeded",
-                "the default loader is ARCLoader(train=True) (arcle/envs/arcenv.py:17) and reads the training split "
-                "under arcle/arcs/ARC/data/training (arcle/loaders/loader.py:72-87); the evaluation split is only "
-                "loaded with a non-default ARCLoader(train=False)",
+                "(arcle/envs/arcenv.py:17, :60-76; arcle/envs/base.py:126, :129), so timestep_ms is 0 (event-driven "
+                "analytic) and realtime_factor is 0 (no wall-clock pacing)",
+                "the initial problem is not reproducible from the reset seed: the problem index and the sub-problem "
+                "come from numpy's global random generator (arcle/loaders/loader.py:49-53, arcle/envs/base.py:99 "
+                "and :104), so this backend is statistical, not seeded",
+                "the default loader is ARCLoader(train=True) (arcle/envs/arcenv.py:17, arcle/loaders/loader.py:66-70) "
+                "and reads the training split under arcle/arcs/ARC/data/training (arcle/loaders/loader.py:72-87); "
+                "the evaluation split is only loaded with a non-default ARCLoader(train=False)",
                 "snapshot and restore are not offered: RawARCEnv/AbstractARCEnv define no get_state or set_state "
                 "(arcle/envs/arcenv.py:16-76, arcle/envs/base.py:69-118)",
                 "rendering is not exercised: render_mode defaults to None (arcle/envs/arcenv.py:17) and no window "

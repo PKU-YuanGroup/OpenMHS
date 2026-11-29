@@ -117,7 +117,7 @@ Outputs:
 - reset re-seeds when a seed is given, resets the internal state and returns the new observation (upstream_code: dexpoint/env/rl_env/relocate_env.py:124-150)
 - The object start pose is drawn uniformly in x and y from (-0.1, 0.1) times randomness_scale at the object height (upstream_code: dexpoint/env/sim_env/relocate_env.py:81-88)
 - The target pose is drawn uniformly in x and y from (-0.2, 0.2) times randomness_scale at height 0.25 (upstream_code: dexpoint/env/sim_env/relocate_env.py:91-100)
-- seed installs the random generator and returns [seed] (upstream_code: dexpoint/env/sim_env/base.py:58-60)
+- seed installs the random generator and returns [seed] (upstream_code: dexpoint/env/rl_env/base.py:57-59)
 - The reward gives 0.5 on contact, 10 times the lift clipped to 0..0.2, a 1.0 bonus above 0.02 lift plus 1/(0.04 + target distance), and divides the total by 10 (upstream_code: dexpoint/env/rl_env/relocate_env.py:100-122)
 - The thumb's finger reward scale is 0.04 and the other three tips use 0.01 (upstream_code: dexpoint/env/rl_env/relocate_env.py:52-53)
 - The package requires numpy, transforms3d, gym 0.25.2, sapien 2.1.0, open3d, imageio and torch, and declares Python 3.8 or newer (upstream_code: setup.py:18-27)

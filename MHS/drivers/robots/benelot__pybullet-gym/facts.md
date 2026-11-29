@@ -40,11 +40,21 @@ upstream dynamics with simplified equations and placeholder masses, draws the an
 applies the 1000-step limit itself, and models no rendering or wall-clock pacing.
 
 `fidelity_by_backend["sim"]` publishes the real PyBullet environment instead: engine
-`pybullet-gym:InvertedPendulumPyBulletEnv-v0`, level F1, determinism `seeded` with `seed_control` `parameter` (the
-bridge calls the legacy `env.seed(seed)` before `reset`, `env_bases.py:41-44`, and the robot draws the pole angle from
-that generator, `interted_pendulum.py:16-18`), timestep 16.5 ms (scene timestep 0.0165 s times frame_skip 1,
-`inverted_pendulum_env.py:13-14`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. Its
-gaps state the direct `TORQUE_CONTROL` motor command, one Bullet step per tick, no rendering or bridge checkpoint
+`pybullet-gym:InvertedPendulumPyBulletEnv-v0`, level F1, determinism `none` with `seed_control` `parameter` (the
+bridge's legacy reset path calls `env.seed(seed)` before `reset`, `MHS/sdk/src/mhs/bridge/gymnasium.py:1792-1812`;
+the seed reaches `BaseBulletEnv._seed`,
+`pybulletgym/envs/roboschool/envs/env_bases.py:41-44`, and the robot draws the pole angle from that generator,
+`pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18`; the MHS state hash includes an incrementing
+episode counter, `MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396,1862`, so no hash-equality claim is made), timestep
+16.5 ms (the scene sets `fixedTimeStep` to 0.0165 s with one substep and calls `stepSimulation` once per environment
+step, `pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:13-14`,
+`pybulletgym/envs/roboschool/scenes/scene_bases.py:73,76`), `realtime_factor` 0, clock `lockstep`, reset `full` (the
+environment restores its saved Bullet state on later resets and redraws the pole,
+`pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:16-24`,
+`pybulletgym/envs/roboschool/envs/env_bases.py:41-44`,
+`pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18`), no snapshot and restore. Its gaps state the
+direct `TORQUE_CONTROL` motor command, the disabled contact response
+(`pybulletgym/envs/assets/mjcf/inverted_pendulum.xml:5`), one Bullet step per tick, no rendering or bridge checkpoint
 profile, no wall-clock pacing and no validation against a physical device.
 
 Sim path: `env_module = "pybulletgym.envs"` (the import-time `register(...)` at `pybulletgym/envs/__init__.py:1-10`).

@@ -199,50 +199,52 @@ class ArrayCan(GymnasiumDriver):
     }
     #: The real simulator's contract (spec 05-fidelity FID-002), selected for ``--backend sim``; the class-level
     #: ``fidelity`` above stays the fake's F0 contract.  The sim factory builds the registered task with its default
-    #: ``panda_wristcam`` robot, CPU PhysX physics and no rendering.
+    #: ``panda_wristcam`` robot, CPU PhysX physics and no rendering.  ``timestep_ms`` names the 10 ms PhysX step; one
+    #: environment step is a 50 ms control period of five such steps (FID-015).
     fidelity_by_backend = {
         "sim": {
             "engine": "sapien:PhysX CPU (physx_cpu) in ManiSkill 3.0.1, ArrayCan-v1",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "cap.world.reset.v1(seed) reaches ManiSkill's BaseEnv.reset(seed), which reseeds the main "
-                         "and episode RNG; envs/array_can.py:85-101 draws the can positions and orientations from "
-                         "torch's episode RNG.  The PhysX CPU solver is deterministic for a fixed state and action "
-                         "sequence, but no bit-identical replay across thread scheduling is claimed.",
+                "notes": "cap.world.reset.v1(seed) calls ManiSkill's BaseEnv.reset(seed), which sets the main and "
+                         "episode RNG and seeds torch before _initialize_episode (ManiSkill 3.0.1 "
+                         "mani_skill/envs/sapien_env.py:911-922, :950-953); envs/array_can.py:85-100 draws the "
+                         "can xy positions and orientations from that seeded torch RNG, and cap.world.seed.v1 "
+                         "stores the seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436, "
+                         ":1796-1802).  No determinism kind is claimed: the bridge's state hash includes an "
+                         "incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396), and the "
+                         "source does not establish bit-identical PhysX CPU replay across thread schedules.",
             },
-            "timestep_ms": 50.0,
+            "timestep_ms": 10.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "the sim backend is the real SAPIEN/PhysX CPU ArrayCan-v1 task, not the F0 kinematic fake; the "
-                "class-level fidelity describes the fake",
-                "one cap.world.step.v1 tick is one env.step (one 50 ms control period) and contains five PhysX "
-                "substeps of 10 ms at ManiSkill 3.0.1's 100 Hz sim / 20 Hz control defaults "
-                "(mani_skill/utils/structs/types.py:83-86); the 50 ms timestep_ms is the control period, not the "
-                "10 ms physics timestep",
-                "the first-reset seed is 3, not the bridge default 0: at seed 0 the task's random placement "
-                "already satisfies is_equally_spaced (the two smallest gaps differ by 0.0072, within the 0.01 "
-                "tolerance at envs/array_can.py:111-114), so the first step returns terminated=True "
-                "(envs/array_can.py:128-131) and the conformance probe cannot advance; the seed selects an initial "
-                "episode whose placement is not successful and changes no task code, physics, reward or predicate",
-                "the task's success predicate is evaluated on the current can positions and returned as "
-                "terminated (envs/array_can.py:128-131); an accidentally equal placement can end an episode at "
-                "its first step",
-                "the default robot is panda_wristcam (envs/array_can.py:27); obs_mode='state' adds the TCP and can "
-                "poses but no camera images (envs/array_can.py:140-150), and render_backend='none' disables the "
-                "scene RenderSystem, but SAPIEN still parses the robot's URDF visual materials, so the run needs "
-                "a Vulkan device and uses Mesa's software Vulkan driver (lavapipe) from graphics.txt",
-                "the upstream model path at envs/array_can.py:64 is ../../../assets/models/coke/coke.obj; with "
-                "the pinned tree at /src that walk is /assets/models/coke, which assets.json fills with the "
-                "upstream's own unchanged coke.obj, coke.mtl and coca_cola.jpg (mtllib at models/coke/coke.obj:3, "
-                "map_Kd at models/coke/coke.mtl:22)",
-                "no snapshot or restore: the bridge offers no checkpoint profile for this environment",
-                "no wall-clock pacing: realtime_factor 0 and only commands advance simulated time",
-                "F1, not F3: the model was not validated against a physical robot or a physical can-arraying task",
+                "the observation is state only: obs_mode='state' adds the TCP and can poses but no camera images, "
+                "depth or point cloud (envs/array_can.py:140-150); render_backend='none' disables the scene "
+                "RenderSystem, and cap.world.render.v1 is not bound",
+                "timestep_ms is the 10 ms PhysX physics step, not the control period: ManiSkill 3.0.1 defaults to "
+                "sim_freq 100 and control_freq 20 (mani_skill/utils/structs/types.py:83-86), derives five "
+                "simulation steps per control step (mani_skill/envs/sapien_env.py:279-282), and sets the PhysX "
+                "step to 1/sim_freq (mani_skill/envs/sapien_env.py:1236); one cap.world.step.v1 tick is one "
+                "env.step, a 50 ms control period of five 10 ms PhysX steps "
+                "(mani_skill/envs/sapien_env.py:1132-1136)",
+                "no seeded determinism claim: the reset seed reaches ManiSkill's main and episode RNG and the "
+                "torch draws in envs/array_can.py:85-100, but the bridge's state hash includes an incrementing "
+                "episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396) and no bit-identical PhysX CPU "
+                "replay across resets or thread schedules was established",
+                "F1, not F3: contact and actuator fidelity are not validated: each can uses a convex collision "
+                "mesh (envs/array_can.py:69) with mass and inertia set by the task (envs/array_can.py:59-70), the "
+                "task sets no friction, restitution or contact-solver parameters, and the Panda is ManiSkill's "
+                "default panda_wristcam agent (envs/array_can.py:27) with its default controller; none of these "
+                "was compared with a physical Panda or can, so the model was not validated against a physical "
+                "robot or a physical can-arraying task",
+                "no protocol snapshot or restore: snapshot_restore is false because this driver declares no "
+                "checkpoint_by_backend profile for the sim backend",
+                "no wall-clock pacing: realtime_factor 0 and clock lockstep; only commands advance simulated time",
             ],
         },
     }
