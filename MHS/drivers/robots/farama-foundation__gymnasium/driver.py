@@ -120,17 +120,23 @@ class CartPole(GymnasiumDriver):
             # not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                # CartPoleEnv.reset calls super().reset(seed=seed) (cartpole.py:235), which seeds np_random with
-                # seeding.np_random(seed) (gymnasium/core.py:169-171); the four state values are then drawn from
-                # self.np_random (cartpole.py:243).  step has no random draw (cartpole.py:165-227).  The bridge's
-                # cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
-                "kind": "seeded",
-                "seed_control": "parameter",
-                "notes": "reset(seed) calls super().reset(seed=seed), which seeds self.np_random "
-                         "(gymnasium/core.py:169-171), and draws the four state values from it (cartpole.py:243). "
-                         "step has no random draw (cartpole.py:165-227), so one seed and action sequence repeat a "
-                         "trajectory on this implementation. cap.world.seed.v1 stores the seed for the next reset, "
-                         "so seed_control is parameter",
+                # CartPoleEnv.reset calls super().reset(seed=seed) (cartpole.py:235), which seeds self.np_random
+                # with seeding.np_random(seed) (gymnasium/core.py:170-171); the four state values are then drawn
+                # from self.np_random (cartpole.py:243).  step has no random draw (cartpole.py:165-227), so the
+                # native trajectory is seeded.  No seeded hash-equality claim is made: the Gymnasium bridge mixes
+                # the incrementing episode counter into its state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:
+                # 1388-1396 and :1862), so two resets of one endpoint with the same seed return different state
+                # hashes even though the native trajectory repeats.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the native CartPole trajectory is seeded: reset(seed) calls super().reset(seed=seed), "
+                         "which seeds self.np_random (gymnasium/core.py:170-171), and draws the four state values "
+                         "from it (cartpole.py:243); step has no random draw (cartpole.py:165-227). No seeded "
+                         "hash-equality claim is made: the Gymnasium bridge includes the incrementing episode "
+                         "counter in its state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396, :1862), so "
+                         "two resets of one endpoint with the same seed return different state hashes even though "
+                         "the native trajectory repeats. cap.world.seed.v1 stores a seed for the next reset; a "
+                         "reset may also be given a seed directly",
             },
             # tau = 0.02 s between state updates (cartpole.py:132), applied once per euler step
             # (cartpole.py:186-190).
@@ -148,14 +154,15 @@ class CartPole(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "F1 rigid-body dynamics only: step integrates the cart-pole equations of motion (cartpole.py:177-195) "
-                "with an ideal push of +-force_mag (cartpole.py:171 and :131) on a frictionless track. It has no "
-                "contacts, friction, actuator, sensor or noise model, so F2 is not claimed",
+                "with an ideal push of +-force_mag (cartpole.py:171 and :131) on a frictionless track "
+                "(cartpole.py:27). It has no contacts, friction, actuator, sensor or noise model, so F2 is not claimed",
                 "no wall-clock pacing: realtime_factor 0; one tick advances simulated time by timestep_ms (tau "
                 "0.02 s, cartpole.py:132) only. metadata render_fps 50 (cartpole.py:115-117) is the human "
                 "renderer's rate, not a pacing of step",
                 "the 500-step truncation is the gymnasium TimeLimit wrapper that make adds "
-                "(gymnasium/envs/__init__.py:26-32; gymnasium/wrappers/common.py:130-136), not CartPoleEnv.step, "
-                "which returns truncated False (cartpole.py:226-227)",
+                "(gymnasium/envs/__init__.py:26-32; gymnasium/envs/registration.py:812-816; "
+                "gymnasium/wrappers/common.py:130-136), not CartPoleEnv.step, which returns truncated False "
+                "(cartpole.py:226-227)",
                 "snapshot and restore are not offered: CartPoleEnv defines reset (cartpole.py:229), step (:165) and "
                 "close (:347) and no get_state/set_state",
                 "no physical device is modelled and no physical device was compared: F3 is not claimed",

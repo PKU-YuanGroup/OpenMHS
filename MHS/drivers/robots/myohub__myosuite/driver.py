@@ -117,8 +117,9 @@ class Baoding(GymnasiumDriver):
         ],
     }
     #: The real simulator's own contract, for the ``sim`` backend that ``gymnasium.make`` builds after importing
-    #: ``env_module``.  It does not inherit the fake contract above: the two are different implementations.  Every
-    #: value cites a line of the clone at the pinned commit (2d08f42dfec85278566c95b1d09f5bd67662b3d6).
+    #: ``env_module``.  It does not inherit the fake contract above: the two are different implementations.  Native
+    #: values cite a line of the clone at the pinned commit (2d08f42dfec85278566c95b1d09f5bd67662b3d6); the
+    #: determinism limitation cites the SDK Gymnasium bridge that serves the backend.
     fidelity_by_backend = {
         "sim": {
             # myosuite/envs/myo/tasks/challenge/baoding.py:12 imports mujoco, :139 builds the model, and
@@ -130,21 +131,33 @@ class Baoding(GymnasiumDriver):
             # No sensor or noise model is active, so F2 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                # myosuite/envs/myo/tasks/challenge/baoding.py:502 calls gymnasium.Env.reset(self, seed=seed);
-                # :509 then passes the seeded np_random to reset_task, which draws the goal parameters at :348-415.
-                # The bridge's cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+                # baoding.py:502 calls gymnasium.Env.reset(self, seed=seed); :509 passes the seeded np_random to
+                # reset_task, which draws at :348-415.  The registered P1 passes fixed goal ranges and no object
+                # mass/size/friction range (challenge/__init__.py:504-510; baoding.py:99-101), so the served draws
+                # are constant.  cap.world.seed.v1 stores the seed for the next reset
+                # (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436 and :1796-1802), so seed_control is parameter.
+                # No seeded MHS determinism is claimed: the Gymnasium bridge state hash includes the episode counter
+                # (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397), which reset increments (:1862), so successive
+                # resets of one endpoint with the same seed do not produce identical state hashes.
                 "notes": f"reset(seed) calls gymnasium.Env.reset(self, seed=seed) ({BAODING}:502), and reset_task "
-                         f"then draws the goal radius and time period from that seeded np_random ({BAODING}:509 and "
-                         f":348-415).  cap.world.seed.v1 stores the seed for the next reset, so seed_control is "
-                         "parameter; one MuJoCo build repeats a trajectory for the same seed and actions.",
+                         f"draws from that seeded np_random ({BAODING}:509 and :348-415); the registered P1 passes "
+                         f"fixed goal ranges and no object mass, size or friction range ({REGISTRY}:504-510; "
+                         f"{BAODING}:99-101), so those draws are constant.  cap.world.seed.v1 stores the seed for "
+                         "the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436 and :1796-1802), so "
+                         "seed_control is parameter.  No seeded MHS determinism is claimed: the "
+                         "Gymnasium bridge state hash includes the episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397), which reset increments (:1862), so "
+                         "successive resets of one endpoint with the same seed do not produce identical state "
+                         "hashes.",
             },
-            # myosuite/envs/myo/tasks/challenge/baoding.py:141 sets _ctrl_dt = model.opt.timestep * frame_skip.  The
-            # model timestep is 0.0025 s (myosuite/envs/myo/assets/hand/myohand_baoding.xml:14) and frame_skip
-            # defaults to 10 (baoding.py:93), so one control interval is 25 ms.  gymnasium_env.py:509-510 advances
-            # frame_skip physics substeps per step, so the physics timestep is 2.5 ms (stated in the gaps below).
-            "timestep_ms": 25.0,
+            # The integrator step is model.opt.timestep = 0.0025 s (MODEL:14); baoding.py:141 computes
+            # _ctrl_dt = model.opt.timestep * frame_skip, and frame_skip defaults to 10 (baoding.py:93) because the
+            # P1 registration passes none (REGISTRY:504-510).  gymnasium_env.py:509-510 runs frame_skip mj_step
+            # substeps per environment step, so the physics step is 2.5 ms and the control period is 25 ms
+            # (stated in the gaps below).
+            "timestep_ms": 2.5,
             # Step calls mujoco.mj_step synchronously (myosuite/envs/gymnasium_env.py:510); the environment never
             # sleeps or paces to a wall clock.
             "realtime_factor": 0,
@@ -164,7 +177,7 @@ class Baoding(GymnasiumDriver):
                 f"the 39 hand actuators are MuJoCo muscle actuators ({HAND_ASSETS}:499-538) driven through the "
                 f"sigmoid activation map ({BAODING}:251-254); the muscle model is not validated against a measured "
                 "human hand, and the registered myoChallengeBaodingP1-v1 adds no noise, fatigue or sarcopenia "
-                f"wrapper ({REGISTRY}:500-511)",
+                f"wrapper ({REGISTRY}:25-47 and :500-511)",
                 f"no sensor or noise model: the observations are MuJoCo state quantities read directly ({BAODING}:"
                 "277-289) with no observation noise, delay or sensor calibration, so F2 is not claimed",
                 "no physical device was compared: the hand and ball model is a biomechanical simulation, not a "
@@ -172,12 +185,14 @@ class Baoding(GymnasiumDriver):
                 f"no wall-clock pacing: step calls mujoco.mj_step synchronously and never sleeps ({GYM_ENV}:510), "
                 "so realtime_factor is 0; the upstream states no realtime factor and no wall-clock duration for a "
                 "step",
-                f"timestep_ms 25.0 is the control period (model timestep 0.0025 s at {MODEL}:14 times frame_skip 10 "
-                f"at {BAODING}:93, computed at {BAODING}:141); one step advances 10 physics substeps ({GYM_ENV}:"
-                "509-510), so the physics timestep is 2.5 ms.  The driver declares no timing_by_backend physics-tick "
-                "accounting, so ticks are control steps",
-                f"snapshot and restore are not offered: the environment has no get_state; set_state ({GYM_ENV}:639) "
-                "only writes qpos and qvel, and the driver declares no checkpoint_by_backend",
+                f"timestep_ms 2.5 is the MuJoCo physics integration step (model.opt.timestep 0.0025 s at "
+                f"{MODEL}:14); the served registration passes no frame_skip ({REGISTRY}:504-510), so BaodingEnv's "
+                f"default frame_skip 10 ({BAODING}:93) applies and one environment step calls mj_step(model, data, "
+                f"10) ({GYM_ENV}:509-510), a 25 ms control period (model timestep times frame_skip at "
+                f"{BAODING}:141).  The driver declares no timing_by_backend physics-tick accounting, so "
+                "cap.world.step.v1 ticks are control steps, not the 2.5 ms physics step that timestep_ms names",
+                f"snapshot and restore are not offered: the environment has no get_state; set_state ({GYM_ENV}:"
+                "639-653) only writes qpos and qvel, and the driver declares no checkpoint_by_backend",
             ],
         },
     }

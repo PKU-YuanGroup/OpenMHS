@@ -14,10 +14,10 @@ the bridge imports ``env_module``.  Importing ``gym_quadrotor`` runs ``register(
 registry holds it.  That path needs the upstream package and was not run here.
 
 The class-level ``fidelity`` is the fake backend's contract (F0: a pure-Python stand-in, not the upstream step).
-``fidelity_by_backend["sim"]`` is the real simulator's contract (F1: the clone's own numpy integration
+``fidelity_by_backend["sim"]`` is the real simulator's contract (F1: the clone's own fixed-step numpy integration
 ``gym_quadrotor.dynamics.simulate_quadrotor``).  Every value in both contracts cites a line of the clone at the
-pinned commit (f7eb2fecaad5fcfbf2b8a5b9ef3062b809b64b99).  This package is model-authored and unreviewed: it is
-checked on the fake backend only.
+pinned commit (f7eb2fecaad5fcfbf2b8a5b9ef3062b809b64b99), or the SDK bridge for behavior the clone leaves to it;
+this package is model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -135,33 +135,48 @@ class QuadrotorAttitude(GymnasiumDriver):
     }
     #: The real simulator's contract, selected by ``--backend sim``: an omitted ``backends["sim"]`` is the
     #: Gymnasium family's own ``gym.make(env_id)`` backend, and ``env_module`` registers the id
-    #: (``__init__.py:5`` and ``:19-23``).  Each value cites the upstream line at the pinned commit; the
-    #: class-level ``fidelity`` above is the fake's and is not inherited into this complete entry.
+    #: (``__init__.py:5`` and ``:19-23``).  Each value cites the upstream line at the pinned commit, or the SDK
+    #: bridge for behavior the clone leaves to it; the class-level ``fidelity`` above is the fake's and is not
+    #: inherited into this complete entry.
     #:
     #: engine: the clone's custom numpy step ``simulate_quadrotor`` (dynamics.py:76-100), called with dt 0.02 at
-    #: base.py:49.  fidelity_level: F1, rigid-body rotational dynamics with a rotor-speed lag and no contacts
+    #: base.py:49; its fixed-step updates of position, velocity, angular velocity and attitude are lines 86-100.
+    #: fidelity_level: F1, rigid-body rotational dynamics with a rotor-speed lag and no contacts
     #: (README.md:3-6); contact fidelity is a gap and F2 is not claimed because no sensor or noise model exists.
     #: determinism: ``seed()`` seeds a numpy RandomState through ``gym.utils.seeding.np_random`` (base.py:39-41)
-    #: and reset draws roll, pitch, angular velocity and yaw from it (attitude_env.py:49-55); seed_control is
-    #: parameter because a seed can be set for the next reset.
+    #: and reset draws roll, pitch, angular velocity and yaw from it (attitude_env.py:49-55); the bridge calls
+    #: ``env.seed(seed)`` before the legacy reset when the native reset takes no seed
+    #: (MHS/sdk/src/mhs/bridge/gymnasium.py:1805-1811) and ``cap.world.seed.v1`` stores the seed for the next
+    #: reset (same file, :1427-1436), so seed_control is parameter.  The bridge's state hash also counts the
+    #: episode and tick (same file, :1388-1397) and the episode increments on every reset, so identical state
+    #: hashes from a reset endpoint are not established; determinism is declared none, not seeded.
     #: timestep_ms: one ``simulate_quadrotor(..., 0.02)`` per step call (base.py:49); the metadata's
     #: video.frames_per_second 50 (base.py:13-16) is the rendering rate, not the physics step.
     #: realtime_factor 0, clock lockstep: the step calls the integrator and returns without sleeping
     #: (base.py:43-52); no background clock advances the state.  reset full: reset replaces DynamicsState and
     #: draws a new initial state (base.py:66-71; attitude_env.py:49-55).  snapshot_restore false: the upstream
-    #: has reset and step and no set_state, and no checkpoint profile is declared.
+    #: has reset and step and no set_state, and the bridge serves snapshots only with an explicit
+    #: checkpoint_by_backend profile (MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015), which this driver does not
+    #: declare.
     fidelity_by_backend = {
         "sim": {
-            "engine": "custom:gym_quadrotor.dynamics.simulate_quadrotor (numpy Euler integration)",
+            "engine": "custom:gym_quadrotor.dynamics.simulate_quadrotor (numpy fixed-step integration)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "seed(seed) calls gym.utils.seeding.np_random and stores the resulting numpy RandomState "
-                         "(base.py:39-41); reset draws roll and pitch, the angular velocity and the yaw from that "
-                         "state (attitude_env.py:49-55), so the same seed and actions repeat the trajectory. "
-                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. The "
-                         "fake backend uses Python's random.Random and is a different contract",
+                "notes": "the upstream seed path is complete: seed(seed) reseeds a numpy RandomState through "
+                         "gym.utils.seeding.np_random (base.py:39-41), the bridge calls env.seed(seed) before the "
+                         "legacy reset when the native reset takes no seed "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1805-1811), and reset draws roll, pitch, the "
+                         "angular velocity and the yaw from that state (attitude_env.py:49-55), so the native "
+                         "observation trajectory repeats for one seed. cap.world.seed.v1 stores the seed for the "
+                         "next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436), so seed_control is "
+                         "parameter. The bridge's state hash counts the episode and tick "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397) and the episode increments on every "
+                         "reset, so the same seed and actions on a reset endpoint do not reproduce the earlier "
+                         "state hashes; determinism is declared none, not seeded. The fake backend uses Python's "
+                         "random.Random and is a different contract",
             },
             "timestep_ms": 20.0,
             "realtime_factor": 0,
@@ -169,18 +184,20 @@ class QuadrotorAttitude(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "contact, collision, ground and aerodynamic/wind effects are not modelled: README.md:3-6 restricts "
+                "contact, collision, ground and external wind effects are not modelled: README.md:3-6 restricts "
                 "the simulation to flight physics and says no environment (obstacles, wind) is considered; the "
-                "step integrates only the rotor and rigid-body equations (dynamics.py:76-100), so contact "
-                "fidelity is not claimed",
+                "step integrates only the rotor and rigid-body equations (dynamics.py:76-100), whose aerodynamics "
+                "is limited to the quadratic rotor thrust and the linear translational and rotational drag of "
+                "dynamics.py:23-28, :36-40 and :58-60, so contact fidelity is not claimed",
                 "the linear position and velocity are integrated (dynamics.py:96-97) but immediately reset to "
                 "(0, 0, 1) and zero by ensure_fixed_position (attitude_env.py:27; base.py:154-163); the served "
                 "observation is angular only (attitude_env.py:42-47), so translational and contact dynamics are "
                 "not observable",
                 "the actuator model is the first-order rotor-speed lag (dynamics.py:86-90) with the CopterParams "
-                "defaults (copter.py:8-20); there is no motor voltage/current, battery, blade-flapping or "
-                "aerodynamic model, and no sensor or noise model is present because _get_state returns the state "
-                "directly (attitude_env.py:42-47), so F2 is not claimed",
+                "defaults (copter.py:8-20); there is no motor voltage/current, battery or blade-flapping model, "
+                "and no sensor or noise model is present because _get_state returns the state directly "
+                "(attitude_env.py:42-47), so F2 is not claimed; the aerodynamic model is limited to the rotor "
+                "thrust and drag terms of dynamics.py:23-28, :36-40 and :58-60",
                 "no physical device was compared or validated: the physical parameters are the upstream defaults "
                 "(copter.py:8-20) and there is no F3 validation record",
                 "the upstream states no clock mode or realtime factor: step calls simulate_quadrotor and returns "
@@ -188,12 +205,21 @@ class QuadrotorAttitude(GymnasiumDriver):
                 "a rendering rate, not wall-clock pacing; clock lockstep and realtime_factor 0 describe the served "
                 "call pattern ('not paced'), not a measured rate",
                 "snapshot and restore are not offered: the upstream exposes reset (base.py:66-71) and step "
-                "(base.py:43-52) and no set_state method, and the package declares no checkpoint profile",
+                "(base.py:43-52) and no set_state method; the bridge serves protocol snapshots only with an "
+                "explicit checkpoint_by_backend profile (MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015), and "
+                "this driver declares none",
                 "the observation space is Box(0, 1, (6,)) (attitude_env.py:12), which does not bound the actual "
                 "state (TODO at attitude_env.py:8); observations are published as numbers, not checked against it",
                 "the served environment is gym.make(env_id) with the registration's 500-step TimeLimit "
-                "(__init__.py:19-23); the environment step itself never signals done (attitude_env.py:29), so "
-                "truncation is the wrapper's",
+                "(__init__.py:19-23); the environment step itself never signals done (attitude_env.py:29), so the "
+                "stop is the wrapper's, not the environment's. On the legacy gym four-tuple the bridge maps that "
+                "wrapper done flag to terminated, not truncated "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1659-1665)",
+                "determinism is declared none, not seeded: the upstream seed controls the numpy RandomState "
+                "(base.py:39-41) and the native reset draws from it (attitude_env.py:49-55), but the bridge's "
+                "state hash counts the episode and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397) and "
+                "the episode increments on every reset, so the same seed and actions from a reset endpoint are "
+                "not established to reproduce the earlier state hashes; no replay test was run",
             ],
         },
     }

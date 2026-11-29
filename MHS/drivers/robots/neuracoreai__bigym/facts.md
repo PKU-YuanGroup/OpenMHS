@@ -56,16 +56,20 @@ observations are not modelled.
 
 The real simulator's contract is `fidelity_by_backend["sim"]`: engine
 `mujoco:bigym.envs.cupboards.DrawerTopOpen` (`bigym/bigym_env.py:8`, `:100`; `bigym/action_modes.py:90`, `:250`),
-level F1 (rigid-body dynamics with contacts; no separate actuator, sensor or noise model, so F2 is not claimed),
-determinism `seeded` with `seed_control` `parameter` (`bigym/bigym_env.py:84-88`, `:371-390`, `:392-406`),
+level F1 (rigid-body dynamics with contacts; the MJCF declares the actuators and there is no sensor or noise model,
+and no actuator parameter was validated, so F2 is not claimed), determinism `none` with `seed_control` `parameter`
+(`bigym/bigym_env.py:84-88`, `:371-390`, `:392-406`): a seeded reset seeds numpy and the native trajectory repeats,
+but the Gymnasium bridge's state hash includes an incrementing episode counter
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`, `:1862`), so no whole-path hash equality is claimed.
 `timestep_ms` 2.0 (PHYSICS_DT 0.002 s at `bigym/bigym_env.py:28`, `:100`; one 2 ms control step at the default
 500 Hz, `:25`, `:59`, `:95-98`), `realtime_factor` 0, clock `lockstep` (the step runs synchronously,
 `bigym/bigym_env.py:420-447`, `:466-472`), reset `full` (`bigym/bigym_env.py:392-406`), no snapshot and restore (the
 lifecycle is reset, step and close at `bigym/bigym_env.py:392`, `:420`, `:498`; there is no environment
-`get_state`/`set_state`). Its gaps state that contacts and actuators are MuJoCo's, that no physical device was
-compared, that it is not wall-clock paced, that snapshot and restore are not offered, that the served action space
-depends on the loaded model and action mode, that the default observation has no cameras, and that the upstream
-states no wall-clock duration.
+`get_state`/`set_state`). Its gaps state that contact and actuator fidelity is the loaded MJCF's and unvalidated,
+that no MHS determinism is claimed because of the bridge episode counter, that no physical device was compared,
+that it is not wall-clock paced, that snapshot and restore are not offered, that the served action space depends on
+the loaded model and action mode, that the default observation has no cameras, and that the upstream states no
+wall-clock duration.
 
 Sim backend: the clone does not register `bigym:DrawerTopOpen`. `bigym/__init__.py:3-5` only reads the installed
 version, `bigym/envs/__init__.py:1` is a docstring, and `README.md:82` says to instantiate the task. `driver.py`

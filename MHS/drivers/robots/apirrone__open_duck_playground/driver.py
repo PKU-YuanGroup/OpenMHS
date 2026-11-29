@@ -197,83 +197,105 @@ class OpenDuckMiniV2(MujocoDriver):
     }
     #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
-    #: MujocoBridge imports the pinned ``mujoco`` library and steps the same ``model_xml`` with
-    #: ``mujoco.mj_step``.  Each value cites the upstream line that states it; where the clone states nothing, the
-    #: gaps say so rather than inventing a value.
+    #: MujocoBridge imports the pinned ``mujoco`` library, compiles the same ``model_xml`` and steps it with
+    #: ``mujoco.mj_step``.  The bridge owns the load, reset, step and checkpoint calls; the clone owns the model and
+    #: its inference loop, which this bridge does not run.  Each value cites the clone line that states the model
+    #: fact or the bridge line that executes the served call; where the clone states nothing, the gaps say so
+    #: rather than inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # The upstream imports mujoco (mujoco_infer.py:1) and steps the loaded model with
-            # mujoco.mj_step(self.model, self.data) (mujoco_infer.py:170; MJInferBase also steps at
-            # mujoco_infer_base.py:19).  The served model is the same rough-terrain backlash scene.
+            # The upstream steps the loaded model with mujoco.mj_step(self.model, self.data)
+            # (mujoco_infer.py:170; MJInferBase steps at mujoco_infer_base.py:19).  The served bridge compiles the
+            # same rough-terrain backlash scene with MjModel.from_xml_string and calls the same mujoco.mj_step per
+            # tick (MHS/sdk/src/mhs/bridge/mujoco.py:166, :568).
             "engine": "mujoco:mujoco.mj_step on open_duck_mini_v2 rough terrain backlash",
             # F1: a rigid-body MJCF with a free-floating base (open_duck_mini_v2_backlash.xml:59-61), position
-            # actuators with kp/kv/forcerange (open_duck_mini_v2_backlash.xml:49-50 and :497-512), and collision
-            # geoms meeting an hfield floor with friction 1.0 (scene_rough_terrain_backlash.xml:22-28).  Not F2:
-            # the model declares sensors (open_duck_mini_v2_backlash.xml:26-42) but no sensor or noise model, and
-            # the served bridge publishes only integration state.
+            # actuators with kp/kv/forcerange (open_duck_mini_v2_backlash.xml:49-50 and :497-512), and two foot
+            # collision geoms (open_duck_mini_v2_backlash.xml:20-21, :209, :419) meeting an hfield floor with
+            # friction 1.0 (scene_rough_terrain_backlash.xml:22-28).  Not F2: the actuator and sensor models are
+            # only the MJCF's position servos and sensors (open_duck_mini_v2_backlash.xml:26-42), and the served
+            # inference path adds no sensor noise model.
             "fidelity_level": "F1",
             "determinism": {
                 # No seeding code in the served path: mujoco_infer.py:156-239 runs mj_step on the loaded model
                 # without drawing a random number, and mujoco_infer_base.py:8-19 constructs the model and data
-                # without a seed.  The bridge's reset accepts the class seed but restores model defaults and does
-                # not use it.  The RL environments joystick.py/standing.py use jax.random for their own reset
-                # noise, but they are not this backend.
+                # without a seed.  The bridge's reset accepts a class seed but calls mj_resetData without using
+                # it, and its step path draws nothing (MHS/sdk/src/mhs/bridge/mujoco.py:445, :522-529, :546-570).
+                # The RL environments joystick.py/standing.py use jax.random for their own reset noise, but they
+                # are not this backend.
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no seed control or determinism claim for the MuJoCo inference path; "
                          "mujoco_infer.py:156-239 steps the loaded model without drawing a random number, and "
                          "mujoco_infer_base.py:8-19 constructs it without a seed. cap.world.reset.v1 accepts a seed "
                          "for the class contract but the bridge restores the model defaults with mj_resetData and "
-                         "does not use it, so no seed selects or replays a trajectory. MuJoCo itself repeats a "
-                         "fixed build, model and control sequence from one state, which this clone does not state",
+                         "does not use it (MHS/sdk/src/mhs/bridge/mujoco.py:522-529), so no seed selects or "
+                         "replays a trajectory; no deterministic replay was tested.",
             },
-            # mujoco_infer_base.py:15 sets sim_dt = 0.002 s and :17 assigns it to model.opt.timestep; :16 sets
-            # decimation = 10, so the upstream policy runs every 20 ms of simulated time.  timestep_ms names the
-            # physics step (2 ms), not the control period.  The served model_xml sets no <option timestep>
-            # (open_duck_mini_v2_backlash.xml:6-8), so the bridge compiles MuJoCo's library default 0.002 s too.
+            # mujoco_infer_base.py:15 sets sim_dt = 0.002 s and :17 assigns it to model.opt.timestep on the same
+            # scene; :16 sets decimation = 10, so the upstream policy runs every 20 ms of simulated time.
+            # timestep_ms names that physics step (2 ms), not the control period.  The served model_xml sets no
+            # <option timestep> (open_duck_mini_v2_backlash.xml:6-8), so the bridge compiles MuJoCo's library
+            # default 0.002 s too and reads it from model.opt.timestep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:178-181; the derived fidelity at
+            # MHS/sdk/src/mhs/driver/families.py:2178-2189 publishes the same value).
             "timestep_ms": 2.0,
-            # The served bridge advances only on cap.world.step.v1 and never sleeps.  The upstream inference loop
-            # does sleep the remaining model timestep after each mj_step (mujoco_infer.py:235-239), but this backend
-            # does not run that viewer/policy loop; realtime_factor 0 means the served simulator is not wall-clock
-            # paced.  See the gap below.
+            # The served bridge advances only on cap.world.step.v1 and never sleeps
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570).  The upstream inference loop does sleep the remaining
+            # model timestep after each mj_step (mujoco_infer.py:235-239), but this backend does not run that
+            # viewer/policy loop; realtime_factor 0 means the served simulator is not wall-clock paced.  See the
+            # gap below.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step; the model declares no clock, and the
-            # upstream loop also steps once per iteration (mujoco_infer.py:165-170).
+            # Simulated time advances only inside the served step's mj_step; the bridge has no internal clock
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), and the upstream loop also steps once per iteration
+            # (mujoco_infer.py:165-170).  The MuJoCo family declares clock lockstep.
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward: full model defaults, not the upstream's home keyframe
-            # initialization (mujoco_infer_base.py:118-128, scene_rough_terrain_backlash.xml:32-74).
+            # The bridge's reset is mj_resetData + mj_forward: full model defaults
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:522-529), not the upstream's home keyframe initialization
+            # (mujoco_infer_base.py:118-128, scene_rough_terrain_backlash.xml:32-74).
             "reset": "full",
             # sim.lock.json resolves mujoco==4.0.1, whose mj_getState/mj_setState the bridge's integration
-            # checkpoint uses.  The model file states nothing about snapshots.
+            # checkpoint uses (MHS/sdk/src/mhs/bridge/mujoco.py:608-616, :785-812).  The model file states
+            # nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: contacts, the hfield floor (scene_rough_terrain_backlash.xml:22-28), "
-                "the free base (open_duck_mini_v2_backlash.xml:59-61), the position actuators "
-                "(open_duck_mini_v2_backlash.xml:49-50 and :497-512) and the backlash joints "
-                "(open_duck_mini_v2_backlash.xml:52-55) are the model's; no actuator, sensor or noise model is "
-                "identified beyond the MJCF, so F2 is not claimed",
+                "F1 rigid-body dynamics only: the contacts, the hfield floor "
+                "(scene_rough_terrain_backlash.xml:22-28), the free base (open_duck_mini_v2_backlash.xml:59-61), "
+                "the position actuators (open_duck_mini_v2_backlash.xml:49-50 and :497-512) and the backlash "
+                "joints (open_duck_mini_v2_backlash.xml:52-55) are the MJCF's; the actuator model is the MJCF's "
+                "position servo (kp 17.11, kv 0.0, forcerange -3.23 3.23) and the sensors are the MJCF's "
+                "(open_duck_mini_v2_backlash.xml:26-42); the served inference path adds no sensor noise model, "
+                "so F2 is not claimed",
+                "only the two foot collision geoms (open_duck_mini_v2_backlash.xml:20-21, :209, :419) collide "
+                "with the hfield floor; every other robot geom is visual-only (contype 0, conaffinity 0, "
+                "open_duck_mini_v2_backlash.xml:17-18), so body and arm collisions are not modelled and the two "
+                "feet are the only robot collision pair",
                 "the model declares gyro, accelerometer, upvector, foot position and velocity and related sensors "
-                "(open_duck_mini_v2_backlash.xml:26-42), but the served bridge publishes only time, qpos, qvel, ctrl "
-                "and a checkpoint, and the clone states no sensor noise model",
-                "the MJCF sets no timestep (open_duck_mini_v2_backlash.xml:6-8); 2 ms is the upstream sim_dt at "
-                "mujoco_infer_base.py:15 assigned at :17 and also MuJoCo's library default used by the served "
-                "bridge, so the model text itself states no value",
+                "(open_duck_mini_v2_backlash.xml:26-42), but the served bridge publishes only the integration state "
+                "(time, qpos, qvel, ctrl, tick, timestep_ms, seed and a native checkpoint) and no sensor reading "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:475-507); the served inference path adds no sensor noise model",
+                "the MJCF sets no timestep (open_duck_mini_v2_backlash.xml:6-8); 2 ms is the upstream inference "
+                "path's sim_dt at mujoco_infer_base.py:15, assigned to model.opt.timestep at :17, and also the "
+                "MuJoCo library default the served bridge reads from the compiled model "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:178-181), so the model text itself states no value",
                 "the clone states no seed control or determinism claim for the MuJoCo inference path "
                 "(mujoco_infer.py:156-239 and mujoco_infer_base.py:8-19), so determinism.kind none is the absence of "
                 "a claim; no deterministic replay was tested",
                 "the upstream separates the physics step from the policy period: decimation = 10 "
                 "(mujoco_infer_base.py:16) and the policy runs every 10 mj_step calls (mujoco_infer.py:170-174), a "
                 "20 ms control period; cap.world.step.v1 advances the 2 ms physics step per tick and runs no policy",
-                "the served reset restores model defaults; the upstream sets qpos and ctrl from the scene's home "
-                "keyframe before its loop (mujoco_infer_base.py:118-128, scene_rough_terrain_backlash.xml:32-74)",
-                "no wall-clock pacing in the served backend (realtime_factor 0): the upstream inference loop sleeps "
-                "the remaining model timestep after each mj_step (mujoco_infer.py:235-239), but this driver's "
-                "lockstep bridge does not run that loop",
+                "the served reset restores model defaults (MHS/sdk/src/mhs/bridge/mujoco.py:522-529); the upstream "
+                "sets qpos and ctrl from the scene's home keyframe before its loop (mujoco_infer_base.py:118-128, "
+                "scene_rough_terrain_backlash.xml:32-74)",
+                "no wall-clock pacing in the served backend (realtime_factor 0): the bridge steps only on command "
+                "and never sleeps (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), while the upstream inference loop "
+                "sleeps the remaining model timestep after each mj_step (mujoco_infer.py:235-239)",
                 "the upstream's viewer, ONNX policy, action filter, motor-speed limits, observation and reward "
                 "pipeline (mujoco_infer.py:33-43 and :156-239) are not served; this backend steps the MuJoCo world "
                 "and exposes its integration state",
                 "snapshot/restore is the SDK bridge's integration-state codec (sim.lock.json resolves mujoco "
-                "4.0.1), not a model feature; it does not certify callbacks, plugins, RNG or hardware fidelity",
+                "4.0.1; MHS/sdk/src/mhs/bridge/mujoco.py:608-616, :785-812), not a model feature; it does not "
+                "certify callbacks, plugins, RNG or hardware fidelity",
                 "the model's inertia, damping, frictionloss, armature, actuator gains and ranges were not measured "
                 "against a physical Open Duck Mini V2: no physical device was compared, so F3 is not claimed",
             ],

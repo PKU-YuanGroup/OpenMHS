@@ -48,13 +48,17 @@ and that the 200-step TimeLimit wrapper is not reproduced.
 
 Fidelity contract on the sim backend (`driver.py`, `fidelity_by_backend["sim"]`): engine
 `tds:Tiny Differentiable Simulator (tds::forward_dynamics + tds::integrate_euler)`
-(`cartpole_environment2.h:86-93`, on the URDF multibody parsed at `:46-53`), level F1, determinism `seeded` with
-`seed_control` `parameter` (`std::srand` at `cartpole_environment2.h:216-219`, `std::rand` reset at `:182-192`,
-wrapper seed at `cartpole_tds_env.py:49-55`), timestep 1000/60 ms with `num_timesteps` 1 (`cartpole_environment2.h:26-27`),
+(`cartpole_environment2.h:86-93`, on the URDF multibody parsed at `:46-53`), level F1, determinism `none` with
+`seed_control` `parameter`: the native reset is seeded (`std::srand` at `cartpole_environment2.h:216-219`,
+`std::rand` reset at `:182-192`, wrapper seed at `cartpole_tds_env.py:49-55`) and `step` draws no random numbers,
+but the Gymnasium bridge's state hash includes the incrementing episode counter
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397`, `:1862`), so identical state hashes across successive seeded
+resets are not established.  Timestep 1000/60 ms with `num_timesteps` 1 (`cartpole_environment2.h:26-27`),
 `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.  Its gaps say that no contact solver,
 actuator model or sensor/noise model runs, that the declared observation order differs from the returned
 `[q0, q1, qd0, qd1]` order, that the 200-step episode limit is the gym TimeLimit wrapper, that there is no
-snapshot/restore or wall-clock pacing, and that no physical device was modelled or compared.
+snapshot/restore or wall-clock pacing, that the MHS state hashes are not repeatable across successive seeded resets
+(the native trajectory is), and that no physical device was modelled or compared.
 
 Mock path: the card prefers `upstream-sim`; the upstream simulator is the `sim` backend that GymnasiumDriver opens
 with `gym.make("CartpolePyTinyDiffSim-v0")` after the driver's `env_module` imports `tds_environments`

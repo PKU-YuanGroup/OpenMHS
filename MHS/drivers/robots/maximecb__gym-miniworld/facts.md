@@ -48,16 +48,23 @@ Fidelity contract (`driver.py`): this package serves two different implementatio
   upstream simulator; the gaps name all of that.
 - `fidelity_by_backend["sim"]` (the real simulator opened by `gymnasium.make("MiniWorld-Maze-v0")`): engine
   `custom:miniworld.MiniWorldEnv` (Python/NumPy kinematic entity updates, pyglet/OpenGL rendering, no physics engine;
-  `miniworld/miniworld.py:620-668` and `:670-730`, `setup.py:59-63`, `README.md:22-23`), level F0 (positions and state
-  transitions are set directly; `README.md:43-45`), determinism `seeded` with `seed_control` `parameter` (`reset` calls
+  `README.md:22-23`, `setup.py:59-63`, `miniworld/miniworld.py:507-508`, `:620-668`, `:670-730` and `:1177-1221`), level
+  F0 (positions and state transitions are set directly at `miniworld/miniworld.py:620-668` and `:670-730`; the upstream
+  calls its physics very basic at `README.md:43-45`), determinism `none` with `seed_control` `parameter` (`reset` calls
   `gymnasium.Env.reset(seed=seed)` at `miniworld/miniworld.py:551`, and the maze and placement draw from
   `self.np_random` at `miniworld/envs/maze.py:112-120` and `miniworld/miniworld.py:878-901`; `domain_rand` is False at
-  `miniworld/miniworld.py:478`, so `step` has no randomness). `timestep_ms` 0: upstream states no simulated timestep
-  and one step is one discrete action (`miniworld/miniworld.py:670-730`); the only timing constant is metadata
-  `render_fps` 30 for rendering/video (`miniworld/miniworld.py:443-448`). `realtime_factor` 0 (no wall-clock pacing),
-  clock `lockstep`, reset `full` (`miniworld/miniworld.py:551-604`), no snapshot/restore (the clone defines `reset`,
-  `step`, `render_obs` and `close` and no `get_state`/`set_state`), and gaps stating the missing dynamics and sensor
-  models and that no physical device was compared.
+  `miniworld/miniworld.py:478`, so `step` has no randomness and the native state repeats for a seed. The Gymnasium
+  bridge `state_hash` counts the episode and tick (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397` and `:1862`), so
+  successive resets of one endpoint do not produce identical hashes, and no whole-path determinism is claimed;
+  `cap.world.seed.v1` stores the seed for the next reset (`MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436` and
+  `:1796-1802`), so `seed_control` is `parameter`). `timestep_ms` 0: upstream states no simulated timestep and one step
+  is one discrete action (`miniworld/miniworld.py:670-730`); the only timing constant is metadata `render_fps` 30 for
+  rendering/video (`miniworld/miniworld.py:443-448`). `realtime_factor` 0 (no wall-clock pacing), clock `lockstep`,
+  reset `full` (`miniworld/miniworld.py:551-604`), no snapshot/restore (the Gymnasium bridge serves snapshots only with
+  an explicit `json_state_v1` checkpoint profile, `MHS/sdk/src/mhs/bridge/gymnasium.py:991-998` and `:1013-1015`,
+  which this driver does not declare; the clone defines `reset`, `step`, `render_obs` and `close` and no
+  `get_state`/`set_state`), and gaps stating the missing dynamics, the ideal rendered camera with no noise, lens or
+  exposure model, the unestablished whole-path hash equality, and that no physical device was compared.
 
 `timestep_ms` 0 is not a physics timestep: the upstream states none. `realtime_factor` 0 is not a measurement: the
 upstream states no wall-clock pacing and `step` never sleeps.

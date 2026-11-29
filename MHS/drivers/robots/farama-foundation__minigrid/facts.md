@@ -42,8 +42,9 @@ run here; its evidence is the orchestrator's run.
 
 The class-level `fidelity` is the fake backend's own F0 contract (a pure Python stand-in that never calls the
 upstream transition); `fidelity_by_backend["sim"]` is the real simulator's F0 contract (turn-based grid transitions
-with no physics engine, a seeded numpy generator, no simulated timestep, a full reset and no snapshot/restore). The
-two backends therefore publish different contracts even though both model the same turn-based world.
+with no physics engine, a numpy generator seeded by the reset seed but determinism `none` because the MHS bridge
+state hash counts the episode, no simulated timestep, a full reset and no snapshot/restore). The two backends
+therefore publish different contracts even though both model the same turn-based world.
 
 Not covered by this package (driver pack, one environment per package):
 

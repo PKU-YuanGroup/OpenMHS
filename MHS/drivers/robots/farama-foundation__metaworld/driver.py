@@ -123,8 +123,8 @@ class MetaWorldAssembly(GymnasiumDriver):
     #: The real simulator's complete contract (MHS-005 section 2.3 F1; driver-authoring.md, the
     #: ``fidelity_by_backend`` paragraph).  ``sim`` is not in ``backends``, so ``GymnasiumDriver.open_native``
     #: imports ``env_module`` and builds ``gymnasium.make("Meta-World/goal_observable", env_name="assembly-v3",
-    #: seed=0)``, which returns the real ``SawyerNutAssemblyEnvV3``.  Its step is ``SawyerXYZEnv.step``
-    #: (metaworld/sawyer_xyz_env.py:580-642) -> ``do_simulation`` (:595) inherited from
+    #: seed=0)``, which returns the observable-goal subclass of ``SawyerNutAssemblyEnvV3``.  Its step is
+    #: ``SawyerXYZEnv.step`` (metaworld/sawyer_xyz_env.py:580-642) -> ``do_simulation`` (:595) inherited from
     #: gymnasium.envs.mujoco.MujocoEnv (:13 and :25), which integrates the MuJoCo model with ``mj_step``.
     #: Every value cites the upstream line that states it; where the clone states nothing, the gaps say so.
     fidelity_by_backend = {
@@ -136,20 +136,27 @@ class MetaWorldAssembly(GymnasiumDriver):
             # F1: SawyerNutAssemblyEnvV3 loads sawyer_assembly_peg.xml
             # (metaworld/envs/sawyer_assembly_peg_v3.py:66-67), which includes basic_scene.xml
             # (metaworld/assets/sawyer_xyz/sawyer_assembly_peg.xml:3), and MuJoCo integrates its rigid bodies and
-            # contacts through step/do_simulation (metaworld/sawyer_xyz_env.py:595). No validated actuator, sensor
-            # or noise model is declared, so F2 is not claimed.
+            # contacts through step/do_simulation (metaworld/sawyer_xyz_env.py:595). The model declares only the
+            # gripper's two position servos (sawyer_assembly_peg.xml:22-25) and no sensor or noise model, so F2
+            # is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "Meta-World/goal_observable passes env_kwargs seed 0 to the observable-goal wrapper "
-                         "(metaworld/__init__.py:696-706); the wrapper seeds numpy before construction and calls "
-                         "env.seed(seed) after the first reset (metaworld/env_dict.py:184-199), and seed() seeds "
-                         "np_random and the action, observation and goal spaces "
-                         "(metaworld/sawyer_xyz_env.py:275-290). SawyerXYZEnv.reset ignores its seed and options "
+                "notes": "No whole-path determinism claim. Meta-World/goal_observable passes env_kwargs seed 0 to "
+                         "the observable-goal wrapper (metaworld/__init__.py:696-706). The wrapper seeds global "
+                         "numpy before construction and calls env.seed(seed) after the first reset "
+                         "(metaworld/env_dict.py:184-199); the first reset draws the task start from global numpy "
+                         "(metaworld/sawyer_xyz_env.py:711-719), while env.seed() seeds np_random and the spaces "
+                         "(metaworld/sawyer_xyz_env.py:275-290) and _get_state_rand_vec uses np_random only when "
+                         "seeded_rand_vec is true, which is False by default (:202, :702-710). The wrapper then "
+                         "sets _freeze_rand_vec=True (metaworld/env_dict.py:196), so later resets reuse "
+                         "_last_rand_vec. SawyerXYZEnv.reset ignores its seed and options "
                          "(metaworld/sawyer_xyz_env.py:664-682), so cap.world.seed.v1 and the seed of "
-                         "cap.world.reset.v1 are recorded by the bridge but cannot reseed the upstream environment; "
-                         "the construction seed is the only seed control.",
+                         "cap.world.reset.v1 are recorded by the bridge but cannot reseed the environment; the "
+                         "construction seed is the only seed control. No determinism test was run, and the MHS "
+                         "Gymnasium bridge's state_hash includes the tick and an incrementing episode counter, so "
+                         "successive resets of one endpoint do not compare even when the native trajectory repeats.",
             },
             # The scene's <option timestep='0.0025'> is the MuJoCo physics step
             # (metaworld/assets/scene/basic_scene.xml:2); step() calls do_simulation with n_frames=frame_skip
@@ -169,9 +176,10 @@ class MetaWorldAssembly(GymnasiumDriver):
             # (metaworld/sawyer_xyz_env.py:87-107), not the bridge's JSON checkpoint pair.
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body dynamics only: MuJoCo integrates the task's rigid bodies and contacts, but there is "
-                "no validated actuator, sensor or noise model (F2 is not claimed), and no physical Sawyer arm or "
-                "assembly task was compared",
+                "F1 rigid-body dynamics only: MuJoCo integrates the task's rigid bodies and contacts, including "
+                "the free RoundNut and the assembly peg; the model declares only the gripper's two position "
+                "servos (metaworld/assets/sawyer_xyz/sawyer_assembly_peg.xml:10-25) and no sensor or noise model, "
+                "so F2 is not claimed",
                 "the physics timestep is 2.5 ms (metaworld/assets/scene/basic_scene.xml:2) but step() advances "
                 "frame_skip=5 frames (metaworld/sawyer_xyz_env.py:175-183 and :595), so one cap.world.step.v1 tick "
                 "is a 12.5 ms control period; timestep_ms names the physics timestep (FID-015)",
@@ -186,7 +194,8 @@ class MetaWorldAssembly(GymnasiumDriver):
                 "the engine step is the installed gymnasium.envs.mujoco.MujocoEnv.do_simulation "
                 "(metaworld/sawyer_xyz_env.py:13, :25 and :595), not a line of this clone, so the exact mj_step "
                 "call cannot be cited from the pin",
-                "no physical device is modelled and no hardware counterpart was measured",
+                "no specific physical Sawyer arm or assembly task was compared with the model, and no hardware "
+                "counterpart was measured",
             ],
         },
     }

@@ -117,13 +117,15 @@ class MenageriePiper(MujocoDriver):
     #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
     #: MujocoBridge imports the pinned ``mujoco`` library and steps the same model with ``mujoco.mj_step``.  Each
-    #: value cites the upstream line that states it; where the clone states nothing, the gaps say so rather than
-    #: inventing a value.
+    #: value cites the line that states it: the upstream clone where it does, and the SDK bridge or the sim lock
+    #: for behavior the clone leaves to the engine; where the clone states nothing, the gaps say so.
     fidelity_by_backend = {
         "sim": {
-            # The model is MJCF for MuJoCo: piper.xml:1 is <mujoco model="piper_description">, scene.xml:1-2 is
-            # <mujoco model="piper_scene"> including it, and README.md:4 requires MuJoCo 2.3.4 or later. The clone
-            # has no controller or step loop; the SDK bridge supplies the step, mujoco.mj_step.
+            # The model is MJCF for MuJoCo: piper.xml:1 is <mujoco model="piper_description"> and scene.xml:1-2
+            # is <mujoco model="piper_scene"> including it.  The clone states no MuJoCo version (README.md:4 only
+            # gives the minimum 2.3.4); sim.lock.json:38 pins mujoco==3.17.0.  The clone has no controller or step
+            # loop; the SDK bridge loads the scene and supplies the step, mujoco.mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:160-181, :546-568).
             "engine": "mujoco:piper_scene (mujoco.mj_step on agilex_piper/scene.xml)",
             # F1: a rigid-body MJCF whose collision geoms (piper.xml:124 and below) meet the scene's floor
             # (scene.xml:19), with position servos (piper.xml:262-269). Not F2: the model declares no sensor or
@@ -131,7 +133,8 @@ class MenageriePiper(MujocoDriver):
             "fidelity_level": "F1",
             "determinism": {
                 # The clone states no seed control and no determinism claim. The bridge's reset is mj_resetData +
-                # mj_forward and takes no seed, so no seed selects or replays a trajectory.
+                # mj_forward and takes no seed, and its capabilities publish determinism none
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:449-462, :526-529), so no seed selects or replays a trajectory.
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no seed control and no determinism claim for this model; "
@@ -141,27 +144,39 @@ class MenageriePiper(MujocoDriver):
                          "clone does not state",
             },
             # piper.xml:4 is <option integrator="implicitfast" cone="elliptic" impratio="10"/> with no timestep;
-            # MuJoCo then compiles its library default 0.002 s. The clone does not state the number (see gaps).
+            # the bridge reads model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:180-181) from the pinned
+            # mujoco 3.17.0 (sim.lock.json:38), whose library default is 0.002 s.  The clone does not state the
+            # number (see gaps).
             "timestep_ms": 2.0,
             # The clone has no step loop or pacing; the SDK bridge calls mj_step as fast as the caller steps and
-            # does not sleep, so simulated seconds per wall-clock second are not modelled.
+            # does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-568), so simulated seconds per wall-clock second
+            # are not modelled.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step; the model declares no clock.
+            # Simulated time advances only inside the served step's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568); the model declares no clock.
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward: the full model defaults (qpos, qvel, ctrl, time), not
-            # the home keyframe at piper.xml:272-273.
+            # The bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-527): the full
+            # model defaults (qpos, qvel, ctrl, time), not the home keyframe at piper.xml:272-273.
             "reset": "full",
-            # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState, so the
-            # bridge restores mjSTATE_INTEGRATION. The model file states nothing about snapshots.
+            # The pinned mujoco (sim.lock.json:38 resolves mujoco==3.17.0) provides mj_getState/mj_setState, so the
+            # bridge restores mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :785-812). The model
+            # file states nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics only: contacts and the position servos are the MJCF's (collision geoms and "
                 "floor at piper.xml:124 and scene.xml:19; kp/kv at piper.xml:263-269), and no actuator, sensor or "
                 "noise model beyond them is declared, so F2 is not claimed",
-                "contact, friction, inertia and actuator parameters are those of the model file (piper.xml:8-13, "
-                ":258-259, :262-269) and were not compared with a physical PiPER; no physical device was measured",
-                "the clone states no timestep: piper.xml:4 sets the integrator, cone and impratio but no timestep, "
-                "so the declared 2 ms is MuJoCo's library default and not an upstream value",
+                "the model sets joint frictionloss and armature (piper.xml:8-13), the body inertias (:121-127, "
+                ":132-133, :169-170, :202-203, :212-213, :224-225, :230-231, :238-239), the base/link1 contact "
+                "exclude (:254-255) and the position servo inheritrange, forcerange and kp/kv (:9-13, :262-269); "
+                "the collision geoms' contact friction, condim, solref and solimp are MuJoCo defaults because the "
+                "collision class (:17-19) and geoms (:124, :130, :167, :200, :210, :222, :228, :234-235, :242-243) "
+                "state none. None of these parameters was compared with a physical PiPER, and no physical device "
+                "was measured",
+                "the pinned source does not state the timestep: piper.xml:1-275 and scene.xml:1-21 (searched) "
+                "have no <option timestep>; piper.xml:4 sets only the integrator, cone and impratio, so the 2 ms "
+                "is the pinned mujoco 3.17.0 library default that the bridge reads from model.opt.timestep "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:180-181; sim.lock.json:38), not a line of the clone",
                 "the clone states no seed control or determinism claim; the served reset restores the model "
                 "defaults with mj_resetData/mj_forward, not the home keyframe (piper.xml:272-273), and takes no seed "
                 "that changes a trajectory",
@@ -170,8 +185,9 @@ class MenageriePiper(MujocoDriver):
                 "certify callbacks, plugins, RNG or hardware fidelity",
                 "the upstream is a model description with no controller, environment or reward; this package serves "
                 "the bare MJCF through the MuJoCo bridge, whose step is mujoco.mj_step",
-                "no rendering is served: the bridge exposes time, qpos, qvel and ctrl, not the scene's textures, "
-                "cameras or a rendered image",
+                "no rendering is served: the bridge exposes time, qpos, qvel and ctrl "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:467-498), not the scene's textures, skybox, lights or a "
+                "rendered image (scene.xml:4-15, :19)",
                 "the fake backend is the separate F0 stand-in (fake.py) and was not compared with the real simulator",
             ],
         },

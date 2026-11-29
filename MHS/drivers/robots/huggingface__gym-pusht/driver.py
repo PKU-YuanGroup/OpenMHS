@@ -23,9 +23,10 @@ The class-level ``fidelity`` attribute is the fake backend's contract (spec 05-f
 stand-in that never calls ``pymunk.Space.step``, so it has no rigid-body dynamics and is F0.
 ``fidelity_by_backend["sim"]`` is the real simulator's own contract: ``gymnasium.make`` builds the registered
 environment, whose ``pymunk.Space`` is the Chipmunk2D rigid-body engine (``gym_pusht/envs/pusht.py:14``, ``:430``
-and ``:253``), so that backend is F1.  Every constant and rule cites a line of the clone at the pinned commit
-(1dce32970bc3d25e7fad5872c3020159bc5eb31f).  This package is model-authored and unreviewed: it is checked on the
-fake backend only.
+and ``:253``), so that backend is F1.  Every upstream value cites a line of the clone at the pinned commit
+(1dce32970bc3d25e7fad5872c3020159bc5eb31f); bridge behavior that is not upstream code cites
+``MHS/sdk/src/mhs/bridge/gymnasium.py``.  This package is model-authored and unreviewed: it is checked on the fake
+backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -142,7 +143,8 @@ class PushT(GymnasiumDriver):
     }
     #: The sim backend's own contract.  ``sim`` is not a ``backends`` entry, so ``GymnasiumDriver.open_native``
     #: returns None and the bridge builds the registered environment with ``gymnasium.make``: the real
-    #: ``gym_pusht/PushT-v0``.  Each value cites the line of the clone at the pinned commit that states it.
+    #: ``gym_pusht/PushT-v0``.  Each upstream value cites the line of the clone at the pinned commit that states
+    #: it; bridge behavior that is not upstream code cites ``MHS/sdk/src/mhs/bridge/gymnasium.py``.
     fidelity_by_backend = {
         "sim": {
             # pymunk is imported at :14, the space is built at :430 and stepped at :253; pymunk is the Python
@@ -153,19 +155,28 @@ class PushT(GymnasiumDriver):
             # noise model, so F2 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                # reset calls gymnasium Env.reset(seed) at :269 and draws the start poses from that generator at
-                # :276-284; cap.world.seed.v1 stores the seed for the next reset.
-                "notes": "reset(seed) seeds the environment's np_random through gymnasium Env.reset "
-                         "(gym_pusht/envs/pusht.py:268-269), and reset draws the agent and block start poses from "
-                         "that generator (gym_pusht/envs/pusht.py:276-284); cap.world.seed.v1 stores the seed for "
-                         "the next reset.  The source states no bit-exact replay guarantee across pymunk/Chipmunk2D "
-                         "versions or platforms",
+                # reset calls gymnasium Env.reset(seed) at :269, which seeds np_random, and draws the start poses
+                # from it at :276-284; step draws no random number at :240-253.  cap.world.seed.v1 stores the seed
+                # for the next reset.  No seeded determinism is claimed: the bridge state hash counts the episode
+                # (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862).
+                "notes": "the native trajectory is seeded: reset(seed) calls gymnasium Env.reset "
+                         "(gym_pusht/envs/pusht.py:268-269), which seeds np_random, and reset draws the agent and "
+                         "block start poses from that generator (gym_pusht/envs/pusht.py:276-284); step draws no "
+                         "random number (gym_pusht/envs/pusht.py:240-253).  cap.world.seed.v1 stores a seed for "
+                         "the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436 and :1796-1802), so "
+                         "seed_control is parameter, but no seeded determinism is claimed: the bridge state hash "
+                         "includes the incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:"
+                         "1388-1397 and :1862), so two resets of one endpoint with the same seed return different "
+                         "state hashes even when the native trajectory repeats.  The source states no bit-exact "
+                         "replay guarantee across pymunk/Chipmunk2D versions or platforms, and no replay "
+                         "comparison was run",
             },
-            # dt is 0.01 s (:166); metadata render_fps is 10 (:135) and control_hz takes it (:165); one step runs
-            # int(1 / (dt * control_hz)) = 10 Space.step substeps (:242), so one cap.world.step tick is 100 ms.
-            "timestep_ms": 100.0,
+            # dt is 0.01 s (:166), the physics substep passed to Space.step at :253; metadata render_fps is 10
+            # (:135) and control_hz takes it (:165); one step runs int(1 / (dt * control_hz)) = 10 substeps
+            # (:242), so one cap.world.step tick is a 100 ms control period built from 10 ms physics steps.
+            "timestep_ms": 10.0,
             # The only clock.tick is the human render path (:358).  step runs its substep loop without sleeping
             # (:240-253), so the simulation is not wall-clock paced.
             "realtime_factor": 0,
@@ -194,13 +205,18 @@ class PushT(GymnasiumDriver):
                 "no wall-clock pacing: step advances its 10 substeps without sleeping (gym_pusht/envs/pusht.py:"
                 "240-253); realtime_factor 0 and clock lockstep are this family's deployment, and the source "
                 "states no wall-clock duration for a step",
-                "timestep_ms is the 100 ms control period: dt is 0.01 s (gym_pusht/envs/pusht.py:166) and one step "
-                "runs 10 Space.step substeps (gym_pusht/envs/pusht.py:242) at control_hz 10 "
-                "(gym_pusht/envs/pusht.py:135 and :165); the 10 ms physics substep is not separately exposed",
+                "timestep_ms is the 10 ms physics substep: dt is 0.01 s (gym_pusht/envs/pusht.py:166) and one "
+                "cap.world.step.v1 tick runs int(1 / (dt * control_hz)) = 10 Space.step substeps "
+                "(gym_pusht/envs/pusht.py:242) at control_hz 10 (gym_pusht/envs/pusht.py:135 and :165), a "
+                "100 ms control period; the bridge's ticks are environment steps, not physics substeps",
                 "snapshot and restore are not offered: PushTEnv exposes close (gym_pusht/envs/pusht.py:363-366) "
                 "and no get_state or set_state",
-                "the source states no bit-exact replay guarantee across pymunk/Chipmunk2D versions or platforms; "
-                "the seeded claim is the environment RNG (gym_pusht/envs/pusht.py:268-284) on one build",
+                "no determinism claim: reset(seed) seeds the environment RNG and draws the start poses from it "
+                "(gym_pusht/envs/pusht.py:268-284), and step draws no random number "
+                "(gym_pusht/envs/pusht.py:240-253), but the bridge state hash includes the incrementing episode "
+                "counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so successive resets of one "
+                "endpoint do not produce identical state hashes; the source states no bit-exact replay guarantee "
+                "across pymunk/Chipmunk2D versions or platforms, and no replay comparison was run",
             ],
         },
     }

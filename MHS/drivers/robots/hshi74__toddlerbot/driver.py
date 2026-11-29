@@ -18,8 +18,9 @@ count, the control range and the option time step, but its integration is a plac
 class-level ``fidelity`` is that stand-in's own F0 contract and its ``gaps`` list every difference.  A backend name
 that ``backends`` does not list (``sim``) imports the real ``mujoco`` module and loads the same file; its own complete
 contract is ``fidelity_by_backend["sim"]`` (F1, the pinned ``mujoco==3.3.4`` stepping the scene with
-``mujoco.mj_step``), with each value citing a line of the clone at the pinned commit.  That path was not run where the
-gate runs.  This package is model-authored and unreviewed: it is checked on the fake backend only.
+``mujoco.mj_step``), with each value citing the upstream line, the SDK MuJoCo bridge or the sim lock that states it and
+the gaps saying where the clone states nothing.  That path was not run where the gate runs.  This package is
+model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -127,71 +128,93 @@ class ToddlerBot2XC(MujocoDriver):
     }
     #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
-    #: MujocoBridge imports the pinned ``mujoco`` library and steps the same scene with ``mujoco.mj_step``.  Each
-    #: value cites the upstream line that states it; where the clone states nothing, the gaps say so rather than
-    #: inventing a value.
+    #: MujocoBridge imports the pinned ``mujoco`` library and steps the card's scene with ``mujoco.mj_step``.
+    #: Each value cites the line that states it: the upstream clone where it does, and the SDK bridge or the sim
+    #: lock for behavior the clone leaves to the engine; where the clone states nothing, the gaps say so.
     fidelity_by_backend = {
         "sim": {
-            # The model is MJCF for MuJoCo: scene.xml:1-3 is <mujoco model="toddlerbot_2xc_scene"> including
-            # toddlerbot_2xc.xml, and pyproject.toml:36-37 pins mujoco 3.3.4.  The clone has no controller or step
-            # loop for the raw scene; the SDK bridge supplies the step, mujoco.mj_step.
+            # The model is MJCF for MuJoCo: scene.xml:2 is <mujoco model="toddlerbot_2xc_scene"> and line 3
+            # includes toddlerbot_2xc.xml; pyproject.toml:36-37 and sim.lock.json:148-149 pin mujoco 3.3.4.
+            # The served path is the SDK MujocoBridge, which loads the scene with MjModel.from_xml_path and calls
+            # mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:160-181, :546-568).  The clone's own MuJoCoSim
+            # (toddlerbot/sim/mujoco_sim.py:467-479) is not constructed by this package.
             "engine": "mujoco:toddlerbot_2xc_scene (mujoco 3.3.4, mujoco.mj_step)",
-            # F1: a rigid-body MJCF whose collision geoms meet the scene's floor (scene.xml:24-51), with 30 motor
-            # actuators (toddlerbot_2xc.xml:562-593).  Not F2: the model declares no sensor or noise model.
+            # F1: a rigid-body MJCF whose explicit floor contact pairs (scene.xml:24-51) and self-contact pairs
+            # (toddlerbot_2xc.xml:625-691) are compiled with 30 motor actuators (toddlerbot_2xc.xml:562-593).
+            # Not F2: neither file declares a <sensor> or a noise model (searched scene.xml:1-51 and
+            # toddlerbot_2xc.xml:1-696).
             "fidelity_level": "F1",
             "determinism": {
-                # The served raw scene has no random state.  The upstream training environment receives a JAX rng
-                # (mjx_env.py:837) split in reset (mjx_env.py:848-871) from train_cfg.seed (ppo_config.py:46,
-                # train_mjx.py:830), but that environment is not served and the bridge reset does not use the seed.
+                # The served raw scene declares no random state and the bridge publishes determinism none
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:444-462); its reset takes no seed and restores the model
+                # defaults (MHS/sdk/src/mhs/bridge/mujoco.py:513-529).  The upstream training environment resets
+                # from a JAX rng (mjx_env.py:837-871) derived from train_cfg.seed (ppo_config.py:46,
+                # train_mjx.py:830), but that environment is not served (see gaps).
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone states no determinism or seed claim for the raw scene this package serves; "
-                         "MuJoCo repeats a run from one state only for a fixed build, model and options, which "
-                         "the clone does not state. The upstream training environment resets from a JAX rng "
-                         "(mjx_env.py:837-871) derived from train_cfg.seed (ppo_config.py:46, train_mjx.py:830), "
-                         "but that environment and its domain randomization are not exposed: the bridge's reset "
-                         "restores the model defaults with mj_resetData and does not use the seed input",
+                "notes": "the pinned MJCF states no determinism or seed claim for the raw scene this package "
+                         "serves; the bridge publishes determinism none and its reset restores the model defaults "
+                         "with mj_resetData and mj_forward without using the reset seed (MHS/sdk/src/mhs/bridge/"
+                         "mujoco.py:444-462, :513-529), so no seed selects or changes a trajectory",
             },
-            # scene.xml and its included robot model set no <option timestep> (scene.xml:2-3), so MuJoCo compiles
-            # its library default 0.002 s.  The clone does not state the number (see gaps).  The upstream training
-            # config states 0.005 s (mjx_config.py:21) and overrides opt.timestep with it (mjx_env.py:486-488),
-            # but this package loads the raw scene and does not apply that override.
+            # The pinned MJCF sets no <option timestep>: scene.xml:1-51 and its included robot model
+            # toddlerbot_2xc.xml:1-696 (searched) have no <option>, so the bridge reads the pinned mujoco
+            # 3.3.4 (sim.lock.json:148-149) library default 0.002 s from model.opt.timestep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:180-181).  The clone's MuJoCoSim would set opt.timestep to its
+            # own dt default 0.001 s (toddlerbot/sim/mujoco_sim.py:38, :86), and the training environment would
+            # set 0.005 s with four frames per step (mjx_config.py:21, :106; mjx_env.py:486-490), but this
+            # package constructs neither and loads the scene as it is (see gaps).
             "timestep_ms": 2.0,
-            # The clone has no step loop or pacing for the raw scene; the SDK bridge calls mj_step as fast as the
-            # caller steps and does not sleep, so simulated seconds per wall-clock second are not modelled.
+            # The served bridge calls mj_step as fast as the caller steps and does not sleep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568); simulated seconds per wall-clock second are not
+            # modelled.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step; the model declares no clock.
+            # Simulated time advances only inside the served step's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568); the model declares no clock.
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward: the full model defaults (qpos, qvel, ctrl, time),
-            # not a keyframe; the scene sets no keyframe.
+            # The bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-527): the
+            # full model defaults (qpos, qvel, ctrl, time), not the home keyframe the included robot model
+            # declares at toddlerbot_2xc.xml:692-696.
             "reset": "full",
-            # The pinned mujoco (sim.lock.json resolves mujoco==3.3.4) provides mj_getState/mj_setState, so the
-            # bridge restores mjSTATE_INTEGRATION.  The model file states nothing about snapshots.
+            # The pinned mujoco (sim.lock.json:148-149 resolves mujoco==3.3.4) provides mj_getState/mj_setState,
+            # so the bridge restores mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :785-812).
+            # The model file states nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: contacts and the 30 motors are the MJCF's (scene.xml:24-51; "
-                "toddlerbot_2xc.xml:562-593) and step is mujoco.mj_step; no sensor or noise model is declared, "
-                "so F2 is not claimed",
-                "contact, friction, inertia and actuator parameters are those of the model file "
-                "(toddlerbot_2xc.xml:5-6, :31, :36-37, :562-593) and were not compared with a physical ToddlerBot; no "
-                "physical device was measured",
-                "the clone states no timestep for the raw scene: scene.xml and its included robot model set no "
-                "<option timestep> (scene.xml:2-3), so the declared 2 ms is MuJoCo's library default, not an "
-                "upstream value. The upstream training config sets 0.005 s (mjx_config.py:21), runs 4 frames per "
-                "environment step (mjx_config.py:106) for a 0.02 s control period, and overrides opt.timestep "
-                "(mjx_env.py:486-490); this package loads the scene as it is and applies none of that",
-                "the upstream MJXEnv training environment (cartwheel_env.py:18) is not exposed: its motion "
-                "reference, command sampling, observation, reward, domain randomization and episode terms remain "
-                "upstream, and this package serves the raw cap.world.step.v1/cap.world.reset.v1 contract",
-                "the clone states no determinism or seed claim for the served raw scene; the upstream training "
-                "environment seeds a JAX rng from train_cfg.seed (ppo_config.py:46, train_mjx.py:830) and splits "
-                "it in reset (mjx_env.py:837-871), but the bridge reset does not use the seed input and the scene "
-                "declares no random state, so no seed reproduces or selects a trajectory",
-                "no wall-clock pacing: realtime_factor 0, and the clone has no step loop or timing statement for "
-                "the raw scene",
-                "snapshot/restore is the SDK bridge's integration-state codec (sim.lock.json resolves "
-                "mujoco==3.3.4), not a model feature; it does not certify callbacks, plugins, RNG or hardware "
-                "fidelity",
+                "F1 rigid-body dynamics only: the explicit floor pairs (scene.xml:24-51) and the robot's "
+                "self-contact pairs (toddlerbot_2xc.xml:625-691) and 30 motors (toddlerbot_2xc.xml:562-593) are "
+                "the MJCF's, and step is mujoco.mj_step; neither file declares a <sensor> or a noise model "
+                "(searched scene.xml:1-51 and toddlerbot_2xc.xml:1-696), so F2 is not claimed",
+                "the model states joint damping, armature and frictionloss (toddlerbot_2xc.xml:6, :14, :17, :20, "
+                ":23, :26, :29, :116), the torso inertia (:36-37), the ctrlrange (:31) and the 30 motors "
+                "(:562-593), but contact friction, solref and solimp are MuJoCo defaults: the collision class "
+                "(:10-11) and the collision geoms (e.g. :40-42, :72) state none, and the scene's floor sets only "
+                "condim=3 (scene.xml:16).  None of these was compared with a physical ToddlerBot, and no physical "
+                "device was measured",
+                "the pinned MJCF does not state the timestep: scene.xml:1-51 and toddlerbot_2xc.xml:1-696 "
+                "(searched) have no <option timestep>, so the 2 ms is the pinned mujoco 3.3.4 library default "
+                "that the bridge reads from model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:180-181; "
+                "sim.lock.json:148-149), not a line of the clone.  The clone's MuJoCoSim would set dt=0.001 s "
+                "(mujoco_sim.py:38, :86) and 20 frames per control step (:37, :66, :467-479); the training "
+                "environment sets 0.005 s (mjx_config.py:21) and four frames per environment step "
+                "(mjx_config.py:106; mjx_env.py:486-490) for a 0.02 s control period.  This package constructs "
+                "neither and applies none of that",
+                "the upstream MJXEnv training environment (mjx_env.py:315; cartwheel_env.py:18) is not exposed: "
+                "its motion reference, command sampling, observation, reward, domain randomization and episode "
+                "terms remain upstream, including the JAX rng it splits in reset (mjx_env.py:837-871) from "
+                "train_cfg.seed (ppo_config.py:46, train_mjx.py:830); this package serves the raw "
+                "cap.world.step.v1/cap.world.reset.v1 contract",
+                "the pinned MJCF states no determinism or seed claim for the served raw scene; the bridge "
+                "publishes determinism none and its reset takes no seed (MHS/sdk/src/mhs/bridge/mujoco.py:444-462, "
+                ":513-529), and neither the scene nor its included robot model declares random state (searched "
+                "scene.xml:1-51 and toddlerbot_2xc.xml:1-696), so the seed neither selects nor changes a "
+                "trajectory and no seeded replay is claimed",
+                "no wall-clock pacing: realtime_factor 0; the served bridge calls mj_step as fast as the caller "
+                "steps and does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-568).  The clone's own MuJoCoSim "
+                "has a step loop (mujoco_sim.py:467-479) but is not constructed here",
+                "snapshot/restore is the SDK bridge's integration-state codec (sim.lock.json:148-149 resolves "
+                "mujoco==3.3.4; MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :785-812), not a model feature; it "
+                "does not certify callbacks, plugins, RNG or hardware fidelity",
                 "the fake backend is the separate F0 stand-in (fake.py) and was not compared with the real "
                 "simulator",
             ],

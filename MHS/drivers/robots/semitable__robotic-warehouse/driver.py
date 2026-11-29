@@ -38,7 +38,8 @@ class _SingleAgentReward:
     ``Warehouse.step`` builds ``rewards = np.zeros(self.n_agents)`` and returns ``list(rewards)`` as the second
     element of its five-tuple (rware/warehouse.py:878 and 946).  The Gymnasium bridge carries one ``number`` reward
     (``cap.world.step.v1`` output) and converts it with ``float(...)``, so a list is not accepted.  The registered
-    tiny layout has ``n_agents`` 1 (rware/__init__.py:31), which makes element 0 the whole reward.  Everything else
+    tiny layout has ``n_agents`` 1 (rware/__init__.py:19,31; the ``sim`` factory passes ``n_agents=1`` at
+    driver.py:77), which makes element 0 the whole reward.  Everything else
     is forwarded to the real environment object.
     """
 
@@ -196,17 +197,21 @@ class RwareTiny(GymnasiumDriver):
         ],
     }
     #: The sim backend's complete contract.  The factory builds the registered ``rware.warehouse:Warehouse``
-    #: (rware/__init__.py:24-38) and steps it directly.  Each value cites the upstream line at the pinned commit;
-    #: a value the source does not state is named as not stated in ``gaps``.
-    #: engine: Warehouse (warehouse.py:140) is a pure Python/NumPy discrete grid world; Warehouse.step
-    #: (warehouse.py:804-946) resolves moves through a networkx directed graph (warehouse.py:823-876) and the
-    #: source names no physics engine.
+    #: (rware/__init__.py:24-38) and steps it directly.  Each value cites the pinned upstream line or, where the
+    #: bridge owns the behaviour, the SDK line; a value the source does not state is named as not stated in ``gaps``.
+    #: engine: Warehouse (warehouse.py:140) is a pure Python/NumPy discrete grid world; the imports are gymnasium,
+    #: seeding, networkx and numpy only (warehouse.py:5-8), and Warehouse.step (warehouse.py:804-946) resolves moves
+    #: through a networkx directed graph (warehouse.py:823-876); the source names no physics engine.
     #: fidelity_level F0: positions, headings, load state and counters are assigned directly
-    #: (warehouse.py:883-891 and :929-946), with no continuous dynamics, forces or contacts.
-    #: determinism seeded: reset(seed) calls gymnasium.Env.reset(seed=seed) (warehouse.py:758-760), which seeds
-    #: np_random; the agent locations, directions and request queue are drawn from it (warehouse.py:781-800) and a
-    #: delivered shelf's replacement request too (warehouse.py:916).  cap.world.seed.v1 stores the seed for the next
-    #: reset, so seed_control is parameter.
+    #: (warehouse.py:883-891 and :929-946), and delivery and its reward are assigned directly too
+    #: (warehouse.py:903-927), with no continuous dynamics, forces or contacts.
+    #: determinism none with seed_control parameter: reset(seed) calls gymnasium.Env.reset(seed=seed)
+    #: (warehouse.py:758-760), which seeds np_random; the agent locations, directions and request queue are drawn
+    #: from it (warehouse.py:781-800) and a delivered shelf's replacement request too (warehouse.py:916).
+    #: cap.world.seed.v1 stores the seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436,
+    #: :1796-1797), so the seed can be set at any time.  No determinism claim is made: the Gymnasium bridge's state
+    #: hash counts an incrementing episode and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so two
+    #: seeded resets of one endpoint do not produce identical state hashes.
     #: timestep_ms 0: upstream states no simulated timestep; one step is one discrete transition that increments the
     #: counters by one (warehouse.py:933-946), and metadata render_fps 10 is the render rate only
     #: (warehouse.py:141-143).
@@ -214,20 +219,26 @@ class RwareTiny(GymnasiumDriver):
     #: (warehouse.py:804-946); the only time.sleep is commented out in __main__ (warehouse.py:1051), and only the
     #: commands reset (warehouse.py:757) and step (warehouse.py:804-946) advance the state.
     #: reset full: reset rebuilds the shelves, agents, request queue and counters (warehouse.py:757-802).
-    #: snapshot_restore false: Warehouse defines reset, step, render, close and seed (warehouse.py:757, :804, :948,
+    #: snapshot_restore false: the Gymnasium bridge serves protocol snapshots only with an explicit json_state_v1
+    #: checkpoint profile (MHS/sdk/src/mhs/bridge/gymnasium.py:991-1015), and this driver declares no
+    #: checkpoint_by_backend; Warehouse defines reset, step, render, close and seed (warehouse.py:757, :804, :948,
     #: :958 and :962) and no get_state or set_state.
     fidelity_by_backend = {
         "sim": {
             "engine": "custom:rware.warehouse:Warehouse (pure Python/NumPy discrete grid world; no physics engine)",
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset(seed) calls gymnasium.Env.reset(seed=seed) (warehouse.py:758-760), which seeds "
                          "np_random; the agent locations, directions and request queue are drawn from it "
                          "(warehouse.py:781-800), and a delivered shelf's replacement request is drawn from it too "
                          "(warehouse.py:916). The transitions have no other random source, and cap.world.seed.v1 "
-                         "stores the seed for the next reset, so seed_control is parameter",
+                         "stores the seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436, "
+                         ":1796-1797), so seed_control is parameter. No determinism claim is made: the bridge's "
+                         "state hash counts an incrementing episode and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:"
+                         "1388-1397, :1862), so two seeded resets of one endpoint do not produce identical state "
+                         "hashes.",
             },
             "timestep_ms": 0.0,
             "realtime_factor": 0,
@@ -235,20 +246,29 @@ class RwareTiny(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "no physics: Warehouse.step is a discrete grid-world transition that assigns positions, headings "
-                "and shelf pick-up and delivery directly (warehouse.py:883-891) and resolves agent moves through a "
-                "networkx directed graph (warehouse.py:823-876); it models no forces, contacts, friction, "
-                "actuators, sensors or noise",
+                "no continuous physics: Warehouse.step is a discrete grid-world transition that assigns positions, "
+                "headings, shelf pick-up (warehouse.py:883-895) and delivery (warehouse.py:903-927) directly and "
+                "resolves moves and collisions through a networkx directed graph (warehouse.py:823-876); it models "
+                "no forces, contact dynamics, friction, actuator dynamics or sensor noise, and observations are an "
+                "abstract sensor window (warehouse.py:691-719), not a physical sensor model",
                 "no simulated timestep is stated: a tick is one discrete transition and the episode counters "
                 "increment by one (warehouse.py:933-946), so timestep_ms is 0; metadata render_fps 10 is the "
                 "render rate (warehouse.py:141-143), not a physics timestep",
                 "no wall-clock pacing (realtime_factor 0): Warehouse.step does not sleep or pace "
                 "(warehouse.py:804-946); the only time.sleep is commented out in __main__ (warehouse.py:1051)",
                 "the Gymnasium bridge carries one scalar reward while Warehouse.step returns list(rewards) with "
-                "one reward per agent (warehouse.py:946); the served tiny layout has one agent "
-                "(rware/__init__.py:31), so element 0 is the whole reward",
-                "snapshot_restore is false: Warehouse defines reset (warehouse.py:757), step (:804), render "
-                "(:948), close (:958) and seed (:962), and no get_state or set_state",
+                "one reward per agent (warehouse.py:946); the served tiny layout is built with n_agents 1 "
+                "(driver.py:77, matching the registered rware-tiny-1ag-v2 at rware/__init__.py:19,25,31), so "
+                "element 0 is the whole reward",
+                "snapshot_restore is false: the Gymnasium bridge serves protocol snapshots only with an explicit "
+                "json_state_v1 checkpoint profile (MHS/sdk/src/mhs/bridge/gymnasium.py:991-1015), and this driver "
+                "declares no checkpoint_by_backend; Warehouse defines reset (warehouse.py:757), step (:804), "
+                "render (:948), close (:958) and seed (:962) and no get_state or set_state",
+                "no determinism claim: reset(seed) seeds numpy's np_random (warehouse.py:758-760) and the served "
+                "draws use it (warehouse.py:781-800 and :916), but the Gymnasium bridge's state hash includes an "
+                "incrementing episode counter and the tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), "
+                "so successive seeded resets of one endpoint do not produce identical state hashes; exact replay, "
+                "cross-build equality and the upstream RNG/step determinism were not tested here",
                 "the source names no physics engine, simulated timestep or wall-clock pacing constant: the engine "
                 "string names the implementation class and the timing fields are 0 because the upstream states no "
                 "duration; no value is invented",

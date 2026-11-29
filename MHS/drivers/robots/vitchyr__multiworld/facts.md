@@ -40,13 +40,20 @@ uses `random.Random` while upstream uses numpy's global generator, and that it o
 `env_module` is imported). It is F0: `GoalGridworld` is a pure-Python analytic grid over numpy arrays
 (`goal_gridworld.py:22`, `:128-151`) whose step is its own code (`:104-125`), with cell transitions and no forces or
 contacts (`:88-102`). Determinism is `none` with `seed_control` `none`: `reset()` takes no seed argument
-(`goal_gridworld.py:66`) and draws from numpy's global generator (`:71` and `:83`), which gym's per-environment
-`seed()` does not control. `timestep_ms` is 0.0 because the upstream states no physics timestep or frame-skip
-constant, one step being one cell move (`:88-102`, `:104-115`); `realtime_factor` is 0 because `step` returns
-immediately and the class has no wall clock (`:104-125`); clock is `lockstep`; reset is `full` (`:69-86`); and
-`snapshot_restore` is false because the class has reset and step and no `get_state`/`set_state`. The `gaps` state
-those unstated timing values, the absence of dynamics, the unseeded RNG, the observation-space shape versus the
-flattened 100-float arrays returned by reset and step (`:46-50`, `:79-80`, `:118-119`, `:124-125`), the unserved
+(`goal_gridworld.py:66`) and draws from numpy's global generator (`:71` and `:83`); the bridge's legacy-gym reset
+path may call gym's per-environment `seed()`, but `reset()` and `step()` never read the `self.np_random` it stores,
+and the Gymnasium bridge's state hash also counts an incrementing episode
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1394` and `:1862`). `timestep_ms` is 0.0 as MHS-005's event-driven analytic
+value: one step applies one action offset and increments the count (`:88-102`, `:104-115`), the class has no time
+variable, and the pinned source states no physics timestep or frame-skip constant (searched `goal_gridworld.py:1-200`
+for a time, dt or frame-skip name; there is none). `realtime_factor` is 0 because `step` returns immediately and the
+class has no wall clock (`:104-125`), and the Gymnasium bridge's step path adds no pacing
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1453-1510`); clock is `lockstep`; reset is `full` (`:69-86`); and
+`snapshot_restore` is false because this package configures no `checkpoint_by_backend` profile, so the Gymnasium
+bridge's snapshot route is not configured (`MHS/sdk/src/mhs/bridge/gymnasium.py:992-998` and `:1013-1015`), and the
+class has reset and step and no `get_state`/`set_state`. The `gaps` state the unstated timing values (the search
+above), the absence of dynamics, the reset seed that does not control the draws, the observation-space shape versus
+the flattened 100-float arrays returned by reset and step (`:46-50`, `:79-80`, `:118-119`, `:124-125`), the unserved
 OpenCV renderer (`:19`, `:180-200`), the absence of snapshot/restore, and that no physical device was compared.
 
 ## Entry symbols

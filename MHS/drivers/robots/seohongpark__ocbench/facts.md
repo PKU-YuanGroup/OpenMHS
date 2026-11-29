@@ -25,9 +25,9 @@ clone, here README.md) or `upstream_code` (`path/in/clone:LINE`). The same facts
 | BlockEnv._randomize_blocks draws each cube's xy and yaw from self.np_random | upstream_code | ocbench/envs/block_env.py:136-148 |
 | ManipulationEnv defaults ob_type to 'states', so the served observation is the state vector | upstream_code | ocbench/envs/manipulation_env.py:13-17 |
 | CustomMuJoCoEnv defines set_state(qpos, qvel) but no get_state | upstream_code | ocbench/envs/env.py:213-220 |
-| The upstream requires mujoco >= 3.1.6 | upstream_code | pyproject.toml:9-14 |
-| The state observation concatenates joint positions, joint velocities, the scaled effector position, cos and sin of the effector yaw, the scaled gripper opening and gripper contact | upstream_code | ocbench/envs/manipulation_env.py:374-393 |
-| BlockEnv appends every cube's three positions, four quaternion values, cos yaw and sin yaw to the observation | upstream_code | ocbench/envs/block_env.py:326-333 |
+| The upstream requires mujoco >= 3.1.6 | upstream_code | pyproject.toml:10 |
+| BlockEnv.compute_observation concatenates joint positions, joint velocities, the scaled effector position, cos and sin of the effector yaw, the scaled gripper opening and gripper contact | upstream_code | ocbench/envs/block_env.py:317-325 |
+| BlockEnv appends every cube's three scaled positions, four quaternion values, cos yaw and sin yaw to the observation | upstream_code | ocbench/envs/block_env.py:326-333 |
 | The observation space is a Box from -inf to +inf with the observation shape | upstream_code | ocbench/envs/manipulation_env.py:95-105 |
 | The reward is 1.0 when success is true, failure is false and the state is healthy; otherwise 0.0 | upstream_code | ocbench/envs/manipulation_env.py:395-396 |
 | A cube is successful when its distance to the target mocap is at most 0.04 | upstream_code | ocbench/envs/block_env.py:244-255 |
@@ -41,8 +41,8 @@ module-level, and `pyproject.toml:5-46` has no gymnasium entry point, so the id 
 
 For the single-cube task the observation is 28 values, read from the two cited composition rules: 6 joint positions,
 6 joint velocities, 3 scaled effector positions, cos and sin of the effector yaw (2), scaled gripper opening (1),
-gripper contact (1), and the cube record (3 positions + 4 quaternion values + cos yaw + sin yaw = 9). This total is
-derived from the code, not a separately declared constant.
+gripper contact (1), and the cube record (3 scaled positions + 4 quaternion values + cos yaw + sin yaw = 9). This
+total is derived from the code, not a separately declared constant.
 
 Limits: the driver declares none of its own. The only bound is the action space, which the Gymnasium bridge derives
 from the environment's `Box(-1, 1)` of shape (7) (`ocbench/envs/manipulation_env.py:107-114`); the fake copies the
@@ -55,13 +55,19 @@ F0): engine `analytic:FakeBlockEnv (pure Python kinematic stand-in, no MuJoCo)`,
 `seed_control` `parameter` (`fake.py:110-123`), timestep 20 ms (a placeholder copied from the upstream control period,
 `ocbench/envs/manipulation_env.py:17`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.
 The gaps say what the stand-in leaves out and that it was never compared with the upstream environment.
-`fidelity_by_backend["sim"]` is the REAL simulator's contract: engine `mujoco` (`ocbench/envs/env.py:6`, `:153-160`,
-`:236`), level F1 (MuJoCo rigid-body dynamics with contacts, not validated), determinism `seeded` with `seed_control`
-`parameter` (`ocbench/envs/env.py:195`; draws from `self.np_random` at `ocbench/envs/manipulation_env.py:262-280` and
-`ocbench/envs/block_env.py:136-148`), timestep 2.0 ms (the 0.002 s physics timestep of
-`ocbench/envs/manipulation_env.py:16`, assigned at `ocbench/envs/env.py:160`; the 20 ms control period is ten physics
-steps, `ocbench/envs/env.py:236` and `:271-288`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
-restore. The gaps say what the real simulator does not model and that no physical device was compared.
+`fidelity_by_backend["sim"]` is the REAL simulator's contract: engine `mujoco` (`ocbench/envs/env.py:153-160` and
+`:236`), level F1 (MuJoCo rigid-body dynamics with contacts, not validated; `ocbench/envs/env.py:236-237`,
+`ocbench/envs/manipulation_env.py:127-156` and `ocbench/envs/block_env.py:150-177`), determinism `none` with
+`seed_control` `parameter` (reset seeds `np_random` at `ocbench/envs/env.py:195`; draws from `self.np_random` at
+`ocbench/envs/manipulation_env.py:262-280` and `ocbench/envs/block_env.py:136-148`; the source states no bit-exact
+solver guarantee, no trajectory was repeated and the bridge state hash includes an episode counter and tick, so no
+replay equality is claimed), timestep 2.0 ms (the 0.002 s physics timestep of `ocbench/envs/manipulation_env.py:16`,
+assigned at `ocbench/envs/env.py:160`; the 20 ms control period is ten physics steps, `ocbench/envs/env.py:236` and
+`:271-288`), `realtime_factor` 0 (no sleep in `ocbench/envs/env.py:222-244`), clock `lockstep` (simulated time advances
+only in `ocbench/envs/env.py:236`), reset `full` (`ocbench/envs/env.py:162-163` and `:203-208`,
+`ocbench/envs/block_env.py:210-242`), no snapshot and restore (`ocbench/envs/env.py:213-220`). The gaps say what the
+real simulator does not model, that no bit-exact determinism or replay is claimed, and that no physical device was
+compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the last

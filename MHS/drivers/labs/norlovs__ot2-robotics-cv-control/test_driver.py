@@ -146,12 +146,14 @@ class OT2TwinCases(unittest.TestCase):
         sim = driver.fidelity_by_backend["sim"]
         self.assertNotEqual(fake, sim)
         self.assertEqual((sim["engine"], sim["fidelity_level"]), ("pybullet", "F1"))
-        self.assertEqual(sim["determinism"]["kind"], "seeded")
-        self.assertAlmostEqual(sim["timestep_ms"], 1000.0 / 240.0)
+        self.assertEqual(sim["determinism"]["kind"], "none")
+        self.assertEqual(sim["determinism"]["seed_control"], "parameter")
+        self.assertEqual(sim["timestep_ms"], 0.0)
         self.assertEqual((sim["realtime_factor"], sim["clock"]), (0, "lockstep"))
-        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("partial", False))
         joined = " ".join(sim["gaps"])
-        self.assertIn("sim_class.py:232", joined)
+        self.assertIn("does not state the physics timestep", joined)
+        self.assertIn("sim_class.py:226-232", joined)
         self.assertIn("no physical device was compared", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:

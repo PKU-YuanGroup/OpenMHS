@@ -110,9 +110,10 @@ class GoalGridworldDriver(GymnasiumDriver):
             "fake omits render and the observation grid is the only visual output",
         ],
     }
-    #: The REAL simulator's own contract.  Every value below is what the upstream states at the pinned commit; a
-    #: value it does not state is listed in gaps, not invented.  The sim backend is the family default: it imports
-    #: env_module and builds GoalGridworld-v0 with gym.make (multiworld/envs/gridworlds/__init__.py:1-5).
+    #: The REAL simulator's own contract.  Every value below is supported by the pinned source, or by this package's
+    #: SDK-side configuration where the field is bridge-owned (snapshot_restore); a value the source does not state
+    #: is listed in gaps, not invented.  The sim backend is the family default: it imports env_module and builds
+    #: GoalGridworld-v0 with gym.make (multiworld/envs/gridworlds/__init__.py:1-5).
     fidelity_by_backend = {
         "sim": {
             # The class is the environment: a pure-Python analytic grid over numpy arrays
@@ -124,48 +125,60 @@ class GoalGridworldDriver(GymnasiumDriver):
             # dynamics, contacts, actuators or sensors.
             "fidelity_level": "F0",
             # reset() takes no seed argument (goal_gridworld.py:66) and draws from numpy's global generator
-            # (goal_gridworld.py:71 and :83), which gym's per-environment seed() does not control.  No upstream
-            # line states a seed control, so the honest claim is none.
+            # (goal_gridworld.py:71 and :83); the bridge's legacy-gym reset path may call gym's per-environment
+            # seed(), which stores self.np_random, but reset() and step() never read it.  No upstream line states a
+            # seed control, so the honest claim is none.
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "upstream reset() takes no seed argument (goal_gridworld.py:66) and draws the agent and "
                          "goal cells from numpy's global generator (goal_gridworld.py:71) and the episode number "
-                         "at goal_gridworld.py:83; gym's per-environment seed() is not used, so cap.world.seed.v1 "
-                         "and the reset seed are recorded but do not repeat a trajectory",
+                         "at goal_gridworld.py:83; the bridge's legacy-gym reset path may call gym's per-environment "
+                         "seed() (which stores self.np_random), but reset() and step() never read that generator, so "
+                         "cap.world.seed.v1 and the reset seed are recorded but do not repeat a trajectory.  The "
+                         "Gymnasium bridge's state hash also counts an incrementing episode "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1394 and :1862), so no seeded or distributional "
+                         "claim is made",
             },
-            # The upstream states no physics timestep and no frame-skip constant: one step moves the agent one
-            # cell and increments the count (goal_gridworld.py:88-102 and :104-115).  0.0 is the event-driven
-            # value required for that model, not a measured or stated interval.
+            # The upstream states no physics timestep and no frame-skip constant: one step applies one action
+            # offset (or keeps the old cell when the move would leave the grid) and increments the count
+            # (goal_gridworld.py:88-102 and :104-115).  0.0 is the event-driven value required for that model,
+            # not a measured or stated interval.
             "timestep_ms": 0.0,
             # step returns immediately (goal_gridworld.py:104-125); the class contains no sleep or wall clock.
             "realtime_factor": 0,
             # Only reset or step changes the state (goal_gridworld.py:69-86 and :104-125); no autonomous loop.
             "clock": "lockstep",
-            # reset rebuilds state, count, agent, goal, init_state and lastaction and returns a fresh observation
-            # (goal_gridworld.py:69-86).
+            # reset rebuilds state, count, agent, goal, init_state, lastaction and the episode number and returns
+            # a fresh observation (goal_gridworld.py:69-86).
             "reset": "full",
-            # The class defines reset (goal_gridworld.py:66) and step (:104) and no get_state/set_state pair; the
-            # Gymnasium family serves no snapshot route.
+            # This package configures no checkpoint_by_backend profile, so the Gymnasium bridge serves no
+            # snapshot/restore route (MHS/sdk/src/mhs/bridge/gymnasium.py:992-998 and :1013-1015); the class also
+            # defines reset (goal_gridworld.py:66) and step (:104) and no get_state/set_state pair.
             "snapshot_restore": False,
             "gaps": [
-                "the upstream states no physics timestep or frame-skip constant: one step moves the agent one "
-                "cell and increments the count (goal_gridworld.py:88-102 and :104-115), so timestep_ms is 0.0 "
-                "for this event-driven model and ticks do not map to simulated seconds",
+                "the pinned source states no physics timestep or frame-skip constant (searched goal_gridworld.py:"
+                "1-200 for a time, dt, timestep or frame-skip name; there is none): one step applies one action "
+                "offset and increments the count (goal_gridworld.py:88-102 and :104-115), so timestep_ms is 0.0 "
+                "as MHS-005's event-driven analytic value and ticks do not map to simulated seconds",
                 "no dynamics: positions are cell transitions (goal_gridworld.py:88-102 and :104-115); there are "
                 "no forces, contacts, actuators, sensors or noise models",
-                "no wall-clock pacing: realtime_factor 0; step returns immediately (goal_gridworld.py:104-125) "
-                "and the class contains no sleep or clock",
-                "the seed is not used: reset() takes no seed argument (goal_gridworld.py:66) and draws from "
-                "numpy's global generator (goal_gridworld.py:71 and :83), so a reset seed does not repeat a "
-                "trajectory",
+                "no wall-clock pacing: realtime_factor 0; step returns immediately (goal_gridworld.py:104-125), "
+                "the class contains no sleep or clock, and the Gymnasium bridge's step path adds no pacing "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1453-1510)",
+                "the reset seed does not control the draws: reset() takes no seed argument (goal_gridworld.py:66) "
+                "and draws the agent and goal from numpy's global generator (goal_gridworld.py:71 and :83); the "
+                "bridge's legacy-gym reset path may call gym's per-environment seed(), but reset() and step() never "
+                "read self.np_random, so a reset seed does not repeat a trajectory",
                 "the observation space is a Dict of three Box members of shape (rows, columns, 1) "
                 "(goal_gridworld.py:46-50) while reset() and step() return each image flattened to 100 floats "
                 "(goal_gridworld.py:79-80, :118-119 and :124-125); no image artifact is served",
                 "render() needs OpenCV and writes a PNG to the hard-coded RENDER_DIR (goal_gridworld.py:19 and "
                 ":180-200), and this driver serves no render capability",
-                "snapshot and restore are not offered: the class defines reset (goal_gridworld.py:66) and step "
-                "(:104) and no get_state/set_state",
+                "snapshot and restore are not offered: this package configures no checkpoint_by_backend profile, "
+                "so the Gymnasium bridge's checkpoint route is not configured "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:992-998 and :1013-1015); the class also defines reset "
+                "(goal_gridworld.py:66) and step (:104) and no get_state/set_state",
                 "no physical device is modelled or was compared: this is an F0 grid world, not F3, and no "
                 "measured robot was checked against it",
             ],

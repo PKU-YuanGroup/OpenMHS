@@ -18,7 +18,7 @@ Every fact cites its source at commit `7ebad1ecabd28a7000add2d05f888aa2e837c2cc`
 | CtrlAviary's reward is the dummy value -1, its terminated flag is False, its truncated flag is False and its info is {'answer': 42} | upstream_code | gym_pybullet_drones/envs/CtrlAviary.py:142-200 |
 | ctrl-aviary-v0 is registered without max_episode_steps, so make() adds no TimeLimit and the environment never truncates | upstream_code | gym_pybullet_drones/__init__.py:3-6 |
 | A reset re-creates the PyBullet simulation and zeroes the kinematic state: the drones start at their initial XYZ positions with identity attitude and no velocity | upstream_code | gym_pybullet_drones/envs/BaseAviary.py:220-258 |
-| Without initial_xyzs every drone starts on the x axis at multiples of 4*arm, so the single drone of ctrl-aviary-v0 starts at the origin | upstream_code | gym_pybullet_drones/envs/BaseAviary.py:194-205 |
+| Without initial_xyzs every drone starts on the x axis at multiples of 4*arm at the default initial height z = COLLISION_H/2 - COLLISION_Z_OFFSET + 0.1, so the single drone of ctrl-aviary-v0 starts at x=0, y=0, not at the 3-D origin | upstream_code | gym_pybullet_drones/envs/BaseAviary.py:194-205 |
 | The simulation timestep is 1/pyb_freq = 1/240 s and pyb_freq must be a multiple of ctrl_freq | upstream_code | gym_pybullet_drones/envs/BaseAviary.py:77-83 |
 | The drone models are the enumerations CF2X, CF2P and RACE and the physics backends are PYB, DYN, PYB_GND, PYB_DRAG, PYB_DW and PYB_GND_DRAG_DW | upstream_code | gym_pybullet_drones/utils/enums.py:3-21 |
 
@@ -35,12 +35,19 @@ Python vertical force-balance stand-in that never calls PyBullet; `fake.py:86-10
 the real simulator's F1 contract: PyBullet (imported at `gym_pybullet_drones/envs/BaseAviary.py:12`, stepped at
 `:368-370`, default `Physics.PYB` at `gym_pybullet_drones/envs/CtrlAviary.py:18`) integrates the ground plane and the
 CF2X URDF under gravity (`BaseAviary.py:478-491`) at the 1/240 s physics timestep (`BaseAviary.py:77-83`, `:481`).
-The reset accepts a seed and re-creates the simulation at the fixed initial poses (`BaseAviary.py:220-255`); the
-served methods are reset, step and close (`BaseAviary.py:220-258`, `:259-383`, `:416-421`), so snapshot/restore is
-false. The served defaults do not include the optional ground-effect, drag, downwash or DYN physics
-(`CtrlAviary.py:18`, `BaseAviary.py:343-370`), the commanded RPM is applied directly as forces and a yaw torque
-without actuator dynamics (`BaseAviary.py:693-711`), the observation has no sensor noise or camera output
-(`BaseAviary.py:38`, `:133-140`), and no physical drone was compared (no F3).
+The simulator is not wall-clock paced: `p.setRealTimeSimulation(0)` (`BaseAviary.py:480`), `gui=False` connects with
+`p.DIRECT` (`CtrlAviary.py:21`; `BaseAviary.py:168-170`), and only a step calls `p.stepSimulation`
+(`BaseAviary.py:368-370`), so the clock is lockstep. The reset accepts a seed and re-creates the simulation at the
+fixed initial poses (`BaseAviary.py:220-255`); the served methods are reset, step and close (`BaseAviary.py:220-258`,
+`:259-383`, `:416-421`), so snapshot/restore is false. The sim contract makes no determinism claim: the seed does not
+select a trajectory because CtrlAviary draws no random numbers and starts from the fixed initial poses, and the MHS
+bridge hashes an incrementing episode counter into its step state hash
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397`, `:1862`), so successive resets of one endpoint do not return the
+same state-hash sequence. The served defaults do not include the optional ground-effect, drag,
+downwash or DYN physics (`CtrlAviary.py:18`, `BaseAviary.py:343-370`), the commanded RPM is applied directly as
+forces and a yaw torque without actuator dynamics (`BaseAviary.py:693-711`), the observation has no sensor noise
+(`BaseAviary.py:541-561`) and no camera output (`BaseAviary.py:38`, `:133-140`), and no physical drone was compared
+(no F3).
 
 Tags: quadrotor, drone, ctrl-aviary, pybullet, reinforcement-learning, simulation, gymnasium
 

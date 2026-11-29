@@ -48,7 +48,7 @@ class MyoBimanualArm(MujocoDriver):
              "body/myofullbody.xml", source="upstream_code", ref=f"{REGISTRY}:10-13"),
         Fact("The upstream imports mujoco and load() builds the model with mujoco.MjModel.from_xml_path and "
              "returns it with mujoco.MjData(model); the module defines no controller, step loop or seed input",
-             source="upstream_code", ref=f"{REGISTRY}:1-27"),
+             source="upstream_code", ref=f"{REGISTRY}:1-36"),
         Fact("The scene includes the shared scene file ../scene/musclemimic_scene.xml", source="upstream_code",
              ref=f"{MODEL}:19"),
         Fact("The scene includes the arm's asset and default-class definitions from "
@@ -72,7 +72,7 @@ class MyoBimanualArm(MujocoDriver):
         Fact("The arm model declares explicit contact pairs (each arm to the thorax and between the arms), joint "
              "equalities and frame velocity/angular sensors", source="upstream_code", ref=f"{ASSETS}:149-335"),
         Fact("The README states both musculoskeletal models combine MyoArm, MyoLegs and MyoTorso with Hill-type "
-             "muscle actuators in MuJoCo", source="vendor_doc", ref="README.md:120"),
+             "muscle actuators in MuJoCo", source="vendor_doc", ref="README.md:121"),
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
@@ -124,60 +124,71 @@ class MyoBimanualArm(MujocoDriver):
     #: inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # The model is MJCF for MuJoCo: myoarm_bimanual.xml:2 is <mujoco model=...>, its root includes the
-            # scene and asset files (:19-20), and the upstream imports mujoco and loads the model with
-            # MjModel.from_xml_path (musclemimic_models/__init__.py:4 and :25-27).  The clone has no controller
-            # or step loop; the SDK bridge supplies the step, mujoco.mj_step.
+            # The model is MJCF for MuJoCo: musclemimic_models/model/arm/myoarm_bimanual.xml:2 is
+            # <mujoco model=...>, its root includes the scene and asset files (:19-20), and the upstream imports
+            # mujoco and loads the model with MjModel.from_xml_path (musclemimic_models/__init__.py:4 and :25-27).
+            # The clone has no controller or step loop; the SDK bridge supplies the step, mujoco.mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:568).
             "engine": "mujoco:MuscleMimic MyoBimanualArm (mujoco.mj_step on "
                       "musclemimic_models/model/arm/myoarm_bimanual.xml)",
-            # F1: the MJCF is a rigid-body model with explicit contact pairs (myoarm_bimanual_assets.xml:149-203),
-            # joint equalities (:204-227), frame sensors (:228-335) and Hill-type muscle actuators
-            # (:936-1000 and :1601-1665).  Not F2: the clone declares no noise model.
+            # F1: the MJCF is a rigid-body model with explicit contact pairs, joint equalities and frame sensors
+            # (musclemimic_models/model/arm/assets/myoarm_bimanual_assets.xml:149-203, :204-227 and :228-335) and
+            # Hill-type muscle actuators (there :936-1000 and :1601-1665; README.md:121).  Not F2: no noise model
+            # is declared (no noise term in the model tree or musclemimic_models/__init__.py:1-36).
             "fidelity_level": "F1",
             "determinism": {
-                # The clone has no seeding code or seed input (musclemimic_models/__init__.py:1-27); the
-                # bridge's reset is mj_resetData + mj_forward and does not use the seed.
+                # The clone has no seeding code or seed input (musclemimic_models/__init__.py:1-36); the
+                # bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529) and does
+                # not use the seed.
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no seed control and no determinism claim for this model; "
                          "cap.world.reset.v1 accepts a seed for the class contract but restores the model "
                          "defaults with mj_resetData and does not use it, so no seed reproduces or selects a "
-                         "trajectory.  MuJoCo repeats a run from one state only for a fixed build, model and "
-                         "options, which this clone does not state",
+                         "trajectory, and no seeded or exact determinism is claimed",
             },
             # The model states the integration timestep explicitly: <option timestep="0.002"/>
-            # (myoarm_bimanual_assets.xml:21).  No frame-skip or control-decimation constant appears in the
-            # clone, so the served step's ticks are physics ticks at 2 ms.
+            # (musclemimic_models/model/arm/assets/myoarm_bimanual_assets.xml:21).  No frame-skip or
+            # control-decimation constant appears in the clone, so the served step's ticks are physics ticks at 2 ms.
             "timestep_ms": 2.0,
             # The clone has no step loop or pacing; the SDK bridge calls mj_step as fast as the caller steps and
-            # does not sleep, so simulated seconds per wall-clock second are not modelled.
+            # does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), so simulated seconds per wall-clock second
+            # are not modelled.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step; the model declares no clock.
+            # Simulated time advances only inside the served step's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); the model declares no clock.
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward: the full model defaults, not a keyframe (the
-            # model file declares no <keyframe>).
+            # The bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529): the full
+            # model defaults, not a keyframe (the model tree declares no <keyframe>).
             "reset": "full",
-            # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState, so the
-            # bridge restores mjSTATE_INTEGRATION.  The model file states nothing about snapshots.
+            # The pinned mujoco (sim.lock.json:38 resolves mujoco==3.17.0) provides mj_getState/mj_setState,
+            # mj_stateSize and mjSTATE_INTEGRATION, so the bridge restores the integration state; its basic
+            # profile is the fallback.  The model file states nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics: step calls mujoco.mj_step on the MJCF's rigid bodies and explicit "
-                "contact pairs (myoarm_bimanual_assets.xml:149-203), the joint equalities (:204-227), the frame "
-                "sensors (:228-335) and the Hill-type muscle actuators (:936-1000 and :1601-1665).  The clone "
-                "declares no noise model, so F2 is not claimed",
+                "contact pairs (musclemimic_models/model/arm/assets/myoarm_bimanual_assets.xml:149-203), the joint "
+                "equalities (:204-227), the frame sensors (:228-335) and the Hill-type muscle actuators "
+                "(musclemimic_models/model/arm/assets/myoarm_bimanual_assets.xml:936-1000 and :1601-1665; "
+                "README.md:121).  No noise model is declared (no noise term in the model tree or "
+                "musclemimic_models/__init__.py:1-36), so sensor and noise dynamics are not claimed and F2 is "
+                "not claimed",
                 "contact, friction, inertia and muscle-actuator parameters are those of the model file and were "
                 "not compared with a physical arm; no physical device was measured",
-                "the clone states no seed control or determinism claim; the served reset restores the model "
-                "defaults with mj_resetData/mj_forward and takes no seed that changes a trajectory",
-                "the clone states no frame-skip, control decimation, realtime factor or wall-clock pacing; "
-                "realtime_factor 0 and clock lockstep are the SDK bridge's synchronous step, not upstream "
-                "constants",
-                "the clone has no controller, environment or reward; this package serves the bare MJCF through "
-                "the MuJoCo bridge, whose step is mujoco.mj_step",
+                "the clone states no seed control or determinism claim (musclemimic_models/__init__.py:1-36); the "
+                "served reset restores the model defaults with mj_resetData/mj_forward and accepts a seed for the "
+                "class contract, but no seed changes a trajectory",
+                "no wall-clock pacing: the SDK bridge steps synchronously as fast as the caller requests "
+                "(realtime_factor 0, clock lockstep); the clone states no frame-skip, control decimation, realtime "
+                "factor or pacing constant (musclemimic_models/__init__.py:1-36; the model tree states the 2 ms "
+                "<option timestep> but no frame-skip or decimation element or attribute)",
+                "the clone has no controller, environment or reward (musclemimic_models/__init__.py:1-36; tests/ "
+                "holds analysis scripts); this package serves the bare MJCF through the MuJoCo bridge, whose step "
+                "is mujoco.mj_step",
                 "snapshot/restore is the SDK bridge's integration-state codec, not a model feature; it does not "
                 "certify callbacks, plugins, RNG or hardware fidelity",
-                "the bridge exposes time, qpos, qvel and ctrl, not the model's frame sensors, cameras or a "
-                "rendered image",
+                "the bridge exposes time, qpos, qvel and ctrl (MHS/sdk/src/mhs/bridge/mujoco.py:488-508), not the "
+                "model's frame sensors, cameras or a rendered image",
                 "only the card's models[0] (the bimanual arm) is served; the card's second model, "
                 "musclemimic_models/model/body/myofullbody.xml, is not served by this package",
                 "the fake backend is the separate F0 stand-in (fake.py) and was not compared with the real "

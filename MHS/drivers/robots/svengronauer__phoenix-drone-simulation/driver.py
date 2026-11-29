@@ -147,10 +147,11 @@ class DroneHover(GymnasiumDriver):
     #: default 10% domain randomization redraws self.time_step by +-10% at each reset (base.py:259-265), so 10 ms
     #: is the nominal value; the gaps say it is not fixed.
     #: realtime_factor: 0, because step only loops aggregate_phy_steps and returns; it contains no sleep
-    #: (base.py:433-475), and the clone states no wall-clock step duration.
+    #: (base.py:433-475), and the served environment states no wall-clock step duration.
     #: clock lockstep: only step advances iteration and the state (base.py:457-465).
-    #: reset full: reset restores the saved state, resets the drone and task, applies domain randomization and
-    #: returns the initial history (base.py:382-431).
+    #: reset partial: reset restores the saved state, resets the drone and task, applies domain randomization and
+    #: returns the initial history (base.py:382-431), but the OU thrust-noise state (agents.py:206; utils.py:98-107)
+    #: and the sensor gyro bias (sensors.py:68,130-134) are not reset and persist into the next episode.
     #: snapshot_restore false: the served environment defines reset (base.py:382) and step (base.py:433) and no
     #: get_state/set_state; the internal PyBullet saveState/restoreState (base.py:400-405) is not an MHS snapshot.
     fidelity_by_backend = {
@@ -165,12 +166,12 @@ class DroneHover(GymnasiumDriver):
                          "seed does not control a trajectory. The reset state and the 10% domain randomization "
                          "draw from numpy's global generator (hover.py:203-228; base.py:251-294), and the "
                          "observation and motor-thrust noise do too (sensors.py:84-134; utils.py:104-107), so "
-                         "runs vary; no seed is exposed by the clone",
+                         "runs vary; the served environment exposes no seed that controls its reset or step",
             },
             "timestep_ms": 10.0,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
                 "F1 rigid-body dynamics only: SimplePhysics integrates thrust, gravity and torques with an "
@@ -190,12 +191,21 @@ class DroneHover(GymnasiumDriver):
                 "reset(seed) accepts but does not read seed (base.py:382-431), so no seed via cap.world.reset.v1 "
                 "or cap.world.seed.v1 controls this simulator; runs vary (statistical, seed_control none)",
                 "no wall-clock pacing: step loops aggregate_phy_steps and returns without sleeping "
-                "(base.py:433-475), so realtime_factor 0; the clone states no wall-clock step duration",
+                "(base.py:433-475), so realtime_factor 0; the served environment states no wall-clock step "
+                "duration",
                 "snapshot_restore is false: the served environment defines reset (base.py:382) and step "
                 "(base.py:433) and no get_state/set_state; the internal PyBullet saveState/restoreState "
                 "(base.py:400-405) is not an MHS snapshot route",
-                "no physical device is modelled or compared: the CrazyFlie parameters are the upstream URDF "
-                "defaults (agents.py:226-257) and no F3 validation record exists",
+                "reset is partial: base.py:397-431 restores the saved PyBullet state and resets the drone "
+                "(agents.py:377-386) and task, but neither the OU thrust-noise state (agents.py:206; "
+                "utils.py:98-107) nor the sensor gyro bias (sensors.py:68,130-134) is reset, so noise-process "
+                "state carries into the next episode",
+                "no F3 validation record: the model is based on the CrazyFlie 2.1 datasheet (README.md:11) and "
+                "the README states sim-to-real transfer experiments with a publication (README.md:10-11; "
+                "README.md:181-185), but the pinned source contains no quantitative comparison of this environment "
+                "with a physical device (no metrics, protocol or evidence); the nominal parameters are the upstream "
+                "URDF values (phoenix_drone_simulation/envs/assets/cf21x_sys_eq.urdf:10-17; parsed at "
+                "agents.py:226-257) redrawn by the 10% domain randomization (hover.py:13; base.py:251-294)",
                 "the fake backend is a separate F0 pure-Python stand-in and was not compared with this simulator",
             ],
         },

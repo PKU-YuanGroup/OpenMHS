@@ -56,18 +56,21 @@ generator and the absent snapshot support.
 `pybullet.stepSimulation`. Level F1: `causalworld.py:760-775` sets gravity, the 1/250 s fixed timestep and loads the
 plane and TriFinger URDF, and `trifinger.py:341-346` steps PyBullet after PD torque commands (`trifinger.py:163-179`,
 `:416-439`); it is rigid-body dynamics with contacts, but no validated actuator, sensor or noise dynamics, so F2 and
-F3 are not claimed. Determinism is `seeded` with `seed_control` `parameter`: the constructor calls `self.seed(seed)`
+F3 are not claimed. Determinism is `none` with `seed_control` `parameter`: the constructor calls `self.seed(seed)`
 with default seed 0 (`causalworld.py:24-35`, `:92`), `seed` reseeds gym's `np_random` and numpy's global generator
 (`causalworld.py:333-344`), and `reset` takes no seed (`causalworld.py:346-372`), so `cap.world.seed.v1` stores the
-seed for the next reset and the bridge calls `env.seed(seed)` before it. PyBullet is configured with
-`deterministicOverlappingPairs=1` (`causalworld.py:959-961`); exact replay and cross-build equality were not tested.
-`timestep_ms` 40.0 is one control period: `_simulation_time` 1/250 s (`causalworld.py:93`) times the default
-`skip_frame` 10 (`causalworld.py:26`, product `:96`), so one bridge tick runs 10 PyBullet substeps
-(`trifinger.py:341-346`); PyBullet's own timestep is 4 ms (`pybullet.setTimeStep`, `causalworld.py:765`).
-`realtime_factor` 0, clock `lockstep`, reset `full` (`causalworld.py:346-372`, `base_task.py:857-859`) and no
-protocol snapshot/restore (the class has `get_state`/`set_state` at `causalworld.py:492-521`, but the driver declares
-no checkpoint profile). Its gaps add that no physical TriFinger was compared and that the fake is a separate F0
-stand-in.
+seed for the next reset and the bridge calls `env.seed(seed)` before it. The served structured PyBullet client sets
+`deterministicOverlappingPairs=1` (`causalworld.py:984-988`), but the Gymnasium bridge's state hash includes an
+incrementing episode counter and tick (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`, `:1862`), so successive
+seeded resets of one endpoint do not produce identical state hashes; exact replay, cross-build equality and solver
+determinism were not tested. `timestep_ms` 4.0 is PyBullet's physics integration step: `_simulation_time` 1/250 s
+(`causalworld.py:93`) is passed to `pybullet.setTimeStep` (`causalworld.py:765-766`). One environment step runs the
+default `skip_frame` 10 substeps (`causalworld.py:26`; `trifinger.py:341-346`), a 40 ms control period computed at
+`causalworld.py:96`; the package has no `operating_notes` field, so the control period is disclosed in the gaps. The
+40 ms `dt` is not the timestep. `realtime_factor` 0, clock `lockstep`, reset `full` (`causalworld.py:346-372`,
+`base_task.py:857-859`) and no protocol snapshot/restore (the class has `get_state`/`set_state` at
+`causalworld.py:492-521`, but the driver declares no checkpoint profile). Its gaps add that no physical TriFinger was
+compared and that the fake is a separate F0 stand-in.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (there is no native stop to a machine); after
 it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. The upstream

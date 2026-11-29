@@ -169,20 +169,29 @@ class SpotMicro(GymnasiumDriver):
     #:   claimed (spotmicro/spot_gym_env.py:89, :91, :93, :327, :339; spotmicro/spot.py:441-457).
     #: * determinism statistical: seed(seed) seeds gym.utils.seeding.np_random only
     #:   (spotmicro/spot_gym_env.py:382-384) and the constructor's reset passes it to Spot (:353), but the served path
-    #:   never draws from it (Spot stores it at spotmicro/spot.py:228 and _AddSensorNoise is a no-op at :1080-1084).
-    #:   Every reset randomizes physical properties from numpy's global generator, seeded once with 0 in the default
-    #:   randomizer's constructor (spotmicro/spot_gym_env.py:107; spotmicro/spot_env_randomizer.py:37) and not
-    #:   reseeded from the environment seed, so a seed does not repeat a trajectory.
+    #:   never draws from it (Spot stores it at spotmicro/spot.py:228 and _AddSensorNoise is a no-op at :1080-1085).
+    #:   Every reset calls SpotEnvRandomizer.randomize_env, which draws base and leg mass, battery voltage, motor
+    #:   damping and foot friction from numpy's global generator, seeded once with 0 in the default randomizer's
+    #:   constructor (spotmicro/spot_gym_env.py:107, :359-360; spotmicro/spot_env_randomizer.py:37, :42-81) and not
+    #:   reseeded from the environment seed; the served defaults disable the accurate motor model (:91, :93), so the
+    #:   battery-voltage and damping setters are no-ops (spotmicro/spot.py:1030-1036) and only the mass and
+    #:   foot-friction draws affect the simulation, so a seed does not repeat a trajectory.
     #: * timestep_ms 10.0: _time_step is 0.01 s (spotmicro/spot_gym_env.py:198), set with setTimeStep (:318), and
     #:   action_repeat defaults to 1 (:105) so the control period is 0.01 s (:211); Spot.Step runs stepSimulation
     #:   once per action_repeat (spotmicro/spot.py:821-826).
     #: * realtime_factor 0 and clock lockstep: the only sleep is the GUI branch in step, and the served render=False
-    #:   path skips it (spotmicro/spot_gym_env.py:416-423); only step calls stepSimulation (spotmicro/spot.py:824).
-    #: * reset full: the served reset snaps the robot to its initial pose, clears the observation history and resets
-    #:   the episode counters (spotmicro/spot_gym_env.py:355-360, :372-380; spotmicro/spot.py:390-408); hard_reset
-    #:   defaults to False (:101, :285), so later resets do not recreate the PyBullet world (see gaps).
+    #:   path skips it (spotmicro/spot_gym_env.py:416-423); the served reset passes default_motor_angles=None
+    #:   (:355-357), so the reset-motion loop (spotmicro/spot.py:409-419) is skipped and only step calls
+    #:   stepSimulation (:824).
+    #: * reset partial: the served reset snaps the robot to its initial pose, zeroes its base and joint velocities,
+    #:   clears the observation history and resets the episode counters (spotmicro/spot_gym_env.py:355-360, :372-380;
+    #:   spotmicro/spot.py:390-408), but hard_reset defaults to False (:101, :285), so later resets do not call
+    #:   resetSimulation, and Spot.Reset leaves prev_lin_twist, prev_ang_twist and prev_lin_acc from the previous
+    #:   episode (spotmicro/spot.py:198-200), so the first observation's linear acceleration depends on it (see gaps).
     #: * snapshot_restore false: spotGymEnv defines reset, seed, step and render
-    #:   (spotmicro/spot_gym_env.py:301, :382, :396, :442) and no get_state or set_state.
+    #:   (spotmicro/spot_gym_env.py:301, :382, :396, :442) and no get_state or set_state; this driver declares no
+    #:   checkpoint_by_backend profile, so the bridge's snapshot_supported is false
+    #:   (MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015).
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet",
@@ -194,19 +203,21 @@ class SpotMicro(GymnasiumDriver):
                          "(spotmicro/spot_gym_env.py:382-384), and the constructor's reset passes that np_random to "
                          "Spot (spotmicro/spot_gym_env.py:353); the served path never draws from it: Spot stores it "
                          "(spotmicro/spot.py:228) and _AddSensorNoise returns the observation unchanged "
-                         "(spotmicro/spot.py:1080-1084), while SENSOR_NOISE_STDDEV is five zeros (spotmicro/spot.py:87). "
+                         "(spotmicro/spot.py:1080-1085), while SENSOR_NOISE_STDDEV is five zeros (spotmicro/spot.py:87). "
                          "Every reset calls SpotEnvRandomizer.randomize_env (spotmicro/spot_gym_env.py:359-360), which "
                          "draws base and leg mass, battery voltage, motor damping and foot friction from numpy's global "
-                         "generator (spotmicro/spot_env_randomizer.py:42-81). That generator is seeded once with 0 in "
-                         "the default randomizer's constructor (spotmicro/spot_gym_env.py:107; "
-                         "spotmicro/spot_env_randomizer.py:37) and is not reseeded from the environment seed, so a "
-                         "seed does not repeat a trajectory and successive resets draw new physical properties; no "
-                         "seeded or exact replay is claimed",
+                         "generator (spotmicro/spot_env_randomizer.py:42-81); the served defaults disable the accurate "
+                         "motor model (spotmicro/spot_gym_env.py:93), so the battery-voltage and damping setters are "
+                         "no-ops (spotmicro/spot.py:1030-1036) and only the mass and foot-friction draws affect the "
+                         "simulation. That generator is seeded once with 0 in the default randomizer's constructor "
+                         "(spotmicro/spot_gym_env.py:107; spotmicro/spot_env_randomizer.py:37) and is not reseeded "
+                         "from the environment seed, so a seed does not repeat a trajectory and successive resets "
+                         "draw new mass and foot-friction values; no seeded or exact replay is claimed",
             },
             "timestep_ms": 10.0,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
                 "F1 rigid-body dynamics with contacts, not F2: Spot.Step calls PyBullet's stepSimulation "
@@ -217,24 +228,32 @@ class SpotMicro(GymnasiumDriver):
                 "False (spotmicro/spot_gym_env.py:91, :93); no actuator or motor model is claimed",
                 "no sensor, actuator or process noise is modelled: SENSOR_NOISE_STDDEV is five zeros "
                 "(spotmicro/spot.py:87), observation_noise_stdev defaults to it (spotmicro/spot_gym_env.py:88) and "
-                "Spot._AddSensorNoise returns the observation unchanged (spotmicro/spot.py:1080-1084)",
-                "SpotEnvRandomizer randomizes base and leg mass, battery voltage, motor damping and foot friction at "
+                "Spot._AddSensorNoise returns the observation unchanged (spotmicro/spot.py:1080-1085)",
+                "SpotEnvRandomizer draws base and leg mass, battery voltage, motor damping and foot friction at "
                 "every reset (spotmicro/spot_gym_env.py:359-360; spotmicro/spot_env_randomizer.py:42-81). It draws "
                 "from numpy's global generator, seeded 0 when the default instance is constructed "
-                "(spotmicro/spot_env_randomizer.py:37), not from the environment seed, so physical parameters change "
-                "between resets and a seed does not control them",
-                "reset is full for the episode state but does not recreate the PyBullet world: hard_reset defaults to "
-                "False (spotmicro/spot_gym_env.py:101) and is assigned only after the constructor's initial reset "
-                "(spotmicro/spot_gym_env.py:254, :285); later resets snap the robot to its initial pose, clear the "
-                "observation history and reset the episode counters (spotmicro/spot_gym_env.py:355-360, :372-380; "
-                "spotmicro/spot.py:390-408) but do not call resetSimulation",
+                "(spotmicro/spot_env_randomizer.py:37), not from the environment seed, so the mass and foot-friction "
+                "values change between resets and a seed does not control them; the served accurate_motor_model_enabled "
+                "default is False (spotmicro/spot_gym_env.py:93), so the battery-voltage and damping setters do "
+                "nothing (spotmicro/spot.py:1030-1036)",
+                "reset is partial: hard_reset defaults to False (spotmicro/spot_gym_env.py:101) and is assigned only "
+                "after the constructor's initial reset (spotmicro/spot_gym_env.py:254, :285), so later resets never "
+                "call resetSimulation; they snap the robot to its initial pose, zero its base and joint velocities, "
+                "clear the observation history and reset the episode counters (spotmicro/spot_gym_env.py:355-360, "
+                ":372-380; spotmicro/spot.py:390-408), but Spot.Reset leaves the previous episode's prev_lin_twist, "
+                "prev_ang_twist and prev_lin_acc (spotmicro/spot.py:198-200) in place, so the first observation's "
+                "linear acceleration depends on the last episode, and the randomizer redraws mass and foot-friction "
+                "values rather than restoring them",
                 "snapshot_restore is false: spotGymEnv defines reset, seed, step and render "
                 "(spotmicro/spot_gym_env.py:301, :382, :396, :442) but no get_state or set_state, and no checkpoint "
                 "profile is declared",
-                "the served render=False path selects BulletClient with no connection mode, which tries "
-                "SHARED_MEMORY and then DIRECT (spotmicro/spot_gym_env.py:264-268; "
+                "no wall-clock pacing: the served render=False path selects BulletClient with no connection mode, "
+                "which tries SHARED_MEMORY and then DIRECT (spotmicro/spot_gym_env.py:264-268; "
                 "spotmicro/util/bullet_client.py:25-31); there is no GUI camera, and step sleeps only in the "
-                "rendering branch (spotmicro/spot_gym_env.py:416-423), so realtime_factor 0 and clock lockstep",
+                "rendering branch (spotmicro/spot_gym_env.py:416-423). The served reset passes "
+                "default_motor_angles=None (:355-357), so the reset-motion loop (spotmicro/spot.py:409-419) is "
+                "skipped; only step calls stepSimulation (spotmicro/spot.py:821-826), so realtime_factor 0 and "
+                "clock lockstep",
                 "the source states no wall-clock duration for one step or for reset; no duration is claimed",
                 "height_field defaults to False (spotmicro/spot_gym_env.py:115) and AutoStepper defaults to False "
                 "(:117), so no terrain or open-loop gait state machine is part of the served deployment",

@@ -38,13 +38,18 @@ Fidelity: `driver.py` publishes two contracts. The class-level `fidelity` is the
 stand-in for the MuJoCo library, not MuJoCo. It reads the model file for the actuator count and control ranges, the
 joint dimensions (19 qpos and 18 qvel: 7/6 for the free base plus 1/1 per hinge) and the free-joint start pose, but
 its integration is a placeholder first-order motion, it does not integrate the free base, and it resolves no mesh,
-contact, actuator, equality or tendon constraint. Its `timestep_ms` 2.0 is the placeholder step used because `a1.xml`
-declares no `<option timestep>` (`a1.xml:10-12`). The real simulator's contract is `fidelity_by_backend["sim"]`: the
-real MuJoCo library stepping `a1.xml` at its 2 ms default with rigid-body dynamics and contacts (F1). The clone states
-no timestep, no seeding code and no determinism claim, so the sim contract says so in its `gaps` rather than inventing
-those values. MuJoCo was not importable where the fake gate ran (no network, no pip), so no fake trajectory was
-compared with the real engine; `sim.lock.json` records the separate real-simulator run. The gaps are listed in the
-`fidelity` and `fidelity_by_backend` attributes of `driver.py`; a site that needs MuJoCo's physics runs the driver with
-a backend that imports MuJoCo.
+contact, actuator, equality or tendon constraint. Its `timestep_ms` 2.0 is the placeholder step (`fake.py:27`) used
+because `a1.xml` declares no `<option timestep>` (`a1.xml:10-12`). The real simulator's contract is `fidelity_by_backend["sim"]`: the
+real MuJoCo library stepping `a1.xml` with rigid-body dynamics and contacts (F1). The pinned source states no
+timestep: no `<option timestep>` occurs in `a1.xml:1-141` or `basic_scene.xml:1-22`, so the sim contract's
+`timestep_ms` is 0 and the SDK bridge reads and reports the effective `model.opt.timestep` of the pinned
+`mujoco==3.17.0` (`sim.lock.json:38`). The clone also states no seeding code, no determinism claim, no contact
+friction coefficient, no controller or sensor, and no reset or snapshot behavior; the sim contract says so in its
+`gaps` rather than inventing those values, while the bridge-owned reset (`mj_resetData`/`mj_forward`), snapshot (the
+integration-state codec), `realtime_factor` 0 and `clock` lockstep are cited from the SDK bridge. MuJoCo was not
+importable where the fake gate ran (no network, no pip), so no fake trajectory was compared with the real engine;
+`sim.lock.json` records the separate real-simulator run. The gaps are listed in the `fidelity` and
+`fidelity_by_backend` attributes of `driver.py`; a site that needs MuJoCo's physics runs the driver with a backend
+that imports MuJoCo.
 
 Tags: unitree, a1, quadruped, mujoco, simulation, robot

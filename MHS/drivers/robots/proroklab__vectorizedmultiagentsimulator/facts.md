@@ -44,15 +44,22 @@ the action-shape and batch differences, the reset difference and the absent rend
 
 `fidelity_by_backend["sim"]` is the real simulator's complete contract: engine `pytorch:vmas.simulator.core.World.step`
 (VMAS's own PyTorch force/contact solver with semi-implicit Euler integration, `vmas/simulator/core.py:1972-2006`,
-`:2860-2908`), level F1, determinism `seeded` with `seed_control` `parameter` (`Environment._seed` seeds torch, numpy
-and Python random, `vmas/simulator/environment/environment.py:311-323`, and `reset(seed)` calls it at `:113-130` and
-`:216-217`), timestep 100 ms (`World` `dt` default 0.1 s, `vmas/simulator/core.py:1095`; `substeps` 1 at `:1096`,
-`_sub_dt` at `:1124-1125`; balance does not override it, `vmas/scenarios/balance.py:33`), `realtime_factor` 0 (no sleep
-in `Environment.step`, `vmas/simulator/environment/environment.py:393-398`), clock `lockstep`, reset `full`
-(`:113-130`, `:204-220`), no snapshot/restore (no `get_state`/`set_state`). Its gaps state that contact and actuator
-fidelity are not validated, that no physical device was compared, that the deployment is one `num_envs=1` CPU balance
-world, that the source states no wall-clock duration, that no rendering is served, and that the fake reference's action
-limits are not the simulator's.
+`:2860-2908`), level F1, determinism `none` with `seed_control` `parameter` (the native reset seeds torch, numpy and
+Python random via `Environment._seed`, `vmas/simulator/environment/environment.py:311-323`, called from `reset(seed)`
+at `:113-130` and `:216-217`; the balance reset draws from that generator, `vmas/scenarios/balance.py:86-153`, and the
+balance step draws no random numbers, `:223-258`; however, the served bridge's state hash includes an incrementing
+episode counter, `MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397`, incremented at `:1862`, so no hash-level replay is
+claimed and the kind is `none`), timestep 100 ms (`World` `dt` default 0.1 s, `vmas/simulator/core.py:1095`; `substeps`
+1 at `:1096`, `_sub_dt` at `:1123-1125`, used at `:2871` and `:2880`; balance does not override it,
+`vmas/scenarios/balance.py:33`), `realtime_factor` 0 (no sleep in `Environment.step`,
+`vmas/simulator/environment/environment.py:393-398`; the only sleep in the clone is
+`vmas/scenarios/road_traffic.py:2416`), clock `lockstep`, reset `full` (`:113-130`, `:204-220`), no snapshot/restore
+(the driver declares no `checkpoint_by_backend`; the pinned `Environment` has no `get_state`/`set_state`). Its gaps
+state that contact and actuator fidelity are not validated, that the served balance agents enable no actuator, sensor
+or noise model, that no physical device was compared, that the deployment is one `num_envs=1` CPU balance world, that
+the simulator is not wall-clock paced, that the source states no wall-clock duration, that no
+rendered/camera/lidar/communication observation is served, that the fake reference's action limits are not evidence of
+the simulator's action space, and that the bridge's episode counter prevents hash-level replay.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

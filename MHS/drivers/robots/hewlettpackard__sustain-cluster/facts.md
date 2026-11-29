@@ -49,22 +49,36 @@ not compared with the simulator.
 `custom:sustain-cluster:DatacenterClusterManager/SustainDC` (pandas workload replay and analytic models, no physics
 engine; the served step is `envs/task_scheduling_env.py:359` -> `simulation/cluster_manager.py:186, :248-251` ->
 `envs/sustaindc/sustaindc_env.py:362`), level F0 (analytic scheduler and state transitions, no rigid-body dynamics,
-contacts, actuators or sensors), determinism `seeded` with `seed_control` `parameter` (reset seeds gymnasium's
-`env.np_random` and Python's `random` at `envs/task_scheduling_env.py:239-240`, passes the seed to
-`DatacenterClusterManager.reset` at `:242`, which seeds numpy and each `SustainDC` at
-`simulation/cluster_manager.py:103-113, :122`; `SustainDC.reset` seeds numpy, Python and torch at
-`envs/sustaindc/sustaindc_env.py:246-256, :277` and seeds its managers at `:307-316`), timestep 900000 ms (15 minutes,
-`envs/task_scheduling_env.py:37, :372`), `realtime_factor` 0 (the step never sleeps), clock `lockstep` (only reset or
-step advances `current_time`), reset `full` (`envs/task_scheduling_env.py:226-252`), no snapshot and restore (no
-`get_state`/`set_state`). Its gaps say there are no dynamics; the datacenter plant, battery, HVAC, weather, carbon
-and price models are analytic (`envs/sustaindc/sustaindc_env.py:362-497`, `utils/managers.py:118-180, :267-287, :411-450, :547-565`); the workload
-is the pinned Alibaba 2020 pickle with numpy-drawn task origins and sizes (`configs/env/sim_config.yaml:9`;
-`simulation/cluster_manager.py:358-362`; `utils/workload_utils.py:41, :91-94`); there is no wall-clock pacing and the
-source states no wall-clock duration for reset or a step; there is no snapshot/restore; and no physical device was
-modelled or compared (F3 is not claimed). The sim backend builds that stack through the same constructors as
-`train_SAC_agent.make_env` (`train_SAC_agent.py:63-95`) and reads the workload zip in place
-(`simulation/cluster_manager.py:358-362`, `README.md:846-848`). The workspace that wrote this file did not install
-or run the upstream, so neither backend was compared with a live cluster.
+contacts, actuators or sensors), determinism `none` with `seed_control` `parameter` (the native trajectory is seeded:
+reset seeds gymnasium's `env.np_random` and Python's `random` at `envs/task_scheduling_env.py:239-240`, passes the
+seed to `DatacenterClusterManager.reset` at `:242`, which seeds numpy and each `SustainDC` at
+`simulation/cluster_manager.py:103-113, :122`, and `SustainDC.reset` seeds numpy, Python and torch at
+`envs/sustaindc/sustaindc_env.py:246-256, :277` and seeds its managers at `:307-316`; but no seeded MHS determinism
+is claimed because the Gymnasium bridge's state hash includes the incrementing episode counter and the tick at
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397` and reset increments the episode at `:1862`, so successive seeded
+resets of one endpoint do not return identical hashes; `cap.world.seed.v1` stores the seed for the next reset at
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436`, so `seed_control` stays `parameter`), timestep 900000 ms (15
+minutes, `envs/task_scheduling_env.py:37, :372`; the model's step interval, with no physics integrator inside it),
+`realtime_factor` 0 (the step never sleeps), clock `lockstep` (only reset or step advances `current_time`), reset
+`full` (`envs/task_scheduling_env.py:226-252`), no snapshot and restore (no `get_state`/`set_state`; the driver
+configures no checkpoint, `MHS/sdk/src/mhs/driver/families.py:1794`). Its gaps say
+there are no contacts, forces, actuators or sensor models; the randomness is a seeded task-origin draw and coherent
+noise added to the weather trace at reset (`utils/workload_utils.py:41`; `utils/managers.py:424-435`), that noise
+enters the plant as an exogenous ambient temperature, and there is no measurement or process-noise model; the
+datacenter plant, battery, HVAC, weather, carbon and price models
+are analytic (`envs/sustaindc/datacenter_model.py:507-566`; `envs/sustaindc/dc_gym.py:184-244`;
+`envs/sustaindc/battery_model.py:12-103`; `envs/sustaindc/battery_env.py:183-244`;
+`utils/managers.py:161-193, :232-299, :355-435, :463-484, :500-567`); the workload is the pinned Alibaba 2020 pandas
+pickle inside the shipped zip (`README.md:846-848`; `simulation/cluster_manager.py:358-362`), with task origins drawn
+from numpy's global generator (`utils/workload_utils.py:41`) and task CPU/GPU/memory requests coming from the pickle
+row scaled by the fixed `task_scale=5` (`utils/workload_utils.py:77-82`), while the `scale=1` call does not execute
+the size draws at `utils/workload_utils.py:91-94` (`simulation/cluster_manager.py:156-164`); the MHS state hash is
+not repeatable across successive seeded resets of one endpoint (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,
+:1862`); there is no wall-clock pacing and the source states no wall-clock duration for reset or a step; there is no
+snapshot/restore; and no physical device was modelled or compared (F3 is not claimed). The sim backend builds that
+stack through the same constructors as `train_SAC_agent.make_env` (`train_SAC_agent.py:63-95`) and reads the workload
+zip in place (`simulation/cluster_manager.py:358-362`, `README.md:846-848`). The workspace that wrote this file did
+not install or run the upstream, so neither backend was compared with a live cluster.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

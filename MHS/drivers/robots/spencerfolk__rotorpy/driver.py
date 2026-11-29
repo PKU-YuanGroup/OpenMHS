@@ -240,35 +240,53 @@ class QuadrotorV0(GymnasiumDriver):
     #: The real upstream simulator's contract, served on ``--backend sim``.  This entry replaces the fake
     #: contract above for that backend (``fidelity_for`` applies it last).
     #: engine: QuadrotorEnv constructs ``BatchedMultirotor(..., integrator="rk4")``
-    #: (quadrotor_environments.py:127-133) and every step integrates the batched state with
-    #: ``torchdiffeq.odeint`` and method ``rk4`` (rotorpy/vehicles/multirotor.py:13 and :863).
+    #: (quadrotor_environments.py:127-133); BatchedMultirotor stores that integrator
+    #: (rotorpy/vehicles/multirotor.py:806-807) and every step integrates the batched state with
+    #: ``torchdiffeq.odeint`` and method ``rk4`` (rotorpy/vehicles/multirotor.py:863).
     #: fidelity_level F1: the step integrates a 6-DOF rigid body with rotor thrust, a first-order motor lag and
-    #: aerodynamic wrenches (rotorpy/vehicles/multirotor.py:902, :914-940 and :944-996).  It has no contact model,
-    #: sensor model or nonzero default noise, so F2 is not claimed (rotorpy/vehicles/crazyflie_params.py:59).
-    #: determinism seeded: reset(seed) seeds numpy and torch (quadrotor_environments.py:298-300); a random reset
-    #: draws position and velocity with torch.rand (quadrotor_environments.py:216-218) and ``cap.world.seed.v1``
-    #: stores the seed for the next reset.  The step's only noise term is ``torch.normal`` on the rotor speeds
-    #: (rotorpy/vehicles/multirotor.py:874-878), whose served motor_noise_std is 0.0
-    #: (rotorpy/vehicles/crazyflie_params.py:59).
+    #: aerodynamic wrenches (rotorpy/vehicles/multirotor.py:902, :914-940 and :944-996).  The contact, actuator
+    #: and aerodynamic gaps below qualify the F1 claim; it has no sensor or noise model and the default motor
+    #: noise is zero, so F2 is not claimed (rotorpy/vehicles/crazyflie_params.py:59).
+    #: determinism none: reset(seed) seeds numpy and torch (quadrotor_environments.py:298-300); a random reset
+    #: draws position and velocity with torch.rand (quadrotor_environments.py:216-218); cap.world.seed.v1 stores
+    #: the seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1425-1436 and :1796-1802), and the
+    #: step's only random draw is torch.normal on the rotor speeds (rotorpy/vehicles/multirotor.py:874-878), whose served
+    #: motor_noise_std is 0.0 (rotorpy/vehicles/crazyflie_params.py:59), so the native observation trajectory
+    #: repeats for one seed and action sequence in one build.  The Gymnasium bridge hashes the incrementing
+    #: episode counter and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so successive seeded
+    #: resets of one endpoint do not produce identical state hashes; no repeat or cross-build comparison was run,
+    #: and no replay equality is claimed.
     #: timestep_ms 10.0: the default sim_rate is 100 Hz (quadrotor_environments.py:83) and t_step = 1/sim_rate
-    #: (quadrotor_environments.py:123); step passes that t_step to the integrator (quadrotor_environments.py:361).
+    #: (quadrotor_environments.py:123); step passes that t_step to the integrator (quadrotor_environments.py:361;
+    #: rotorpy/vehicles/multirotor.py:863), so the RK4 integration interval is 10 ms.
     #: realtime_factor 0 and clock lockstep: step only advances self.t by t_step
-    #: (quadrotor_environments.py:364-365); the code has no wall-clock sleep or pacing.  reset full: reset resets
-    #: the state, time and reward of every environment (quadrotor_environments.py:211-239 and :262-317).
-    #: snapshot_restore false: the class defines close (:208-209), reset (:262) and step (:319), no get_state/set_state.
+    #: (quadrotor_environments.py:364-365); the served render_mode "None" path has no wall-clock sleep or pacing
+    #: (the 3D-only _plot_quad pause at quadrotor_environments.py:525 is never reached).  reset full: reset resets
+    #: the state, time, reward and cumulative reward of every environment (quadrotor_environments.py:211-239 and
+    #: :262-317).  snapshot_restore false: the class defines close (:208-209), reset (:262) and step (:319) and no
+    #: get_state/set_state pair, and the driver declares no checkpoint_by_backend, so the Gymnasium bridge has no
+    #: protocol snapshot support (MHS/sdk/src/mhs/driver/families.py:1792-1794).
     fidelity_by_backend = {
         "sim": {
             "engine": "torchdiffeq.odeint (RotorPy BatchedMultirotor dynamics, method='rk4')",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset(seed) seeds numpy and torch (quadrotor_environments.py:298-300) and a random reset "
                          "draws position and velocity with torch.rand (quadrotor_environments.py:216-218); "
-                         "cap.world.seed.v1 stores the seed for the next reset. The step's only noise is torch.normal "
-                         "on the rotor speeds (rotorpy/vehicles/multirotor.py:874-878), whose served motor_noise_std "
-                         "is 0.0 (rotorpy/vehicles/crazyflie_params.py:59), so one seed and one action sequence "
-                         "repeat a trajectory in one build. A reset without a seed is unseeded.",
+                         "cap.world.seed.v1 stores the seed for the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1425-1436 and :1796-1802), so seed_control is "
+                         "parameter. The served "
+                         "step's only random draw is torch.normal on the rotor speeds "
+                         "(rotorpy/vehicles/multirotor.py:874-878), whose served motor_noise_std is 0.0 "
+                         "(rotorpy/vehicles/crazyflie_params.py:59), so the native observation trajectory repeats "
+                         "for one seed and action sequence in one build. A reset after the first without a seed or "
+                         "a pending cap.world.seed.v1 does not reseed the native RNG. No replay equality is "
+                         "claimed: the Gymnasium bridge includes the incrementing episode counter and tick in its "
+                         "state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so successive seeded "
+                         "resets of one endpoint do not produce identical state hashes, and no repeat or "
+                         "cross-build comparison was run here.",
             },
             "timestep_ms": 10.0,
             "realtime_factor": 0,
@@ -278,24 +296,40 @@ class QuadrotorV0(GymnasiumDriver):
             "gaps": [
                 "no contact, collision or ground model: the default world is empty free space "
                 "(quadrotor_environments.py:170-174), leaving its extents only ends the episode "
-                "(quadrotor_environments.py:450-479), and the dynamics add only gravity, rotor thrust and the "
-                "configured aerodynamic terms (rotorpy/vehicles/multirotor.py:914-940)",
+                "(quadrotor_environments.py:450-479); the force model adds only gravity, rotor thrust and the "
+                "configured aerodynamic terms (rotorpy/vehicles/multirotor.py:885-996) and no contact, collision "
+                "or ground reaction",
                 "no sensor model: the observation is the true position, velocity, quaternion and body rates "
                 "(quadrotor_environments.py:481-487); no IMU, GPS or motion-capture noise, bias or latency is "
-                "modelled, and the only noise hook is the per-step rotor-speed noise "
+                "modelled, and the only noise hook in the served batched step is the per-step rotor-speed noise "
                 "(rotorpy/vehicles/multirotor.py:874-878) whose default motor_noise_std is 0.0 "
                 "(rotorpy/vehicles/crazyflie_params.py:59)",
                 "actuator fidelity is not claimed: the motor is a first-order lag with tau_m 0.072 s "
                 "(rotorpy/vehicles/multirotor.py:902 and rotorpy/vehicles/crazyflie_params.py:56) and the command "
                 "is clipped to rotor_speed_min/max (rotorpy/vehicles/multirotor.py:851-853); there is no ESC, "
-                "battery, thermal or wear model and the coefficients were not checked against a vehicle",
+                "battery, thermal or wear model, and the source notes that k_drag is mostly made up "
+                "(rotorpy/vehicles/crazyflie_params.py:11) with no vehicle validation recorded",
                 "aerodynamic fidelity is not claimed: aero is on by default (quadrotor_environments.py:84) and "
                 "computes parasitic drag, rotor drag, flapping and translational lift "
                 "(rotorpy/vehicles/multirotor.py:964-981), but the served crazyflie parameters set parasitic drag "
                 "c_Dx/c_Dy/c_Dz, translational lift k_h and flapping k_flap to 0.0 "
-                "(rotorpy/vehicles/crazyflie_params.py:42-53)",
+                "(rotorpy/vehicles/crazyflie_params.py:42-53); only rotor drag remains with k_d and k_z "
+                "(rotorpy/vehicles/crazyflie_params.py:50-51), and no vehicle comparison of the aerodynamic model "
+                "is recorded",
                 "the served deployment uses BatchedNoWind (quadrotor_environments.py:178-181), so no wind is "
                 "modelled; the sim factory passes no wind_profile",
+                "no wall-clock pacing: realtime_factor 0 and clock lockstep; a step only advances self.t by t_step "
+                "(quadrotor_environments.py:364-365) and the served render_mode 'None' path does not sleep (the "
+                "only pause is in the 3D-only _plot_quad at quadrotor_environments.py:525)",
+                "snapshot and restore are not offered: the clone defines close, reset and step "
+                "(quadrotor_environments.py:208-209, :262 and :319) and no get_state/set_state pair, and the driver "
+                "declares no checkpoint_by_backend, so the Gymnasium bridge has no protocol snapshot support "
+                "(MHS/sdk/src/mhs/driver/families.py:1792-1794)",
+                "no determinism or replay claim: the native reset seeds numpy and torch and the served step's only "
+                "noise has std 0.0, so the observation trajectory repeats for one seed in one build, but the "
+                "Gymnasium bridge's state hash includes the incrementing episode counter and tick "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so successive seeded resets of one "
+                "endpoint do not produce identical state hashes; no repeat or cross-build comparison was run here",
                 "no physical quadrotor was compared: F3 is not claimed and there is no validation record; F2 is "
                 "not claimed because there is no sensor model and the default motor noise is zero",
             ],

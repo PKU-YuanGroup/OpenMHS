@@ -123,7 +123,7 @@ class AssemblyCases(unittest.TestCase):
         self.assertEqual((sim["engine"], sim["fidelity_level"]),
                          ("mujoco:gymnasium.envs.mujoco.MujocoEnv", "F1"))
         self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]),
-                         ("seeded", "none"))
+                         ("none", "none"))
         self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (2.5, 0, "lockstep"))
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(sim["gaps"]), 5)

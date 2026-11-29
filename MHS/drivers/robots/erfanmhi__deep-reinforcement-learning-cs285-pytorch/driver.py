@@ -21,8 +21,9 @@ did not run the sim backend.
 The class-level ``fidelity`` is the fake backend's contract (F0: the pure Python stand-in, not the upstream
 simulator).  ``fidelity_by_backend["sim"]`` is the real simulator's own complete contract: the pinned
 ``obstacles_env.py`` is a numpy kinematic point world, not a physics engine, and the source states no timestep or
-wall-clock pacing.  Every value cites a line of the clone at commit 6da04f367e52a451c202ae7e5477994c1d149baf.
-This package is model-authored and unreviewed: it is checked on the fake backend only.
+wall-clock pacing.  Every source-stated value cites a line of the clone at commit
+6da04f367e52a451c202ae7e5477994c1d149baf; bridge-owned behavior (the seed command and the state hash) cites the SDK
+line that executes it.  This package is model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 import importlib.util
@@ -143,8 +144,8 @@ class CS285Obstacles(GymnasiumDriver):
              source="upstream_code", ref=f"{OBSTACLES}:32-38"),
         Fact("seed(seed) seeds numpy's global random generator",
              source="upstream_code", ref=f"{OBSTACLES}:43-44"),
-        Fact("With random_starts, reset draws x uniformly between boundary_min and boundary_min+1.25 and y "
-             "between boundary_max-0.4 and boundary_max, and re-draws while the point is invalid",
+        Fact("With random_starts, reset draws x uniformly between boundary_min and boundary_max-0.4 and y "
+             "between boundary_min+1.25 and boundary_max, and re-draws while the point is invalid",
              source="upstream_code", ref=f"{OBSTACLES}:48-55"),
         Fact("reset sets current to the drawn start and end to the configured end, clears the counter and "
              "returns the observation", source="upstream_code", ref=f"{OBSTACLES}:59-78"),
@@ -209,17 +210,21 @@ class CS285Obstacles(GymnasiumDriver):
     #: ``hw4/cs285/envs/obstacles/obstacles_env.py:5-6``, wrapped in the registration's 500-step TimeLimit
     #: (``hw4/cs285/envs/obstacles/__init__.py:3-7``).  This is not the fake's contract.
     #:
-    #: ``engine``: the upstream steps with numpy arithmetic only; there is no physics engine or library beyond numpy.
-    #: ``step`` clips the action to [-1, 1], divides it by 10 and adds it to ``current`` (``obstacles_env.py:139-147``);
-    #: positions are the state (``obstacles_env.py:82-83``).
+    #: ``engine``: the upstream steps with numpy arithmetic; the only dynamics library is numpy, gym is the
+    #: environment API and matplotlib is render-only.  ``step`` clips the action to [-1, 1], divides it by 10 and
+    #: adds it to ``current`` (``obstacles_env.py:139-147``); positions are the state (``obstacles_env.py:82-83``).
     #: ``fidelity_level`` F0: kinematic/analytic positions are modelled directly, with no forces, contacts, friction,
     #: actuator, sensor or noise model (spec 05-fidelity section 2.3; ``obstacles_env.py:139-156`` and :194-221).  This
     #: is the level the upstream actually simulates.
-    #: ``determinism`` seeded and ``seed_control`` parameter: ``seed(seed)`` calls ``np.random.seed(seed)``
-    #: (``obstacles_env.py:43-44``), ``reset(seed)`` calls it only when ``seed`` is truthy (``obstacles_env.py:59-61``)
-    #: and ``pick_start_pos`` draws the start from numpy's global generator (``obstacles_env.py:48-55``).  A nonzero
-    #: seed plus the same action sequence repeats; seed 0 does not reseed.  The step itself is deterministic arithmetic
-    #: (``obstacles_env.py:139-147``).
+    #: ``determinism`` none and ``seed_control`` parameter: the native path seeds numpy for a truthy seed only:
+    #: ``seed(seed)`` calls ``np.random.seed(seed)`` (``obstacles_env.py:43-44``), ``reset(seed)`` calls it only when
+    #: ``seed`` is truthy (``obstacles_env.py:59-61``) and ``pick_start_pos`` draws the start from numpy's global
+    #: generator (``obstacles_env.py:48-55``); the step is deterministic arithmetic (``obstacles_env.py:139-147``).
+    #: ``cap.world.seed.v1`` only stores the seed for the next reset
+    #: (``MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1435 and :1796-1797``) and the bridge's state hash counts the
+    #: episode and tick (``MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1861-1862``), so successive resets of
+    #: one endpoint do not compare and no whole-path replay equality is claimed.  Seed 0 does not reseed.
+    #: ``seed_control`` is parameter because the seed command sets the seed applied by the next reset.
     #: ``timestep_ms`` 0 and ``realtime_factor`` 0: the source states no timestep, frame-skip or wall-clock pacing
     #: constant.  ``step`` applies the action directly and returns (``obstacles_env.py:139-156``); spec 05-fidelity
     #: allows 0 for an event-driven analytic model, and the gaps say the source states none.
@@ -232,14 +237,18 @@ class CS285Obstacles(GymnasiumDriver):
             "engine": "analytic:cs285.envs.obstacles.Obstacles (numpy kinematic point navigation, no physics engine)",
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "reset(seed) calls np.random.seed only for a truthy seed (obstacles_env.py:43-44 and "
-                         ":59-61) and pick_start_pos draws the start from numpy's global generator "
-                         "(obstacles_env.py:48-55), so a nonzero seed plus the same action sequence repeats the "
-                         "start and trajectory while seed 0 does not reseed. cap.world.seed.v1 stores the seed for "
-                         "the next reset. Step is deterministic arithmetic on the current position "
-                         "(obstacles_env.py:139-147).",
+                "notes": "the native path seeds numpy only for a truthy seed: reset(seed) calls np.random.seed "
+                         "(obstacles_env.py:43-44 and :59-61) and pick_start_pos draws the start from numpy's global "
+                         "generator (obstacles_env.py:48-55), while step is deterministic arithmetic on the current "
+                         "position (obstacles_env.py:139-147). The native start and trajectory therefore repeat for "
+                         "a nonzero seed, but seed 0 does not reseed. No whole-path replay equality is claimed: "
+                         "cap.world.seed.v1 only stores the seed for the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1435 and :1796-1797) and the bridge's state "
+                         "hash counts the episode and tick "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1861-1862), so successive resets of "
+                         "one endpoint do not compare.",
             },
             "timestep_ms": 0.0,
             "realtime_factor": 0,
@@ -257,11 +266,18 @@ class CS285Obstacles(GymnasiumDriver):
                 "no wall-clock pacing: the source states no realtime factor and step does not sleep "
                 "(obstacles_env.py:139-156), so realtime_factor is 0 and no wall-clock timing or control-loop "
                 "latency can be reasoned about",
-                "the served constructor is Obstacles() with the defaults start [-0.5, 0.75], end [0.7, -0.8] and "
-                "random_starts True (obstacles_env.py:6); reset draws the start uniformly from numpy's global "
+                "the served start/end/random_starts configuration is fixed: the factory constructs Obstacles() with "
+                "the defaults start [-0.5, 0.75], end [0.7, -0.8] and random_starts True (obstacles_env.py:6) and "
+                "exposes no start/end/random_starts option; reset draws the start uniformly from numpy's global "
                 "generator (obstacles_env.py:48-55)",
                 "reset applies a seed only when it is truthy (obstacles_env.py:59-61), so seed 0 does not reseed "
                 "numpy; a nonzero seed repeats the start sequence, seed 0 does not",
+                "no whole-path determinism claim: the upstream reset draws the start from numpy's global generator "
+                "only for a truthy seed (obstacles_env.py:59-61) and the step is deterministic arithmetic "
+                "(:139-147), but cap.world.seed.v1 only stores the seed for the next reset "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1435 and :1796-1797) and the bridge state hash counts "
+                "the episode and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1861-1862), so "
+                "successive resets of one endpoint do not compare",
                 "the registration wraps the served Obstacles() in a 500-step TimeLimit "
                 "(hw4/cs285/envs/obstacles/__init__.py:3-7); the upstream step itself returns no truncated flag "
                 "(obstacles_env.py:149-156), so the episode limit is served through the wrapper",

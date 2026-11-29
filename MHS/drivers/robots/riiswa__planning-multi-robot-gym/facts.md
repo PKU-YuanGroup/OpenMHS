@@ -45,21 +45,28 @@ timestep 100 ms (copied from the upstream default `dt` of 0.1 s, `planning_multi
 compared with the upstream environment, that the `info` member `predict_position` is a callable dropped from JSON, and
 that no frame is rendered.
 
-`fidelity_by_backend = {"sim": {...}}` is the REAL simulator's contract, built by `gymnasium.make(env_id)` with the
-registration defaults (`planning_multi_robot_gym/__init__.py:5-8`; `planning_multi_robot_env.py:26-41`): engine
-`analytic:planning_multi_robot_gym.PlanningMultiRobotEnv` (pure-Python differential-drive kinematics in
-`PlanningMultiRobotEnv._predict_position` with the `math` module, `planning_multi_robot_env.py:183-212`, called by
-step at `:231-246`; no physics engine), level F0 (kinematic positions, durations and state transitions only; no force
-or contact integration, `:214-269`), determinism `seeded` with `seed_control` `parameter` (reset calls
-`super().reset(seed=seed)` at `:152` and every draw uses `self.np_random`, `:154-164` and `:264`), timestep 100 ms
-(the default `dt` of 0.1 s at `:37`, integrated at `:217` and `:231-238`), `realtime_factor` 0 and clock `lockstep`
-(step does not sleep, `:214-269`; `render_fps` 30 at `:24` paces only the human renderer at `:301-306`, and the source
-states no frame-skip constant), reset `full` (barriers, target and robots are rebuilt, `:152-168`), no snapshot and
-restore (the class serves reset at `:146`, step at `:214`, render at `:280` and close at `:312`, with no `get_state`
-or `set_state`). Its gaps state the missing dynamics, contact, friction, actuator, sensor and noise models, that no
-wall-clock pacing or wall-clock step duration is stated, that the served `render_mode` is None, that the `info`
-callable makes the served `info` object empty, and that no physical device was modelled or compared (F3 is not
-claimed).
+`fidelity_by_backend = {"sim": {...}}` is the REAL simulator's contract, built by `gymnasium.make(env_id)` with no
+make kwargs, so the constructor defaults apply (`planning_multi_robot_gym/__init__.py:5-8`;
+`planning_multi_robot_env.py:26-41`): engine `analytic:planning_multi_robot_gym.PlanningMultiRobotEnv` (pure-Python
+differential-drive kinematics in `PlanningMultiRobotEnv._predict_position` with the `math` module,
+`planning_multi_robot_env.py:183-212`, called by step at `:231-246`; the module imports no physics engine, `:1-12`),
+level F0 (kinematic positions, durations and state transitions only; no force or contact integration, `:214-269`),
+determinism `seeded` with `seed_control` `parameter` (reset calls `super().reset(seed=seed)` at `:152` and every draw
+uses `self.np_random`, `:154-164` and `:264`; the Gymnasium bridge's state hash also includes its episode counter and
+tick (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`), so identical hashes compare runs with the same reset/step
+count), timestep 100 ms (the default `dt` of 0.1 s at
+`:37`, with the barriers moved at `:170-181` and the pose integrated at `:231-238`; the second call at `:239-246` only
+fills `robot.path` for rendering over `tau` and does not advance the state), `realtime_factor` 0 and clock
+`lockstep` (step does not sleep, `:214-269`; `render_fps` 30 at `:24` paces only the human renderer at `:301-306`, and
+the source states no frame-skip constant), reset `full` (barriers, target and robots are rebuilt, `:152-168`), no
+snapshot and restore (the class serves reset at `:146`, step at `:214`, render at `:280` and close at `:312`, with no
+`get_state` or `set_state`). Its gaps state the missing dynamics, contact, friction, actuator, sensor and noise models
+(the collision is a distance test that changes the reward and redraws the target at `:263-264`), that no wall-clock
+pacing is modelled, that the served `render_mode` is None (`:30`) and render returns no frame (`:281-310`), that the
+`info` callable (`:119`) is dropped by the bridge's strict JSON conversion
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1371-1376`; `MHS/sdk/src/mhs/bridge/base.py:427-457`) so the served `info`
+object is empty, and that no physical device was modelled (the clone describes a simulation only, `README.md:3`) or
+compared (F3 is not claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

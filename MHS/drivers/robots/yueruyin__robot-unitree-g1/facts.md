@@ -41,18 +41,24 @@ stand-in (`fake.py`): engine `analytic:FakeMujoco (placeholder velocity integrat
 determinism `none` with `seed_control` `none` (the stand-in has no random draw and the bridge's reset uses no seed),
 timestep 2 ms (the deployed `simulation_dt` 0.002 s of `deploy/config/g1_53.yaml:8`, assigned at
 `deploy/deploy_mujoco53.py:1939`), `realtime_factor` 0, clock `lockstep`, reset `full`, snapshot and restore through
-the bridge's basic profile.  `fidelity_by_backend["sim"]` is the REAL simulator's complete contract: engine `mujoco`
-(the upstream imports it at `deploy/deploy_mujoco53.py:6-7`, loads the scene at `:1937` and steps with `mj_step` at
-`:2044`), level F1 (rigid-body dynamics with contacts; the scene's floor and collision geoms are at
-`resources/g1/scene53.xml:35-158`), determinism `none` with `seed_control` `none` (the upstream states no seed; its
+the bridge's basic profile.  `fidelity_by_backend["sim"]` is the REAL simulator's complete contract: engine `mujoco` (the upstream loads the
+scene with `mujoco.MjModel.from_xml_path` at `deploy/deploy_mujoco53.py:1937` and steps with `mj_step` at `:2044`; the
+SDK bridge does the same for the served backend, `MHS/sdk/src/mhs/bridge/mujoco.py:160-166, 546-571`), level F1
+(rigid-body dynamics with contacts; the scene's floor and collision geoms are at
+`resources/g1/scene53.xml:35-238`), determinism `none` with `seed_control` `none` (the pinned source states no seed; its
 unseeded random draws are the IK perturbation at `deploy/deploy_mujoco53.py:479` and Python's random in the RRT planner
-at `deploy/rrt/RRT_star.py:78-82`, neither of which the served step runs), timestep 2 ms
-(`deploy/config/g1_53.yaml:8`, `deploy/deploy_mujoco53.py:1939`), `realtime_factor` 0 and clock `lockstep` for the
-served bridge (the upstream's own viewer loop sleeps at `deploy/deploy_mujoco53.py:2094-2098`; this driver does not
-pace), reset `full` through `mj_resetData`, snapshot and restore through MuJoCo's `mj_getState`/`mj_setState`
-integration-state API, and gaps for what the engine does not model and that no physical device was compared.  Both gap
-lists say what each backend leaves out; the fake gate checks the fake backend only and the real-engine contract is
-confirmed by a run on the `sim` backend.
+at `deploy/rrt/RRT_star.py:78-82`, neither of which the served step runs; the bridge publishes determinism none and its
+reset takes no seed), timestep 2 ms (the pinned source does not state it: the scene declares no `<option>`, and the
+0.002 s `simulation_dt` at `deploy/config/g1_53.yaml:8` is assigned to `model.opt.timestep` only by the deploy script at
+`deploy/deploy_mujoco53.py:1939`, which this driver does not run; the bridge reads `model.opt.timestep` from the pinned
+mujoco 3.17.0, `sim.lock.json:38`, and the gap says the clone does not state the number), `realtime_factor` 0 and clock
+`lockstep` for the served bridge (the SDK step loop never sleeps, `MHS/sdk/src/mhs/bridge/mujoco.py:546-571`; the
+upstream's own viewer loop sleeps at `deploy/deploy_mujoco53.py:2094-2098`; this driver does not pace), reset `full`
+through `mj_resetData` + `mj_forward` (`MHS/sdk/src/mhs/bridge/mujoco.py:521-529`), snapshot and restore through
+MuJoCo's `mj_getState`/`mj_setState` integration-state API (`MHS/sdk/src/mhs/bridge/mujoco.py:502, 608-618, 785-812`),
+and gaps for what the engine does not model, for the timestep the clone does not state, and that no physical device was
+compared.  Both gap lists say what each backend leaves out; the fake gate checks the fake backend only and the
+real-engine contract is recorded by a run on the `sim` backend in `sim.lock.json`.
 
 Safety: simulated R0 device.  The e-stop is the runtime's software latch (the MuJoCo model has no stop command); after
 it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

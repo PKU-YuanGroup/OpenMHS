@@ -132,7 +132,9 @@ class SimpleDroneCases(unittest.TestCase):
         sim = driver.fidelity_for("sim")
         self.assertEqual(sim["fidelity_level"], "F1")
         self.assertIn("custom:drone_sim.sim.drone:Drone", sim["engine"])
-        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("exact", "none"))
+        # The native trajectory is deterministic, but the Gymnasium bridge's state hash counts the episode and
+        # tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so no replay equality is claimed.
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("none", "none"))
         self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (4.0, 0, "lockstep"))
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("partial", False))
         self.assertTrue(any("no contact, ground or obstacle model" in gap for gap in sim["gaps"]))

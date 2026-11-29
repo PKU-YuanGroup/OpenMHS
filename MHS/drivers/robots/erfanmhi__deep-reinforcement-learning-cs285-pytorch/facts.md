@@ -19,7 +19,7 @@ Every fact cites its source at commit `6da04f367e52a451c202ae7e5477994c1d149baf`
 | The constructor defaults are start [-0.5, 0.75], end [0.7, -0.8] and random_starts True | upstream_code | hw4/cs285/envs/obstacles/obstacles_env.py:6 |
 | The five obstacles are axis-aligned rectangles [x of top left, y of top left, width x, height y] | upstream_code | hw4/cs285/envs/obstacles/obstacles_env.py:32-38 |
 | seed(seed) seeds numpy's global random generator | upstream_code | hw4/cs285/envs/obstacles/obstacles_env.py:43-44 |
-| With random_starts, reset draws x uniformly between boundary_min and boundary_min+1.25 and y between boundary_max-0.4 and boundary_max, and re-draws while the point is invalid | upstream_code | hw4/cs285/envs/obstacles/obstacles_env.py:48-55 |
+| With random_starts, reset draws x uniformly between boundary_min and boundary_max-0.4 and y between boundary_min+1.25 and boundary_max, and re-draws while the point is invalid | upstream_code | hw4/cs285/envs/obstacles/obstacles_env.py:48-55 |
 | reset sets current to the drawn start and end to the configured end, clears the counter and returns the observation | upstream_code | hw4/cs285/envs/obstacles/obstacles_env.py:59-78 |
 | The observation is [current x, current y, end x, end y] | upstream_code | hw4/cs285/envs/obstacles/obstacles_env.py:82-83 |
 | The score is the negation of the absolute current-to-end difference per axis | upstream_code | hw4/cs285/envs/obstacles/obstacles_env.py:85-89 |
@@ -45,13 +45,19 @@ say what the stand-in omits (including the 500-step gym TimeLimit, the render im
 `fidelity_by_backend = {"sim": {...}}` is the real simulator's complete contract: engine
 `analytic:cs285.envs.obstacles.Obstacles` (numpy kinematic point navigation, no physics engine;
 `hw4/cs285/envs/obstacles/obstacles_env.py:139-147`), level F0 for the kinematic world
-(`obstacles_env.py:139-156` and `:194-221`), determinism `seeded` with `seed_control` `parameter`
-(`np.random.seed` at `:43-44`, applied only for a truthy seed at `:59-61`, start drawn at `:48-55`), timestep 0 and
+(`obstacles_env.py:139-156` and `:194-221`), determinism `none` with `seed_control` `parameter` (the native
+`np.random.seed` at `:43-44` is applied only for a truthy seed at `:59-61` and the start is drawn at `:48-55`, but
+`cap.world.seed.v1` only stores the seed for the next reset
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1435 and :1796-1797`) and the bridge's state hash counts the episode and
+tick (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1861-1862`), so no whole-path replay equality is claimed),
+timestep 0 and
 `realtime_factor` 0 because the source states no timestep or wall-clock pacing constant (`:139-156`), clock
 `lockstep` (only reset and step change state, `:59-66` and `:139-156`), reset `full` (`:59-78`), no snapshot and
 restore (the class has no get_state/set_state; `:59` and `:139`). Its gaps say the simulator has no dynamics,
-timestep or pacing, that the 500-step TimeLimit (`hw4/cs285/envs/obstacles/__init__.py:3-7`) wraps it, that render is
-not published, that only obstacles-cs285-v0 is covered, and that no physical device was compared.
+timestep, pacing or whole-path determinism, that the 500-step TimeLimit
+(`hw4/cs285/envs/obstacles/__init__.py:3-7`) wraps it, that render is not published, that the served
+start/end/random_starts configuration is fixed, that only obstacles-cs285-v0 is covered, and that no physical device
+was compared.
 
 Sim path (`driver.py`): `backends["sim"]` is `_build_sim_env`. It executes the pinned
 `hw4/cs285/envs/obstacles/obstacles_env.py` and wraps `Obstacles()` from that file (`obstacles_env.py:5-6`)

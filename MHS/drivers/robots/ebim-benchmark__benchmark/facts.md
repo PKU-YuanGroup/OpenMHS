@@ -49,16 +49,28 @@ instead of resolving `qpos0`; that the upstream grasp servo, clip guide, cable c
 rendering and teleoperation are not exposed.
 
 `fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco:full_robot_board_cable_routing`
-(`mujoco.mj_step` on the same model, `session.py:153`; loaded with `MjModel.from_xml_path`, `scene.py:29`), level F1
-(rigid-body dynamics with the model's contact and equality sections, `duo_full_scene_grasp.xml:1010-1028`), timestep
-0.5 ms (`duo_full_scene_grasp.xml:7`), `realtime_factor` 0 (the served bridge does not pace; the upstream loop is
-500 Hz, `config.py:76`), clock `lockstep`, reset `full` (`mj_resetData` + `mj_forward`), snapshot/restore from the
-MuJoCo integration-state codec, and determinism `none` / `none` because the clone states no determinism claim and its
-only seeding code is the optional `--randomize-board` draw from `np.random.default_rng(seed)` (`mnet_board.py:96`,
-`cli.py:194`, `session.py:94-97`). Its gaps state that the upstream CLI overrides the XML timestep (0.001 s desktop,
-`cli.py:228`; 0.002 s VR, `cli.py:249`), that the upstream home-keyframe/cable/ready-pose setup and `step_once`
-controllers are not served, that no wall-clock pacing or frame-skip constant is served or stated, that snapshot/restore
-is a bridge feature, and that no physical robot or cable was compared.
+(`mujoco.mj_step` on the same model, `session.py:153`; loaded with `MjModel.from_xml_path`, `scene.py:29`; the bridge
+loads it the same way at `MHS/sdk/src/mhs/bridge/mujoco.py:164`), level F1 (rigid-body dynamics with contact-enabled
+geoms and the model's contact and equality sections, `duo_full_scene_grasp.xml:956,1010-1028`), timestep 0.5 ms
+(`duo_full_scene_grasp.xml:7`; read into `model.opt.timestep` at `MHS/sdk/src/mhs/bridge/mujoco.py:179-181`),
+`realtime_factor` 0 (the served bridge's step loop does not sleep, `MHS/sdk/src/mhs/bridge/mujoco.py:564-569`; the
+upstream loop is 500 Hz, `config.py:76`), clock `lockstep` (only `cap.world.step.v1` advances the bridge's `mj_step`
+loop, `MHS/sdk/src/mhs/bridge/mujoco.py:564-569`), reset `full` (`mj_resetData` + `mj_forward`,
+`MHS/sdk/src/mhs/bridge/mujoco.py:526-528`), snapshot/restore from the MuJoCo integration-state codec
+(`MHS/sdk/src/mhs/bridge/mujoco.py:608-617,785-796`), and determinism `none` / `none` because the clone states no
+determinism claim and its only seeding code is the optional `--randomize-board` draw from
+`np.random.default_rng(seed)` (`mnet_board.py:96`, `cli.py:194`, `session.py:94-97`); the bridge's world capabilities
+also declare determinism `none` (`MHS/sdk/src/mhs/bridge/mujoco.py:445`). The upstream environment pins
+mujoco==3.9.0 (`environment.yml:20`); the served sim lock resolves mujoco==3.17.0 (`sim.lock.json:38`). Its gaps state
+that the served bridge loads the raw MJCF and does not apply the upstream `scene.load_model` model-level overrides
+(wheel-ground collision is not disabled for the default actuator base control, `scene.py:30-33,43-59`; the CLI
+timestep override is not applied: 0.001 s for desktop/gello/ros_teleop, `cli.py:228,268,304`, and 0.002 s for VR,
+`cli.py:249`), that the upstream home-keyframe/cable/ready-pose/spawn/gripper-open setup
+(`session.py:53-57,87-89,99-115`) and `step_once` controllers (`session.py:133-167`) are not served, that no
+wall-clock pacing or frame-skip constant is served or stated, that snapshot/restore is a bridge feature, that no
+physical robot or cable was compared, that the raw model includes the visual-only 3DMax room
+(`duo_full_scene_grasp.xml:959-960`) but the bridge exposes no rendering, and that no sensor or noise model is served
+(F2 is not claimed).
 
 ## Tags
 

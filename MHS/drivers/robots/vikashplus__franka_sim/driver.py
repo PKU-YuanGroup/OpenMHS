@@ -162,14 +162,15 @@ class FrankaSim(MujocoDriver):
             # step, mujoco.mj_step, on the model's own timestep.
             "engine": "mujoco:bi-franka_panda v200",
             # F1: a rigid-body MJCF with collision geoms (the panda_col default sets contype/conaffinity 1 at
-            # assets/assets.xml:52-54), a ground plane (assets/basic_scene.xml:37) and finger contacts with
-            # condim 6 (assets/assets.xml:63), stepped by MuJoCo.  Not F2: the model declares position servos
-            # and joint sensors but no noise model, and the bridge publishes no sensor or actuator state.
+            # assets/assets.xml:52-54 and the arm geoms use it, e.g. assets/chain0.xml:14), a ground plane
+            # (assets/basic_scene.xml:37) and finger contacts with condim 6 (assets/assets.xml:63), stepped by
+            # MuJoCo.  Not F2: the model declares position servos and joint sensors but no noise model, and the
+            # bridge publishes no sensor or actuator state.
             "fidelity_level": "F1",
             "determinism": {
-                # The clone has no seed, random-number or randomisation code: the scene declares only the timestep
-                # (assets/assets.xml:12), and the bridge's reset restores the model defaults with mj_resetData +
-                # mj_forward.  No seed selects or replays a trajectory.
+                # The clone has no seed, random-number or randomisation code: the served MJCF declares a timestep
+                # (assets/assets.xml:12) and no seed or randomisation element; the bridge's reset restores the
+                # model defaults with mj_resetData + mj_forward.  No seed selects or replays a trajectory.
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no seed control and no determinism guarantee; the served "
@@ -193,16 +194,20 @@ class FrankaSim(MujocoDriver):
             # mjSTATE_INTEGRATION; the model file states nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: contacts and the position servos are the MJCF's (collision geoms at "
-                "assets/assets.xml:52-54, ground plane at assets/basic_scene.xml:37, finger contacts at "
+                "F1 rigid-body dynamics only: contacts and the position servos are the MJCF's (the panda_col "
+                "collision default at assets/assets.xml:52-54 and the arm geoms that use it, e.g. "
+                "assets/chain0.xml:14, ground plane at assets/basic_scene.xml:37, finger contacts at "
                 "assets/assets.xml:63, kp/forcerange at assets/actuator0.xml:11-17 and assets/actuator1.xml:10-18); "
                 "the model also declares jointpos/jointvel sensors (assets/assets.xml:70-85, "
                 "assets/gripper_assets.xml:22-27) but no noise model, and the bridge publishes no sensor or actuator "
                 "state, so F2 is not claimed",
-                "contact, friction, inertia and actuator parameters are those of the model file (masses at "
-                "assets/chain0.xml:14 and below, finger friction at assets/assets.xml:63, position gains at "
-                "assets/actuator0.xml:11-17) and were not compared with a physical Franka; no physical device was "
-                "measured, so F3 is not claimed",
+                "contact, friction, inertia and actuator parameters come from the model file where it states "
+                "them (masses at assets/chain0.xml:14 and below, the right arm's collision geoms at "
+                "assets/chain1.xml:12 and below, finger friction at assets/assets.xml:63, position gains at "
+                "assets/actuator0.xml:11-17); the panda_col arm collision default and the ground geom "
+                "(assets/assets.xml:52-54, assets/basic_scene.xml:37) state no friction, condim, solref or "
+                "solimp, so those are MuJoCo defaults.  None was compared with a physical Franka; no physical "
+                "device was measured, so F3 is not claimed",
                 "the clone states no seed control, randomisation or determinism guarantee; the served reset "
                 "restores the model defaults with mj_resetData + mj_forward and takes no seed that changes a "
                 "trajectory",
@@ -225,7 +230,7 @@ class FrankaSim(MujocoDriver):
                 "assets/chain0.xml:16), so a ctrl inside the served envelope can drive the position servo against "
                 "its joint limit",
                 "the fake backend is the separate F0 stand-in (fake.py) and was not compared with the real "
-                "simulator; no physical Franka robot is modelled or validated",
+                "simulator; no physical Franka robot was measured and nothing was validated against the hardware",
             ],
         },
     }

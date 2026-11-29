@@ -214,39 +214,53 @@ class SlimebotVolleyball(GymnasiumDriver):
     #:
     #: ``determinism``: VolleyBotEnv.seed calls gym.utils.seeding.np_random(seed) and rebuilds Game with that
     #: generator (volleybot.py:765-769); Game.reset draws the initial ball velocities from it
-    #: (volleybot.py:588-604).  cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+    #: (volleybot.py:588-604).  The served step passes no otherAction, so BaselinePolicy.predict returns
+    #: self.env.action_space.sample() (volleybot.py:560-565, :805-815), whose RNG seed() does not seed; the same
+    #: seed therefore does not repeat a trajectory, and the run is statistical.  cap.world.seed.v1 stores the
+    #: seed for the next reset, so seed_control is parameter.
     #: ``timestep_ms``: TIMESTEP = 1/30 s (volleybot.py:36) is added to every position and velocity
-    #: (volleybot.py:180-193, :461-478).  ``realtime_factor`` 0 and ``clock`` lockstep: outside Webots step does not
-    #: sleep; supervisor.step(TIME_STEP) runs only in WEBOTS_MODE (volleybot.py:795-799), and Webots is an optional
-    #: import (volleybot.py:24-29).  ``reset`` full: init_game_state sets t and ret to 0 and calls Game.reset, which
-    #: rebuilds the ball, both agents and the delay screen (volleybot.py:853-870, :588-604).  ``snapshot_restore``
-    #: false: VolleyBotEnv defines seed/reset/step (volleybot.py:765, :787, :866) and no get_state/set_state.
+    #: (volleybot.py:180-193, :461-478); VolleyBotEnv.step calls Game.step once (volleybot.py:817), so one bridge
+    #: tick is one engine step.  ``realtime_factor`` 0 and ``clock`` lockstep: outside Webots step does not sleep
+    #: (sleep is imported at :22 and never called); supervisor.step(TIME_STEP) runs only in WEBOTS_MODE
+    #: (volleybot.py:795-799), and Webots is an optional import (volleybot.py:24-29).  ``reset`` full:
+    #: init_game_state sets t and ret to 0, calls Game.reset, which rebuilds the ball, both agents and the delay
+    #: screen, and calls world.setup() when update is false (volleybot.py:853-870, :588-604).  ``snapshot_restore``
+    #: false: VolleyBotEnv defines seed/reset/step (volleybot.py:765, :787, :866) and no get_state/set_state, and
+    #: the driver declares no checkpoint profile, so the family bridge has no snapshot support.
     fidelity_by_backend = {
         "sim": {
             "engine": "custom:slimevolleygym-derived particle dynamics (VolleyBotEnv Game.step, "
                       "volleybot.py:621-661)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "statistical",
                 "seed_control": "parameter",
                 "notes": "VolleyBotEnv.seed calls gym.utils.seeding.np_random(seed) and rebuilds Game with that "
                          "generator (volleybot.py:765-769); Game.reset draws the ball's uniform velocities from it "
-                         "(volleybot.py:588-604). cap.world.seed.v1 stores the seed for the next reset, so "
-                         "seed_control is parameter. The same pinned build repeats a trajectory for the same seed "
-                         "and actions; the fake backend uses Python's random.Random and is a different contract.",
+                         "(volleybot.py:588-604). The served step passes no otherAction, so BaselinePolicy.predict "
+                         "returns self.env.action_space.sample() (volleybot.py:560-565, :805-815), an RNG that "
+                         "seed() does not seed: the same seed does not repeat a trajectory, and the opponent's "
+                         "actions vary within the MultiBinary(5) action space (volleybot.py:744). cap.world.seed.v1 "
+                         "stores a seed for the next reset, so seed_control is parameter, but the run is "
+                         "statistical, not reproducible. The fake backend uses Python's random.Random and is a "
+                         "different contract.",
             },
             # TIMESTEP = 1/30 s (volleybot.py:36), used by Particle and Agent movement (volleybot.py:180-193,
-            # :461-478).
+            # :461-478); VolleyBotEnv.step calls Game.step once (volleybot.py:817), so one bridge tick is one
+            # engine step.
             "timestep_ms": 1000.0 / 30.0,
-            # Outside Webots step does not sleep; supervisor.step(TIME_STEP) is only in the WEBOTS_MODE branch
-            # (volleybot.py:795-799), and Webots is an optional import (volleybot.py:24-29).
+            # Outside Webots step does not sleep (sleep is imported at :22 and never called);
+            # supervisor.step(TIME_STEP) is only in the WEBOTS_MODE branch (volleybot.py:795-799; TIME_STEP = 32
+            # at :46), and Webots is an optional import (volleybot.py:24-29).
             "realtime_factor": 0,
-            # Simulated time advances only inside step/Game.step; there is no background clock.
+            # Simulated time advances only inside VolleyBotEnv.step/Game.step (volleybot.py:787-851); there is no
+            # background clock.
             "clock": "lockstep",
-            # init_game_state sets t and ret to 0 and calls Game.reset, rebuilding the ball, both agents and the
-            # delay screen (volleybot.py:853-870, :588-604).
+            # init_game_state sets t and ret to 0, calls Game.reset, rebuilding the ball, both agents and the delay
+            # screen, and calls world.setup() when update is false (volleybot.py:853-870, :588-604).
             "reset": "full",
-            # VolleyBotEnv defines seed, step and reset (volleybot.py:765, :787, :866) and no get_state/set_state.
+            # VolleyBotEnv defines seed, step and reset (volleybot.py:765, :787, :866) and no get_state/set_state;
+            # this driver declares no checkpoint profile, so the family bridge has no snapshot support.
             "snapshot_restore": False,
             "gaps": [
                 "contact fidelity is not claimed: Particle.bounce exchanges momentum with a custom impulse "
@@ -258,21 +272,23 @@ class SlimebotVolleyball(GymnasiumDriver):
                 "observation is the exact state divided by 10 (RelativeState.getObservation, "
                 "volleybot.py:369-374). There is no actuator model, sensor model or noise model, so F2 is not "
                 "claimed",
-                "the engine is the upstream's own particle dynamics, not an external physics library: Game.step "
-                "(volleybot.py:621-661) calls Particle.applyAcceleration/move (volleybot.py:186-193, :173-184), "
-                "bounce (volleybot.py:275-315), checkEdges (volleybot.py:195-255) and limitSpeed "
-                "(volleybot.py:317-337); README.md:3 and README.md:30 call the physics slimevolleygym-derived",
-                "Webots is not the engine and is absent outside Webots: the Supervisor import is optional "
-                "(volleybot.py:24-29), and its draws and supervisor.step(TIME_STEP) run only in WEBOTS_MODE "
-                "(volleybot.py:795-799)",
+                "no Webots visualization or supervisor synchronization: the Supervisor import is optional "
+                "(volleybot.py:24-29), and the scene draws and supervisor.step(TIME_STEP) run only when "
+                "WEBOTS_MODE is true (volleybot.py:795-799); the served non-Webots environment returns no image "
+                "and advances no Webots clock (from_pixels is False, volleybot.py:711)",
                 "no wall-clock pacing: realtime_factor 0 and clock lockstep; outside Webots nothing sleeps in step "
                 "(volleybot.py:787-851), and supervisor.step(TIME_STEP) is the only clock advance and only in "
-                "WEBOTS_MODE (volleybot.py:795-799). The source states no wall-clock step duration or realtime "
-                "factor",
-                "reset is full: init_game_state sets t and ret to 0 and calls Game.reset, which rebuilds the ball, "
-                "both agents and the delay screen (volleybot.py:853-870, :588-604)",
-                "snapshot_restore is false: VolleyBotEnv defines seed, step and reset (volleybot.py:765, :787, "
-                ":866) and no get_state/set_state",
+                "WEBOTS_MODE (volleybot.py:795-799). The pinned source states no wall-clock step duration or "
+                "realtime factor for the non-Webots path; its only Webots clock constant is TIME_STEP = 32 "
+                "(volleybot.py:46), used at :799 only when WEBOTS_MODE is true",
+                "no snapshot/restore: VolleyBotEnv defines seed, step and reset (volleybot.py:765, :787, :866) and "
+                "no get_state/set_state; the driver declares no checkpoint profile, so the family bridge offers "
+                "no mhs.snapshot/mhs.restore",
+                "determinism is not seeded: VolleyBotEnv.seed seeds Game's numpy generator (volleybot.py:765-769), "
+                "and Game.reset draws the ball's initial velocities from it (volleybot.py:588-604), but the served "
+                "step passes no otherAction, so BaselinePolicy.predict samples self.env.action_space "
+                "(volleybot.py:560-565, :805-815), an RNG that seed() does not seed; the same seed therefore does "
+                "not repeat a trajectory",
                 "the simulator does not model a physical device: no physical volleyball or robot was compared "
                 "with it, so F3 is not claimed",
             ],

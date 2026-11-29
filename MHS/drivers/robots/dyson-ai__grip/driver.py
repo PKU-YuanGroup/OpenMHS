@@ -321,14 +321,17 @@ class GripPickAndPlace(Driver):
     #: ``engine`` pybullet: the clone imports pybullet (template_env.py:7; world.py:2) and the world's
     #: step is ``p.stepSimulation`` (world.py:200-208), called once per world.step from step
     #: (template_env.py:176-177).
-    #: ``fidelity_level`` F1: pybullet integrates the free duck body (pick_and_place_env.py:55-69;
-    #: object.py:228-230 sets its base mass) with friction (object.py:300-315) and contacts
-    #: (bullet_robot.py:1295-1308 reads p.getContactPoints).  No actuator, sensor or noise model is
-    #: declared, so F2 is not claimed.
-    #: ``determinism`` seeded/none: the constructor reads seed (default 77) and calls random.seed and
-    #: np.random.seed once (template_env.py:34-37); reset takes no seed (template_env.py:148) and only
-    #: restores the saved world state (template_env.py:149; world.py:325-342) without reseeding.  The
-    #: driver serves no cap.world.seed.v1, so the seed is fixed at construction; see the notes.
+    #: ``fidelity_level`` F1: pybullet integrates the free duck body (pick_and_place_env.py:62-69), the
+    #: articulated Panda arm and the loaded collision bodies (template_env.py:83-92, :99-105;
+    #: pick_and_place_env.py:45-69), and the compliant tray and duck get contact stiffness and damping
+    #: through changeDynamics (object.py:85-93).  No actuator, sensor or noise model is declared, so F2 is
+    #: not claimed.
+    #: ``determinism`` none: the constructor seeds Python's random and NumPy once (template_env.py:34-37);
+    #: reset takes no seed (template_env.py:148) and does not reseed, and the driver serves no
+    #: cap.world.seed.v1, so no run-time seed control exists.  The served reset and step draw no random
+    #: numbers (the constructor's only NumPy draw is multiplied by zero, pick_and_place_env.py:38), but the
+    #: pinned source states no pybullet determinism guarantee and no trajectory was run or compared, so the
+    #: contract declares determinism.kind none.
     #: ``timestep_ms`` 1/240 s: ``time_step`` defaults to 1/240 (template_env.py:42) and is installed
     #: with p.setTimeStep because real_time_sim is False (template_env.py:59-61; world.py:222-225).
     #: One native step runs ``sim_steps`` (10) of those steps (template_env.py:43, :176-177), a
@@ -336,7 +339,7 @@ class GripPickAndPlace(Driver):
     #: ``realtime_factor`` 0 and ``clock`` lockstep: step loops p.stepSimulation with no sleep or
     #: real-time thread (template_env.py:59-61, :176-177; world.py:200-208, :222-225).
     #: ``reset`` full: reset restores the world state and resets the panda (template_env.py:148-155;
-    #: world.py:336-342; panda_robot.py:86-91).
+    #: world.py:336-342; panda_robot.py:86-89; bullet_robot.py:687-693).
     #: ``snapshot_restore`` false: the driver binds no snapshot/restore; BulletWorld's save/restore
     #: state (world.py:325-342) is internal and used by reset, not the served checkpoint.
     fidelity_by_backend = {
@@ -344,18 +347,15 @@ class GripPickAndPlace(Driver):
             "engine": "pybullet:BulletWorld (p.stepSimulation)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
-                "seed_control": "none",
-                "notes": "The constructor reads seed (default 77) and calls random.seed(seed) and "
-                         "np.random.seed(seed) once (grip/environments/template_env.py:34-37). reset() takes no "
-                         "seed argument (grip/environments/template_env.py:148) and restores the saved world state "
-                         "(grip/environments/template_env.py:149; grip/robot/world.py:336-342) without reseeding, "
-                         "and the driver serves no cap.world.seed.v1, so the seed is fixed at construction and no "
-                         "run-time seed control is exposed. The served step advances pybullet by the fixed "
-                         "1/240 s physics step with real_time_sim False (grip/environments/template_env.py:42, "
-                         ":59-61, :176-177; grip/robot/world.py:200-208, :222-225), so no wall-clock pacing or "
-                         "unseeded RNG is involved. The clone states no further determinism guarantee and no "
-                         "upstream trajectory was run or compared here.",
+                "kind": "none",
+                "notes": "The endpoint makes no determinism claim: the constructor seeds Python's random and "
+                         "NumPy once (grip/environments/template_env.py:34-37), reset() takes no seed argument "
+                         "(grip/environments/template_env.py:148-155) and does not reseed, and the driver serves "
+                         "no cap.world.seed.v1, so no run-time seed control exists. The served reset and step "
+                         "draw no random numbers; the constructor's only NumPy draw is multiplied by zero "
+                         "(grip/environments/pick_and_place_env.py:38). The pinned source states no determinism "
+                         "guarantee for pybullet and no upstream trajectory was run or compared here, so neither "
+                         "seeded replay nor bit-identical state hashes are claimed.",
             },
             "timestep_ms": PHYSICS_TIMESTEP_MS,
             "realtime_factor": 0,
@@ -364,45 +364,52 @@ class GripPickAndPlace(Driver):
             "snapshot_restore": False,
             "gaps": [
                 "F1 rigid-body dynamics with contacts: step calls p.stepSimulation for every sim_steps world step "
-                "(grip/environments/template_env.py:176-177; grip/robot/world.py:200-208). The free duck body is "
-                "loaded with a non-zero base mass (grip/environments/pick_and_place_env.py:55-69; "
-                "grip/robot/object.py:228-230), friction is set through changeDynamics "
-                "(grip/robot/object.py:300-315) and contact points are read from p.getContactPoints "
-                "(grip/robot/bullet_robot.py:1295-1308). Actuator, sensor and noise dynamics are not modelled: "
-                "joints are position-controlled with fixed gains (grip/robot/bullet_robot.py:859-910), the camera "
-                "renders with hardware OpenGL (grip/sensors/camera.py:153-218), and the reward is 0.0 unless a "
-                "reward function is set (grip/environments/template_env.py:181), so F2 is not claimed",
+                "(grip/environments/template_env.py:176-177; grip/robot/world.py:200-208). The plane, table, tray "
+                "and robot are loaded as collision bodies and the duck is loaded free "
+                "(grip/environments/template_env.py:83-92; grip/environments/pick_and_place_env.py:45-69; "
+                "grip/robot/object.py:67-74), with "
+                "contact stiffness and damping set for the compliant tray and duck (grip/robot/object.py:85-93); "
+                "the duck's mass and inertia come from the external pybullet_data duck URDF, and the lateral "
+                "friction comes from the loaded URDFs and Bullet defaults, so the pinned clone states neither "
+                "number. Actuator, sensor and noise dynamics are not modelled: joints are "
+                "position-controlled with fixed gains (grip/robot/bullet_robot.py:896-906), the camera renders "
+                "with hardware OpenGL (grip/sensors/camera.py:153-218), and the reward is 0.0 "
+                "unless a reward function is set (grip/environments/template_env.py:181), so F2 is not claimed",
                 "at the constructor defaults, timestep_ms is the 1/240 s physics step "
                 "(grip/environments/template_env.py:42; grip/robot/world.py:225); one cap.world.step.v1 tick is "
                 "one native environment call, which runs sim_steps (10) world steps "
                 "(grip/environments/template_env.py:43, :176-177), a 41.666... ms control period at those "
                 "defaults. Both numbers are configurable per environment instance; the served instance's values "
                 "are appended below (FID-015 names the physics step)",
-                "determinism is seeded, not a replay guarantee: the constructor seeds Python's random and NumPy "
-                "once (grip/environments/template_env.py:34-37), reset has no seed argument "
+                "determinism is not established: the constructor seeds Python's random and NumPy once "
+                "(grip/environments/template_env.py:34-37), reset has no seed argument "
                 "(grip/environments/template_env.py:148-155) and does not reseed, and the driver serves no "
-                "cap.world.seed.v1. The clone states no determinism guarantee for pybullet and no upstream "
-                "trajectory was run or compared here",
+                "cap.world.seed.v1, so there is no run-time seed control; the served reset and step draw no random "
+                "numbers (the constructor's only NumPy draw is multiplied by zero, "
+                "grip/environments/pick_and_place_env.py:38), but the pinned source states no determinism guarantee "
+                "for pybullet and no upstream trajectory was run or compared here",
                 "reset is full for the simulation state: it restores the state saved by the first world.step "
                 "(grip/environments/template_env.py:149; grip/robot/world.py:205-206, :325-342) and resets the "
-                "panda joints to home (grip/environments/template_env.py:150; grip/robot/panda_robot.py:86-91; "
-                "grip/robot/bullet_robot.py:687-698). It does not rebuild the world or reseed the RNG",
+                "panda joints to home (grip/environments/template_env.py:150; grip/robot/panda_robot.py:86-89; "
+                "grip/robot/bullet_robot.py:687-693). It does not rebuild the world or reseed the RNG",
                 "snapshot_restore is false: the driver binds no mhs.snapshot/mhs.restore. BulletWorld has internal "
                 "saveState/restoreState used by reset (grip/robot/world.py:325-342), not a portable checkpoint",
                 "camera observations are the upstream 512x512 rgb, depth and seg arrays "
                 "(grip/sensors/camera.py:18-19, :153-218; grip/environments/template_env.py:190-204), carried by "
                 "this driver as lossless base64 envelopes with dtype, shape and raw bytes rather than a physical "
-                "sensor model; the fake omits cameras",
+                "sensor model; the renderer adds no noise, lens-distortion or exposure model",
                 "no wall-clock pacing: real_time_sim is False (grip/environments/template_env.py:59-61; "
                 "grip/robot/world.py:222-225) and step has no sleep; clock is lockstep because only world.step "
                 "advances the simulation (grip/environments/template_env.py:176-177; grip/robot/world.py:200-208). "
-                "The 'open'/'close' gripper path that sleeps (grip/robot/panda_gripper.py:69-88) is not exposed by "
-                "this driver's numeric gripper command",
+                "The 'open'/'close' gripper path (grip/robot/panda_gripper.py:69-88) steps the world ten extra "
+                "times and, in 'close' mode, sleeps 3/240 s per update; the driver's numeric gripper command does "
+                "not expose that path",
                 "the real environment needs pybullet, NumPy, open3d, OpenCV and Matplotlib (pyproject.toml:10-24) "
-                "and was not installed or run where the fake gate ran; sim.lock.json records the 2026-11-28 "
-                "simulator run and this contract is from the pinned source, not a new trajectory",
-                "no physical Franka Panda, gripper, tray or duck was modelled or compared, so F3 is not claimed and "
-                "contact/actuator fidelity is not validated against a measured device",
+                "and was not installed or run where the fake gate ran; sim.lock.json records a 2026-11-28 check "
+                "whose notes state that the simulator was not run, and this contract is from the pinned source, "
+                "not a new trajectory",
+                "no physical Franka Panda, gripper, tray or duck was measured or compared with this simulation, so "
+                "F3 is not claimed and contact/actuator fidelity is not validated against a measured device",
             ],
         },
     }
@@ -429,7 +436,9 @@ class GripPickAndPlace(Driver):
                 f"{1000.0 * self._config['sim_steps'] * self._config['time_step']!r} ms of simulated "
                 "time; timestep_ms names the physics step")
             contract["gaps"].append(
-                "A tick is one native environment call; physics receipts are not yet L14-accounted")
+                "one cap.world.step.v1 tick is one native environment call; the step receipt reports the "
+                "resulting absolute environment tick but no per-command simulated duration or physics-tick "
+                "accounting, so FID-015's duration is not exposed in the receipt")
         else:
             contract["timestep_ms"] = 1000 * self._config["sim_steps"] * self._config["time_step"]
         return contract

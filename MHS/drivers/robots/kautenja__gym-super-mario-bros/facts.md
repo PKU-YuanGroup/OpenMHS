@@ -44,19 +44,23 @@ no snapshot and restore. Its gaps include that the real observation is a 240 x 2
 returns a 2 x 2 x 3 stand-in of the same type and rank.
 
 `fidelity_by_backend = {"sim": {...}}` is the REAL environment's complete contract. Engine
-`nes-py:NESEnv (LaiNES NES emulator)`: `SuperMarioBrosEnv` subclasses nes-py's `NESEnv` (`smb_env.py:3,29`) and
-passes it the SMB1 ROM path (`smb_env.py:57-59`); the step advances the emulator through
+`nes-py:NESEnv (native NES emulator derived from SimpleNES)`: `SuperMarioBrosEnv` subclasses nes-py's `NESEnv`
+(`smb_env.py:3,29`) and passes it the SMB1 ROM path (`smb_env.py:57-59`); the step advances the emulator through
 `self._env.frame_advance` (`nes-py/nes_py/nes_env.py:297-317` at commit `8d27b099f24a57afaac7339fab7ec0f1f96a59c8`)
-and `pyproject.toml:38-41` requires `nes-py>=9.0.1`. Level F1: the emulator executes the game's own motion and
-collisions frame by frame; it is not a rigid-body engine, and the ROM's tile/sprite collision response is named as a
-gap. Determinism `none` with `seed_control` `none`: `reset(seed)` seeds only Gymnasium's RNG
-(`nes-py/nes_py/nes_env.py:278`) and then restores the constructor backup (`:282-283`, taken at `smb_env.py:77-82`) or
-resets the emulator (`:285`), while the registration declares `nondeterministic=True` (`_registration.py:41`).
-`timestep_ms` is 1000/60 from nes-py's `render_fps` 60 (`nes-py/nes_py/nes_env.py:52-55`), with a gap that
+and `pyproject.toml:38-41` requires `nes-py>=9.0.1`. The engine is derived from SimpleNES (`nes-py/README.md:29-31`,
+`nes-py/LICENSING.md:24`, both at the same commit; `nes-py/CHANGELOG.md:245` records the replacement of LaiNES;
+`nes-py/nes_py/nes_env.py:49` is a stale LaiNES docstring). Level F0: the emulator executes the ROM's game logic frame by frame, but
+it is not a rigid-body engine: there is no force model or contact solver, and the ROM's tile/sprite collision response
+is named as a gap; MHS-005 defines F1 as rigid-body dynamics with contacts, so F1 is not claimed. Determinism `none`
+with `seed_control` `none`: `reset(seed)` seeds only Gymnasium's RNG (`nes-py/nes_py/nes_env.py:278`) and then restores
+the constructor backup (`:282-283`, taken at `smb_env.py:77-82`) or resets the emulator (`:285`), while the registration
+declares `nondeterministic=True` (`_registration.py:41`); the bridge's state hash also includes its episode counter, so
+no hash-repeat claim is made. `timestep_ms` is the nominal 1000/60 frame interval from nes-py's `render_fps` 60
+(`nes-py/nes_py/nes_env.py:52-55`) and one-frame `frame_advance` (`:317`; `_native.pyx:440-445`), with a gap that
 `SuperMarioBrosEnv._did_step` may advance extra frames while Mario is busy, dying or the world ends
-(`smb_env.py:553-562`). `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps also
-name the missing contact solver, actuator/sensor/noise model, physical validation, wall-clock pacing, rendering and
-snapshot support.
+(`smb_env.py:538-562`, calls at `:343`, `:381`, `:388`); the source states no exact frame clock. `realtime_factor` 0,
+clock `lockstep`, reset `full`, no snapshot and restore. The gaps also name the missing rigid-body dynamics and contact
+solver, actuator/sensor/noise model, physical validation, wall-clock pacing, rendering and snapshot support.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

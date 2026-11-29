@@ -107,74 +107,93 @@ class AutobioDexhand(MujocoDriver):
         ],
     }
     #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
-    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
-    #: MujocoBridge imports the real ``mujoco`` library and steps the same model with ``mujoco.mj_step``, the step
-    #: the upstream Manager takes (autobio/simulation.py:193-195).  Each value cites the upstream line that states
-    #: it; where the clone states nothing, the gaps say so rather than inventing a value.
+    #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the SDK
+    #: ``MujocoBridge`` imports the real ``mujoco`` library and steps the same model with ``mujoco.mj_step``
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:137-152,163-164,568).  The upstream ``Manager`` is not constructed by
+    #: this driver; its lines are cited only as context about the upstream code or where they explain a difference
+    #: from the served bridge.  Where the clone or the SDK states nothing, the gaps say so rather than inventing a
+    #: value.
     fidelity_by_backend = {
         "sim": {
-            # MuJoCo is the library the upstream installs (autobio/README.md:12) and imports (simulation.py:5), and
-            # the model is dexhand021_right_sim (model:2).
+            # The served bridge imports the real mujoco (MHS/sdk/src/mhs/bridge/mujoco.py:137-152), loads this XML
+            # (bridge/mujoco.py:163-164) and steps it with mujoco.mj_step (bridge/mujoco.py:568).  The upstream
+            # installs mujoco (autobio/README.md:12), imports it (autobio/simulation.py:5), and names the model
+            # dexhand021_right_sim (model:2).
             "engine": "mujoco:dexhand021_right_sim (mujoco.mj_step on autobio/model/hand/dexhand021_right.xml)",
-            # F1: mujoco.mj_step (simulation.py:194) integrates the model's rigid bodies, contacts and equality
-            # constraints, with position servos (model:208-220).  Not F2: the model declares no sensor or noise
-            # model (its sensor block is commented out, model:222-228).
+            # F1: the served mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:568) integrates the model's rigid bodies,
+            # contacts and equality constraints (model:37-206), with position servos (model:208-220).  Not F2: the
+            # model declares no sensor or noise model (its only sensor block is commented out, model:222-228).
             "fidelity_level": "F1",
             "determinism": {
-                # The clone states no seed control or determinism claim for this MJCF asset.  Its only seeding call
-                # is the task-level np.random.seed (task.py:60-63), which randomizes task objects; it does not seed
-                # MuJoCo.  The bridge's reset is mj_resetData + mj_forward and takes no seed for this model.
+                # The served bridge publishes determinism "none": "A state API does not establish callback,
+                # plugin or RNG determinism" (MHS/sdk/src/mhs/bridge/mujoco.py:444-445), and its reset accepts but
+                # does not use the reset seed (bridge/mujoco.py:522-529; families.py:2100-2104).  The clone states
+                # no determinism claim or seed control for this MJCF asset; its seeding calls are
+                # task/evaluation-level (task.py:60-63, evaluate.py:60) and do not reach the hand or the solver.
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone states no determinism claim or seed control for this MJCF asset. The only "
-                         "seeding call is Task.reset's np.random.seed (autobio/task.py:60-63), which belongs to "
-                         "task-level object randomization and does not seed the hand or the solver. The served "
-                         "reset restores the model defaults and does not use cap.world.reset.v1's seed, so no seed "
-                         "selects or replays a trajectory. MuJoCo repeats a run from one state for a fixed build, "
-                         "model and options, but the clone does not state that",
+                "notes": "the served bridge publishes determinism 'none' (MHS/sdk/src/mhs/bridge/mujoco.py:444-445) "
+                         "and its reset restores the model defaults without using cap.world.reset.v1's seed "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529; "
+                         "MHS/sdk/src/mhs/driver/families.py:2100-2104). The clone states no determinism claim or "
+                         "seed control for this MJCF asset; its seeding calls are task/evaluation-level "
+                         "(autobio/task.py:60-63, autobio/evaluate.py:60) and do not seed the hand or the solver, "
+                         "so no seed selects or replays a trajectory",
             },
-            # model:5 sets timestep="0.01"; Task.__init__ reads model.opt.timestep (task.py:31), and the SDK bridge
-            # reads the same model option.
+            # model:5 sets timestep="0.01"; the served bridge reads model.opt.timestep when it loads the model
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and each tick is one mj_step (bridge/mujoco.py:564-568).
+            # The upstream Task reads the same option (task.py:31), but the served path is the bridge.
             "timestep_ms": 10.0,
-            # Manager.step is one mj_step and mj_rnePostConstraint with no sleep (simulation.py:193-197); the frame
-            # pacing in run_passive (simulation.py:208-227) is the interactive viewer, not this backend.
+            # The served _step loop runs mj_step in a for-loop with no sleep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:564-569), so simulated time is not wall-clock paced.  The upstream
+            # Manager.step also has no sleep (simulation.py:193-197); the only frame pacing is run_passive's
+            # interactive viewer (simulation.py:208-227,237-272).
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step (simulation.py:193-195); the model
-            # declares no clock.
+            # Simulated time advances only when the served _step calls mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); the bridge derives clock "lockstep"
+            # (MHS/sdk/src/mhs/driver/families.py:2191), and MHS-005 section 2.1 declares the MuJoCo family
+            # lockstep (MHS/spec/05-fidelity.md:77).
             "clock": "lockstep",
-            # The bridge reset is mj_resetData + mj_forward: the full model defaults (qpos, qvel, ctrl, time).
-            # Upstream Manager.reset is the same reset followed by mj_rnePostConstraint and system resets
-            # (simulation.py:183-191).
+            # cap.world.reset.v1 calls mj_resetData then mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529),
+            # restoring the full model defaults (qpos, qvel, ctrl, time).  Upstream Manager.reset is the same reset
+            # plus a constraint pass and system resets (simulation.py:183-191), but it is not the served path.
             "reset": "full",
-            # The pinned mujoco provides mj_getState/mj_setState (the clone's serializer already calls mj_getState,
-            # serialize.py:106-110), so the bridge restores mjSTATE_INTEGRATION.  The model/clone states nothing
-            # about snapshot/restore; see gaps.
+            # The served bridge supports snapshot/restore: snapshot() captures the world with mjSTATE_INTEGRATION
+            # when mj_getState/mj_setState/mj_stateSize are available
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:500-503,608-617), and restore() calls mj_setState
+            # (bridge/mujoco.py:786-797).  The clone uses the same state API for logging and rendering
+            # (serialize.py:39,96,108; evaluator.py:108-117); it has no MHS snapshot/restore contract of its own.
+            # See gaps for what the codec does not certify.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: mujoco.mj_step (simulation.py:194) integrates the model's rigid "
-                "bodies, contacts and seven equality constraints (model:198-205), with position servos "
-                "(model:208-220) and the joint damping, armature and frictionloss defaults (model:6-9). The model "
-                "declares no sensor or noise model (its sensor block is commented out, model:222-228), so F2 is "
-                "not claimed",
+                "F1 rigid-body dynamics only: the served mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:568) integrates "
+                "the model's rigid bodies, contacts and seven equality constraints (model:198-205), with position "
+                "servos (model:208-220) and the joint damping, armature and frictionloss defaults (model:6-9). The "
+                "model declares no sensor or noise model (its only sensor block is commented out, model:222-228), "
+                "so F2 is not claimed",
                 "contact, friction, inertia and actuator parameters are those of the model file (model:6-9, "
                 ":56-155 and :208-220) and no physical DexHand021 was compared or measured; the upstream is a "
                 "simulation benchmark (README.md:3) of MJCF assets (autobio/README.md:20), not a hardware record",
-                "the clone states no determinism claim or seed control for this MJCF asset; the only seeding call "
-                "is the task-level np.random.seed (autobio/task.py:60-63), which randomizes task objects and does "
-                "not seed the hand or the solver, and the served reset ignores cap.world.reset.v1's seed",
-                "the served step is the SDK bridge's mj_step only; upstream Manager.step also calls "
-                "mj_rnePostConstraint (simulation.py:193-195), which updates derived constraint and kinematic "
-                "quantities that this driver does not expose",
-                "no wall-clock pacing: realtime_factor 0; Manager.step calls mj_step with no sleep "
-                "(simulation.py:193-197), and the frame pacing in run_passive (simulation.py:208-227) belongs to "
-                "the interactive viewer, not this backend",
-                "the served state is time, qpos, qvel and ctrl; no sensor, camera, rendered image or contact report "
-                "is exposed. Snapshot/restore is the SDK bridge's MuJoCo integration-state codec; the clone states "
-                "nothing about snapshots and it does not certify callbacks, plugins, RNG or hardware fidelity",
-                "the model's <size nkey=\"5\"> (model:4) declares keyframe capacity, but the file contains no "
-                "<keyframe> element; the served reset restores the mj_resetData defaults rather than a keyframe",
-                "only the right-hand model (models[0]) is served, not the card's shadow-hand models or the vortex "
-                "mixer model, and no physical device is driven",
+                "the clone states no determinism claim or seed control for this MJCF asset; its seeding calls are "
+                "task/evaluation-level (autobio/task.py:60-63, autobio/evaluate.py:60), which randomize task objects "
+                "or evaluation episodes and do not seed the hand or the solver, and the served reset ignores "
+                "cap.world.reset.v1's seed (MHS/sdk/src/mhs/bridge/mujoco.py:522-529)",
+                "the served step is the SDK bridge's mj_step only (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); "
+                "upstream Manager.step also calls mj_rnePostConstraint (simulation.py:193-195), so the upstream "
+                "manager's post-step pass is not part of the served step",
+                "no wall-clock pacing: realtime_factor 0; the served _step loop calls mj_step with no sleep "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:564-569), and the only frame pacing is the interactive "
+                "run_passive viewer (simulation.py:208-227,237-272), not this backend",
+                "the served state exposes time, qpos, qvel and ctrl (MHS/sdk/src/mhs/bridge/mujoco.py:475-506); no "
+                "sensor, camera, rendered image or contact report is exposed. Snapshot/restore is the SDK bridge's "
+                "MuJoCo integration-state codec (bridge/mujoco.py:608-617,786-797); the clone has no MHS "
+                "snapshot/restore contract of its own, and the codec does not certify callbacks, plugins, RNG or "
+                "hardware fidelity",
+                "the model's <size nkey=\"5\"> (model:4) declares nkey=5, but the file contains no <keyframe> "
+                "element; the served reset restores the mj_resetData defaults "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529) rather than a keyframe",
+                "only the right-hand model (models[0]; driver.py:31-32 and task.json:28-54) is served, not the "
+                "card's shadow-hand models or the vortex mixer model, and no physical device is driven",
             ],
         },
     }

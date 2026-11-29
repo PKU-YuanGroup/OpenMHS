@@ -57,14 +57,18 @@ not compared with the upstream.
 `GymFxEnv` with the six default plugins; the environment runs a backtrader Cerebro (`app/env.py:1-6`, `:326-338`,
 `:591-594`; `app/bt_bridge.py:425-447`) over a pandas CSV feed (`data_feed_plugins/default_data_feed.py:36-45`), so
 the engine is `backtrader:Cerebro`. The level is F0: the served simulation has no rigid-body, contact, actuator or
-sensor model. Determinism is `seeded`/`parameter`: `reset(seed)` reseeds `_np_random` (`app/env.py:311-314`) and
-`cap.world.seed.v1` stores the seed for the next reset, but no code path reads `_np_random` and only the optional
-random strategy driver uses its own RNG, so the seed does not change the served trajectory. `timestep_ms` is 0
+sensor model. Determinism is `none` with `seed_control` `parameter`: `reset(seed)` reseeds `_np_random`
+(`app/env.py:311-314`) and `cap.world.seed.v1` stores the seed for the next reset, but no code path reads
+`_np_random`; the only RNG is the strategy plugin's `random.Random`, used only by `decide_action` in random mode
+(`strategy_plugins/default_strategy.py:29`, `:35-49`), which the environment does not call, and the bridge state
+hash also counts the episode and tick, so no seed-controlled replay equality is claimed. `timestep_ms` is 0
 because the clone states no fixed bar duration for this deployment (the default `timeframe` `M1`,
 `app/config.py:20`, is not parsed by `_infer_timeframe_hours`, `app/env.py:666-684`); `realtime_factor` 0, clock
-`lockstep`, reset `full`, no snapshot and restore. The sim gaps disclose the fixed CSV market data, the simplified
-BackBroker fills (commission 0.0, slippage 0.0), the absence of order-book and market-impact modelling, the
-inactive seed, no wall-clock pacing, no physical device comparison (F3 not claimed) and no `get_state`/`set_state`.
+`lockstep`, reset `full`, no snapshot and restore (the class declares no `get_state`/`set_state`, and the driver
+declares no JSON checkpoint profile for the Gymnasium bridge). The sim gaps disclose the fixed CSV market data, the
+simplified BackBroker fills (commission 0.0, slippage 0.0), the absence of order-book and market-impact modelling,
+the inactive seed, no wall-clock pacing, the uncalibrated trading reward, no physical device comparison (F3 not
+claimed) and no `get_state`/`set_state`.
 The values cite the pinned clone; this workspace did not import or execute the upstream while writing them, and
 only a run on the real simulator can confirm what the served backend does.
 

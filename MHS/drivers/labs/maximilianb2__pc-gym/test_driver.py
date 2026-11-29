@@ -124,13 +124,14 @@ class PcGymCases(unittest.TestCase):
         fake = driver.fidelity
         sim = driver.fidelity_by_backend["sim"]
         self.assertNotEqual(fake, sim)
-        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("casadi:cvodes", "F1"))
-        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("exact", "none"))
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("casadi:cvodes", "F0"))
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("none", "none"))
+        self.assertIn("episode counter", sim["determinism"]["notes"])
         self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (250.0, 0, "lockstep"))
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
         joined = " ".join(sim["gaps"])
         self.assertIn("pcgym.py:274-359", joined)
-        self.assertIn("no physical CSTR", joined)
+        self.assertIn("no specific physical CSTR", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

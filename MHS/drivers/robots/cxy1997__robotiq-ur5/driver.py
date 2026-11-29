@@ -19,8 +19,8 @@ and actuator shape but integrates a placeholder motion, not MuJoCo's physics.  T
 stand-in's F0 contract; ``fidelity_by_backend["sim"]`` is the real simulator's F1 contract (the real ``mujoco`` module
 stepping the same file with ``mujoco.mj_step``).  A backend name that ``backends`` does not list (``sim``) imports the
 real ``mujoco`` module and loads the same file; the orchestrator's recorded run of that backend is in
-``sim.lock.json``.  The author's gate could not import MuJoCo, so the sim contract cites the upstream lines that state
-its values and says where the clone states nothing.
+``sim.lock.json``.  The author's gate could not import MuJoCo, so the sim contract cites the upstream model and SDK
+bridge lines that state its values and says where the clone states nothing.
 
 The model file is read from the read-only upstream clone at the pinned commit (it is never copied into this package
 and never imported).  The upstream ``environment.py`` is a task environment around the model: its reset applies
@@ -151,23 +151,29 @@ class RobotiqUR5(MujocoDriver):
     #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
     #: MujocoBridge imports the real ``mujoco`` library and steps the same model with ``mujoco.mj_step``; the
     #: upstream lab_env steps its MuJoCo MjSim the same way (environment.py:2, :75-76, :121).  Each value cites the
-    #: upstream line that states it; where the clone states nothing, the gaps say so rather than inventing a value.
+    #: upstream model line or the SDK bridge line that states it; where neither states it, the gaps say so rather
+    #: than inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # MuJoCo is the library the upstream imports through mujoco_py (environment.py:2, :75-76) and steps
-            # (environment.py:121, :193); the model is '<mujoco model="ur5">' (xmls/lab_env.xml:1).  The recorded
-            # sim environment installs the modern ``mujoco`` wheel (sim.lock.json), not the README's MuJoCo 1.5.0
-            # and mujoco-py (README.md:5-6); see gaps.
+            # The served bridge loads the model with mujoco.MjModel.from_xml_path and steps it with mujoco.mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:164, :568); the model is '<mujoco model="ur5">'
+            # (xmls/lab_env.xml:1).  The upstream uses MuJoCo through mujoco_py (environment.py:2, :75-76) and
+            # steps it (environment.py:121, :193).  The recorded sim environment installs the modern ``mujoco``
+            # wheel (sim.lock.json), not the README's MuJoCo 1.5.0 and mujoco-py (README.md:5-6); see gaps.
             "engine": "mujoco:ur5 (mujoco.mj_step on xmls/lab_env.xml)",
             # F1: mj_step integrates the model's rigid bodies and contacts (xmls/lab_env.xml:1, :21-207) with
-            # direct-torque motors (:232-243).  Not F2: the served state has no actuator, sensor or noise model;
-            # the model's touch sensors (:247-251) and cameras (:42-49) are not exposed by the bridge.
+            # direct-torque motors (:232-243).  Not F2: the model declares touch sensors (:247-251) and cameras
+            # (:42-49) but no noise model, and the bridge exposes no sensor readings or images; the contact and
+            # actuator parameters are the model's effective ones (model file plus MuJoCo defaults) and are not
+            # validated.
             "fidelity_level": "F1",
             "determinism": {
                 # The clone calls no seed for the MJCF physics; its only random draw is np.random.randn in the
                 # task-level image noise (environment.py:236-241, called at :184-185), which this bridge does not run.
                 # The served reset is mj_resetData and ignores cap.world.reset.v1's seed.  The clone states no
-                # determinism claim, so the contract makes none.
+                # determinism claim, so the contract makes none; the bridge likewise declares determinism "none" for
+                # its step and reset (MHS/sdk/src/mhs/bridge/mujoco.py:444-460) and the family derives kind none
+                # (MHS/sdk/src/mhs/driver/families.py:2188).
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no determinism claim or seed control for the MJCF physics: it calls no "
@@ -178,37 +184,47 @@ class RobotiqUR5(MujocoDriver):
                          "run from one state for a fixed build, model and options, but the clone does not state it",
             },
             # The model's <option timestep="0.02"> (xmls/lab_env.xml:4) is the 20 ms physics step; the bridge reads
-            # the same model option.
+            # the same model option into model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:180-181) and reports
+            # it as timestep_ms (line 496).
             "timestep_ms": 20.0,
             # The upstream advances MuJoCo with self.sim.step and calls no sleep (environment.py:121, :193); the
-            # clone states no realtime factor, and 0 is the SDK bridge's lockstep deployment, not an upstream constant.
+            # clone states no realtime factor, and 0 is the SDK bridge's lockstep deployment, not an upstream
+            # constant: the family derives realtime_factor 0 (MHS/sdk/src/mhs/driver/families.py:2190) and the
+            # bridge's step loop has no sleep (MHS/sdk/src/mhs/bridge/mujoco.py:564-568).
             "realtime_factor": 0,
             # Simulated time advances only inside the served mj_step; the upstream lab_env advances it inside
-            # self.sim.step (environment.py:121, :193) and the model declares no clock.
+            # self.sim.step (environment.py:121, :193) and the model declares no clock.  The family declares
+            # lockstep (MHS/sdk/src/mhs/driver/families.py:2191).
             "clock": "lockstep",
             # The bridge reset is mj_resetData + mj_forward and restores the full model defaults (qpos, qvel, ctrl,
-            # time).  The upstream lab_env.reset writes qpos from initial_pos/joint_pos and ctrl[0:4] but does not
-            # reset qvel or time (environment.py:81-94), so it is not the served full reset.
+            # time) (MHS/sdk/src/mhs/bridge/mujoco.py:526-527; the family derives reset full at
+            # MHS/sdk/src/mhs/driver/families.py:2192).  The upstream lab_env.reset writes qpos from
+            # initial_pos/joint_pos and ctrl[0:4] but does not reset qvel or time (environment.py:81-94), so it is
+            # not the served full reset.
             "reset": "full",
             # The real mujoco module provides mj_getState/mj_setState/mj_stateSize, so the bridge restores
-            # mjSTATE_INTEGRATION.  The clone states nothing about snapshot/restore; see gaps.
+            # mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:500-503, :607-617, :785-812); the family derives
+            # snapshot_restore True (MHS/sdk/src/mhs/driver/families.py:2193).  The clone states nothing about
+            # snapshot/restore; see gaps.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics only: mj_step integrates the model's rigid bodies and contacts "
                 "(xmls/lab_env.xml:1, :21-207) with direct-torque motors (:232-243) and the joint damping, "
-                "frictionloss and gear defaults (:12-19). The model sets gravity 0 0 0 (:4), and the served state "
-                "exposes no actuator, sensor or noise model, so F2 is not claimed; the touch sensors (:247-251) "
-                "and cameras (:42-49) are declared but the bridge exposes only time, qpos, qvel, ctrl and the "
-                "checkpoint, not sensor or image arrays",
+                "frictionloss and gear defaults (:12-19); the contact and actuator parameters are the model's "
+                "effective ones (model file plus MuJoCo defaults), not calibrated or validated against a physical "
+                "UR5 or Robotiq 85. The model sets gravity 0 0 0 (:4); it declares touch sensors (:247-251) and "
+                "cameras (:42-49) but no noise model, and the "
+                "bridge exposes the integration state (time, qpos, qvel, ctrl, tick, timestep_ms and seed) and the "
+                "checkpoint, not sensor readings or image arrays, so F2 is not claimed",
                 "the upstream environment.py task interface is NOT COVERED: its reset applies initial_pos (:16-23) "
                 "and joint_pos (:24-27, :89-92), its step maps a four-element action to three joint angles and a "
                 "gripper sequence (:103-141), and get_state renders 960 by 720 camera images, crops two 214 by 214 "
                 "windows, adds unseeded Gaussian noise and returns them with the grasp/danger vector (:170-188, "
                 ":236-241); the MuJoCo bridge instead exposes mj_resetData/mj_step and the model integration "
                 "state, so the camera arrays and task-level outputs are not served",
-                "the served reset is the SDK bridge's mj_resetData + mj_forward and is full; upstream lab_env.reset "
-                "writes qpos from initial_pos/joint_pos and ctrl[0:4] but does not reset qvel or time "
-                "(environment.py:81-94), so the upstream task reset is not the served full reset",
+                "the upstream task reset is not served: lab_env.reset writes qpos from initial_pos/joint_pos and "
+                "ctrl[0:4] but does not reset qvel or time (environment.py:81-94), whereas the served reset is the "
+                "bridge's mj_resetData + mj_forward full reset",
                 "the clone states no determinism claim or seed control for the MJCF physics: it calls no seed, and "
                 "its only random draw is np.random.randn in the task-level image noise (environment.py:236-241, "
                 "called at :184-185), which the served bridge does not run. The served reset ignores "
@@ -228,8 +244,6 @@ class RobotiqUR5(MujocoDriver):
                 "mujoco 3.17.0); the engine is MuJoCo, but not the upstream's exact build",
                 "no physical UR5 or Robotiq 85 was compared or measured: the upstream is a simulator repository "
                 "(README.md:2) with no hardware record, and F3 is not claimed",
-                "this contract is the sim backend only; the fake backend is the separate F0 stand-in (fake.py) and "
-                "was not compared with this simulator",
             ],
         },
     }

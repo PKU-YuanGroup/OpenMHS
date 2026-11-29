@@ -157,48 +157,56 @@ class RoboMimicG1(MujocoDriver):
             # F1: mj_step integrates the rigid bodies, contacts and direct motor torques of the MJCF
             # (g1_description/g1_29dof_rev_1_0.xml:49-243 and :245-275; floor at g1_description/scene.xml:20).
             # Not F2: the served path declares no actuator, sensor or noise model beyond the direct motors; the
-            # model's four IMU sensors (:277-282) are not read by the deploy loop
-            # (deploy_mujoco/deploy_mujoco.py:84-97 reads qpos/qvel).
+            # served SDK bridge exposes no sensor reading (MHS/sdk/src/mhs/bridge/mujoco.py:475-498), so the
+            # model's four IMU sensors (:277-282) are not read (the deploy loop likewise reads qpos/qvel,
+            # deploy_mujoco/deploy_mujoco.py:84-97).
             "fidelity_level": "F1",
             "determinism": {
                 # The clone states no seed control or determinism claim for this simulation: the MuJoCo loop
                 # (deploy_mujoco/deploy_mujoco.py:24-110) calls no seed function and draws no random number.  The
-                # bridge's reset is mj_resetData + mj_forward and takes no seed.
+                # served SDK MujocoBridge declares determinism none (MHS/sdk/src/mhs/bridge/mujoco.py:444-445) and
+                # its reset is mj_resetData + mj_forward and takes no seed
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:522-529).
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no seed control and no determinism claim for its MuJoCo simulation: the "
                          "deploy loop (deploy_mujoco/deploy_mujoco.py:24-110) calls no seed function and draws no "
-                         "random number on the served path. cap.world.reset.v1 accepts a seed for the class "
-                         "contract but restores the model defaults with mj_resetData and does not use it, so no "
-                         "seed selects or replays a trajectory. MuJoCo repeats a run from one state for a fixed "
-                         "build, model and options, but the clone does not state that",
+                         "random number. cap.world.reset.v1 accepts a seed for the class contract but restores the "
+                         "model defaults with mj_resetData and does not use it, so no seed selects or replays a "
+                         "trajectory",
             },
-            # The served bridge uses the scene's <option timestep="0.002"> (g1_description/g1_29dof_rev_1_0.xml:8)
-            # and issues one mj_step per tick.  The upstream deploy loop overrides the step with simulation_dt
-            # 0.003 (deploy_mujoco/config/mujoco.yaml:2, deploy_mujoco/deploy_mujoco.py:30 and :35) and runs
-            # control_decimation 7 steps per policy update (mujoco.yaml:3, deploy_mujoco.py:84); that loop is not
-            # served, so timestep_ms names the served 2 ms physics step and the gaps state the difference.
+            # The served SDK MujocoBridge reads model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and
+            # never overrides it, so the scene's <option timestep="0.002"> (g1_description/g1_29dof_rev_1_0.xml:8)
+            # is the served step and one mj_step runs per tick.  The upstream deploy loop overrides the step with
+            # simulation_dt 0.003 (deploy_mujoco/config/mujoco.yaml:2, deploy_mujoco/deploy_mujoco.py:30 and :35)
+            # and runs control_decimation 7 steps per policy update (mujoco.yaml:3, deploy_mujoco.py:84); that loop
+            # is not served, so timestep_ms names the served 2 ms physics step and the gaps state the difference.
             "timestep_ms": 2.0,
-            # The served bridge issues one mj_step per tick and does not sleep.  The deploy loop paces each step to
-            # m.opt.timestep with time.sleep (deploy_mujoco/deploy_mujoco.py:107-109), but that loop is not served.
+            # The served SDK MujocoBridge step loop issues one mj_step per tick and does not sleep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:564-569).  The deploy loop paces each step to m.opt.timestep with
+            # time.sleep (deploy_mujoco/deploy_mujoco.py:107-109), but that loop is not served.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step (deploy_mujoco/deploy_mujoco.py:82);
-            # the scene declares no clock.
+            # Simulated time advances only inside the served SDK MujocoBridge step loop's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:564-570); the scene declares no clock and the bridge never sleeps.
             "clock": "lockstep",
-            # The bridge reset is mj_resetData + mj_forward: the full model defaults (qpos, qvel, ctrl, time).  The
+            # The served SDK MujocoBridge reset is mj_resetData + mj_forward
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:522-529): the full model defaults (qpos, qvel, ctrl, time).  The
             # deploy loop has no reset command; it constructs a fresh MjData (deploy_mujoco/deploy_mujoco.py:33-34).
             "reset": "full",
-            # sim.lock.json resolves mujoco==3.17.0, whose mj_getState/mj_setState the bridge's integration
-            # checkpoint uses; the model states nothing about snapshots.
+            # sim.lock.json resolves mujoco==3.17.0, whose mj_getState/mj_setState the served SDK bridge's
+            # integration checkpoint uses (MHS/sdk/src/mhs/bridge/mujoco.py:500-502, 790-796); the model states
+            # nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics only: mujoco.mj_step (deploy_mujoco/deploy_mujoco.py:82) integrates the "
                 "MJCF's rigid bodies, contacts and direct motor torques "
                 "(g1_description/g1_29dof_rev_1_0.xml:49-243 and :245-275; floor at "
                 "g1_description/scene.xml:20). No actuator, sensor or noise model beyond the direct motors is "
-                "served, so F2 is not claimed; the model declares four IMU sensors "
-                "(g1_description/g1_29dof_rev_1_0.xml:277-282) but the deploy loop reads qpos/qvel "
-                "(deploy_mujoco/deploy_mujoco.py:84-97)",
+                "served: the served SDK bridge's observation and state expose no sensor reading, only time, qpos, "
+                "qvel, ctrl and integration metadata (MHS/sdk/src/mhs/bridge/mujoco.py:475-498), so F2 is not "
+                "claimed; the model declares four IMU sensors (g1_description/g1_29dof_rev_1_0.xml:277-282) that "
+                "the served path does not read (the upstream deploy loop likewise reads qpos/qvel, "
+                "deploy_mujoco/deploy_mujoco.py:84-97)",
                 "contact, friction, inertia and actuator parameters are those of the model file and were not "
                 "compared with a physical G1; no physical device was measured and F3 is not claimed",
                 "the clone states no seed control or determinism claim for its MuJoCo loop "
@@ -219,7 +227,7 @@ class RoboMimicG1(MujocoDriver):
                 "mujoco==3.17.0), not an upstream feature; it does not certify callbacks, plugins, RNG or "
                 "hardware fidelity",
                 "the upstream real-robot deployment (deploy_real/deploy_real.py and unitree_sdk2) is not part of "
-                "this simulated driver, and no physical G1 was modelled or compared",
+                "this simulated driver, and no physical G1 was measured or compared",
             ],
         },
     }

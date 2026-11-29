@@ -52,12 +52,15 @@ out and that it was never compared with the upstream simulator.
 
 `fidelity_by_backend["sim"]` is the real simulator's contract: engine `pymunk:Chipmunk2D (Space.step)` (`pusht.py:14`,
 `:430` and `:253`), level F1 (a dynamic pymunk block with wall contacts, `pusht.py:436-441`, `:452-453` and `:504`;
-the agent stays kinematic, `pusht.py:247-250` and `:475-482`), determinism `seeded` with `seed_control` `parameter`
+the agent stays kinematic, `pusht.py:247-250` and `:475-482`), determinism `none` with `seed_control` `parameter`
 (`reset(seed)` seeds `np_random` through gymnasium `Env.reset`, `pusht.py:268-269`, and the start poses come from it,
-`pusht.py:276-284`), timestep 100 ms (the control period: 10 substeps of dt 0.01 s, `pusht.py:165-166` and `:242`;
-the 10 ms physics substep is not separately exposed), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
-and restore. Its gaps say that no physical device was compared (F3 is not claimed), that contact, actuator and sensor
-fidelity are not validated, and that the source states no wall-clock duration or bit-exact replay guarantee.
+`pusht.py:276-284`, but the bridge state hash includes the incrementing episode counter,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397` and `:1862`, so successive resets of one endpoint do not produce
+identical hashes), timestep 10 ms (the physics substep dt 0.01 s, `pusht.py:166`, passed to `Space.step` at `:253`;
+one tick runs 10 substeps, a 100 ms control period, `pusht.py:135`, `:165` and `:242`), `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot and restore. Its gaps say that no physical device was compared (F3 is not
+claimed), that contact, actuator and sensor fidelity are not validated, that the bridge ticks are environment steps
+rather than physics substeps, and that the source states no wall-clock duration or bit-exact replay guarantee.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no hardware stop and no native stop method
 exist); after it no step, reset or seed is accepted until `mhs.safety.reset` clears the latch (a simulator needs no

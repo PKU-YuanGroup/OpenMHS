@@ -36,11 +36,14 @@ Fidelity: the class-level `fidelity` is the fake backend's own contract (F0). Th
 MuJoCo library (fake.py), not MuJoCo: it reads the model file for the joint dimensions, the actuator count, the
 control ranges and the 2 ms timestep, but its integration is a placeholder motion of each actuated hinge toward
 its control value, and it resolves no mesh, contact, equality, tendon or sensor constraint. The real simulator's
-contract is `fidelity_by_backend["sim"]` (F1, the `mujoco` library stepping `Adroit_hand.xml` with
-`mujoco.mj_step`); it does not inherit the fake's engine or gaps. The model's base free joint is commented out
-and the only free body is a ball, so the 4-DOF arm of the README is not in this scene. The clone states no seed
-control or determinism claim; the served reset restores the model defaults with `mj_resetData`/`mj_forward` and
-does not use a seed. `sim.lock.json` records the real-simulator run; the fake was not compared with MuJoCo or
-with physical hardware.
+contract is `fidelity_by_backend["sim"]` (F1, the `mujoco` library loading `Adroit_hand.xml` and stepping it with
+`mujoco.mj_step`); it does not inherit the fake's engine or gaps. The model's `<option timestep="0.002">`
+(resources/assets.xml:22) is the physics step the bridge reads from `model.opt.timestep`, one `mj_step` per tick;
+the bridge advances simulated time only on commands (lockstep), does not pace wall-clock time (realtime_factor 0),
+resets with `mj_resetData`/`mj_forward` (full, no keyframe), and snapshots the MuJoCo integration state. The
+clone states no seed control or determinism claim and the reset does not use the seed. The model declares
+joint-position and touch sensors but the bridge publishes no sensor or camera stream. The model's base free joint
+is commented out and the only free body is a ball, so the 4-DOF arm of the README is not in this scene.
+`sim.lock.json` records the real-simulator run; the fake was not compared with MuJoCo or with physical hardware.
 
 Tags: adroit, dexterous-hand, mujoco, robot, shadow-hand, simulation, tendon-driven

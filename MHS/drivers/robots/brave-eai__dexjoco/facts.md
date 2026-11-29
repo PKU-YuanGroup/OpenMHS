@@ -48,10 +48,16 @@ Fidelity: the class-level `fidelity` in `driver.py` is the fake backend's own co
 for the MuJoCo library, not MuJoCo. It parses the scene and its includes for the actuator count and control ranges,
 the free-joint layout and the qpos/qvel dimensions, but its integration is a placeholder first-order motion, and it
 resolves no mesh, contact, equality, tendon or actuator constraint. Its gaps are in that object. The real simulator
-is the `sim` backend (the family's real `mujoco` import, loaded from the same scene and stepped with `mujoco.mj_step`,
-`panda_bimanual_assembly_env.py:523`); its complete contract is `fidelity_by_backend["sim"]` in `driver.py` (F1, a
-2.0 ms physics step from `arena_arm_hand_bimanual_assembly.xml:7`, no wall-clock pacing). No physical Panda or
-Allegro hardware is modelled and no physical device was compared. The upstream environment file pins `mujoco=3.4.0`
-(`environment-dexjoco.yaml:11`), while `sim.lock.json` records `mujoco==3.17.0` for the recorded container run.
+is the `sim` backend (the family's real `mujoco` import; `MujocoBridge` loads the same scene with
+`MjModel.from_xml_path` and steps it with `mj_step`, `MHS/sdk/src/mhs/bridge/mujoco.py:164` and `:568`); its complete
+contract is `fidelity_by_backend["sim"]` in `driver.py`: F1 rigid-body dynamics with contacts at the scene's 2.0 ms
+physics step (`arena_arm_hand_bimanual_assembly.xml:7`, read as `model.opt.timestep` at
+`MHS/sdk/src/mhs/bridge/mujoco.py:180-181`) and no wall-clock pacing (the bridge step loop sleeps nowhere; the
+unserved upstream task wrapper runs 10 substeps of 0.002 s per 0.02 s control step and sleeps to 30 Hz,
+`panda_bimanual_assembly_env.py:491` and `:541`). Determinism is `none`: the served bridge reset and step draw no
+random number, but no seed control and no repeat-run state-hash comparison exist. The scene is not validated against
+a physical Panda or Allegro and no physical device was compared, so F3 is not claimed. The upstream environment file
+pins `mujoco=3.4.0` (`environment-dexjoco.yaml:11`), while `sim.lock.json` records `mujoco==3.17.0` for the recorded
+container run.
 
 Tags: dexjoco, bimanual, dexterous-manipulation, panda, allegro, mujoco, simulation

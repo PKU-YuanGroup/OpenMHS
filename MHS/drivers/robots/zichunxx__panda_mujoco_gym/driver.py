@@ -151,7 +151,8 @@ class FrankaPanda(MujocoDriver):
             # F1: the scene has a floor plane (pick_and_place.xml:28), a free box object with friction 1 and
             # condim 6 (pick_and_place.xml:34-37) and the robot's collision meshes (panda_mocap.xml:15-16),
             # integrated by mujoco.mj_step (panda_env.py:258).  Not F2: the model declares no sensor or noise model,
-            # and the bridge publishes only time, qpos, qvel and ctrl.
+            # and the bridge publishes only the physical state time, qpos, qvel and ctrl (plus counters and
+            # checkpoint metadata).
             "fidelity_level": "F1",
             "determinism": {
                 # The clone has no seed call: its environment only draws the goal and object offsets from
@@ -178,23 +179,26 @@ class FrankaPanda(MujocoDriver):
             # The served reset is mj_resetData + mj_forward: the full model defaults.  The upstream environment's
             # _reset_sim sets time/qvel and re-samples the object (panda_env.py:242-254), which this reset does not.
             "reset": "full",
-            # The pinned mujoco==2.3.3 (requirements.txt:1) provides mj_getState/mj_setState/mj_stateSize, so the
-            # bridge restores mjSTATE_INTEGRATION.  The model file states no snapshot or restore API.
+            # The pinned mujoco==2.3.3 (requirements.txt:1) has no mj_getState/mj_setState/mj_stateSize, so the
+            # bridge uses its basic checkpoint profile (time/qpos/qvel/ctrl and actuator activation), not
+            # mjSTATE_INTEGRATION.  The model file states no snapshot or restore API.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics with contacts: MuJoCo integrates the scene's floor plane "
                 "(panda_mujoco_gym/assets/pick_and_place.xml:28), the free box object with friction 1 and condim 6 "
                 "(panda_mujoco_gym/assets/pick_and_place.xml:34-37), the robot's collision meshes "
-                "(panda_mujoco_gym/assets/panda_mocap.xml:15-16) and its nine general actuators with their gain and "
-                "bias parameters (panda_mujoco_gym/assets/panda_mocap.xml:6 and :269-283) with mujoco.mj_step "
+                "(panda_mujoco_gym/assets/panda_mocap.xml:15-16 and :138-253) and its nine general actuators with "
+                "their gain and bias parameters (panda_mujoco_gym/assets/panda_mocap.xml:269-283) with mujoco.mj_step "
                 "(panda_mujoco_gym/envs/panda_env.py:258).  No sensor or noise model is declared and the bridge "
-                "publishes only time, qpos, qvel and ctrl, so F2 is not claimed",
+                "publishes only the physical state time, qpos, qvel and ctrl (plus counters and checkpoint "
+                "metadata), so F2 is not claimed",
                 "the served backend is the SDK MuJoCo bridge on the raw pick_and_place scene, not the upstream "
                 "Gymnasium environments: their four-dimensional Cartesian-plus-gripper action is mapped through the "
                 "mocap weld (panda_mujoco_gym/envs/panda_env.py:152-173), their observations, rewards and goal "
-                "sampling are computed in Python (panda_mujoco_gym/envs/panda_env.py:175-229 and :287-302), and their "
-                "neutral joint pose (panda_mujoco_gym/envs/panda_env.py:47 and :105-119) and object placement are not "
-                "performed.  A cap.world.step.v1 action.ctrl drives the nine model actuators directly",
+                "sampling are computed in Python (panda_mujoco_gym/envs/panda_env.py:145-150, :175-229 and :287-302), "
+                "and their neutral joint pose (panda_mujoco_gym/envs/panda_env.py:47 and :105-119) and object "
+                "placement (panda_mujoco_gym/envs/panda_env.py:251 and :297-302) are not performed.  A "
+                "cap.world.step.v1 action.ctrl drives the nine model actuators directly",
                 "the upstream environment advances 250 physics steps per env step: _mujoco_step calls "
                 "mj_step(..., nstep=self.n_substeps) ten times (panda_mujoco_gym/envs/panda_env.py:256-258) with "
                 "n_substeps=25 (panda_mujoco_gym/envs/pick_and_place.py:15), a 0.5 s control period at the 2 ms "
@@ -211,17 +215,18 @@ class FrankaPanda(MujocoDriver):
                 "ticks and does not sleep.  README.md:49's time.sleep(0.2) is in the caller example, not in the "
                 "environment, and the clone states no real-time factor.  The model declares no clock either; clock "
                 "lockstep is the served bridge's behaviour (time advances only inside mj_step, panda_env.py:258)",
-                "snapshot and restore are the SDK bridge's mjSTATE_INTEGRATION codec when the pinned mujoco==2.3.3 "
-                "provides mj_getState/mj_setState (requirements.txt:1); the model file states no snapshot or restore "
-                "API, and the clone's environment code adds none",
+                "snapshot and restore are the SDK bridge's basic checkpoint profile (time/qpos/qvel/ctrl and actuator "
+                "activation), not mjSTATE_INTEGRATION: the pinned mujoco==2.3.3 (requirements.txt:1) has no "
+                "mj_getState/mj_setState/mj_stateSize.  The model file states no snapshot or restore API, and the "
+                "clone's environment code adds none",
                 "no rendering or camera stream: the scene's watching camera "
                 "(panda_mujoco_gym/assets/pick_and_place.xml:26) and its visual meshes are not served, and the bridge "
-                "exposes time, qpos, qvel and ctrl only",
+                "exposes only the physical state time, qpos, qvel and ctrl (plus counters and checkpoint metadata)",
                 "the clone's other two scenes (push.xml and slide.xml) and the registered Gymnasium tasks are not "
                 "served; the package loads only assets/pick_and_place.xml from the clone "
                 "(panda_mujoco_gym/envs/pick_and_place.py:4, panda_mujoco_gym/envs/panda_env.py:89)",
                 "contact, friction, inertia and actuator parameters are those of the model file "
-                "(panda_mujoco_gym/assets/panda_mocap.xml:5-9 and :269-283; "
+                "(panda_mujoco_gym/assets/panda_mocap.xml:5-9, :15-31, :126-243 and :269-283; "
                 "panda_mujoco_gym/assets/pick_and_place.xml:34-37) and were not compared with a physical Franka arm; "
                 "no physical device was measured, so F3 is not claimed",
                 "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",

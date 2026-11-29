@@ -34,18 +34,29 @@ Fidelity contracts (`driver.py`): the class-level `fidelity` is the FAKE backend
 `fidelity_by_backend["sim"]` is the real simulator's F1 contract. The fake is `analytic:fake_mujoco`, a stand-in for
 the `mujoco` library with a placeholder first-order integration, no contacts, friction, inertia, actuator or sensor
 dynamics, no free-body motion, meshes or textures, and a basic fallback checkpoint; it is exact because it draws no
-random numbers. The sim backend is MuJoCo stepped by `mujoco.mj_step` on the same MJCF (`mjpc/app.cc:330`, `:356`;
-`README.md:14-16`, `:173-175`): F1 because it integrates the free bodies, contacts and the six intvelocity actuators
-(`task.xml:4`, `:43-100`), with no sensor or noise model served, so F2 is not claimed. Its determinism is `none`
-because the clone states no seed control for the physics; the planner's unseeded `absl::BitGen`
-(`mjpc/trajectory.cc:139-153`, `mjpc/planners/sampling/planner.cc:331-345`) and the app's optional control noise
-(`mjpc/app.cc:292-300`) are not served. The physics step is the model's 0.001 s (`task.xml:4`), not the planner's
-0.005 s `agent_timestep` (`task.xml:11`; `mjpc/agent.cc:104`, `:288`). `realtime_factor` is 0 and the clock is
-lockstep because the bridge steps `mj_step` and never sleeps, while the upstream MJPC app's `sim_percent_realtime`
-pacing and `syncMisalign`/`simRefreshFraction` loop (`mjpc/app.cc:44-45`, `:59-64`, `:306-312`) is not served. The
-reset is full (`mj_resetData` + `mj_forward`), not the upstream home keyframe (`mjpc/app.cc:421-423`;
-`task.xml:20-34`); snapshot/restore is the bridge's MuJoCo integration-state codec; there is no rendering, camera or
-image, the MJPC residual/planners/GUI are not served, and no physical device was modelled or compared.
+random numbers. The sim backend is the SDK MuJoCo bridge loading the same MJCF and stepping it with `mujoco.mj_step`
+(`MHS/sdk/src/mhs/bridge/mujoco.py:160-181`, `:546-568`), the same engine the upstream MJPC app uses
+(`mjpc/app.cc:330`, `:356`; `README.md:14-16`): F1 because it integrates the free bodies and contacts and applies
+the six intvelocity actuators (`task.xml:4`, `:43-100`), but the contact and actuator parameters are only the
+MJCF's: the object-target contact pair is excluded (`task.xml:89-91`), the target geom has contype/conaffinity 0
+(`task.xml:68`), and there is no contact or actuator noise or measured friction/actuator model; the served state also
+exposes no sensor model (the Reach, Bring, Control and framepos sensors at `task.xml:101-114` are declared and not
+read), so F2 is not claimed. Its determinism is `none` because the clone states no seed control for the physics and
+the bridge publishes determinism none (`MHS/sdk/src/mhs/bridge/mujoco.py:439-462`, `:522-529`); the planner's
+unseeded `absl::BitGen` (`mjpc/trajectory.cc:139-153`, `mjpc/planners/sampling/planner.cc:331-345`) and the app's
+optional control noise (`mjpc/app.cc:292-300`) are not served. The physics step is the model's 0.001 s
+(`task.xml:4`; `MHS/sdk/src/mhs/bridge/mujoco.py:179-181`), not the planner's 0.005 s `agent_timestep`
+(`task.xml:11`; `mjpc/agent.cc:74`, `:104`, `:288`); the served bridge does not run the agent. `realtime_factor` is
+0 and the clock is lockstep because the bridge steps `mj_step` and never sleeps
+(`MHS/sdk/src/mhs/bridge/mujoco.py:546-570`), while the upstream MJPC app's `sim_percent_realtime` pacing and
+`syncMisalign`/`simRefreshFraction` loop (`mjpc/app.cc:44-45`, `:59-64`, `:306-312`) is not served. The reset is
+full (`mj_resetData` + `mj_forward`; `MHS/sdk/src/mhs/bridge/mujoco.py:522-529`), not the upstream home keyframe
+(`mjpc/app.cc:421-423`; `task.xml:20-34`); snapshot/restore is the bridge's MuJoCo integration-state codec
+(`MHS/sdk/src/mhs/bridge/mujoco.py:607-617`, `:785-812`) on the pinned mujoco 3.17.0 (`sim.lock.json:29`, `:38`),
+not an upstream feature; the clone's Python setup only requires `mujoco >= 3.1.1` (`python/setup.py:291`) and its
+C++ build pins MuJoCo commit `088079eff0450e32b98ee743141780ed68307506` (`CMakeLists.txt:58-59`), so the served
+Python engine build is the wheel's, not the C++ pin; there is no rendering, camera or image, the MJPC
+residual/planners/GUI are not served, and no physical device was modelled or compared.
 
 Safety: simulated R0 device (`world.sim`). The e-stop is the runtime's software latch; no native stop exists and no
 physical stop is claimed. After the latch no step or reset is accepted until `mhs.safety.reset` clears it, and the

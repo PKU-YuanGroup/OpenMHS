@@ -111,7 +111,8 @@ class BlockSingleTask1Cases(unittest.TestCase):
         self.assertEqual(fake["fidelity_level"], "F0")
         self.assertTrue(fake["engine"].startswith("analytic:FakeBlockEnv"))
         self.assertEqual((sim["engine"], sim["fidelity_level"]), ("mujoco", "F1"))
-        self.assertEqual(sim["determinism"]["kind"], "seeded")
+        self.assertEqual(sim["determinism"]["kind"], "none")
+        self.assertEqual(sim["determinism"]["seed_control"], "parameter")
         self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]),
                          (2.0, 0, "lockstep"))
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))

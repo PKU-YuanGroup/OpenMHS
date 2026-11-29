@@ -19,8 +19,8 @@ stand-in that never calls the upstream step, so its level is F0.  The real simul
 ``fidelity_by_backend["sim"]``: the upstream steps its own NumPy torque integration, an analytic model with no
 physics engine, so its level is also F0, but its engine, determinism notes and gaps are its own and do not inherit
 the fake's.  Every constant and rule cites a line of the clone at the pinned commit
-(da1bced0181ced8267247779c001509a2fc94635).  This package is model-authored and unreviewed: it is checked on the
-fake backend only.
+(da1bced0181ced8267247779c001509a2fc94635) or, for bridge-owned behavior, the SDK.  This package is model-authored
+and unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -118,36 +118,46 @@ class SimpleReacher(GymnasiumDriver):
         ],
     }
     #: The sim backend's complete contract, selected by ``fidelity_by_backend["sim"]``.  It does not inherit the fake
-    #: engine, level, determinism notes or gaps; every value below cites the pinned source.
+    #: engine, level, determinism notes or gaps; every value below cites the pinned source (or the SDK for a
+    #: bridge-owned behavior).
     #: engine: upstream has no physics library; ``BaseReacherTorqueEnv.step`` is plain NumPy torque integration
     #: (base_reacher_torque.py:20-37) and ``BaseReacherEnv._update_joints`` is NumPy kinematics
     #: (base_reacher.py:95-103).  F0: the state is updated directly (base_reacher_torque.py:25-26) with no
     #: rigid-body dynamics or contacts (MHS/spec/05-fidelity.md section 2.3).
-    #: determinism seeded: ``BaseReacherEnv.reset`` calls ``gymnasium.Env.reset(seed=seed)`` (base_reacher.py:76),
+    #: determinism none: ``BaseReacherEnv.reset`` calls ``gymnasium.Env.reset(seed=seed)`` (base_reacher.py:76),
     #: which seeds ``self.np_random``; the random start is drawn from it (base_reacher.py:82), SimpleReacherEnv draws
     #: the goal from it (simple_reacher.py:91-92), and ``SimpleReacherEnv.reset`` resets twice
-    #: (simple_reacher.py:51-54).  Step has no randomness (base_reacher_torque.py:20-37).
-    #: timestep_ms 10.0: ``_dt = 0.01`` s (base_reacher.py:21), added once per step (base_reacher_torque.py:25-26).
-    #: realtime_factor 0 and clock lockstep: step integrates dt and returns without sleeping
+    #: (simple_reacher.py:51-54), so the native start and goal repeat for one seed; step has no randomness
+    #: (base_reacher_torque.py:20-37).  No MHS hash-equality claim is made: the Gymnasium bridge's state hash
+    #: includes its incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so a
+    #: second reset on one endpoint changes the hash even with the same native state.
+    #: timestep_ms 10.0: ``_dt = 0.01`` s (base_reacher.py:21), one integration interval per environment step
+    #: (base_reacher_torque.py:25-26).
+    #: realtime_factor 0 and clock lockstep: the step advances the state and returns without sleeping
     #: (base_reacher_torque.py:20-37), and only a step advances the state.
     #: reset full: reset reassigns the joint angles, velocity, joints and step count (base_reacher.py:81-93).
-    #: snapshot_restore false: the served surface is reset (base_reacher.py:73), step (base_reacher_torque.py:20)
-    #: and close (base_reacher.py:133), with no get_state/set_state.
+    #: snapshot_restore false: the environment defines reset (base_reacher.py:73), step (base_reacher_torque.py:20)
+    #: and close (base_reacher.py:133) and no get_state/set_state; no checkpoint backend is configured, so the
+    #: Gymnasium bridge has no protocol snapshot (MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015).
     fidelity_by_backend = {
         "sim": {
             "engine": "custom:fancy_gym.envs.classic_control.base_reacher.base_reacher_torque:"
                       "BaseReacherTorqueEnv.step (Python/NumPy torque integration; no physics engine)",
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "seeded",
-                "seed_control": "parameter",
+                "kind": "none",
+                "seed_control": "none",
                 "notes": "BaseReacherEnv.reset calls gymnasium.Env.reset(seed=seed) (base_reacher.py:76), which "
                          "seeds self.np_random; the random start is drawn from that generator (base_reacher.py:82) "
                          "and SimpleReacherEnv draws the goal from it (simple_reacher.py:91-92), resetting twice so "
-                         "a seeded reset is deterministic (simple_reacher.py:51-54). step has no randomness "
-                         "(base_reacher_torque.py:20-37), so one seed and action sequence repeat a trajectory on "
-                         "this implementation. cap.world.seed.v1 stores the seed for the next reset, so seed_control "
-                         "is parameter",
+                         "a seeded native reset repeats the start and goal (simple_reacher.py:51-54). step has no "
+                         "randomness (base_reacher_torque.py:20-37). No MHS hash-equality claim is made: the "
+                         "Gymnasium bridge's state hash includes its incrementing episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so a second reset on one "
+                         "endpoint changes the hash even with the same native state. cap.world.seed.v1 passes the "
+                         "seed to the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436 and :1796-1797), but "
+                         "that does not make the MHS state hash repeat; no upstream trajectory was run or compared "
+                         "here",
             },
             "timestep_ms": 10.0,
             "realtime_factor": 0,
@@ -155,21 +165,26 @@ class SimpleReacher(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "no rigid-body dynamics or contacts: the step adds dt times the torque to the angular velocity and "
-                "dt times that velocity to the joint angle (base_reacher_torque.py:25-26); the links are kinematic "
-                "points of length 1.0 (base_reacher.py:19) with no link inertias, gravity, friction, contact forces "
-                "or actuator dynamics, so F1 is not claimed",
+                "absence of rigid-body dynamics and contacts: the step adds dt times the torque to the angular "
+                "velocity and dt times that velocity to the joint angle (base_reacher_torque.py:25-26); the links "
+                "are kinematic segments of length 1.0 (base_reacher.py:19) with no link inertias, gravity, friction, "
+                "contact forces or actuator dynamics, so F1 is not claimed",
                 "the self-collision check tests the joint limits and the segment intersections of "
                 "base_reacher.py:111-119, but it only sets _is_collided (base_reacher_torque.py:29): no contact "
                 "response changes the motion",
-                "no wall-clock pacing: realtime_factor 0; the step integrates dt once and returns without sleeping "
-                "(base_reacher_torque.py:20-37 and base_reacher.py:21)",
+                "no wall-clock pacing: realtime_factor 0; the step advances the state by dt once and returns without "
+                "sleeping (base_reacher_torque.py:20-37 and base_reacher.py:21)",
                 "no physical device is modelled and no physical device was compared: F3 is not claimed",
-                "snapshot and restore are not offered: the served surface is reset (base_reacher.py:73), step "
-                "(base_reacher_torque.py:20) and close (base_reacher.py:133), with no get_state/set_state",
+                "snapshot and restore are not offered: the environment defines reset (base_reacher.py:73), step "
+                "(base_reacher_torque.py:20) and close (base_reacher.py:133) and no get_state/set_state, and no "
+                "checkpoint backend is configured (MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015)",
                 "episode truncation at 200 comes from the registration's max_episode_steps and gymnasium's TimeLimit "
                 "wrapper (fancy_gym/envs/__init__.py:42), not from BaseReacherTorqueEnv.step, which returns "
                 "truncated False (base_reacher_torque.py:34-35)",
+                "the MHS state hash does not repeat across resets on one endpoint: the Gymnasium bridge includes its "
+                "incrementing episode counter in the hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), "
+                "so the same native state after a second reset has a different hash; no replay hash-equality claim is "
+                "made",
             ],
         },
     }

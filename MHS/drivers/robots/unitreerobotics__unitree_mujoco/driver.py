@@ -136,67 +136,85 @@ class UnitreeH2(MujocoDriver):
     }
     #: The sim backend's own contract.  ``backends`` does not list ``sim``, so ``MujocoDriver.open_native`` leaves
     #: ``native`` None and ``MujocoBridge`` imports the real ``mujoco`` library and steps the same H2 scene with
-    #: ``mujoco.mj_step``.  Each value cites the upstream line that states it at the pinned commit; where the clone
-    #: states nothing, the gaps say so rather than inventing a value.
+    #: ``mujoco.mj_step``.  Each value cites the line that states it for the served SDK bridge or for the upstream
+    #: code and model it loads; where the clone states nothing, the gaps say so rather than inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # simulate_python/unitree_mujoco.py:2 imports mujoco, :15-16 loads the scene with
-            # MjModel.from_xml_path/MjData, and :59 steps it with mujoco.mj_step; the SDK bridge calls the same
-            # library on the same model.
+            # The served sim backend is the SDK MuJoCo bridge, not the upstream DDS loop: it imports the real
+            # mujoco module and loads the same H2 scene.  simulate_python/unitree_mujoco.py:2 imports mujoco,
+            # :15-16 loads the scene with MjModel.from_xml_path/MjData and :59 steps it with mujoco.mj_step; the
+            # SDK bridge loads that model with MjModel.from_xml_path and steps it with mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:154-181 and :546-570).
             "engine": "mujoco",
             # F1: the H2 MJCF is a rigid-body model with collision geoms and a floor (scene.xml:16) integrated by
-            # MuJoCo (unitree_mujoco.py:59); direct-torque motors carry the model's ctrlrange (h2_mujoco.xml:241-277).
+            # MuJoCo (MHS/sdk/src/mhs/bridge/mujoco.py:546-570); direct-torque motors carry the model's ctrlrange
+            # (h2_mujoco.xml:241-277).
             "fidelity_level": "F1",
             "determinism": {
-                # The upstream simulator and its bridge contain no seed or random-number call; the served reset
-                # restores the model defaults and takes no seed.
+                # The upstream Python simulator and bridge contain no seed or random-number call; the SDK bridge
+                # advertises no determinism guarantee (MHS/sdk/src/mhs/bridge/mujoco.py:444-460), and the served
+                # reset restores the model defaults without using the accepted seed.
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the upstream simulator has no seed or random-number call; the served reset restores the "
-                         "model defaults with mj_resetData + mj_forward and accepts a seed for the class contract "
-                         "but does not use it. The upstream states no determinism guarantee, so no seeded replay "
-                         "claim is made; MuJoCo repeats a run only for a fixed build, model and options.",
+                "notes": "the upstream Python simulator and bridge contain no seed or random-number call; the served "
+                         "reset restores the model defaults with mj_resetData + mj_forward "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529) and accepts a seed for the class contract but "
+                         "does not use it. The upstream states no determinism guarantee, so no seeded replay claim "
+                         "is made.",
             },
-            # h2_mujoco.xml:8 states the model timestep 0.001 s and the SDK bridge reads model.opt.timestep. The
-            # upstream DDS loop overrides it with config.SIMULATE_DT = 0.005 s (unitree_mujoco.py:31,
-            # config.py:13), but that loop is not the served path (see gaps).
+            # h2_mujoco.xml:8 states the model timestep 0.001 s; the SDK bridge reads model.opt.timestep and runs
+            # one mj_step per `ticks` unit (MHS/sdk/src/mhs/bridge/mujoco.py:154-181 and :546-570).  The upstream
+            # DDS loop overrides the step with config.SIMULATE_DT = 0.005 s (simulate_python/unitree_mujoco.py:31,
+            # simulate_python/config.py:13), but that loop is not the served path (see gaps).
             "timestep_ms": 1.0,
-            # The SDK MuJoCo bridge calls mj_step only inside cap.world.step.v1 and never sleeps; the upstream
-            # loop's sleep pacing (unitree_mujoco.py:63-67) is not the served path (see gaps).
+            # The SDK bridge calls mj_step only inside cap.world.step.v1 and never sleeps
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570); the upstream loop's sleep pacing
+            # (simulate_python/unitree_mujoco.py:63-67) is not the served path (see gaps).
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step (unitree_mujoco.py:59).
+            # Simulated time advances only inside the served step's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570); no thread advances it.
             "clock": "lockstep",
-            # The bridge resets with mj_resetData + mj_forward: full model defaults (time, qpos, qvel, ctrl).
+            # The SDK bridge resets with mj_resetData + mj_forward: full model defaults
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:522-529).
             "reset": "full",
-            # mujoco==3.17.0 (sim.lock.json) provides mj_getState/mj_setState, so the SDK bridge restores
-            # mjSTATE_INTEGRATION; the upstream states no snapshot or restore API.
+            # The SDK bridge snapshots and restores the world (MHS/sdk/src/mhs/bridge/mujoco.py:608-637 and
+            # :785-812): the integration-state codec when the engine provides mj_getState/mj_setState, else its
+            # basic time/qpos/qvel/act/ctrl fallback.  The upstream states no snapshot or restore API.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: simulate_python/unitree_mujoco.py:59 calls mujoco.mj_step on the "
-                "scene loaded at :15-16, whose floor (scene.xml:16), contacts, inertias and direct-torque motors "
-                "(h2_mujoco.xml:5 and :241-277) carry the MJCF parameters. No actuator, sensor or noise model is "
-                "served beyond the model's direct motor ctrl, so F2 is not claimed",
-                "the H2 model declares gyro and accelerometer noise (h2_mujoco.xml:385-386), but the served state is "
-                "time, qpos, qvel and ctrl only; no sensor reading or noise is published",
+                "F1 rigid-body dynamics only: the SDK bridge calls mujoco.mj_step on the H2 MJCF scene "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:546-570); the floor (scene.xml:16), collision geoms "
+                "(e.g. h2_mujoco.xml:49), body inertias (e.g. h2_mujoco.xml:51), joint damping, armature and "
+                "frictionloss (h2_mujoco.xml:5) and direct-torque motors (h2_mujoco.xml:241-277) carry the model's "
+                "parameters.  No actuator, sensor or noise model is served beyond the model's direct motor ctrl, so "
+                "F2 is not claimed",
+                "the H2 model declares gyro and accelerometer noise (h2_mujoco.xml:385-386), but the served state "
+                "carries no sensor reading and no noise is published; it is time, qpos, qvel and ctrl (plus tick, "
+                "timestep, seed and the native checkpoint)",
                 "the upstream DDS loop overrides the model timestep with config.SIMULATE_DT = 0.005 s "
                 "(simulate_python/unitree_mujoco.py:31, simulate_python/config.py:13), maps LowCmd into data.ctrl "
                 "(simulate_python/unitree_sdk2py_bridge.py:111-123) and sleeps the rest of each step "
                 "(simulate_python/unitree_mujoco.py:63-67); this driver's sim backend is the SDK MuJoCo bridge, "
-                "loads the scene directly, keeps the model's 0.001 s step (h2_mujoco.xml:8) and exposes data.ctrl. "
-                "The upstream DDS, viewer and joystick loop is not the served path",
+                "which loads the scene directly, keeps the model's 0.001 s step (h2_mujoco.xml:8) and exposes "
+                "data.ctrl.  The upstream DDS, viewer and joystick loop is not the served path",
                 "no wall-clock pacing (realtime_factor 0) and clock lockstep: the served step advances only inside "
-                "cap.world.step.v1; the upstream loop's sleep pacing (simulate_python/unitree_mujoco.py:63-67) is "
-                "not this driver's path",
-                "reset is full: the SDK bridge's mj_resetData + mj_forward restores the model defaults, not a "
-                "keyframe or the upstream loop; the upstream states no reset API",
-                "snapshot_restore is the SDK bridge's MuJoCo integration-state codec (mj_getState/mj_setState, "
-                "mujoco==3.17.0 in sim.lock.json), not a model or upstream feature; the upstream states no snapshot "
-                "or restore API",
-                "the upstream simulator contains no seed or random-number call and states no determinism guarantee; "
-                "no seed selects or replays a trajectory",
-                "contact, friction, inertia and actuator parameters are those of the MJCF files "
-                "(h2_mujoco.xml:5 and :241-277) and were not compared with a physical H2; no physical device was "
-                "measured, so F3 is not claimed",
+                "cap.world.step.v1, which writes data.ctrl and runs `ticks` mj_step calls of the model's 1 ms step "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:546-570); the upstream loop's sleep pacing "
+                "(simulate_python/unitree_mujoco.py:63-67) is not this driver's path",
+                "reset is full: the SDK bridge's mj_resetData + mj_forward restores the model defaults "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529), not a keyframe or the upstream loop; the upstream "
+                "states no reset API",
+                "snapshot/restore is the SDK bridge's world codec (MHS/sdk/src/mhs/bridge/mujoco.py:608-637 and "
+                ":785-812), not a model or upstream feature; the upstream states no snapshot or restore API",
+                "the upstream Python simulator and bridge contain no seed or random-number call and state no "
+                "determinism guarantee; no seed selects or replays a trajectory",
+                "the H2 MJCF states joint damping, armature and frictionloss (h2_mujoco.xml:5), body inertias "
+                "(e.g. h2_mujoco.xml:51), collision geoms and the floor (scene.xml:16) and direct motor ctrlrange "
+                "(h2_mujoco.xml:241-277); none of these parameters was compared with a physical H2; no physical "
+                "device was measured, so F3 is not claimed",
+                "the pinned H2 MJCF states no contact friction, condim, solref or solimp (searched "
+                "unitree_robots/h2/scene.xml and h2_mujoco.xml); the source does not state those contact "
+                "parameters, and they were not compared with a physical H2",
             ],
         },
     }

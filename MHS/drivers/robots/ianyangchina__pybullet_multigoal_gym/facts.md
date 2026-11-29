@@ -53,13 +53,22 @@ Fidelity contract (`driver.py`): the class-level `fidelity` is the fake backend'
 and that it was not compared with the simulator.
 
 The `sim` backend's own contract is `fidelity_by_backend["sim"]`: engine `pybullet:KukaBlockStackParallelGripSparseReward-v0`
-(`base_env.py:203-220`, `kuka.py:222-225`), level F1 (PyBullet rigid-body dynamics with contacts, no actuator, sensor or
-noise model claimed), determinism `seeded` with `seed_control` `parameter` (`base_env.py:15-24,120-122`;
-`kuka_multi_step_base_env.py:223-240`; `kuka_multi_step_envs.py:34-46`), timestep 40 ms (`dt = 0.002 * 20 = 0.04 s`,
-`base_env.py:112-118`, also the PyBullet `fixedTimeStep` with `numSubSteps` 20 at `base_env.py:217-219`),
-`realtime_factor` 0 (`base_env.py:38,220`), clock `lockstep`, reset `full` (`base_env.py:124-128`), no snapshot or
-restore. Its gaps name the omissions (five `p.stepSimulation` calls per action, no per-action duration stated, the
-gym `TimeLimit` horizon, the non-image configuration) and that no physical device was compared; the fake is a
+(`base_env.py:203-220`, `kuka.py:222-225`), level F1 (PyBullet rigid-body dynamics with contacts; the arm and gripper use
+PyBullet `POSITION_CONTROL` with fixed gains, and no actuator dynamics beyond that, sensor model or noise model is
+declared, so F2 is not claimed), determinism `none` with `seed_control` `parameter` (`base_env.py:15-24,120-122`;
+`kuka_multi_step_base_env.py:223-240`; `kuka_multi_step_envs.py:34-46`; the seed controls the reset draws, but the
+pinned source sets no deterministic-overlap or single-thread PyBullet option and the bridge state hash counts episode
+and tick, so identical state hashes from the same seed are not established), timestep 2 ms (PyBullet runs
+`setPhysicsEngineParameter(fixedTimeStep=0.002 * 20 = 0.04, numSubSteps=20)` at `base_env.py:217-219` as 20 integration
+substeps of 2 ms per `stepSimulation`; the default action calls `stepSimulation` five times at `kuka.py:222-225`, so one
+env step is 20 * 5 * 2 ms = 200 ms, while the 40 ms `dt` at `base_env.py:112-118` is the per-`stepSimulation` total, not
+the integration step), `realtime_factor` 0 (`base_env.py:38,220`), clock `lockstep`, reset `partial` (`base_env.py:124-128`;
+`kuka_multi_step_base_env.py:183-246`: the robot and blocks are repositioned and new goals are drawn, but the blocks are
+only reset with `resetBasePositionAndOrientation` at `kuka_multi_step_base_env.py:237-240,381-384`, their velocities are
+not zeroed and `resetSimulation` is never called, so the world persists), no snapshot or restore (no JSON checkpoint
+profile and no environment `get_state`/`set_state` pair). Its gaps name the omissions (the 20 substeps per
+`stepSimulation` and five `stepSimulation` calls per action, the partial reset, no per-action wall-clock duration stated,
+the gym `TimeLimit` horizon, the non-image configuration) and that no physical device was compared; the fake is a
 separate F0 stand-in. The `sim` backend runs the real PyBullet environment; no sim trajectory was measured here and
 the orchestrator's `--backend sim` run is the evidence.
 

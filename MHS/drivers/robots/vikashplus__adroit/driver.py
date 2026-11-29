@@ -124,69 +124,86 @@ class AdroitHand(MujocoDriver):
     #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
     #: MujocoBridge imports the pinned ``mujoco`` library and steps the same model with ``mujoco.mj_step``.  Each
-    #: value cites the upstream line that states it; where the clone states nothing, the gaps say so rather than
-    #: inventing a value.
+    #: value cites the upstream line or the SDK line that states it; where the clone states nothing, the gaps say
+    #: so rather than inventing a value.
     fidelity_by_backend = {
         "sim": {
             # MJCF for MuJoCo: Adroit_hand.xml:1 is <mujoco>, its header names MuJoCoV2.0 (Adroit_hand.xml:4), and
             # the clone's README calls this the Mujoco Model (README.md:5-6).  The clone has no controller or step
-            # loop; the SDK bridge supplies the step, mujoco.mj_step, with pinned mujoco==3.3.3 (sim.lock.json).
+            # loop; the sim backend leaves native None (MHS/sdk/src/mhs/driver/families.py:2152-2157), so the SDK
+            # bridge loads Adroit_hand.xml with MjModel.from_xml_path and steps it with mujoco.mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:163-172 and :546-570), with pinned mujoco==3.3.3 (sim.lock.json).
             "engine": "mujoco:Adroit_hand (mujoco.mj_step on Adroit_hand.xml)",
-            # F1: a rigid-body MJCF with collision geoms and explicit contact pairs (resources/assets.xml:92-119),
-            # the weld equality (Adroit_hand.xml:45-47) and 24 position servos
+            # F1: a rigid-body MJCF with inertial bodies (resources/chain.xml:12-13 and :24-25), collision geoms
+            # (resources/assets.xml:71-73) and explicit contact pairs (resources/assets.xml:92-119), the weld
+            # equality (Adroit_hand.xml:45-47) and 24 position servos
             # (resources/joint_position_actuation.xml:14-37).  Not F2: the model declares joint-position and touch
             # sensors (resources/assets.xml:293-350) but no noise model.
             "fidelity_level": "F1",
             "determinism": {
                 # The clone is MJCF and README text only (Adroit_hand.xml:1, README.md:5-6) and has no seeding code
-                # or determinism statement.  The bridge's reset is mj_resetData + mj_forward and does not use the
-                # seed.
+                # or determinism statement.  The bridge publishes determinism none for its step and reset
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:444-445), and its reset is mj_resetData + mj_forward and does
+                # not use the seed (mujoco.py:522-529 and MHS/sdk/src/mhs/driver/families.py:2100-2103).
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone states no seed control and no determinism claim for this model; "
+                "notes": "the pinned clone states no seed control and no determinism claim for this model; "
                          "cap.world.reset.v1 accepts a seed for the class contract but restores the model defaults "
-                         "with mj_resetData and mj_forward and does not use it, so no seed reproduces or selects a "
-                         "trajectory.  MuJoCo repeats a run from one state only for a fixed build, model and "
-                         "options, which this clone does not state",
+                         "with mj_resetData and mj_forward and does not use it, so no seed selects or reproduces a "
+                         "trajectory.  No repeat or replay comparison was run here, so bit-identical state hashes "
+                         "are not established and the kind is none",
             },
             # The model states the integration timestep explicitly: <option timestep="0.002"/>
-            # (resources/assets.xml:22).  No frame-skip, control-decimation or control-frequency constant appears in
-            # the clone, so the served step's ticks are physics ticks at 2 ms.
+            # (resources/assets.xml:22).  The bridge reads model.opt.timestep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and one mj_step integrates it (mujoco.py:564-569).  No
+            # frame-skip, control-decimation or control-frequency constant appears in the clone, so the served
+            # step's ticks are physics ticks at 2 ms.
             "timestep_ms": 2.0,
             # The clone has no step loop or pacing; the SDK bridge calls mj_step as fast as the caller steps and does
-            # not sleep, so simulated seconds per wall-clock second are not modelled.
+            # not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), so simulated seconds per wall-clock second are
+            # not modelled.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step; the model declares no clock.
+            # Simulated time advances only inside the served step's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570); the model declares no clock.
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward: the full model defaults, not a keyframe (the model
-            # file declares no <keyframe>).
+            # The bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529): the full
+            # model defaults, not a keyframe (the model file declares no <keyframe>).
             "reset": "full",
             # The pinned mujoco (sim.lock.json resolves mujoco==3.3.3) provides mj_getState/mj_setState, so the
-            # bridge restores mjSTATE_INTEGRATION.  The model file states nothing about snapshots.
+            # bridge restores mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:606-617 and :785-805).  The
+            # model file states nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics: step calls mujoco.mj_step on the MJCF's rigid bodies, collision geoms and "
-                "explicit contact pairs (resources/assets.xml:92-119), the weld equality (Adroit_hand.xml:45-47) "
-                "and the 24 position servos (resources/joint_position_actuation.xml:14-37).  The model declares "
-                "joint-position and touch sensors (resources/assets.xml:293-350) but no noise model, so F2 is not "
-                "claimed",
+                "no noise or sensor-dynamics model: the model declares joint-position and touch sensors "
+                "(resources/assets.xml:293-350) but no noise model, so F2 is not claimed.  The step itself is "
+                "MuJoCo's rigid-body dynamics on the MJCF's bodies (resources/chain.xml:12-13 and :24-25), "
+                "collision geoms (resources/assets.xml:71-73; resources/chain.xml:16,28) and explicit contact pairs "
+                "(resources/assets.xml:92-119), the weld equality (Adroit_hand.xml:45-47) and the 24 position "
+                "servos (resources/joint_position_actuation.xml:14-37)",
                 "contact, friction, inertia and actuator parameters are those of the model file "
-                "(resources/assets.xml:57-60 and :92-119; kp at resources/joint_position_actuation.xml:14-37) and "
-                "were not compared with a physical Adroit; no physical device was measured",
-                "the clone states no seed control or determinism claim; the served reset restores the model "
-                "defaults with mj_resetData/mj_forward and takes no seed that changes a trajectory",
-                "the clone states no frame-skip, control decimation, realtime factor or wall-clock pacing; "
-                "realtime_factor 0 and clock lockstep are the SDK bridge's synchronous step, not upstream "
-                "constants",
+                "(resources/assets.xml:57-60 for friction and joint damping, :92-119 for the contact pairs, "
+                "resources/chain.xml:13,25 for body inertias, and kp at "
+                "resources/joint_position_actuation.xml:14-37) and were not compared with a physical Adroit; no "
+                "physical device was measured",
+                "the clone (Adroit_hand.xml:1, README.md:5-6 and its included MJCF files) states no seed control or "
+                "determinism claim; the served reset restores the model defaults with mj_resetData/mj_forward and "
+                "takes no seed that changes a trajectory (MHS/sdk/src/mhs/bridge/mujoco.py:522-529)",
+                "the clone states no frame-skip, control decimation, realtime factor or wall-clock pacing; its "
+                "legacy apirate=200 (resources/assets.xml:24) is not read by the bridge, and realtime_factor 0 and "
+                "clock lockstep are the SDK bridge's synchronous step, not upstream constants",
                 "the model comments out its base free joint (resources/chain.xml:14), so the 4-DOF arm described "
                 "in README.md:6 is not present in this scene: the hand is fixed to the world and the only free body "
                 "is the ball (Adroit_hand.xml:38-41)",
                 "snapshot/restore is the SDK bridge's integration-state codec, not a model feature; it does not "
-                "certify callbacks, plugins, RNG or hardware fidelity",
-                "the bridge exposes time, qpos, qvel and ctrl, not the model's joint-position or touch sensors, "
-                "cameras or a rendered image",
-                "the upstream is a model description with no controller, environment or reward; this package serves "
-                "the bare MJCF through the MuJoCo bridge, whose step is mujoco.mj_step",
+                "certify callbacks, plugins, RNG or hardware fidelity "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:607-617; MHS/sdk/src/mhs/driver/families.py:2137-2140)",
+                "the bridge publishes the integration state (time, qpos, qvel, ctrl, tick, timestep_ms, seed and "
+                "native_checkpoint) and not the model's joint-position or touch sensors or a rendered image "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:488-508); the model declares no camera",
+                "the upstream is a model description with no controller, environment or reward: the pinned clone "
+                "contains only MJCF, README, LICENSE and model/image assets; this package serves the bare MJCF "
+                "through the MuJoCo bridge, whose step is mujoco.mj_step "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:546-570)",
                 "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",
             ],
         },

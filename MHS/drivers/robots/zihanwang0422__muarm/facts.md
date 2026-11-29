@@ -46,7 +46,7 @@ include and the mesh bytes as assets for the same reason (`learning/robots/panda
 the upstream scene verbatim and only restates the mesh directory. `_model_name` keeps the derived ctrlrange citation
 `learning/assets/panda_pick_place.xml:actuator_ctrlrange`.
 
-Fidelity depends on the backend (`driver.py`). The class-level `fidelity` is the FAKE backend's F0 contract:
+Fidelity depends on the backend (`driver.py`). `fidelity_by_backend["fake"]` is the FAKE backend's F0 contract:
 `fake.py` is a pure-Python stand-in for the `mujoco` module, not MuJoCo, with placeholder first-order integration,
 no mesh, contact, equality or tendon resolver, and the bridge's basic checkpoint profile. Its `engine` is
 `analytic:FakeMujoco`, its `fidelity_level` is F0, and its `timestep_ms` 2.0 is a placeholder because `panda.xml:4`
@@ -58,17 +58,22 @@ what the stand-in leaves out and that it was not compared with MuJoCo.
 module for a backend name not in `backends` and steps the same model. Determinism is `none`: the clone states no
 bit-exact replay or seed control for the MJCF physics; its seed controls the Gymnasium task reset and goal draw
 (`learning/envs/base_env.py:102-103` and `:118-119`; `learning/envs/tasks/pick_place.py:24-39`), which this package
-does not serve, and the served reset ignores `cap.world.reset.v1`'s seed. The time step is the MuJoCo library default
-2.0 ms because `panda.xml:4` states no timestep; the upstream environment's control period is
-`model.opt.timestep * n_substeps = 40 ms` with its default `n_substeps` 20 (`learning/envs/base_env.py:49` and
-`:65`), while one bridge tick is one `mj_step` (`learning/envs/base_env.py:132-133`). `realtime_factor` is 0 because
-the step loop calls `mj_step` without sleeping (`learning/envs/base_env.py:130-133`; the demo's sleep helper is
-outside the environment, `learning/play.py:43-53`), the clock is `lockstep`, and reset is `full` for the bridge's
-`mj_resetData` + `mj_forward` defaults, not the upstream keyframe and task reset (`learning/envs/base_env.py:105-123`).
-`snapshot_restore` is true because the real module provides the MuJoCo integration-state codec; the clone states
-nothing about snapshots. The sim gaps list the omitted F2 actuator, sensor and noise model, the upstream IK action
-and task/reward/observation spaces that are not served, the time step the clone does not state, and that no physical
-device was compared: F3 is not claimed.
+does not serve, and the served reset ignores `cap.world.reset.v1`'s seed. The pinned source states no physics
+timestep: `panda.xml:4` sets only `integrator="implicitfast"`, and `panda_pick_place.xml`, `scene.xml` and `panda.xml`
+contain no `<option timestep>`; the bridge reads `model.opt.timestep` from the compiled model at load
+(`mhs/bridge/mujoco.py:179-181`) and the derived fidelity publishes it, so the source gap is in the sim gaps below.
+The upstream environment's control period is `model.opt.timestep * n_substeps` with its default `n_substeps` 20
+(`learning/envs/base_env.py:49` and `:65`), while one bridge tick is one `mj_step` (`mhs/bridge/mujoco.py:564-570`).
+`realtime_factor` is 0 because the served step loop calls `mj_step` without sleeping (`mhs/bridge/mujoco.py:559-570`)
+and the upstream environment's step loop does not sleep either (`learning/envs/base_env.py:130-133`; the demo's sleep
+helper is outside the environment, `learning/play.py:43-53`), the clock is `lockstep` (`mhs/bridge/mujoco.py:564-570`
+and `:522-529`), and reset is `full` for the bridge's `mj_resetData` + `mj_forward` defaults
+(`mhs/bridge/mujoco.py:522-529`), not the upstream keyframe and task reset (`learning/envs/base_env.py:105-123`).
+`snapshot_restore` is true because the real module provides the MuJoCo integration-state codec
+(`mhs/bridge/mujoco.py:607-617,635-637,785-812`); the served upstream model and environments state nothing about
+snapshots. The sim gaps list the omitted F2 sensor and noise model and the model-file-only actuator model, the
+upstream IK action and task/reward/observation spaces that are not served, the time step the source does not state,
+and that no physical device was compared: F3 is not claimed.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

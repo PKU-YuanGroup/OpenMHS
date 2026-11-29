@@ -176,14 +176,17 @@ class SimpleDrone(GymnasiumDriver):
     #: into this complete entry (the override is a top-level merge).
     #:
     #: engine: the clone steps its own numpy rigid-body update Drone.update (drone.py:199-228) from Drone.step
-    #: (drone.py:117-122) and SimpleDroneEnv.step (simple_drone_env.py:42-46); the only numerical dependency is
-    #: numpy (requirements.txt:1-2) and no physics engine is stepped.
+    #: (drone.py:117-122) and SimpleDroneEnv.step (simple_drone_env.py:42-46); the numerical dependency is
+    #: numpy (requirements.txt:2), and requirements.txt:1-2 lists only matplotlib and numpy, so no physics engine
+    #: is stepped.
     #: fidelity_level: F1, rigid-body dynamics with a declared step and no contacts (drone.py:163-228;
     #: simple_drone_env.py:64-78); contact and actuator fidelity are gaps and no sensor/noise model is served
     #: (simple_drone_env.py:19-25), so F2 is not claimed.
-    #: determinism: the clone has no seeding code; reset takes no seed and restores a fixed state
-    #: (simple_drone_env.py:86-97; drone.py:101-115), and the served environment attaches no sensor
-    #: (simple_drone_env.py:19-25), so the same initial state and actions repeat the state.
+    #: determinism: the served reset and step use no RNG; reset takes no seed and restores a fixed position,
+    #: angles and velocities (simple_drone_env.py:86-97; drone.py:101-115), and the served environment attaches no
+    #: sensor (simple_drone_env.py:19-25). exact is not claimed: the Gymnasium bridge's state hash includes the
+    #: episode and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so successive resets of one endpoint
+    #: do not produce identical state hashes.
     #: timestep_ms: DT = 0.004 s (parameters.py:4), applied once per Drone.step (drone.py:117-122) and once per
     #: SimpleDroneEnv.step (simple_drone_env.py:42-46).
     #: realtime_factor 0 and clock lockstep: SimpleDroneEnv.step calls Drone.step once and returns without sleeping
@@ -199,13 +202,18 @@ class SimpleDrone(GymnasiumDriver):
             "engine": "custom:drone_sim.sim.drone:Drone (numpy Euler integration; no external physics engine)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "exact",
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone has no seeding code: reset takes no seed and restores the same fixed state "
-                         "(simple_drone_env.py:86-97; drone.py:101-115), and the served environment attaches no "
-                         "sensor (simple_drone_env.py:19-25), so the same initial state and command sequence repeat "
-                         "the state. The bridge records a seed, but reset ignores it. No physical device was "
-                         "compared, so this is not a hardware-equivalence claim",
+                "notes": "the served reset and step use no RNG: reset takes no seed and restores the same fixed "
+                         "position, angles and velocities (simple_drone_env.py:86-97; drone.py:101-115), and the "
+                         "served environment attaches no sensor (simple_drone_env.py:19-25). The bridge records a "
+                         "seed and its legacy fallback calls env.seed(seed) before reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1805-1811), but the served reset and step draw no "
+                         "random numbers, so the trajectory does not depend on the seed. exact is not claimed: the "
+                         "Gymnasium bridge's state hash counts the episode and tick "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so successive resets of one "
+                         "endpoint do not produce identical state hashes. No replay equality was tested and no "
+                         "physical device was compared, so this is not a hardware-equivalence claim",
             },
             "timestep_ms": 4.0,
             "realtime_factor": 0,
@@ -223,9 +231,13 @@ class SimpleDrone(GymnasiumDriver):
                 "no sensor or noise model is served: SimpleDroneEnv attaches only a Body and no sensor "
                 "(simple_drone_env.py:19-25), so the noisy GPS/IMU classes in sensors.py are not part of this "
                 "environment and F2 is not claimed",
-                "determinism and seed control are not stated by the upstream: reset takes no seed and restores the "
-                "same fixed state (simple_drone_env.py:86-97; drone.py:101-115); the bridge records a seed, but it "
-                "does not change the trajectory",
+                "no determinism claim: the served reset and step use no RNG and reset takes no seed "
+                "(simple_drone_env.py:86-97; drone.py:101-115); the bridge's legacy fallback may call env.seed(seed) "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1805-1811), but no served step draws a random number. The "
+                "Gymnasium bridge's state hash includes the episode and tick "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so successive resets of one endpoint do "
+                "not produce identical state hashes. Exact replay, cross-build equality and seed control were not "
+                "established",
                 "timestep_ms 4.0 is DT = 0.004 (parameters.py:4); the upstream states no frame-skip or "
                 "control-decimation constant, and a tick is one Drone.step (drone.py:117-122; "
                 "simple_drone_env.py:42-46)",

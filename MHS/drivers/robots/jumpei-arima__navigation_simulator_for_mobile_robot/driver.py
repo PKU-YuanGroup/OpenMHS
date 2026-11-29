@@ -151,7 +151,8 @@ class NsmrGym(GymnasiumDriver):
                          "and a run is not reproducible from it",
             },
             # NSMR is constructed without dt (NsmrGymEnv.py:25), so its default dt=0.1 s applies (nsmr.py:12-18) and
-            # every update integrates that DT (nsmr.py:79-98).  The clone states no frame-skip constant.
+            # every update integrates that DT (nsmr.py:79-98).  The clone states no simulation frame-skip or
+            # action-repeat constant; the renderer's 20-ray skip is render-only (renderer.py:6).
             "timestep_ms": 100.0,
             # step advances one update per call and never sleeps (NsmrGymEnv.py:62-72); the clone states no realtime
             # factor, so 0 is the defined "not paced" value (MHS/spec/05-fidelity.md FID-013).
@@ -168,8 +169,8 @@ class NsmrGym(GymnasiumDriver):
             "gaps": [
                 "absence of dynamics: NSMR.state_transition integrates the 2D unicycle pose in closed form "
                 "(nsmr.py:88-98) and is_collision is an occupancy-grid lookup (nsmr.py:129-137) that returns "
-                "false outside the map; no rigid-body dynamics, contacts, forces, actuators or 3D geometry are "
-                "modelled, so F1 is not claimed",
+                "false outside the map; no rigid-body dynamics, contacts, forces, actuator dynamics or 3D geometry "
+                "are modelled, so F1 is not claimed",
                 "the lidar is a 2D occupancy-map raycast through the Cython Raycasting extension "
                 "(raycasting.pyx:23-81) with range, position, heading and oversight noise (nsmr.py:139-152); it "
                 "models no beam divergence, reflectance, 3D scene, latency or a real lidar",
@@ -182,8 +183,10 @@ class NsmrGym(GymnasiumDriver):
                 "reset is partial: NsmrGymEnv.reset clears t, pose, noise parameters and episode flags "
                 "(NsmrGymEnv.py:53-60) but not NSMR.pre_action (nsmr.py:35, 77), and it does not reset numpy's "
                 "random stream; the first post-reset step starts from the previous velocity command",
-                "the clone states no wall-clock duration, realtime factor or frame-skip constant; a step is one "
-                "100 ms update and the model is not paced (NsmrGymEnv.py:62-72; nsmr.py:71-98)",
+                "no wall-clock pacing: the clone states no simulation wall-clock duration, realtime factor or "
+                "step/action-repeat constant (its 50 fps video metadata and Renderer.SKIP_RENDER=20 are "
+                "render-only: NsmrGymEnv.py:12; renderer.py:6); a step is one 100 ms update and commands alone "
+                "advance the model (NsmrGymEnv.py:62-72; nsmr.py:71-98)",
                 "snapshot and restore are not offered: the environment defines reset, step, render, close and seed "
                 "(NsmrGymEnv.py:53-115) and no get_state/set_state",
                 "the served environment is the bundled default robot and simple_map (NsmrGymEnv.py:14-16) on a "

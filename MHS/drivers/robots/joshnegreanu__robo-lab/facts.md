@@ -51,18 +51,26 @@ constraints), that the stand-in resets qpos to zero rather than model `qpos0`, t
 placeholder default, and that the fake was not compared with the real engine.
 
 `fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco` (the upstream imports and steps
-it with `mujoco.mj_step`, `sim/teleop.py:38`, `:195-196`, `:366-367`), level F1, determinism `exact` with
-`seed_control` `none` (the upstream's `--randomize` scatter is seeded at `sim/teleop.py:183-190` and `:244-257`
-but is not served; the bridge reset is `mj_resetData` + `mj_forward` and draws no random number), `timestep_ms`
-2.0 (MuJoCo's library default; neither `scene_blocks.xml:4` nor `sim/scene.py:473` states a timestep, and the
-upstream teleop reads `model.opt.timestep` at `sim/teleop.py:268`), `realtime_factor` 0 and clock `lockstep` (the
-bridge runs one `mj_step` per tick and never sleeps, unlike the upstream 100 Hz loop with
-`physics_substeps = max(1, round(rate.dt / model.opt.timestep))` at `sim/teleop.py:264-268` and `rate.sleep()` at
-`:385-386`), reset `full` (`mj_resetData` + `mj_forward`) and `snapshot_restore` true through the bridge's
-`mj_getState`/`mj_setState` codec. Its gaps say that no sensor or noise model is present (F2 is not claimed), that
-the upstream teleop/IK/controller/capture stack and the dishes scene are not served, that the model's cameras and
-rendering are not exposed, that the MJCF contact/friction/actuator/mesh/inertia parameters were not validated
-against a physical TRLC DK1, and that no physical device was compared (F3 is not claimed).
+it with `mujoco.mj_step`, `sim/teleop.py:38`, `:195-196`, `:366-367`; the SDK bridge loads and steps the same
+scene, `MHS/sdk/src/mhs/bridge/mujoco.py:160-181` and `:546-568`), level F1, determinism `none` with
+`seed_control` `none` (the clone states no determinism claim; the bridge publishes `none` at
+`MHS/sdk/src/mhs/bridge/mujoco.py:444-445`; the upstream's `--randomize` scatter is seeded at
+`sim/teleop.py:183-190` and `:244-257` but is not served, and the bridge reset is `mj_resetData` + `mj_forward`,
+which draws no random number and ignores the accepted seed), no static `timestep_ms` (the pinned source states no
+physics timestep: `scene_blocks.xml:1-317` has no `<option timestep>` and `sim/scene.py:463-473` sets only the
+integrator, while `sim/teleop.py:268` reads `model.opt.timestep`; the bridge reads the effective
+`model.opt.timestep` at run time at `MHS/sdk/src/mhs/bridge/mujoco.py:179-181`, and `sim.lock.json:38` pins
+mujoco==3.17.0), `realtime_factor` 0 and clock `lockstep` (the bridge runs one `mj_step` per tick and never
+sleeps, unlike the upstream 100 Hz loop with `physics_substeps = max(1, round(rate.dt / model.opt.timestep))` at
+`sim/teleop.py:264-268` and `rate.sleep()` at `:385-386`), reset `full` (`mj_resetData` + `mj_forward`,
+`MHS/sdk/src/mhs/bridge/mujoco.py:526-528`) and `snapshot_restore` true through the bridge's
+`mj_getState`/`mj_setState` codec (`MHS/sdk/src/mhs/bridge/mujoco.py:500-503`, `:608-617` and `:785-812`). Its
+gaps say that no sensor or noise model is present (F2 is not claimed), that the pinned source states no timestep
+and that the bridge reports the effective engine value, that the upstream teleop/IK/controller/capture stack and
+the dishes scene are not served, that there is no wall-clock pacing, that no determinism claim or replay
+comparison exists, that the model's cameras and rendering are not exposed, that the MJCF
+contact/friction/actuator/mesh/inertia parameters (including the contact exclusions) were not validated against a
+physical TRLC DK1, and that no physical device was compared (F3 is not claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the

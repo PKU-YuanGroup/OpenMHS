@@ -40,14 +40,20 @@ the q/dq info dict, that the reset state is above the knee upper limit and outsi
 joints, and that the fake was not compared with the upstream PyBullet environment.
 
 `fidelity_by_backend["sim"]` is the real simulator's complete contract: engine `pybullet` (`import pybullet as p` at
-`B1Env/b1_env.py:4`, `p.stepSimulation()` at :133), level F1 (rigid-body dynamics with contacts; gravity and the
-1/240 s step at :38-39, plane and `b1_raw.urdf` at :42-52, direct torque with zero position/velocity gains at
-:203-219), determinism `none` with `seed_control` `none` (reset accepts `seed` and `options` but draws nothing from
-them and seeds no generator, :97-121; the source states no determinism guarantee), timestep 1000/240 ms (:39), no
-wall-clock pacing (`realtime_factor` 0), clock `lockstep`, reset `partial` (only the 12 actuated joints are zeroed,
-:113-116, not the floating base or the PyBullet world), no snapshot and restore (`get_state` at :162-176 but no
-`set_state`), and gaps that state the missing actuator, sensor and noise models, the missing reward/termination, and
-that no physical device was compared.
+`B1Env/b1_env.py:4`; the default `render_mode` None opens `p.DIRECT` at :35-36; `p.stepSimulation()` at :133), level
+F1 (rigid-body dynamics with contacts; gravity and the 1/240 s step at :38-39, plane and `b1_raw.urdf` at :42-52, the
+served URDF's collision shapes at `B1Env/robots/b1_raw.urdf:43-48`, direct torque with zero position/velocity gains at
+:203-219, and no contact surface parameters in the served URDF or `B1Sim`), determinism `none` with `seed_control`
+`none` (reset accepts `seed` and `options` but draws nothing from them and seeds no generator, :97-121; the source
+states no determinism guarantee and sets no PyBullet deterministic-overlap or solver option; the Gymnasium bridge also
+hashes the incrementing episode and tick counters, `MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396` and `:1862`),
+timestep 1000/240 ms (:39), no wall-clock pacing (`realtime_factor` 0; no `setRealTimeSimulation` call), clock
+`lockstep`, reset `partial` (only the 12 actuated joints are zeroed, :113-116, not the floating base, the simulation
+clock or the PyBullet world), no snapshot and restore (`get_state` at :162-176 but no `set_state`; no JSON checkpoint
+profile, `MHS/sdk/src/mhs/bridge/gymnasium.py:992-997` and `:1013-1015`), and gaps that state the contact surface
+parameters, the missing actuator, sensor and noise models, the missing reward/termination, the reset and determinism
+limits, the knee observation-box mismatch, no wall-clock pacing or duration, no rendering, and that no physical device
+was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

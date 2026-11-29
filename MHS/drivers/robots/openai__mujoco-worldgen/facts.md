@@ -35,19 +35,28 @@ Fidelity contract: the class-level `fidelity` in `driver.py` is the fake backend
 `analytic:fake_mujoco`, placeholder joint motion, no MuJoCo; determinism exact/none; timestep 5 ms copied from
 `assets/xmls/particle/main.xml:3`; snapshot/restore through the bridge's basic checkpoint because the stand-in exposes
 no state codec). `fidelity_by_backend["sim"]` is the real simulator's F1 contract: engine MuJoCo (`README.md:13`,
-`requirements.txt:7`, stepped through `mujoco_worldgen/builder.py:80` and `mujoco_worldgen/env.py:354`), timestep 5 ms
-from `assets/xmls/particle/main.xml:3` with one substep per `Env.step`
-(`mujoco_worldgen/builder.py:80`, `mujoco_worldgen/core.py:20`, `README.md:37`), determinism none because the clone's
-seed (`mujoco_worldgen/env.py:97-108`, `:213-224`, `:306-310`; `mujoco_worldgen/builder.py:18-20`) selects generated
-worlds and this package serves the bare MJCF whose reset is `mj_resetData` and ignores the seed, clock lockstep, reset
-full, snapshot/restore through MuJoCo's integration state (`mujoco_worldgen/env.py:161-172` exposes
-`get_state`/`set_state` upstream). The gaps say that the fake is a placeholder integrator, that it is not wall-clock
-paced, that it resolves no contact
-or friction, that the fake snapshot is the bridge's basic checkpoint rather than full MuJoCo state, that the sim
-snapshot is MuJoCo's integration state without a callbacks/plugins/RNG guarantee, that the upstream world builder and
-Env wrapper are not served, that the card's second model is not served, that the clone states no determinism claim or
-snapshot contract for the bare model, that the recorded sim environment uses the modern `mujoco` wheel rather than
-mujoco-py 1.50, and that no physical device was compared.
+`requirements.txt:7`, the upstream `mujoco_worldgen/builder.py:6,:80` and `mujoco_worldgen/env.py:354`), loaded and
+stepped by the SDK bridge with `mujoco.mj_step` (`MHS/sdk/src/mhs/bridge/mujoco.py:160-181`, `:568`); timestep 5 ms
+from `assets/xmls/particle/main.xml:3`, read by the bridge from `model.opt.timestep` and advanced one `mj_step` per
+tick (`MHS/sdk/src/mhs/bridge/mujoco.py:180-181`, `:568`; the upstream Env defaults to one substep,
+`mujoco_worldgen/builder.py:80`, `mujoco_worldgen/core.py:20`, `README.md:37`, but that wrapper is not served).
+Determinism is none because the clone's seed (`mujoco_worldgen/env.py:97-108`, `:213-224`, `:306-310`;
+`mujoco_worldgen/builder.py:18-20`) selects generated worlds, while the served bare MJCF draws no random number, the
+bridge declares determinism none (`MHS/sdk/src/mhs/bridge/mujoco.py:445`), and its reset is `mj_resetData` and ignores
+the seed (`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`); clock lockstep and reset full are the SDK bridge's deployment
+(`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`, `:560-572`; `MHS/sdk/src/mhs/driver/families.py:2191-2192`), and
+snapshot/restore uses MuJoCo's integration state through the bridge's `mj_getState`/`mj_setState` codec
+(`MHS/sdk/src/mhs/bridge/mujoco.py:608-617`, `:785-796`) with `mujoco 3.17.0` pinned in `sim.lock.json:39`; the
+upstream Env wrapper's `get_state`/`set_state` (`mujoco_worldgen/env.py:133-172`) is not the served bare model. The
+gaps say that the fake is a placeholder integrator, that it is not wall-clock paced, that it resolves no contact or
+friction and the served MJCF has no active contact (the only non-particle geom is the disabled outer-bound box,
+`assets/xmls/particle/main.xml:13`), that the two motors are ideal force sources with no actuator dynamics or
+sensor/noise model (the model file, `assets/xmls/particle/main.xml:2-19`, has no `<sensor>`; the camera is commented
+out at `:10`), that the fake snapshot is the bridge's basic
+checkpoint rather than full MuJoCo state, that the sim snapshot is MuJoCo's integration state without a
+callbacks/plugins/RNG guarantee, that the upstream world builder and Env wrapper are not served, that the card's
+second model is not served, that the recorded sim environment uses the modern `mujoco` wheel rather than mujoco-py 1.50
+(`sim.lock.json:30`, `:39`), and that no physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware was attached and

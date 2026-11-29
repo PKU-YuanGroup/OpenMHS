@@ -43,12 +43,16 @@ no physical device is modelled.
 `fidelity_by_backend["sim"]` is the REAL simulator's own contract: `maze-v0` builds
 `MazeEnvSample5x5` on the fixed `maze2d_5x5.npy` maze, and `MazeEnv.step` calls
 `MazeView2D.move_robot` (numpy grid transitions, no physics engine), so it is also F0. It is
-deterministic (`exact`, `seed_control` `none`): the maze is fixed and the `np_random` generator that
-`MazeEnv.seed` installs is never used by reset or step. `timestep_ms` 0 is the event-driven value; the
-upstream states no timestep or frame-skip constant. `realtime_factor` 0 and clock `lockstep`; reset
-`full`; snapshot/restore false (no get_state/set_state). The gaps say what the real simulator does not
-model (dynamics, contacts, actuators, sensors, wall-clock pacing, rendering through the served
-contract, the random/portal/loop variants) and that no physical device was compared.
+deterministic (`exact`, `seed_control` `none`): the maze is fixed, `MazeEnv.seed` installs an
+`np_random` generator (the constructor also calls it with no seed), and reset and step never draw from
+it. `timestep_ms` 0 is the event-driven value: the pinned source states no timestep or frame-skip
+constant and the pygame clock is never ticked, so one step has no simulated duration. `realtime_factor`
+0 and clock `lockstep`; reset `full`; snapshot/restore false (no get_state/set_state and no checkpoint
+profile). The gaps say what the real simulator does not model (dynamics, contacts, actuators, sensors,
+wall-clock pacing, rendering through the served contract, the random/portal/loop variants) and record
+that the 2000-step TimeLimit cap is surfaced as `terminated` plus `info["TimeLimit.truncated"]`, not as
+the MHS `truncated` flag, because the legacy gym wrapper folds it into `done` and the bridge's
+four-tuple path maps `done` to `terminated`. No physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (there is no native stop); after
 it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state stays

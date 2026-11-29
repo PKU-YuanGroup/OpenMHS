@@ -126,56 +126,81 @@ class Lite3(MujocoDriver):
     }
     #: The REAL simulator's contract for the implicit ``sim`` backend: it imports the real ``mujoco`` library and
     #: loads the same ``Lite3/mjcf/Lite3.xml`` with MjModel.from_xml_path; the step is mujoco.mj_step and the reset
-    #: is mj_resetData.  Model evidence at the pinned commit: ``<mujoco model="Lite3">`` (Lite3.xml:1), compiler
-    #: settings (:18-19), four legs with inertials and collision geoms (:48-146), 12 motor actuators with gear 1 and
-    #: ctrlrange -30..30 (:153-166), contact exclusions (:168-185), cameras (:148-149) and sensors (:187-195).
+    #: is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:164-172, :526-527, :568).  Model evidence at
+    #: the pinned commit: ``<mujoco model="Lite3">`` (Lite3.xml:1), compiler settings (:18-19), four legs with
+    #: inertials and collision geoms (:45 and :48-146), 12 motor actuators with gear 1 and ctrlrange -30..30
+    #: (:153-166), contact exclusions (:168-185), cameras (:148-149) and sensors (:187-195).
     fidelity_by_backend = {
         "sim": {
-            # MuJoCo is the library that parses and steps the MJCF (<mujoco model="Lite3">, Lite3.xml:1).
+            # MuJoCo is the library that parses and steps the MJCF (<mujoco model="Lite3">, Lite3.xml:1); the
+            # implicit sim backend leaves ``native`` None, so MujocoBridge imports mujoco
+            # (MHS/sdk/src/mhs/driver/families.py:2152-2157) and calls mj_step on the loaded model (mujoco.py:568).
             "engine": "mujoco",
-            # F1: rigid bodies and inertials (Lite3.xml:48-146), collision geoms and contact exclusions
-            # (Lite3.xml:168-185); direct motor torque (Lite3.xml:153-166) is the only actuator model and no sensor
-            # or noise model is published, so F2 is not claimed (MHS/spec/05-fidelity.md section 2.3).
+            # F1: rigid bodies and inertials with collision geoms (Lite3.xml:45 and :48-146), contact exclusions
+            # (:168-185); direct motor torque (:153-166) is the only actuator model, the model declares seven
+            # sensors (:187-195) that the bridge does not publish and no noise model, so F2 is not claimed
+            # (MHS/spec/05-fidelity.md section 2.3).
             "fidelity_level": "F1",
             "determinism": {
-                # The MJCF declares no random element, noise model or keyframe (Lite3.xml:1-195); MuJoCo therefore
-                # repeats a trajectory from the same state and ctrl sequence.  There is no upstream seeding code.
-                "kind": "exact",
+                # The clone states no determinism claim or seed control (Lite3.xml:1-196).  The SDK bridge itself
+                # advertises determinism "none" (mujoco.py:444-460), and its reset restores the model defaults and
+                # ignores the accepted seed (mujoco.py:526-529; families.py:2100-2104).  No same-seed replay
+                # comparison is provided, so exact is not claimed.
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "The MJCF (Lite3.xml:1-195) declares no random element, noise model or keyframe, so the "
-                         "same state, ctrl sequence and tick count repeat a trajectory.  The upstream has no "
-                         "seeding code: cap.world.reset.v1 accepts a seed for the class contract, but the reset "
-                         "calls mj_resetData on the model defaults and no seed selects a different state, so "
-                         "seed_control is none.",
+                "notes": "The pinned source (Lite3.xml:1-196) states no determinism claim or seed control.  The "
+                         "SDK MuJoCo bridge advertises determinism none (MHS/sdk/src/mhs/bridge/mujoco.py:444-460) "
+                         "and its reset restores the model defaults with mj_resetData/mj_forward and does not use "
+                         "the accepted seed (mujoco.py:526-529; MHS/sdk/src/mhs/driver/families.py:2100-2104); no "
+                         "same-seed replay comparison is provided, so no bit-identical trajectory is claimed.",
             },
-            # The model states no <option timestep> (Lite3.xml:18-19 are its only compiler elements).  2.0 ms is the
-            # real mujoco library's default, not a value of the upstream; the gap below says so.
+            # The model states no <option timestep> (Lite3.xml:1-196 contains no <option>).  The bridge reads
+            # model.opt.timestep from the loaded model (MHS/sdk/src/mhs/bridge/mujoco.py:178-181); sim.lock.json
+            # resolves mujoco==3.17.0, whose library default is 0.002 s.  The clone does not state the number.
             "timestep_ms": 2.0,
-            # Neither the clone nor the MJCF states a frame-skip or realtime constant; the bridge does not pace.
+            # The clone has no step loop or pacing; the SDK bridge calls mj_step as the caller requests ticks and
+            # does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), so no wall-clock rate is modelled.
             "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step (mujoco.py:546-570); the model declares
+            # no clock.
             "clock": "lockstep",
+            # The bridge's reset is mj_resetData + mj_forward (mujoco.py:526-527): the full model defaults
+            # (time, qpos, qvel, ctrl, act), not a keyframe (Lite3.xml:1-196 declares none).
             "reset": "full",
-            # The SDK MuJoCo bridge serves mj_stateSize/mj_getState/mj_setState; this is not an upstream feature.
+            # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_stateSize/mj_getState/mj_setState,
+            # so the bridge's snapshot_exact path stores and restores mjSTATE_INTEGRATION (mujoco.py:608-618,
+            # :785-812).  This is a bridge feature, not a model feature.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics: MuJoCo integrates the bodies and inertials of Lite3.xml:48-146 with the "
-                "collision geoms and contact exclusions of Lite3.xml:168-185; the only actuator model is a direct "
-                "motor torque with gear 1 and ctrlrange -30 to 30 (Lite3.xml:153-166), and no sensor or noise model "
-                "is published, so F2 is not claimed",
-                "the MJCF states no <option timestep> and no <keyframe>: Lite3.xml:18-19 are its only compiler "
-                "elements and Lite3.xml:1-195 contains neither element.  timestep_ms 2.0 is MuJoCo's library "
-                "default, not a value the upstream states, so the step rate is not model-authored",
+                "F1 rigid-body dynamics with contacts: MuJoCo integrates the bodies and inertials of Lite3.xml:48-146 "
+                "and their collision geoms against the floor (:45), with the contact exclusions of :168-185; the "
+                "collision geoms set contype 0 and conaffinity 1 (:12), so the robot's links do not collide with each "
+                "other, and the only actuator model is a direct motor torque with gear 1 and ctrlrange -30 to 30 "
+                "(:153-166); the model declares seven sensors (:187-195) that the bridge does not publish and no "
+                "noise model, so F2 is not claimed",
+                "the pinned source does not state a timestep: Lite3.xml:1-196 contains no <option> element (the only "
+                "compiler elements are :18-19).  The served bridge reads model.opt.timestep from the loaded model "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:178-181), and sim.lock.json resolves mujoco==3.17.0, whose library "
+                "default is 0.002 s; timestep_ms 2.0 is that engine default read at run time, not an upstream value",
                 "no wall-clock pacing: the bridge steps synchronously when cap.world.step.v1 asks for ticks and "
-                "realtime_factor is 0; the upstream states no frame-skip or realtime constant and the model declares "
+                "does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), so realtime_factor is 0; the pinned "
+                "source states no frame-skip or realtime constant (searched Lite3.xml:1-196) and the model declares "
                 "no clock",
                 "clock is lockstep and reset is full for the served bridge, not for the model: the model declares no "
-                "clock and no keyframe (Lite3.xml:1-195), and reset calls mj_resetData to the model defaults",
-                "snapshot_restore is the SDK bridge's mujoco.mj_getState/mj_setState integration checkpoint "
-                "(MHS/sdk/src/mhs/bridge/mujoco.py), not an upstream feature; external callbacks, plugins, RNG and "
-                "hardware fidelity are not covered",
+                "clock and no keyframe (searched Lite3.xml:1-196), and reset calls mj_resetData + mj_forward to the "
+                "model defaults (MHS/sdk/src/mhs/bridge/mujoco.py:526-527)",
+                "the pinned source does not state a determinism claim or seed control (searched Lite3.xml:1-196): the "
+                "SDK bridge advertises determinism none (MHS/sdk/src/mhs/bridge/mujoco.py:444-460), its reset "
+                "restores the model defaults with mj_resetData/mj_forward and does not use the accepted seed "
+                "(mujoco.py:526-529; MHS/sdk/src/mhs/driver/families.py:2100-2104), and no same-seed replay "
+                "comparison is provided",
+                "snapshot_restore is the SDK bridge's mj_stateSize/mj_getState/mj_setState integration checkpoint "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:608-618 and :785-812), not a model feature: external callbacks, "
+                "plugins, RNG and hardware fidelity are not covered",
                 "no rendering, cameras or sensor publication: the two track cameras of Lite3.xml:148-149 and the "
-                "seven sensors of Lite3.xml:187-195 are declared in the model, but the bridge serves only time, "
-                "qpos, qvel and ctrl",
+                "seven sensors of Lite3.xml:187-195 are declared in the model, but the bridge publishes only the "
+                "integration world state (time, qpos, qvel, ctrl, tick, timestep_ms, seed and native_checkpoint; "
+                "MHS/sdk/src/mhs/bridge/mujoco.py:488-508), not images or sensor readings",
                 "one package serves one model: the clone's M20, M20S, M20_Piper, S10, X30 and two DR02 models are "
                 "not served",
                 "no physical Lite3 was modelled, controlled or compared: the bundled model is a low-resolution "

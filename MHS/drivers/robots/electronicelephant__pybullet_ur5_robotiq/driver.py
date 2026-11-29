@@ -14,9 +14,11 @@ passes to ``step(..., 'end')`` (``main.py:30``).  A reset calls ``ClutteredPushG
 and returns its observation.
 
 ``cap.world.seed.v1`` is deliberately not bound: ``ClutteredPushGrasp`` has no seed method and no random start.
-``reset`` restores fixed rest poses and the fixed box (``robot.py:86-108``, ``env.py:127-134``), so the driver
-declares an exact deterministic scene and publishes no integer seed.  A ``seed`` supplied to the reset is recorded
-only, and the required ``seed`` field of the reset output defaults to 0, because there is no random generator.
+``reset`` restores the arm rest poses and sets the gripper and box motor targets (``robot.py:86-108``,
+``env.py:127-134``); it is a partial reset that leaves the gripper and box joint states, the task flags and the
+simulation clock, so the driver makes no bit-identical determinism claim.  A ``seed`` supplied to the reset is
+recorded only, and the required ``seed`` field of the reset output defaults to 0, because there is no random
+generator.
 
 The device is simulated (R0): there is no hardware backend and no operator-required limit.  The fake backend
 (``fake.py``) is the package's own pure Python stand-in with a placeholder kinematic step and no PyBullet; it was not
@@ -144,10 +146,10 @@ class ClutteredPushGraspDriver(Driver):
              "robot's joint observation", source="upstream_code", ref=f"{ENV}:116-125"),
         Fact("get_joint_obs returns the controllable joints' positions and velocities and the end-effector position",
              source="upstream_code", ref=f"{ROBOT}:130-138"),
-        Fact("reset resets the robot and the box and returns the observation", source="upstream_code",
-             ref=f"{ENV}:127-134"),
-        Fact("RobotBase.reset resets the arm to the rest poses and opens the gripper; it takes no seed",
-             source="upstream_code", ref=f"{ROBOT}:86-108"),
+        Fact("reset resets the robot and calls reset_box, which sets the box motor controls, and returns the "
+             "observation", source="upstream_code", ref=f"{ENV}:127-134"),
+        Fact("RobotBase.reset resets the arm joints to the rest poses and targets the open gripper position; it "
+             "takes no seed", source="upstream_code", ref=f"{ROBOT}:86-108"),
         Fact("close disconnects the PyBullet client", source="upstream_code", ref=f"{ENV}:136-137"),
         Fact("UR5Robotiq85 loads ur5_robotiq_85.urdf with fixed base, eef 7, six arm dofs and gripper range "
              "0..0.085", source="upstream_code", ref=f"{ROBOT}:168-176"),
@@ -196,58 +198,84 @@ class ClutteredPushGraspDriver(Driver):
             "no physical device is modelled and the fake was not compared with the upstream PyBullet environment",
         ],
     }
-    #: The REAL simulator's contract (MHS-005 section 2.3 F1).  The values are the upstream lines at the pinned
-    #: commit.  ``engine``: pybullet imported at ``env.py:6`` and stepped by ``p.stepSimulation`` at ``:64``.
-    #: ``fidelity_level`` F1: a rigid-body scene with gravity and URDF contacts (``env.py:31-34``, ``:48-53``,
-    #: ``robot.py:168-176``) stepped at ``:64``; no actuator, sensor or noise model is claimed (F2).
-    #: ``determinism``: env.py imports random at ``:3`` but never seeds or draws from it, and reset is fixed
-    #: (``robot.py:86-108``, ``env.py:127-129``); no seed method and no get_state/set_state.
-    #: ``timestep_ms``: SIMULATION_STEP_DELAY is 1/240 s (``env.py:21``); step runs 120 p.stepSimulation iterations
-    #: (``env.py:91``), so one control tick is nominally 120/240 s.  The clone never calls p.setTimeStep, so the
-    #: actual physics timestep is not stated by the upstream (said in gaps).
+    #: The REAL simulator's contract (MHS-005 section 2.3 F1).  Every value is stated by, or is a disclosed gap
+    #: about, the pinned-source lines below.
+    #: ``engine``: pybullet imported at ``env.py:6`` and stepped by ``p.stepSimulation`` at ``:64``.
+    #: ``fidelity_level`` F1: a rigid-body scene with gravity, a plane and URDF collision shapes
+    #: (``env.py:31-34``, ``:48-53``, ``robot.py:168-176``, ``urdf/ur5_robotiq_85.urdf:20``,
+    #: ``urdf/skew-box-button.urdf:25``) stepped at ``env.py:64``; no force/torque actuator, sensor or noise model
+    #: is claimed (F2).
+    #: ``determinism`` none: the clone imports random at ``env.py:3`` but calls no random function, states no
+    #: determinism guarantee and never sets PyBullet's deterministic overlapping-pair ordering; reset is partial
+    #: and the driver's state hash includes an incremented episode (said in gaps).
+    #: ``timestep_ms`` 0: the clone never calls ``p.setTimeStep`` or ``p.setPhysicsEngineParameter``;
+    #: ``SIMULATION_STEP_DELAY`` (``env.py:21``) is only the GUI sleep (``env.py:65-66``), and one ``step`` runs 120
+    #: ``p.stepSimulation`` iterations (``env.py:91``), so the engine step is not stated by the source (said in
+    #: gaps).
     #: ``realtime_factor`` 0 and ``clock`` lockstep: the served factory builds camera=None, vis=False (``env.py:23``),
     #: so PyBullet connects with p.DIRECT (``env.py:31``) and the sleep runs only when vis is true (``env.py:65-66``);
     #: only step calls advance the world.
-    #: ``reset`` full: ClutteredPushGrasp.reset resets the robot and box (``env.py:131-134``).
-    #: ``snapshot_restore`` false: the class exposes step, reset, get_observation and close (``env.py:81-137``).
+    #: ``reset`` partial: reset_arm restores the arm joints and runs 10 physics steps (``robot.py:94-99``), then
+    #: reset_gripper and reset_box only set motor targets (``robot.py:101-108``, ``env.py:127-129``); the task flags
+    #: (``env.py:56-58``), the simulation clock and the client are not reset.
+    #: ``snapshot_restore`` false: the class (``env.py:19-137``) defines step, reset, get_observation and close
+    #: (``env.py:81-137``) and no get_state/set_state, and this driver configures no checkpoint.
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet:p.stepSimulation",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "exact",
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone imports random (env.py:3) but never seeds or draws from it, and it calls no "
-                         "PyBullet random seed. reset restores fixed rest poses (robot.py:86-108) and the fixed box "
-                         "joints (env.py:127-129), so the same action sequence repeats from a fresh environment. "
-                         "The clone states no integer seed and exposes no get_state/set_state",
+                "notes": "the pinned source states no determinism guarantee and never calls "
+                         "p.setPhysicsEngineParameter(deterministicOverlappingPairs=1) (searched env.py, robot.py, "
+                         "main.py and utilities.py); it imports random (env.py:3) but calls no random function. "
+                         "reset restores the arm joints (robot.py:94-95) and only sets the gripper and box motor "
+                         "targets (robot.py:101-108, env.py:127-129), and the driver's state_hash includes a tick and "
+                         "an episode counter that reset increments, so a reset does not reproduce a hash sequence. "
+                         "No seed selects a trajectory and no repeated-hash comparison was made",
             },
-            "timestep_ms": 1000.0 / 240.0,
+            "timestep_ms": 0.0,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body dynamics: gravity and contacts are PyBullet's (env.py:31-34, :64), but the served "
-                "defaults use position-controlled arm joints and a position-controlled gripper (robot.py:110-116, "
-                ":212-216) with no actuator, sensor or noise model, so F2 is not claimed and the model was not "
-                "validated against a physical UR5 or Robotiq gripper",
-                "one tick is one ClutteredPushGrasp.step call, which calls move_ee and move_gripper and then runs 120 "
-                "p.stepSimulation iterations (env.py:89-92); the clone never calls p.setTimeStep, and "
-                "SIMULATION_STEP_DELAY = 1/240 s (env.py:21) is used only for the GUI sleep (env.py:65-66), so the "
-                "physics timestep PyBullet actually uses is not stated by the upstream. timestep_ms is that 1/240 s "
-                "constant; one tick is therefore nominally 120/240 = 0.5 s of simulated time",
+                "F1 rigid-body dynamics: gravity and the plane are PyBullet's (env.py:31-34) and the robot and box "
+                "are loaded with their URDF collision shapes (env.py:48-53, robot.py:168-176; "
+                "urdf/ur5_robotiq_85.urdf:20, urdf/skew-box-button.urdf:25), but the served control is position "
+                "control only (robot.py:123-125 for the arm and :201-206 for the gripper) and the observation is "
+                "the simulated joint positions/velocities and ee_pos (robot.py:130-138); force/torque actuator "
+                "dynamics, a sensor model and a noise model are not declared, so F2 is not claimed, and the model "
+                "was not validated against a physical UR5 or Robotiq gripper",
+                "the pinned source does not state the PyBullet physics timestep: no line in env.py (1-137), robot.py "
+                "(1-227), main.py (1-35) or utilities.py (1-109) calls p.setTimeStep or "
+                "p.setPhysicsEngineParameter; SIMULATION_STEP_DELAY = 1/240 s (env.py:21) only paces the GUI "
+                "(env.py:65-66), and one ClutteredPushGrasp.step call runs 120 p.stepSimulation iterations "
+                "(env.py:91). timestep_ms is 0 because the engine step is not stated; the simulated duration of "
+                "one tick is therefore not stated either",
+                "the pinned source states no determinism guarantee and never calls "
+                "p.setPhysicsEngineParameter(deterministicOverlappingPairs=1); it imports random (env.py:3) but "
+                "calls no random function, no seed selects a trajectory, and no repeated-hash comparison was run. "
+                "reset is partial and the driver's state_hash includes an incremented episode, so no bit-identical "
+                "determinism is claimed",
                 "no wall-clock pacing: the served factory passes vis=False (env.py:23) and PyBullet connects with "
-                "p.DIRECT (env.py:31); the sleep (env.py:65-66) runs only when vis is true, so realtime_factor is 0",
+                "p.DIRECT (env.py:31); the sleep (env.py:65-66) runs only when vis is true, so realtime_factor is 0 "
+                "and the clock is lockstep",
                 "the served factory passes camera=None (env.py:23), so get_observation returns the robot joint "
                 "observation only (env.py:116-125) and no rgb, depth or seg arrays are served",
-                "reset restores the robot joints and the box motors (robot.py:86-108, env.py:127-134) but does not "
-                "recreate the PyBullet client or reset the simulation clock; the upstream exposes no state snapshot",
-                "snapshot and restore are not offered: ClutteredPushGrasp defines step, reset, get_observation and "
-                "close (env.py:81-137) and no get_state/set_state",
+                "reset is partial: reset_arm restores the arm joints with p.resetJointState and then runs 10 "
+                "physics steps (robot.py:94-99), while reset_gripper and reset_box only set motor targets "
+                "(robot.py:101-108, env.py:127-129), so the gripper and box joint states are not restored before "
+                "reset returns; the task flags set in __init__ (env.py:56-58) and the PyBullet simulation clock are "
+                "not reset, and the client is not recreated. The upstream exposes no get_state/set_state",
+                "snapshot and restore are not offered: the class (env.py:19-137) defines step, reset, "
+                "get_observation and close (env.py:81-137) and no get_state/set_state, and this direct driver "
+                "configures no checkpoint",
                 "the action envelope is the clone's debug-slider range (env.py:40-46); step itself does not assert "
-                "those bounds and the joint-position control mode is not exposed because the clone states no joint "
-                "range for it",
+                "those bounds (env.py:88-90) and neither the end-effector path nor the UR5 gripper path checks them "
+                "(robot.py:110-125, :201-206), so the simulator would accept a wider end-effector action than the "
+                "package serves",
                 "no physical device was compared with this simulator, so F3 is not claimed",
             ],
         },

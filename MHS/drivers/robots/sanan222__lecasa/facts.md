@@ -12,9 +12,9 @@ clone, under `src/robot/assets`.
 
 The card's scene model `configs/kitchen_configs/kitchen_robot_scene.xml` (`models[0]`) is a RoboCasa kitchen export.
 Its `<asset>` block names mesh and texture files by absolute Windows paths such as
-`C:\Users\sanan\...\robocasa\models\assets\...` (line 7), and those files are not part of the clone, so the scene is
-not self-contained. It is therefore not served. The scene embeds the same six SO101 position actuators (scene line 344),
-so the control contract of the two models agrees.
+`C:\Users\sanan\...\robocasa\models\assets\...` (first at line 8), and those files are not part of the clone, so the
+scene is not self-contained. It is therefore not served. The scene embeds the same six SO101 position actuators
+(scene line 344), so the control contract of the two models agrees.
 
 The sim backend does not call `MjModel.from_xml_path` on the robot file. The compiler sets `meshdir="assets"`
 (`src/robot/so101_simplified.xml:3`) and each mesh `file` is already `assets/<name>.stl` (`:127-139`). A path load
@@ -86,13 +86,15 @@ uses MuJoCo's 2 ms library default as a placeholder because the model states no 
 basic snapshot profile and was never compared with MuJoCo.
 
 `fidelity_by_backend["sim"]` is the real simulator's own contract: `mujoco.mj_step` on the same MJCF, F1 (rigid-body
-dynamics with contacts), no seed control (the robot path states none), a 2 ms physics step (MuJoCo's library default;
-the model states no timestep), `realtime_factor` 0 and lockstep because the served bridge steps on request and does
-not run the upstream 30 Hz / ten-step teleoperation loop, full reset to the model defaults, and integration-state
-snapshot/restore through the bridge. Its gaps list what the real simulator does not model (no sensor or noise model,
-no rendering, the kitchen scene not served, no physical SO101 compared) and where the upstream states no value.
-MuJoCo was not importable where the gate ran, so no trajectory was compared with the real engine; a site that needs
-MuJoCo's physics runs the driver with the `sim` backend, which loads `model_xml` and the absolute
-`src/robot/assets` mesh paths.
+dynamics with contacts), no determinism claim (`kind` `none`: the clone states no seed control and the SDK bridge
+publishes `none`), a 2 ms physics step (the pinned mujoco 3.17.0 library default, read by the bridge from
+`model.opt.timestep`; the model states no timestep), `realtime_factor` 0 and lockstep because the served bridge steps
+on request and does not run the upstream 30 Hz / ten-step teleoperation loop, full reset to the model defaults, and
+integration-state snapshot/restore through the bridge. Its gaps list what the real simulator does not model (no
+sensor or noise model, no rendering, the kitchen scene not served, no physical SO101 compared) and where the
+upstream states no value. MuJoCo was not importable in the fake gate environment, so the stand-in was not compared
+with the real engine; the real simulator run recorded in `sim.lock.json` is separate. A site that needs MuJoCo's
+physics runs the driver with the `sim` backend, which loads `model_xml` and the absolute `src/robot/assets` mesh
+paths.
 
 Tags: arm, lecasa, manipulator, mujoco, robot, robocasa, simulation, so101

@@ -140,83 +140,94 @@ class DigitHanoi(MujocoDriver):
     #: The real simulator's contract (MHS-005 section 2.3 F2; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
     #: MujocoBridge imports the real ``mujoco`` library and steps the same model with ``mujoco.mj_step``
-    #: (sim/mujoco_sim.py:100), the step the upstream simulator takes.  Each value cites the upstream line that
-    #: states it; where the clone states nothing, the gaps say so rather than inventing a value.
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:568; the upstream does the same at sim/mujoco_sim.py:100).  Each value
+    #: cites the upstream line or the SDK bridge line that states it; where neither states it, the gaps say so
+    #: rather than inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # The upstream imports mujoco (sim/mujoco_sim.py:3) and advances this scene with mj.mj_step
-            # (sim/mujoco_sim.py:100); the model is <mujoco model='digit'> (model:1).
+            # The served bridge loads the MJCF (MHS/sdk/src/mhs/bridge/mujoco.py:164) and calls
+            # mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:568); the upstream does the same
+            # (sim/mujoco_sim.py:100), and the model is <mujoco model='digit'> (model:1).
             "engine": "mujoco:digit (mujoco.mj_step on sim/digit_sim/digit-v3-box-tower-of-hanoi.xml)",
-            # F2: twenty motor actuators with gear and ctrlrange (model:404-423), three IMU sensors with cutoff and
-            # noise (model:425-428) and the upstream PD/torque control chain (sim/mujoco_sim.py:102-134,
-            # env/genericenv.py:239-264) are what the upstream simulates.  F3 is not claimed: no physical device
-            # was compared.
+            # F2: mj_step integrates the model's rigid bodies, contacts and six connect constraints
+            # (model:394-401); the model carries twenty motor actuators with gear and ctrlrange
+            # (model:404-423) and three IMU sensors with cutoff and noise (model:425-428).  The upstream
+            # PD/torque control chain (sim/mujoco_sim.py:102-134, env/genericenv.py:239-264) is not run by
+            # the served bridge (see gaps).  F3 is not claimed: no physical device was compared.
             "fidelity_level": "F2",
             "determinism": {
                 # The upstream fixes numpy's global seed to 24 in the environment constructor
                 # (env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:44) and exposes no seed input; the served
-                # bridge reset is mj_resetData and takes no seed (MujocoBridge), so no seed selects a trajectory.
+                # bridge reset is mj_resetData and takes no seed (MHS/sdk/src/mhs/bridge/mujoco.py:526-529).
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the upstream environment calls np.random.seed(24) once in its constructor "
                          "(env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:44) and draws its reset "
                          "randomization from numpy's global generator (env/tasks/boxtowerofhanoienv/"
-                         "boxtowerofhanoienv.py:148-228); it exposes no seed parameter, so no caller can select or "
-                         "replay a trajectory. The served backend steps the MJCF directly with the bridge's "
-                         "mj_resetData reset, which takes no seed; MuJoCo repeats a run from one state for a fixed "
-                         "build, model and options, but the clone does not state that",
+                         "boxtowerofhanoienv.py:148-228); it exposes no seed parameter, so a caller cannot "
+                         "select the seed, and the pinned clone states no bit-identical replay guarantee. The "
+                         "served backend steps the MJCF directly with the bridge's mj_resetData reset "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:526-529), which takes no seed, and the bridge "
+                         "advertises determinism none (MHS/sdk/src/mhs/bridge/mujoco.py:445)",
             },
-            # model:3 sets timestep='0.0005'; the upstream simulator_rate is int(1/model.opt.timestep)
-            # (sim/digit_sim/mj_digitsim.py:62), and the policy_rate default is 50 Hz
-            # (env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:113), so one policy step is 40 physics steps
-            # (env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:87-89; env/genericenv.py:239-264).
+            # model:3 sets timestep='0.0005'; the bridge reads model.opt.timestep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and runs one mj_step per tick
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:568).  The upstream simulator_rate is
+            # int(1/model.opt.timestep) (sim/digit_sim/mj_digitsim.py:62) and the policy-rate default is
+            # 50 Hz (env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:113); its step computes 40 physics
+            # steps per policy step (env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:87-89), but that
+            # call is for the first two steps with a zero action, so the served one-tick step needs
+            # ticks=40 for the nominal 0.02 s period (see gaps).
             "timestep_ms": 0.5,
-            # The served bridge does not pace to the wall clock.  The upstream interactive evaluation sleeps to
-            # hold 1/default_policy_rate per policy step (util/evaluation_factory.py:28, :49-50); that pacing is
-            # the viewer loop, not the served backend.
+            # The served bridge does not pace to the wall clock; it steps as fast as the command arrives
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570).  The upstream interactive evaluation sleeps to
+            # hold 1/default_policy_rate per policy step (util/evaluation_factory.py:28, :49-50); that
+            # pacing is the viewer loop, not the served backend.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step (sim/mujoco_sim.py:100), and the model
-            # declares no clock.
+            # Simulated time advances only inside the served step's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:568), and the model declares no clock.
             "clock": "lockstep",
-            # The bridge reset is mj_resetData + mj_forward: full model defaults (qpos, qvel, ctrl, time).
-            # Upstream MujocoSim.reset does the same reset and then sets its own reset_qpos and calls mj_forward
-            # (sim/mujoco_sim.py:74-89).
+            # The bridge reset is mj_resetData + mj_forward: full model defaults (qpos, qvel, ctrl, time)
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:526-527).  Upstream MujocoSim.reset does the same reset and
+            # then sets its own reset_qpos and calls mj_forward (sim/mujoco_sim.py:74-89).
             "reset": "full",
             # The clone states no snapshot or restore API (its only full state reset is MujocoSim.reset,
             # sim/mujoco_sim.py:74-89); what this driver serves is the SDK bridge's MuJoCo integration-state
-            # codec (mj_getState/mj_setState of the installed mujoco), which the gaps qualify.  See gaps.
+            # codec (mj_getState/mj_setState of the installed mujoco,
+            # MHS/sdk/src/mhs/bridge/mujoco.py:500-506, :635-637, :790-796), which the gaps qualify.
             "snapshot_restore": True,
             "gaps": [
-                "F2 rigid-body dynamics with actuator, sensor and noise models: mujoco.mj_step "
-                "(sim/mujoco_sim.py:100) integrates the model's rigid bodies and contacts with the six connect "
-                "constraints (model:394-401); the twenty motor actuators carry gear and ctrlrange (model:404-423); "
-                "the gyro, accelerometer and magnetometer carry cutoff and noise (model:425-428), and the upstream "
-                "reads the gyro (env/robots/digit/digit.py:101). F3 is not claimed: no physical Digit was compared",
-                "the served step writes data.ctrl directly and runs mj_step; it does not run the upstream's control "
-                "chain: set_PD with kp/kd (sim/mujoco_sim.py:118-134; sim/digit_sim/mj_digitsim.py:65-68), the "
-                "six-cycle torque buffer and torque_efficiency (sim/digit_sim/mj_digitsim.py:15-16; "
-                "sim/mujoco_sim.py:102-116), or the speed-dependent torque limit (sim/mujoco_sim.py:109-112)",
-                "the served reset restores the mj_resetData model defaults with mj_forward; the upstream reset sets "
-                "its own reset_qpos (sim/digit_sim/mj_digitsim.py:38-57) after mj_resetData "
+                "the served step writes data.ctrl directly and runs mj_step "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:568); the model's twenty motor actuators "
+                "carry gear and ctrlrange (model:404-423), but the upstream's control chain is not run: set_PD "
+                "with kp/kd (sim/mujoco_sim.py:118-134; sim/digit_sim/mj_digitsim.py:65-68), the six-cycle torque "
+                "buffer and torque_efficiency (sim/digit_sim/mj_digitsim.py:15-16; sim/mujoco_sim.py:102-116), "
+                "or the speed-dependent torque limit (sim/mujoco_sim.py:109-112)",
+                "the served reset restores the mj_resetData model defaults with mj_forward; the upstream reset "
+                "sets its own reset_qpos (sim/digit_sim/mj_digitsim.py:38-57) after mj_resetData "
                 "(sim/mujoco_sim.py:74-89), so the initial pose is not the upstream evaluation pose",
-                "the upstream policy loop applies one action for int(simulator_rate/policy_rate)=40 physics steps "
-                "(env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:87-89; simulator_rate "
+                "the upstream environment computes int(simulator_rate/policy_rate)=40 physics steps per policy "
+                "step (env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:87-89; simulator_rate "
                 "sim/digit_sim/mj_digitsim.py:62; policy-rate default 50 Hz "
-                "env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:113), a 0.02 s control period; the served step "
-                "is one 0.5 ms physics tick, so a client must send ticks=40 to match that period",
+                "env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:113), a nominal 0.02 s control period, but "
+                "its only step loop applies a zero action and runs only while time_step < 2 (lines 87-89); the "
+                "served step is one 0.5 ms physics tick, so a client must send ticks=40 to match that period",
                 "no wall-clock pacing: realtime_factor 0; the upstream interactive evaluation sleeps to hold "
-                "1/default_policy_rate per policy step (util/evaluation_factory.py:28, :49-50), which is its viewer "
-                "loop, not this backend",
+                "1/default_policy_rate per policy step (util/evaluation_factory.py:28, :49-50), which is its "
+                "viewer loop, not this backend",
                 "the upstream randomizes target positions, box sizes, masses and friction from numpy's global "
                 "generator after a fixed np.random.seed(24) (env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:44 "
                 "and :148-228) and sets dynamics_randomization True (env/tasks/boxtowerofhanoienv/"
                 "boxtowerofhanoienv.py:46; env/genericenv.py:211-225); the served backend loads the MJCF as written "
                 "and never runs that environment, so none of that randomization applies and no seed is used",
-                "the served state is time, qpos, qvel and ctrl; the model's sensor arrays are not exposed, and "
-                "snapshot/restore is the SDK bridge's MuJoCo integration-state codec (the clone has no snapshot "
-                "API), which does not certify callbacks, plugins, RNG or hardware fidelity",
-                "only the card's first model (Digit) is served; the g1 and h1 MJCF scenes are separate models, and "
-                "no physical device is driven or compared",
+                "the served state is time, qpos, qvel and ctrl; mj_step computes the model's gyro, "
+                "accelerometer and magnetometer with cutoff 34.9/157/2.5 and noise 0.00173/0.0396/0.001 "
+                "(model:425-428), and the upstream reads the gyro (env/robots/digit/digit.py:101), but the "
+                "sensor arrays are not exposed; snapshot/restore is the SDK bridge's MuJoCo integration-state "
+                "codec (the clone has no snapshot API), which does not certify callbacks, plugins, RNG or "
+                "hardware fidelity",
+                "only the card's first model (Digit) is served; the g1 and h1 MJCF scenes are separate models, "
+                "and no physical device is driven or compared",
             ],
         },
     }

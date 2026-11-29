@@ -40,12 +40,15 @@ library (fake.py), not MuJoCo: F0, engine `analytic:FakeMujoco`, and gaps that s
 first-order motion and resolves no mesh, contact, equality, tendon or sensor. It reads the model file for the joint
 dimensions (a free root joint plus 44 hinges in this model), the actuator list (34 motors) and the 1 ms timestep
 (`xml/jvrc1.xml:8`). The real simulator's complete contract is `fidelity_by_backend["sim"]`: MuJoCo (`README.md:5`)
-as the engine, F1 rigid-body dynamics with contacts (`xml/jvrc1.xml:143-200`), `timestep_ms` 1.0 from
+on the scene `xml/scene.xml:1-3`, which includes the robot model `xml/jvrc1.xml:2`; F1 rigid-body dynamics with
+collision geoms and contacts (`xml/jvrc1.xml:208-210`, `:143-200`), `timestep_ms` 1.0 from
 `<option timestep="0.001">` (`xml/jvrc1.xml:8`, included by `xml/scene.xml:3`), a `none` determinism claim because
 the clone states no seed control (its only `<option>` is that line and the repository has no controller or step
 loop), `realtime_factor` 0 and lockstep because the clone states no pacing, `reset` full through the bridge's
-`mj_resetData`/`mj_forward`, and `snapshot_restore` true through the bridge's integration-state codec. The sim path
-was not run here, so no trajectory was compared with the real engine; the gaps say which values the clone does not
-state and that no physical JVRC1 was measured (F3 not claimed).
+`mj_resetData`/`mj_forward`, and `snapshot_restore` true through the bridge's integration-state codec. The model
+states no friction coefficient (no `friction` attribute occurs in `xml/jvrc1.xml:1-556` or
+`xml/scene.xml:1-25`), and the sim contract's gaps say so rather than citing one; body inertias, collision geometry
+and actuator parameters were not compared with a physical JVRC1, so F3 is not claimed. The sim path was not run
+here, so no trajectory was compared with the real engine; the gaps say which values the clone does not state.
 
 Tags: humanoid, jvrc1, mujoco, robot, simulation, whole-body

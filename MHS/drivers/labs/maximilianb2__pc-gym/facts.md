@@ -41,14 +41,21 @@ device is simulated (R0), so no limit is `operator_required` and no site-limits 
 
 Fidelity contract (`driver.py`): the class-level `fidelity = {...}` is the FAKE backend's contract, and
 `fidelity_by_backend["sim"]` is the real simulator's. Both use timestep 250 ms (`dt = tsim / N = 25 / 100` s,
-`src/pcgym/pcgym.py:104` with README.md:23-24), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
-restore, and determinism `exact` with `seed_control` `none` (reset accepts a seed but never reads it and never calls
-`super().reset(seed=...)`, `src/pcgym/pcgym.py:274-359`; the served configuration enables no noise, uncertainty or
-disturbances). The fake is F0 (`analytic:FakePcGymEnv`, one explicit RK4 pass over the copied balances, no pc-gym and
-no CasADi/JAX). The simulator is F1 with engine `casadi:cvodes` (the default `integration_method` at
-`src/pcgym/pcgym.py:103`, discretised by `integrator('discrete_model', 'cvodes', ...)` at
-`src/pcgym/integrator.py:181-187`). The two gap lists say what each backend leaves out; the simulator gaps also say
-that no physical CSTR or jacket was compared and that F3 is not claimed.
+`src/pcgym/pcgym.py:104` with README.md:23-24; the sim integrator receives that interval as `tf = delta_t` at
+`src/pcgym/integrator.py:102,180-187`, and CVODES adapts inside it), `realtime_factor` 0, clock `lockstep`, reset
+`full`, and no snapshot/restore. The fake is F0 (`analytic:FakePcGymEnv`, one explicit RK4 pass over the copied
+balances, no pc-gym and no CasADi/JAX) and claims determinism `exact` with `seed_control` `none` (its `reset()`
+ignores its seed). The simulator is F0: an analytic two-state lumped-parameter process model, the CSTR ODE balances
+of `src/pcgym/model_classes.py:46-63`, not rigid-body dynamics with contacts, so F1 is not claimed; its engine is
+`casadi:cvodes` (the default `integration_method` at `src/pcgym/pcgym.py:103`, discretised by
+`integrator('discrete_model', 'cvodes', ...)` at `src/pcgym/integrator.py:181-187`). Its determinism is
+`none`/`none`: `reset` accepts a seed but never reads it and never calls `super().reset(seed=...)`
+(`src/pcgym/pcgym.py:274-359`), and the served configuration enables no constraints, noise, uncertainty or
+disturbances, so the native step is deterministic; however, the Gymnasium bridge's step hash includes an
+incrementing episode counter (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,1862`), so a reset on an existing
+endpoint changes the hash with the same native state and no replay hash-equality is claimed. The two gap lists say
+what each backend leaves out; the simulator gaps also say that CVODES adapts inside the 250 ms interval, that no
+specific physical CSTR or jacket was compared, and that F3 is not claimed.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

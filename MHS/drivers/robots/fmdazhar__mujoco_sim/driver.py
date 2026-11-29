@@ -260,12 +260,17 @@ class UR5ePegInHole(GymnasiumDriver):
         ],
     }
     #: The real simulator's complete contract (spec 05-fidelity, FID-002 and FID-015), served by the ``sim``
-    #: factory above.  Every value cites the upstream line at the pinned commit.
+    #: factory above.  Values the upstream code owns cite its line at the pinned commit; ``clock`` is the
+    #: Gymnasium family's lockstep model (05-fidelity.md, section 2.1).
     #:
-    #: ``engine``: MuJoCo.  MjModel.from_xml_path loads the model (mujoco_sim/mujoco_gym_env.py:30) and the
-    #: step advances it with mujoco.mj_step (ur5e_pick_gym_connector.py:460-466).
-    #: ``fidelity_level`` F1: rigid-body dynamics with contacts, without a claimed actuator/sensor/noise model
-    #: or a comparison against a physical UR5e or Robotiq Hand-e, so F2/F3 are not claimed.
+    #: ``engine``: MuJoCo.  ``_build_sim_env`` builds the easy registration (env id at
+    #: mujoco_sim/__init__.py:11, config at :44-54); mujoco.MjModel.from_xml_path loads the model
+    #: (mujoco_sim/mujoco_gym_env.py:30) and the step advances it with mujoco.mj_step
+    #: (ur5e_pick_gym_connector.py:460-466; also the reset settle loop at :379-389).
+    #: ``fidelity_level`` F1: the scene has rigid bodies and contact/friction settings
+    #: (mujoco_sim/envs/xmls/ur5e1.xml:25-36, :189-200 and :216-219) that mj_step integrates; no
+    #: actuator/sensor/noise model is claimed beyond the custom controller and the MuJoCo sensors, and no
+    #: physical UR5e or Robotiq Hand-e was compared, so F2/F3 are not claimed.
     #: ``determinism`` none: reset accepts a seed (ur5e_pick_gym_connector.py:257) but never uses it; the easy
     #: variant's randomized TCP start is drawn with np.random.uniform from numpy's global generator
     #: (ur5e_pick_gym_connector.py:337-338; tcp_xyz_randomize True at mujoco_sim/__init__.py:49-52).  The
@@ -273,18 +278,22 @@ class UR5ePegInHole(GymnasiumDriver):
     #: mujoco_sim/config/config.py:16) but reset draws from the global generator, not from it.  The
     #: SpacemouseIntervention wrapper also consults the wall clock and a physical input device each step
     #: (mujoco_sim/envs/wrappers.py:229-235), so no seed control is served.
-    #: ``timestep_ms`` 2.0: physics_dt 0.002 s (mujoco_sim/config/config.py:14) is assigned to
-    #: model.opt.timestep (mujoco_sim/mujoco_gym_env.py:34); one control call runs n_substeps =
+    #: ``timestep_ms`` 2.0: physics_dt 0.002 s (mujoco_sim/config/config.py:14) is passed to the base
+    #: constructor (ur5e_pick_gym_connector.py:64) and assigned to model.opt.timestep
+    #: (mujoco_sim/mujoco_gym_env.py:34); the scene states the same value
+    #: (mujoco_sim/envs/xmls/ur5e_demos.xml:6).  One environment step runs n_substeps =
     #: int(control_dt // physics_dt) = 10 mj_step calls (mujoco_sim/mujoco_gym_env.py:36;
     #: ur5e_pick_gym_connector.py:460-466), so the control period is the 20 ms control_dt
-    #: (mujoco_sim/config/config.py:13).  FID-015 makes timestep_ms the physics timestep and reads the control
-    #: period from the notes/gaps.
+    #: (mujoco_sim/config/config.py:13).  FID-015 makes timestep_ms the physics timestep and
+    #: reads the control period from the notes/gaps.
     #: ``realtime_factor`` 0: step does not sleep or pace itself (ur5e_pick_gym_connector.py:406-476).
-    #: ``clock`` lockstep: simulated time advances only in the step's mj_step loop.
+    #: ``clock`` lockstep: simulated time advances only inside command calls, the reset settle loop
+    #: (ur5e_pick_gym_connector.py:379-389) and the step's mj_step loop (:460-466); no background thread
+    #: advances the model.
     #: ``reset`` full: reset calls mj_resetData, rewrites the home qpos, randomizes and returns the observation
     #: (ur5e_pick_gym_connector.py:268-271 and :391-393).
     #: ``snapshot_restore`` false: the class defines get_state (ur5e_pick_gym_connector.py:395-401) but no
-    #: set_state, and the bridge requires both.
+    #: set_state, and the driver configures no checkpoint profile, so the bridge serves no snapshot or restore.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:ur5ePegInHoleGymEnv_easy-v0 (mujoco.mj_step)",
@@ -308,31 +317,42 @@ class UR5ePegInHole(GymnasiumDriver):
             "gaps": [
                 "F1 rigid-body dynamics with contacts only: step advances MuJoCo with mujoco.mj_step "
                 "(ur5e_pick_gym_connector.py:460-466) but no actuator, sensor or noise model is claimed beyond "
-                "the custom controller and the MuJoCo sensors, and the controller gains are the config defaults "
+                "the custom controller (built from the config at ur5e_pick_gym_connector.py:158-164) and the "
+                "MuJoCo sensors, and the controller gains are the config defaults "
                 "(mujoco_sim/config/config.py:59-74), so F2 is not claimed",
-                "contact, friction and actuator parameters are model-file choices (mujoco_sim/envs/xmls/"
-                "ur5e_demos.xml, ur5e1.xml and hande/hande.xml); they were not measured on a physical UR5e or "
-                "Robotiq Hand-e, so no physical device was compared and F3/hardware equivalence is not claimed",
+                "contact, friction and actuator parameters are model-file choices "
+                "(mujoco_sim/envs/xmls/ur5e_demos.xml:2,4 includes ur5e1.xml and port_changed.xml; friction "
+                "and contact settings are at mujoco_sim/envs/xmls/ur5e1.xml:25-36 and :189-200, contact "
+                "exclusions at :216-219 and the actuators at :236-248); they were not measured on a physical "
+                "UR5e or Robotiq Hand-e, so no physical device was compared and F3/hardware equivalence is not "
+                "claimed",
                 "determinism is none: reset(seed) ignores the seed and the TCP start comes from numpy's global "
                 "generator (ur5e_pick_gym_connector.py:257 and :337-338), and the SpacemouseIntervention wrapper "
                 "consults the wall clock and a physical input device each step "
                 "(mujoco_sim/envs/wrappers.py:229-235)",
                 "timestep_ms 2.0 is the physics timestep assigned to model.opt.timestep "
-                "(mujoco_sim/config/config.py:14; mujoco_sim/mujoco_gym_env.py:34); one served tick is one "
-                "control call of n_substeps 10 physics steps, a 20 ms control period "
+                "(mujoco_sim/config/config.py:14; passed at ur5e_pick_gym_connector.py:64; "
+                "mujoco_sim/mujoco_gym_env.py:34; the scene states .002 at "
+                "mujoco_sim/envs/xmls/ur5e_demos.xml:6); one served tick is one environment step that runs "
+                "n_substeps 10 physics steps, a 20 ms control period "
                 "(mujoco_sim/mujoco_gym_env.py:36; ur5e_pick_gym_connector.py:460-466)",
                 "no wall-clock pacing: realtime_factor 0, the step does not sleep or pace itself "
                 "(ur5e_pick_gym_connector.py:406-476); clock is lockstep because simulated time advances only "
-                "inside the step's mj_step loop",
+                "inside command calls: the reset settle loop (:379-389) and the step's mj_step loop (:460-466), "
+                "with no background stepping thread",
                 "reset is full: it calls mj_resetData, rewrites the home qpos, randomizes and settles "
                 "(ur5e_pick_gym_connector.py:268-393). snapshot_restore is false: the class has get_state "
-                "(ur5e_pick_gym_connector.py:395-401) but no set_state",
-                "the easy variant's SpacemouseIntervention wrapper opens a physical SpaceMouse or a keyboard "
-                "window and can replace the policy action with expert input "
-                "(mujoco_sim/envs/wrappers.py:207-235; mujoco_sim/devices/keyboard.py:21-22), so the sim backend "
-                "needs a display and the expert input is not part of the model",
-                "the served observation is the flattened 27-value array of the six kept members; no physical "
-                "sensor or camera was compared with it",
+                "(ur5e_pick_gym_connector.py:395-401) but no set_state, and the driver configures no checkpoint "
+                "profile, so the endpoint serves no snapshot or restore",
+                "the easy variant's SpacemouseIntervention wrapper opens a physical SpaceMouse "
+                "(mujoco_sim/devices/spacemouse.py:183-184) or a keyboard window "
+                "(mujoco_sim/devices/keyboard.py:21-22) and can replace the policy action with expert input "
+                "(mujoco_sim/envs/wrappers.py:207-235); the constructor also calls glfw.init and reads the "
+                "primary monitor (ur5e_pick_gym_connector.py:240-242), so the sim backend needs a display and "
+                "the expert input is not part of the model",
+                "the served observation is the flattened 27-value array of the six kept members "
+                "(mujoco_sim/__init__.py:27-42; ur5e_pick_gym_connector.py:172-206; "
+                "mujoco_sim/envs/wrappers.py:54-62); no physical sensor or camera was compared with it",
             ],
         },
     }

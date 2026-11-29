@@ -31,7 +31,11 @@ environment.
 
 The real simulator's contract is `fidelity_by_backend["sim"]`: `gymnasium.make("CartPole-v1")` builds `CartPoleEnv`,
 which integrates the cart-pole equations with NumPy's euler step (`cartpole.py:133` and `:172-195`), so the engine is
-that class and the level is F1 (rigid-body equations of motion, no contacts). `timestep_ms` is 20 ms (`tau = 0.02` s,
+that class and the level is F1 (rigid-body equations of motion, no contacts). The sim determinism is `none`:
+`CartPoleEnv.reset` seeds its NumPy generator (`cartpole.py:235`; `gymnasium/core.py:170-171`) and `step` draws no
+random numbers (`cartpole.py:165-227`), so the native trajectory is seeded, but the Gymnasium bridge mixes the
+incrementing episode counter into its state hash (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396,1862`), so seeded
+hash equality across successive resets of one endpoint is not established. `timestep_ms` is 20 ms (`tau = 0.02` s,
 `cartpole.py:132`); `realtime_factor` is 0 and the clock is `lockstep` because only a step advances the state
 (`cartpole.py:186-197`; `metadata render_fps` 50 at `:115-117` is the human renderer's rate), reset is `full`
 (`cartpole.py:235-244`; `gymnasium/wrappers/common.py:150-151`), and snapshot/restore is false (`reset`/`step`/`close`

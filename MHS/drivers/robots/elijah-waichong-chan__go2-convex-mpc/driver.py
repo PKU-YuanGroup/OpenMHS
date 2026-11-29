@@ -18,9 +18,9 @@ MuJoCo is not installed where the acceptance gate runs, so ``backends["fake"]`` 
 placeholder motion instead of the engine's physics.  The class-level ``fidelity`` describes that FAKE backend (F0,
 kinematic/analytic, no dynamics); ``fidelity_by_backend["sim"]`` is the REAL simulator's complete contract (F1,
 ``mujoco`` stepping the scene).  Every Fact cites a line of the clone at commit
-1c63c6a762779887ab0431fd60db681dede6cb32; the sim contract's comments cite the upstream line for each value and
-say where the clone states nothing.  This package is model-authored and unreviewed: it is checked on the fake
-backend only, and nothing here ran the MuJoCo engine or a physical robot.
+1c63c6a762779887ab0431fd60db681dede6cb32; the sim contract's comments cite the upstream or SDK bridge line for
+each value and say where the clone states nothing.  This package is model-authored and unreviewed: it is checked on
+the fake backend only, and nothing here ran the MuJoCo engine or a physical robot.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -152,57 +152,61 @@ class Go2ConvexMPC(MujocoDriver):
     #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend that ``backends`` does not name (``sim``) leaves ``native`` None, so MujocoBridge
     #: imports the pinned ``mujoco`` library and steps models/MJCF/go2/scene.xml with ``mujoco.mj_step``.  Every
-    #: value cites the upstream line that states it; where the clone states nothing, the gaps say so rather than
-    #: inventing a value.
+    #: value cites the line that states it (the clone, or the SDK bridge that executes for this backend); where the
+    #: clone states nothing, the gaps say so rather than inventing a value.
     fidelity_by_backend = {
         "sim": {
             # Engine: the clone imports mujoco (src/convex_mpc/mujoco_model.py:1), loads the MJCF with
             # mujoco.MjModel.from_xml_path (:20), creates MjData (:21), and the demos step it with mj_step1/mj_step2
-            # (examples/ex00_demo.py:311-314).  The served bridge uses mujoco.mj_step on the same scene.
+            # (examples/ex00_demo.py:311-314).  The served bridge loads the same scene and steps it with
+            # mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:164,170,568).
             "engine": "mujoco",
             # F1: rigid-body dynamics with contacts.  The scene has a floor and obstacle boxes
             # (models/MJCF/go2/scene.xml:19-31); the robot declares collision geoms
             # (models/MJCF/go2/go2.xml:74-76 and below) and twelve direct motor actuators
             # (models/MJCF/go2/go2.xml:222-235).  No actuator, sensor or noise model beyond the MJCF is served, so
             # F2 is not claimed (the jointactuatorfrc sensors declare noise 0.01 at
-            # models/MJCF/go2/go2.xml:264-275, but the driver
-            # does not read sensordata).
+            # models/MJCF/go2/go2.xml:264-275, but the driver does not read sensordata).
             "fidelity_level": "F1",
             "determinism": {
                 # The clone states no seed control or determinism claim: no seed/random call exists on the
                 # simulation path.  Initialization sets q_init and model.opt.timestep
                 # (examples/ex00_demo.py:180-186) and the loop steps mj_step1/mj_step2 (:311-314) without drawing a
                 # random number.  The bridge's reset is mj_resetData + mj_forward
-                # (MHS/sdk/src/mhs/bridge/mujoco.py) and takes no seed.
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:526-527) and takes no seed; the bridge publishes determinism
+                # "none" (:444-460).
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no seed control and no determinism claim for its MuJoCo simulation: its "
                          "initialization (examples/ex00_demo.py:180-186) and step loop (:311-314) call no seed or "
                          "random function. cap.world.reset.v1 accepts a seed for the class contract but the served "
                          "reset restores the model defaults with mj_resetData + mj_forward and does not use it, so "
-                         "no seed selects or replays a trajectory. MuJoCo repeats a run from one state for a fixed "
-                         "build, model and options, which the clone does not state",
+                         "no seed selects or replays a trajectory. No same-state repeated-hash comparison was run, "
+                         "and the clone does not establish determinism of the pinned MuJoCo build, model and options",
             },
-            # The served scene states no <option timestep> (models/MJCF/go2/go2.xml:4 sets only cone and impratio),
-            # so the bridge's load (src/convex_mpc/mujoco_model.py:20-21; MHS/sdk/src/mhs/bridge/mujoco.py)
-            # compiles MuJoCo's library default 0.002 s.  The upstream demos set model.opt.timestep to SIM_DT
-            # (examples/ex00_demo.py:83-85 and :185-186), but the bridge loads the raw scene and does not run the
-            # demo loop; 2.0 ms is the served engine default, not an upstream value (see gaps).
-            "timestep_ms": 2.0,
-            # The physics loop runs without a sleep; the only wall-clock pacing in the clone is the separate replay
-            # viewer's REALTIME_FACTOR = 1 and time.sleep (examples/ex00_demo.py:43-45;
-            # src/convex_mpc/mujoco_model.py:112-118), which this backend does not serve.  The bridge steps as fast
-            # as the caller steps, so realtime_factor 0.
+            # The pinned source states no physics timestep for the served model: models/MJCF/go2/scene.xml:1-33 has
+            # no <option timestep>, the included models/MJCF/go2/go2.xml:4 sets only cone and impratio, and no
+            # other loaded line states one.  The demos set model.opt.timestep to SIM_DT = 1/1000 s
+            # (examples/ex00_demo.py:83-85 and :185-186), but the bridge loads the raw scene and does not run that
+            # loop.  timestep_ms is 0 because no pinned line states the step, and the bridge reports the effective
+            # model.opt.timestep in the world state (MHS/sdk/src/mhs/bridge/mujoco.py:179-181,496).
+            "timestep_ms": 0.0,
+            # The physics loop runs without a sleep (examples/ex00_demo.py:222-314); the only wall-clock pacing in
+            # the clone is the separate replay viewer's REALTIME_FACTOR = 1 and time.sleep
+            # (examples/ex00_demo.py:43-45; src/convex_mpc/mujoco_model.py:112-118), which this backend does not
+            # serve.  The bridge's step loop calls mj_step with no sleep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:564-569), so realtime_factor 0.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step (examples/ex00_demo.py:311-314; the
-            # bridge's step); the clone declares no independent clock.
+            # Simulated time advances only inside the served step's mj_step (examples/ex00_demo.py:311-314;
+            # MHS/sdk/src/mhs/bridge/mujoco.py:564-569); the clone declares no independent clock.
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward: the full model defaults (time, qpos, qvel, ctrl).
-            # The upstream demo instead writes an initial pinocchio pose with update_with_q_pin
-            # (examples/ex00_demo.py:180-183) and has no reset command.
+            # The bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-527): the full
+            # model defaults (time, qpos, qvel, ctrl).  The upstream demo instead writes an initial pinocchio pose
+            # with update_with_q_pin (examples/ex00_demo.py:180-183) and has no reset command.
             "reset": "full",
             # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState, so the
-            # bridge restores mjSTATE_INTEGRATION.  The clone states nothing about snapshots.
+            # bridge restores mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:500-508,784-800).  The clone
+            # states nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics only: mujoco.mj_step integrates the MJCF's rigid bodies and contacts "
@@ -211,30 +215,34 @@ class Go2ConvexMPC(MujocoDriver):
                 "scheduler, leg controller and torque saturation (README.md:1-2; examples/ex00_demo.py:303-314) "
                 "are not served, and no actuator, sensor or noise model beyond the MJCF is claimed, so F2 is not "
                 "claimed",
-                "the clone states no numeric physics timestep in the served model: models/MJCF/go2/go2.xml:4 sets "
-                "only cone and impratio, so the bridge compiles MuJoCo's library default 0.002 s. The upstream "
-                "demos set model.opt.timestep to SIM_DT = 1/1000 s (examples/ex00_demo.py:83-85 and :185-186) and "
-                "run the control loop every CTRL_DECIM = SIM_HZ // CTRL_HZ = 5 physics steps "
-                "(examples/ex00_demo.py:88-96 and :226); the bridge loads the raw scene, does not run that loop, and "
-                "issues one mj_step per tick, so the declared 2.0 ms is the served engine default and the 1 ms "
-                "demo step and 5-step control decimation are not reproduced",
+                "the pinned source does not state the physics timestep of the served model: models/MJCF/go2/"
+                "scene.xml:1-33 has no <option timestep>, the included models/MJCF/go2/go2.xml:4 sets only cone and "
+                "impratio, and no other loaded line states one. The upstream demos set model.opt.timestep to "
+                "SIM_DT = 1/1000 s (examples/ex00_demo.py:83-85 and :185-186) and run the control loop every "
+                "CTRL_DECIM = SIM_HZ // CTRL_HZ = 5 physics steps (examples/ex00_demo.py:88-96 and :226), but the "
+                "bridge loads the raw scene, does not run that loop, and issues one mj_step per tick; timestep_ms "
+                "is 0 because no pinned line states the step, and the bridge reports the effective "
+                "model.opt.timestep in the world state",
                 "the clone states no seed control or determinism claim; its initialization and step loop "
                 "(examples/ex00_demo.py:180-186 and :311-314) draw no random number, and the served reset restores "
-                "the model defaults with mj_resetData/mj_forward and takes no seed that changes a trajectory",
+                "the model defaults with mj_resetData/mj_forward and takes no seed that changes a trajectory; no "
+                "same-state repeated-hash comparison was run",
                 "the bridge's reset is mj_resetData + mj_forward and starts from the model defaults; the upstream "
                 "demo writes an initial pose through update_with_q_pin (examples/ex00_demo.py:180-183), and the "
                 "model's home keyframe (models/MJCF/go2/go2.xml:285-288) is not applied",
                 "the bridge's ctrl vector order is the model actuator order FR, FL, RR, RL "
                 "(models/MJCF/go2/go2.xml:222-235), while the upstream set_joint_torque maps the 12-value vector in "
                 "FL, FR, RL, RR order (src/convex_mpc/mujoco_model.py:41-46); a client must reorder",
-                "no wall-clock pacing in the served backend: the only pacing in the clone is the separate replay "
-                "viewer's REALTIME_FACTOR = 1 and time.sleep (examples/ex00_demo.py:43-45; "
-                "src/convex_mpc/mujoco_model.py:112-118), which is not served; the bridge steps as fast as the "
-                "caller steps",
+                "no wall-clock pacing in the served backend: the physics loop does not sleep "
+                "(examples/ex00_demo.py:222-314), the only pacing in the clone is the separate replay viewer's "
+                "REALTIME_FACTOR = 1 and time.sleep (examples/ex00_demo.py:43-45; "
+                "src/convex_mpc/mujoco_model.py:112-118), which is not served, and the bridge calls mj_step in a "
+                "loop with no sleep (MHS/sdk/src/mhs/bridge/mujoco.py:564-569)",
                 "no rendering, camera or sensor publication: the model's joint and IMU sensors and the "
                 "jointactuatorfrc noise (models/MJCF/go2/go2.xml:237-283, noise 0.01 at "
-                "models/MJCF/go2/go2.xml:264-275) are not read or "
-                "exposed; only the bridge's time, qpos, qvel and ctrl world state is published",
+                "models/MJCF/go2/go2.xml:264-275) are not read or exposed; the bridge publishes only its world "
+                "state (time, qpos, qvel, ctrl, tick, timestep_ms, seed and the native checkpoint), not the "
+                "model's sensor data",
                 "only the card's primary scene is served; the terrain scene scene_terrain.xml and the URDF "
                 "description are not loaded by this package",
                 "snapshot/restore is the SDK bridge's MuJoCo integration-state codec (sim.lock.json resolves "

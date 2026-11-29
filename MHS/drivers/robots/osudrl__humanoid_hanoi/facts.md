@@ -47,19 +47,23 @@ stand-in draws no random numbers), `realtime_factor` 0, clock `lockstep`, reset 
 bridge's basic profile. Its gaps say the stand-in has no dynamics, contacts, equality or tendon constraints, sensors or
 actuator model, that its reset is not the upstream `reset_qpos`, and that it was not compared with the real engine.
 
-`fidelity_by_backend["sim"]` is the real simulator's separate contract. It is F2: MuJoCo steps the same MJCF with
-`mujoco.mj_step` (`sim/mujoco_sim.py:100`), with the twenty motor actuators carrying gear and ctrlrange
-(`sim/digit_sim/digit-v3-box-tower-of-hanoi.xml:404-423`), the three IMU sensors carrying cutoff and noise
-(`sim/digit_sim/digit-v3-box-tower-of-hanoi.xml:425-428`), and the upstream PD/torque control chain
-(`sim/mujoco_sim.py:102-134`, `env/genericenv.py:239-264`). The timestep is 0.5 ms (`...:3`); `realtime_factor` is 0
-because the served bridge is not paced (the upstream viewer loop sleeps at 50 Hz, `util/evaluation_factory.py:49-50`),
-clock is `lockstep`, reset is `full`, and snapshot/restore is true through the SDK bridge's MuJoCo integration-state
-codec. Determinism is `none` with `seed_control` `none`: the upstream fixes numpy's seed to 24
+`fidelity_by_backend["sim"]` is the real simulator's separate contract. It is F2: the served bridge loads the same
+MJCF and advances it with `mujoco.mj_step` (`MHS/sdk/src/mhs/bridge/mujoco.py:568`; the upstream does the same at
+`sim/mujoco_sim.py:100`); the model's rigid bodies, contacts and six connect constraints
+(`sim/digit_sim/digit-v3-box-tower-of-hanoi.xml:394-401`) are integrated by mj_step, and the model carries the twenty
+motor actuators with gear and ctrlrange (`sim/digit_sim/digit-v3-box-tower-of-hanoi.xml:404-423`) and the three IMU
+sensors with cutoff and noise (`sim/digit_sim/digit-v3-box-tower-of-hanoi.xml:425-428`). The upstream PD/torque control
+chain (`sim/mujoco_sim.py:102-134`, `env/genericenv.py:239-264`) is not run by the served bridge, and the served state
+does not expose the sensor arrays; both are gaps. The timestep is 0.5 ms (`...:3`); `realtime_factor` is 0 because the
+served bridge is not paced (the upstream viewer loop sleeps at 50 Hz, `util/evaluation_factory.py:49-50`), clock is
+`lockstep`, reset is `full`, and snapshot/restore is true through the SDK bridge's MuJoCo integration-state codec.
+Determinism is `none` with `seed_control` `none`: the upstream fixes numpy's seed to 24
 (`env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:44`) but exposes no seed input, and the served `mj_resetData` reset
 takes none. Its gaps say the served step does not run the upstream control chain, the served reset is the model default
-rather than the upstream `reset_qpos`, one upstream policy step is 40 physics ticks
-(`env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:87-89`; `sim/digit_sim/mj_digitsim.py:62`), sensor arrays are not
-exposed, there is no wall-clock pacing, and no physical Digit was compared.
+rather than the upstream `reset_qpos`, the upstream computes 40 physics ticks per policy step but its only step loop
+applies a zero action for the first two steps (`env/tasks/boxtowerofhanoienv/boxtowerofhanoienv.py:87-89`;
+`sim/digit_sim/mj_digitsim.py:62`), sensor arrays are not exposed, there is no wall-clock pacing, and no physical Digit
+was compared.
 
 The fake backend (`fake.py`) is a stand-in for the `mujoco` library, not MuJoCo: it parses the MJCF for the actuator
 count, control ranges, joint dimensions and time step, but integrates a placeholder first-order motion of each actuated

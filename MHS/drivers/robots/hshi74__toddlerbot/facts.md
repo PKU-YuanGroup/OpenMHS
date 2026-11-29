@@ -66,17 +66,19 @@ MuJoCo.
 
 `fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco:toddlerbot_2xc_scene (mujoco 3.3.4,
 mujoco.mj_step)`, level F1, determinism `none` with `seed_control` `none` for the served raw scene, `timestep_ms` 2.0,
-`realtime_factor` 0, clock `lockstep`, reset `full` (`mj_resetData` + `mj_forward`), snapshot/restore offered by the
-bridge, and gaps that state what the real simulator does not model and that no physical device was compared. The engine
-is MuJoCo 3.3.4, pinned at `pyproject.toml:36-37`. The time step is the one the loaded model states (the bridge reads
-`model.opt.timestep`); the scene and its included robot model set no `<option timestep>` (`scene.xml:2-3`), so the 2 ms
-is MuJoCo's library default and no upstream line states it. The upstream training config states 0.005 s
-(`toddlerbot/locomotion/mjx_config.py:21`), the environment runs four frames per environment step (`mjx_config.py:106`)
-for a 0.02 s control period, and it overrides `opt.timestep` with that value
-(`toddlerbot/locomotion/mjx_env.py:486-490`), which this package does not do. The upstream environment's reset splits a
-JAX rng derived from `train_cfg.seed`
-(`toddlerbot/locomotion/ppo_config.py:46`, `train_mjx.py:830`, `mjx_env.py:837-871`); the served raw scene exposes none
-of that, and its motion reference, observation, reward and episode logic remain upstream.
+`realtime_factor` 0, clock `lockstep`, reset `full` (`mj_resetData` + `mj_forward`, not the included robot model's
+`home` keyframe at `toddlerbot_2xc.xml:692-696`), snapshot/restore offered by the bridge, and gaps that state what the
+real simulator does not model and that no physical device was compared. The engine is MuJoCo 3.3.4, pinned at
+`pyproject.toml:36-37` and resolved by `sim.lock.json:148-149`. The served bridge reads `model.opt.timestep`
+(`MHS/sdk/src/mhs/bridge/mujoco.py:180-181`); the scene (`scene.xml:1-51`) and its included robot model
+(`toddlerbot_2xc.xml:1-696`) state no `<option timestep>` (searched), so the 2 ms is the pinned MuJoCo 3.3.4 library
+default and no upstream line states it. The clone's own `MuJoCoSim` would set `dt` 0.001 s
+(`toddlerbot/sim/mujoco_sim.py:38,86`) and run 20 frames per control step (`:37,66,467-479`); the training config sets
+0.005 s (`toddlerbot/locomotion/mjx_config.py:21`) and the environment runs four frames per environment step
+(`mjx_config.py:106`, `mjx_env.py:486-490`) for a 0.02 s control period. This package constructs neither and applies none
+of that. The upstream environment's reset splits a JAX rng derived from `train_cfg.seed`
+(`toddlerbot/locomotion/ppo_config.py:46`, `train_mjx.py:830`, `mjx_env.py:837-871`), but the served raw scene exposes
+none of that, and its motion reference, observation, reward and episode logic remain upstream.
 
 ## Safety
 

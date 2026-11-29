@@ -30,8 +30,8 @@ arguments, `rware/__init__.py:27-38`). The `fake` backend is the package's own `
 backend is the callable factory `_build_sim_warehouse`, which imports `rware.warehouse:Warehouse` (the registration
 entry point, `rware/__init__.py:24-26`), builds it with those registration arguments, and returns
 `_SingleAgentReward`, which converts the per-agent `list(rewards)` returned by `Warehouse.step`
-(`rware/warehouse.py:946`) to the one scalar the Gymnasium bridge carries. The registration layout has one agent
-(`rware/__init__.py:31`), so element 0 is the whole reward.
+(`rware/warehouse.py:946`) to the one scalar the Gymnasium bridge carries. The served tiny layout is built with
+`n_agents=1` (`driver.py:77`, matching `rware/__init__.py:19,25,31`), so element 0 is the whole reward.
 
 Limits: the driver declares none. This is a simulated R0 device. The action space is a Tuple of one
 `Discrete(5)` per agent; the Gymnasium bridge publishes a Tuple's structure but no per-element bounds (the bridge
@@ -47,12 +47,19 @@ Python's `random.Random`, `fake.py:148-174`, while upstream reset seeds numpy's 
 is one discrete transition, `rware/warehouse.py:933-946`), `realtime_factor` 0, clock `lockstep`, reset `full`, no
 snapshot and restore. Its gaps say what the stand-in leaves out. `fidelity_by_backend["sim"]` is the **real
 simulator's** complete contract: engine `custom:rware.warehouse:Warehouse` (pure Python/NumPy discrete grid world, no
-physics engine; class at `rware/warehouse.py:140`, step at `:804-946`), level F0, determinism `seeded`/`parameter`
-(reset seeds `np_random`, `rware/warehouse.py:758-760`, `:781-800`, `:916`), timestep 0 (`:933-946`; `render_fps` 10 at
-`:141-143` is the render rate only), `realtime_factor` 0 (no sleep or pacing, `:804-946`; the only `time.sleep` is
-commented out at `:1051`), clock `lockstep`, reset `full` (`:757-802`), no snapshot and restore (the lifecycle is
-reset, step, render, close and seed at `:757`, `:804`, `:948`, `:958` and `:962`; no `get_state`/`set_state`). Both
-gap lists state that no physical device was compared.
+physics engine; class at `rware/warehouse.py:140`, imports at `:5-8`, step at `:804-946`), level F0, determinism `none`
+with `seed_control` `parameter` (reset seeds `np_random`, `rware/warehouse.py:758-760`, `:781-800`, `:916`, and
+`cap.world.seed.v1` stores the seed for the next reset, `MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436`,
+`:1796-1797`; the bridge's state hash counts an incrementing episode and tick,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`, `:1862`, so two seeded resets of one endpoint do not produce
+identical state hashes), timestep 0
+(`:933-946`; `render_fps` 10 at `:141-143` is the render rate only), `realtime_factor` 0 (no sleep or pacing,
+`:804-946`; the only `time.sleep` is commented out at `:1051`), clock `lockstep`, reset `full` (`:757-802`), no
+snapshot and restore (the Gymnasium bridge serves protocol snapshots only with an explicit `json_state_v1` checkpoint
+profile and this driver declares no `checkpoint_by_backend`, `MHS/sdk/src/mhs/bridge/gymnasium.py:991-1015`; the
+Warehouse lifecycle is reset, step, render, close and seed at `:757`, `:804`, `:948`, `:958` and `:962` and has no
+`get_state`/`set_state`). The environment fills an abstract sensor window (`rware/warehouse.py:691-719`) and models
+no physical sensor or sensor noise. Both gap lists state that no physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (the environment has no native stop); after
 it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

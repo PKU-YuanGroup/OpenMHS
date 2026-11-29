@@ -161,18 +161,25 @@ class JsbGym(GymnasiumDriver):
             # is not exercised because every episode raises the landing gear (tasks.py:216-226); F2/F3 are not
             # claimed.
             "fidelity_level": "F1",
+            # reset(seed) forwards the seed to gymnasium's Env.reset (environment.py:108), but the served
+            # HeadingControlTask takes fixed initial conditions (tasks.py:387-398) and draws no random numbers.
+            # The clone states no seed control over the JSBSim FDM and no repeated-run comparison, so no
+            # determinism kind is claimed; the missing evidence is a gap below.
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "reset(seed) passes the seed to gymnasium's Env.reset (environment.py:108), and "
-                         "cap.world.seed.v1 stores that seed for the next reset.  The served HeadingControlTask "
-                         "returns fixed initial conditions (tasks.py:387-398) and draws no random numbers, so the "
-                         "seed does not change its start state; the JSBSim run repeats for the same actions.  The "
-                         "fake backend is a different, separate contract.",
+                "notes": "reset(seed) passes the seed to gymnasium's Env.reset (environment.py:108), and the "
+                         "bridge's cap.world.seed.v1 stores that seed for the next reset, so a seed can be set at "
+                         "any time.  The served HeadingControlTask returns fixed initial conditions "
+                         "(tasks.py:387-398) and draws no random numbers, so the seed does not change its start "
+                         "state.  The pinned source states no bit-identical replay guarantee for the JSBSim FDM "
+                         "and no repeated-run comparison exists, so this contract makes no determinism claim.  "
+                         "The fake backend is a different, separate contract.",
             },
-            # JSBSIM_DT_HZ is 60 (environment.py:25 and :234); Simulation sets sim_dt = 1/sim_frequency_hz
-            # (simulation.py:46) and jsbsim.set_dt(dt) (simulation.py:151), so the integration step is 1000/60 ms.
-            # One agent step is JSBSIM_DT_HZ // agent_interaction_freq = 12 of those steps, 200 ms
+            # The served NoFGJsbSimEnv sets JSBSIM_DT_HZ = 60 (environment.py:234; the base class has the same
+            # default at :25); Simulation sets sim_dt = 1/sim_frequency_hz (simulation.py:46) and
+            # jsbsim.set_dt(dt) (simulation.py:151), so the integration step is 1000/60 ms.  One agent step is
+            # JSBSIM_DT_HZ // agent_interaction_freq = 12 of those steps, 200 ms
             # (environment.py:35 and :57; tasks.py:150-152).
             "timestep_ms": 1000.0 / 60.0,
             # Unpaced by default: wall_clock_dt starts None (simulation.py:50) and run() sleeps only when it is set
@@ -180,30 +187,40 @@ class JsbGym(GymnasiumDriver):
             "realtime_factor": 0,
             # Simulated time advances only inside task_step's sim.run() calls (tasks.py:150-152).
             "clock": "lockstep",
-            # reset creates or reinitialises the Simulation from the task's initial conditions (environment.py:110)
-            # and resets the episode state (tasks.py:450-454).
+            # reset creates or reinitialises the Simulation from the task's initial conditions
+            # (environment.py:109-115) and resets the episode state (tasks.py:450-454).
             "reset": "full",
-            # The environment defines step, reset and close but no get_state/set_state (environment.py:70, :102 and
-            # :209), and no checkpoint backend is configured for this driver.
+            # The environment defines step (environment.py:70), reset (environment.py:102) and close
+            # (environment.py:209) and no get_state/set_state (searched the class body at environment.py:11-256);
+            # no checkpoint backend is configured for this driver.
             "snapshot_restore": False,
             "gaps": [
                 "F1 flight dynamics, not F2: the three normalized control commands are written directly into JSBSim "
                 "properties (tasks.py:147-148; properties.py:93-101) and the state is read directly from JSBSim "
                 "properties (tasks.py:155 and :212); the package adds no actuator, sensor or observation-noise model",
                 "contact fidelity is not claimed: _new_episode_init raises the landing gear at every episode start "
-                "(tasks.py:216-226; simulation.py:246-249), so the served episodes exercise no ground contact",
-                "timestep_ms 16.6667 is the JSBSim integration step 1/60 s (environment.py:25 and :234; "
+                "(tasks.py:216-226; simulation.py:246-249) and the task terminates once the altitude error exceeds "
+                "1000 ft (tasks.py:263 and :421-431), so the served episodes exercise no ground contact",
+                "timestep_ms 16.6667 is the JSBSim integration step 1/60 s (environment.py:234; "
                 "simulation.py:46 and :151); one cap.world.step.v1 tick is one agent interaction of 12 such steps, "
                 "200 ms (environment.py:35 and :57; tasks.py:150-152).  The upstream states no wall-clock duration "
-                "for a step or reset, so none is declared",
+                "for a step or reset, so none is declared (searched README.md and the jsbgym package)",
                 "no wall-clock pacing by default: Simulation.wall_clock_dt starts None (simulation.py:50) and run() "
                 "sleeps only when it is set (simulation.py:194-195); set_simulation_time_factor "
                 "(simulation.py:209-224) is optional and NoFGJsbSimEnv does not call it, so realtime_factor is 0",
                 "snapshot and restore are not offered: the environment defines step (environment.py:70), reset "
-                "(environment.py:102) and close (environment.py:209) and no get_state/set_state; no checkpoint "
-                "backend is configured",
-                "the Cessna 172 is a JSBSim model, not a measured aircraft: it was not validated against a physical "
-                "Cessna 172, F3 is not claimed, and no physical device was compared with this simulator",
+                "(environment.py:102) and close (environment.py:209) and no get_state/set_state (searched the class "
+                "body at environment.py:11-256); no checkpoint backend is configured",
+                "determinism is not claimed: the pinned source passes the reset seed to gymnasium's Env.reset "
+                "(environment.py:108) but the served HeadingControlTask takes fixed initial conditions "
+                "(tasks.py:387-398) and draws no random numbers; the clone states no seed control over the JSBSim "
+                "FDM and no test repeats a run and compares state hashes (searched environment.py, tasks.py, "
+                "simulation.py and README.md); the bridge's state hash also includes its episode and tick counters "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so identical state hashes from the same "
+                "seed are not established",
+                "the Cessna 172 is a JSBSim model, not a measured aircraft (aircraft.py:23; README.md:88), and the "
+                "pinned source states no validation against a physical Cessna 172; F3 is not claimed and no "
+                "physical device was compared with this simulator",
                 "this contract is the sim backend only: the fake backend is the separate F0 stand-in and was not "
                 "compared with this simulator",
             ],

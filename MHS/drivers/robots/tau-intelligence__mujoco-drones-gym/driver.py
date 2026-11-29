@@ -217,19 +217,31 @@ class HoverAviary(GymnasiumDriver):
             # hover_aviary.py:21 (Physics.MJC default), base_aviary.py:550-551 (the MJC branch) and :579
             # (mujoco.mj_step); the model is compiled by mujoco.MjModel.from_xml_string at base_aviary.py:429.
             "engine": "mujoco:HoverAviary (Physics.MJC, mujoco.mj_step)",
-            # F1: MuJoCo rigid-body dynamics with contacts; no actuator, sensor or noise model, so not F2.
+            # F1: the generated XML gives the drone a freejoint, inertial and collision cylinder
+            # (base_aviary.py:177-179) over a floor plane (:255), and step integrates contacts with
+            # mujoco.mj_step (:550-551, :579); the actuator map is fixed and no sensor or noise model is read,
+            # so not F2.
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                # No determinism claim: the pinned source states no determinism or seed guarantee, and the
+                # Gymnasium bridge's state hash counts an incrementing episode and the tick
+                # (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so successive seeded resets of one
+                # endpoint do not produce identical state hashes.  The seed is still accepted and stored for the
+                # next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1435, :1796-1799).
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "reset accepts seed and calls gymnasium's Env.reset (base_aviary.py:490-492); the hover "
-                         "start pose is fixed at [0.0, 0.0, 0.1] (hover_aviary.py:33-34) and neither reset nor step "
-                         "draws a random number (base_aviary.py:490-524 and :528-598), so the same seed and action "
-                         "sequence repeat. cap.world.seed.v1 stores the seed for the next reset, so seed_control "
-                         "is parameter.",
+                "notes": "reset accepts a seed and calls gymnasium's Env.reset (base_aviary.py:490-492), the hover "
+                         "start pose is fixed at [0.0, 0.0, 0.1] (hover_aviary.py:33-34), and step makes no random "
+                         "draw (base_aviary.py:528-598); cap.world.seed.v1 stores the seed for the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1435, :1796-1799), so seed_control is parameter. "
+                         "The pinned source states no determinism or seed guarantee, and the Gymnasium bridge's "
+                         "state hash counts the episode and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, "
+                         ":1862), so successive seeded resets of one endpoint do not produce identical state "
+                         "hashes; no replay equality is claimed and no repeat comparison was run here.",
             },
-            # SIM_TIMESTEP = 1.0 / sim_freq (base_aviary.py:354) with the default sim_freq 240
-            # (hover_aviary.py:22), passed to the generated XML (base_aviary.py:427) and compiled at :429.
+            # model.opt.timestep: SIM_TIMESTEP = 1.0 / sim_freq (base_aviary.py:354) with the default sim_freq 240
+            # (hover_aviary.py:22), passed as the generated XML's <option timestep> (base_aviary.py:220, :427) and
+            # compiled at :429.  That <option> line is the engine step mj_step integrates.
             "timestep_ms": 1000.0 / 240.0,
             # step runs SIM_STEPS_PER_CTRL physics sub-steps and never sleeps (base_aviary.py:540, :579, :585);
             # the upstream states no realtime factor.
@@ -243,27 +255,36 @@ class HoverAviary(GymnasiumDriver):
             # set_state, and the driver serves no snapshot/restore.
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body dynamics: step applies rotor thrust/torque through xfrc_applied "
-                "(base_aviary.py:604-648) and calls mujoco.mj_step (base_aviary.py:550-551, :579); contacts are "
-                "MuJoCo's. The RPM-to-thrust/torque mapping uses fixed coefficients (base_aviary.py:34-55) and "
-                "there is no actuator noise, sensor noise or sensor model, so F2 is not claimed",
+                "simplified actuator and sensor fidelity: step applies rotor thrust/torque through xfrc_applied "
+                "(base_aviary.py:604-648) with fixed coefficients (base_aviary.py:34-55) and calls mujoco.mj_step "
+                "(base_aviary.py:550-551, :579); contacts are MuJoCo's, the actuator has no dynamics beyond the "
+                "fixed thrust/torque map, no actuator or sensor noise is modelled, and the observation does not "
+                "read the XML's ideal sensors, so F2 is not claimed",
                 "the served defaults are Physics.MJC (hover_aviary.py:21) and obstacles False "
                 "(hover_aviary.py:26): the ground-effect, drag and downwash models (base_aviary.py:554-565) and "
                 "wind (base_aviary.py:478, :570-576) are not part of the served deployment",
-                "the observation is the 12-value kinematic state (hover_aviary.py:68-73); vision attributes stay "
-                "off (base_aviary.py:297), so no camera, lidar or IMU is modelled",
-                "the hover start pose is fixed at [0.0, 0.0, 0.1] (hover_aviary.py:33-34): reset accepts a seed "
-                "(base_aviary.py:490-492) but draws no random state, so the seed does not vary the start",
+                "the observation is the 12-value kinematic state (hover_aviary.py:68-73); vision_attributes is "
+                "False (base_aviary.py:297), so no camera image is produced and no lidar is modelled; the "
+                "generated XML defines ideal gyro, accelerometer and frame sensors (base_aviary.py:198-203), but "
+                "the observation and reward read none of them, so no IMU observation or sensor-noise model is "
+                "served",
+                "the served reset draws no random state: the hover start pose is fixed at [0.0, 0.0, 0.1] "
+                "(hover_aviary.py:33-34), so the seed accepted by reset (base_aviary.py:490-492) does not vary "
+                "the start and no start-state distribution or domain randomisation is part of the served "
+                "deployment",
                 "no wall-clock pacing (realtime_factor 0): step advances SIM_STEPS_PER_CTRL physics sub-steps and "
-                "never sleeps (base_aviary.py:528-598); the upstream states no realtime factor",
-                "timestep_ms is the physics step 1/240 s (base_aviary.py:354, hover_aviary.py:22); one "
+                "never sleeps (base_aviary.py:528-598), the Gymnasium bridge does not pace either, and the pinned "
+                "source states no realtime factor or wall-clock duration for construction or step",
+                "timestep_ms is the physics step 1/240 s (base_aviary.py:220, :354; hover_aviary.py:22); one "
                 "cap.world.step.v1 tick is one control step of SIM_STEPS_PER_CTRL = 5 physics sub-steps (1/48 s; "
-                "base_aviary.py:352-353, :540, :585)",
-                "reset is full: reset calls mujoco.mj_resetData and restores the fixed start pose and counters "
-                "(base_aviary.py:490-524)",
-                "snapshot and restore are not offered: the environment exposes reset (base_aviary.py:490), step "
-                "(:528) and close (:1139), no get_state or set_state",
-                "the upstream states no wall-clock duration for HoverAviary() construction or for step()",
+                "base_aviary.py:352-353, :540, :585), so ticks are control periods, not physics steps",
+                "no snapshot or restore is offered: the environment exposes reset (base_aviary.py:490), step "
+                "(:528) and close (:1139) but no get_state or set_state, and the driver declares no "
+                "checkpoint_by_backend",
+                "no determinism claim: the pinned source states no determinism or seed guarantee; the Gymnasium "
+                "bridge's state hash includes an incrementing episode counter and tick "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so successive seeded resets of one "
+                "endpoint do not produce identical state hashes; no repeat or replay comparison was run here",
                 "no physical device is modelled and no physical device was compared: F3 is not claimed",
             ],
         },

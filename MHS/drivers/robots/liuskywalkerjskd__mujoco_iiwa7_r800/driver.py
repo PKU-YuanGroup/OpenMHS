@@ -151,87 +151,104 @@ class Iiwa7MuJoCo(MujocoDriver):
     #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the ``fidelity_by_backend``
     #: paragraph).  A backend that ``backends`` does not name (``sim``) leaves ``native`` None, so ``MujocoBridge``
     #: imports the installed ``mujoco`` library and steps the same model with ``mujoco.mj_step``.  Every value
-    #: cites the upstream line that states it; where the clone states nothing, the gaps say so instead of inventing
-    #: a value.
+    #: cites the line that states it for the served environment (the pinned clone for model data, the SDK bridge
+    #: for bridge-owned behavior); where neither states it, the gaps say so instead of inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # Engine: the clone imports mujoco (iiwa7_controller/controller.py:29) and its docstring hands the step
-            # to the caller as mujoco.mj_step (iiwa7_controller/controller.py:21-22 and :186-190); the served
-            # bridge loads iiwa7_mjcf/iiwa7_tuned.xml (line 1) and calls the same mj_step.
+            # Engine: the clone's demo loop executes mujoco.mj_step (examples/demo_record.py:98); the served
+            # bridge loads iiwa7_mjcf/iiwa7_tuned.xml (line 1) with mujoco.MjModel.from_xml_path and calls
+            # mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:163-172 and :568).  The upstream controller only
+            # writes control signals (iiwa7_controller/controller.py:205-209 and :255-260).
             "engine": "mujoco",
-            # F1: mj_step integrates the MJCF's rigid bodies, inertias and contacts.  The model has seven jointed
-            # links with inertial elements (iiwa7_mjcf/iiwa7_tuned.xml:102-153), collision meshes and contact
-            # excludes (iiwa7_mjcf/iiwa7_tuned.xml:68-95 and :164-172), and seven general PD actuators
-            # (iiwa7_mjcf/iiwa7_tuned.xml:174-182).  No sensor, noise or external callback/plugin model is served,
-            # so F2 is not claimed.
+            # F1: mj_step integrates the MJCF's rigid bodies, inertias, collision geoms and contacts.  The model
+            # has seven jointed links with inertial elements (iiwa7_mjcf/iiwa7_tuned.xml:102-153), collision
+            # meshes (iiwa7_mjcf/iiwa7_tuned.xml:68-95), seven contact excludes (:164-172) and seven general PD
+            # actuators (:174-182).  No sensor, noise or external callback/plugin model is served, so F2 is not
+            # claimed; the contact and actuator parameters are the model file's or MuJoCo's defaults and are not
+            # validated against hardware (see gaps).
             "fidelity_level": "F1",
             "determinism": {
-                # The clone states no seed control or determinism claim: the controller only writes data.ctrl and
-                # qfrc_applied and leaves the integration to the caller (iiwa7_controller/controller.py:21-22 and
-                # :186-190); no seed or random call exists on the simulation path.  The served reset is the
-                # bridge's mj_resetData + mj_forward, and cap.world.reset.v1's seed is recorded for the class
-                # contract but does not select a state (iiwa7_controller/controller.py:105-107).
+                # The pinned source states no seed control or determinism claim.  The served bridge reports
+                # determinism "none" (MHS/sdk/src/mhs/bridge/mujoco.py:444-445), stores its configured seed
+                # (:103-114), and mj_resetData + mj_forward returns that seed without selecting a state
+                # (:523-529).  No random call exists on the simulation path; no replay comparison was run.
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone states no seed control and no determinism claim for its MuJoCo simulation: "
-                         "its controller hands the step to the caller as mujoco.mj_step "
-                         "(iiwa7_controller/controller.py:21-22 and :186-190) and calls no seed or random function. "
-                         "cap.world.reset.v1 accepts a seed for the class contract, but the served reset restores "
-                         "the model defaults with mj_resetData + mj_forward and does not use it, so no seed selects "
-                         "or replays a trajectory. MuJoCo may repeat a run from one state for a fixed build, model "
-                         "and options, which the clone does not state.",
+                "notes": "the pinned source states no seed control and no determinism claim for its MuJoCo "
+                         "simulation: the clone's demos call mujoco.mj_step (examples/demo_record.py:98) and no "
+                         "seed or random function appears on the simulation path. The served bridge reports "
+                         "determinism 'none' (MHS/sdk/src/mhs/bridge/mujoco.py:444-445), stores its configured "
+                         "seed (:103-114), and mj_resetData + mj_forward returns that seed without using it "
+                         "(:523-529), so no seed selects or replays a trajectory. No replay comparison was run; "
+                         "repeatability from one state is not established by the pinned source.",
             },
-            # iiwa7_mjcf/iiwa7_tuned.xml:25 sets <option integrator="implicitfast" timestep="0.002"/>; the bridge
-            # reads model.opt.timestep and runs one mj_step per tick.
+            # iiwa7_mjcf/iiwa7_tuned.xml:25 sets <option integrator="implicitfast" timestep="0.002"/>; the
+            # served bridge reads model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and runs one
+            # mj_step per tick (:562-570), so the physics step is 2 ms; the command's `ticks` input repeats that
+            # engine step with the same ctrl, and the bridge adds no separate control period or frame skip.
             "timestep_ms": 2.0,
-            # The clone's demo loops compute a 30 fps frame skip from FPS = 30 and model.opt.timestep
-            # (examples/demo_record.py:71-75; examples/demo_ee_control.py:97-110) and only the interactive
-            # SpaceMouse viewer sleeps to a control rate (examples/demo_spacemouse_teleop.py:419-427).  The served
-            # bridge never sleeps and advances only when a step command arrives, so realtime_factor 0.
+            # The served bridge never sleeps: a step command is the only thing that advances the loop
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:562-570).  The clone's demo loops compute a 30 fps frame skip
+            # (examples/demo_record.py:71-75; examples/demo_ee_control.py:97-110) and the interactive viewer
+            # sleeps to a control rate (examples/demo_spacemouse_teleop.py:419-427), but none of that is served,
+            # so realtime_factor 0.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step; the clone has no independent clock
-            # (iiwa7_controller/controller.py:21-22 and :186-190).
+            # Simulated time advances only inside the served step's mj_step loop
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:562-570); the bridge has no independent clock.
             "clock": "lockstep",
-            # The served reset calls mj_resetData + mj_forward, restoring the full model defaults (time, qpos,
-            # qvel, ctrl).  The examples use mj_resetData or mj_resetDataKeyframe
-            # (examples/demo_square.py:159; examples/demo_record.py:60), and the controller's reset re-syncs only
-            # its own internal state (iiwa7_controller/controller.py:105-107).
+            # The served reset calls mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:523-529) and
+            # restores qpos=qpos0, qvel=0, ctrl=0 and time=0.  qpos0 uses the model's ref values (J4=+1.5708,
+            # J6=-1.5708; iiwa7_mjcf/iiwa7_tuned.xml:43-46 and :51-54), so the reset pose is the reference
+            # (vertical) pose, not the all-zero home keyframe (:184-190).  The reset is still a full reset of the
+            # model data.
             "reset": "full",
-            # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState, so the
-            # bridge restores mjSTATE_INTEGRATION.  The clone states nothing about snapshot/restore.
+            # The SDK bridge offers mj_getState/mj_setState snapshots and restores mjSTATE_INTEGRATION when the
+            # installed mujoco exposes the state API (MHS/sdk/src/mhs/bridge/mujoco.py:608-617 and :785-812);
+            # sim.lock.json resolves mujoco==3.17.0.  The pinned source states nothing about snapshot/restore.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: mujoco.mj_step integrates the MJCF's rigid bodies, inertias and "
-                "contacts (iiwa7_controller/controller.py:21-22 and :186-190; iiwa7_mjcf/iiwa7_tuned.xml:102-153, "
-                ":164-172 and :174-182). The driver serves raw action.ctrl; no sensor, noise or external "
-                "callback/plugin model is claimed, so F2 is not claimed",
-                "engine is MuJoCo: the clone imports mujoco (iiwa7_controller/controller.py:29) and leaves the "
-                "integration to the caller as mujoco.mj_step (iiwa7_controller/controller.py:21-22 and :186-190); "
-                "the served bridge loads iiwa7_mjcf/iiwa7_tuned.xml (line 1) and steps it with the installed "
-                "mujoco (sim.lock.json resolves mujoco==3.17.0)",
+                "F1 rigid-body dynamics only: mujoco.mj_step integrates the MJCF's rigid bodies, inertias, "
+                "collision geoms and contacts (iiwa7_mjcf/iiwa7_tuned.xml:68-95, :102-153 and :164-172) and its "
+                "seven general PD actuators (:174-182). The contact parameters (friction and solref/solimp, "
+                "which the model leaves at MuJoCo's defaults), the seven contact excludes and the PD gains, "
+                "forceranges, damping and armature are the model's or the engine's defaults; they are not "
+                "validated against the physical iiwa7. The driver serves raw action.ctrl; no sensor, "
+                "noise or external callback/plugin model is claimed, so F2 is not claimed",
+                "the pinned source does not state which MuJoCo version or build its simulation was run with: the "
+                "clone's demos call mujoco.mj_step (examples/demo_record.py:98) without naming an engine version, "
+                "and the served environment resolves mujoco==3.17.0 from sim.lock.json, which is package metadata "
+                "rather than an upstream statement",
                 "timestep_ms 2.0 is the model's <option timestep=\"0.002\"/> (iiwa7_mjcf/iiwa7_tuned.xml:25); "
                 "the clone's demos additionally run a 30 fps frame skip computed from FPS = 30 and "
-                "model.opt.timestep (examples/demo_record.py:71-75; examples/demo_ee_control.py:97-110), which "
-                "the served bridge does not apply: it issues one mj_step per tick",
+                "model.opt.timestep (examples/demo_record.py:71-75; examples/demo_ee_control.py:97-110), but the "
+                "served bridge applies no separate control period or frame skip: a step command's ticks input "
+                "repeats the 2 ms mj_step with the same ctrl "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:562-570)",
                 "no wall-clock pacing: the clone states no realtime factor for the served backend; its "
                 "interactive viewer sleeps to a control rate (examples/demo_spacemouse_teleop.py:419-427), but "
-                "the served bridge steps as fast as the caller steps and does not sleep, so realtime_factor 0 "
-                "and clock lockstep describe the served backend",
-                "the clone states no determinism claim or seed control for this simulation: its controller hands "
-                "the step to the caller as mj_step and calls no seed (iiwa7_controller/controller.py:21-22 and "
-                ":186-190), and the served reset is mj_resetData + mj_forward with the class seed ignored "
-                "(iiwa7_controller/controller.py:105-107)",
-                "the served reset restores the model defaults with mj_resetData + mj_forward, not the home "
-                "keyframe (iiwa7_mjcf/iiwa7_tuned.xml:184-190); the examples reset with mj_resetData or "
-                "mj_resetDataKeyframe (examples/demo_square.py:159; examples/demo_record.py:60)",
+                "the served bridge steps as fast as the caller steps and does not sleep "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:562-570), so realtime_factor 0 and clock lockstep describe the "
+                "served backend",
+                "the pinned source states no determinism claim or seed control for this simulation: its demos "
+                "call mujoco.mj_step (examples/demo_record.py:98) and no seed or random function appears on the "
+                "simulation path. The served bridge reports determinism 'none' "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:444-445), stores its configured seed (:103-114), and returns "
+                "that seed from a reset that calls mj_resetData + mj_forward without using it (:523-529); no "
+                "replay comparison was run",
+                "the pinned source does not state the served reset: the bridge calls mj_resetData + mj_forward "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:523-529), restoring qpos=qpos0, qvel=0, ctrl=0 and time=0. "
+                "qpos0 uses the model's ref values J4=+1.5708 and J6=-1.5708 (iiwa7_mjcf/iiwa7_tuned.xml:43-46 "
+                "and :51-54), while the home keyframe qpos is all zeros (:184-190); the reset is the reference "
+                "(vertical) pose, not the home keyframe, and the bridge exposes no keyframe reset",
                 "snapshot_restore true is the SDK MuJoCo bridge's mj_getState/mj_setState integration checkpoint "
-                "(MHS/sdk/src/mhs/bridge/mujoco.py), not an upstream feature; the clone states nothing about "
-                "snapshot or restore",
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:608-617 and :785-812), not an upstream feature; the pinned "
+                "source states nothing about snapshot or restore",
                 "only the card's first model is served: the composite iiwa7_with_gripper.xml (eight actuators, "
                 "the gripper on ctrl[7]) and the standalone robotiq_2f85.xml are not served by this package "
                 "(README.md:188-197)",
-                "no rendering, camera or sensor output is served; the upstream demos render with mujoco.Renderer "
-                "(examples/demo_square.py:203), but the bridge exposes only time, qpos, qvel and ctrl",
+                "no rendering, camera or sensor output is served; the bridge exposes only time, qpos, qvel, ctrl, "
+                "tick, timestep, seed and native_checkpoint (MHS/sdk/src/mhs/bridge/mujoco.py:488-508), while the "
+                "upstream demos render with mujoco.Renderer (examples/demo_square.py:203)",
                 "no physical iiwa7 is modelled and nothing was validated against KUKA hardware, so F3 is not "
                 "claimed",
             ],

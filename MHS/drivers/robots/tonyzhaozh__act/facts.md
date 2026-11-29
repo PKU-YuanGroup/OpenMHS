@@ -37,20 +37,23 @@ interval.
 Fidelity: the class-level `fidelity` in `driver.py` is the fake backend's own contract (F0). The fake is a stand-in
 for the MuJoCo library (fake.py), not MuJoCo: it reads the include-expanded MJCF for the actuator count and control
 ranges and the joint dimensions, but its integration is a placeholder first-order motion, it loads no STL mesh, and it
-resolves no contact, equality or tendon constraint. The model sets no active `<option timestep>`
-(`assets/scene.xml:2` is commented out), so the fake uses the MuJoCo library default step as a placeholder only. The
-`sim` backend is the real `mujoco` library stepping the same model, and `fidelity_by_backend["sim"]` in `driver.py`
-is its own contract (F1): MuJoCo rigid-body dynamics with contacts, a 2 ms physics timestep from the model's absent
-option, no seed control and no wall-clock pacing. The clone names the stack "Mujoco + DM_Control" (`README.md:20`),
-imports `dm_control.mujoco` and loads the scene with `mujoco.Physics.from_xml_path` (`sim_env.py:5`, `:45-46`); its
-control period is `DT = 0.02` s with `n_sub_steps=None` (`constants.py:36`, `sim_env.py:48-49`), which is not the
-physics timestep the served bridge uses. MuJoCo was not importable where the gate ran (no network, no pip), so no
-trajectory was compared with the real engine. The fake gaps are listed in `fidelity`, the simulator's in
-`fidelity_by_backend["sim"]`.
+resolves no contact, equality or tendon constraint. The served model sets no active `<option timestep>`
+(`assets/scene.xml:2` is commented out and would have set 0.0025), so no upstream line states the physics step and the
+fake uses its own 2 ms placeholder. The `sim` backend is the real `mujoco` library stepping the same model, and
+`fidelity_by_backend["sim"]` in `driver.py` is its own contract (F1): MuJoCo rigid-body dynamics with contacts, no
+seed control and no wall-clock pacing. The pinned source does not state the physics timestep: the served MJCF has no
+`<option timestep>` (`assets/bimanual_viperx_insertion.xml:1-53`), the only `<option>` in the included scene is
+commented out (`assets/scene.xml:2`), and the included dependency and arm files set none; `timestep_ms` is therefore 0
+in the override and the bridge reports the effective `model.opt.timestep` at runtime. The clone names the stack
+"Mujoco + DM_Control" (`README.md:20`), imports `dm_control.mujoco` and loads the scene with
+`mujoco.Physics.from_xml_path` (`sim_env.py:5`, `:45-46`); its control period is `DT = 0.02` s with
+`n_sub_steps=None` (`constants.py:36`, `sim_env.py:48-49`), which is not the physics timestep the served bridge uses.
+MuJoCo was not importable where the gate ran (no network, no pip), so no trajectory was compared with the real engine.
+The fake gaps are listed in `fidelity`, the simulator's in `fidelity_by_backend["sim"]`.
 
 The task layer is not served: the bridge exposes the raw 16-value `data.ctrl` and the model's `qpos`/`qvel`, while the
 upstream `BimanualViperXTask` takes a 14-value action and expands each gripper to two finger positions
-(`sim_env.py:58-71`), initialises `START_ARM_POSE` and `BOX_POSE` (`sim_env.py:180-183`), and adds the reward, camera
-images and the 20 s time limit (`sim_env.py:48`).
+(`sim_env.py:23-26`, `:58-71`), initialises `START_ARM_POSE` and `BOX_POSE` (`sim_env.py:175-183`), and adds the reward
+(`sim_env.py:192-229`), camera images (`sim_env.py:104-112`) and the 20 s time limit (`sim_env.py:48`).
 
 Tags: act, aloha, bimanual, insertion, manipulation, mujoco, simulation, viperx

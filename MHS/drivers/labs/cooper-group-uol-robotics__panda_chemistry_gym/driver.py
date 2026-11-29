@@ -180,7 +180,8 @@ class Capping(GymnasiumDriver):
     #: engine pybullet: PyBullet.step runs n_substeps stepSimulation calls on a pybullet BulletClient
     #: (pybullet.py:34,38,51-54).
     #: fidelity_level F1: PyBullet rigid-body dynamics with contacts (Capping_Task.py:206-209 reads contact points;
-    #: pybullet.py:25-44 loads bodies and sets gravity).  No actuator, sensor or noise dynamics are modelled.
+    #: pybullet.py:25-44 creates the BulletClient and sets gravity; Capping_Task.py:43-151 creates the mesh bodies).
+    #: No actuator, sensor or noise dynamics are modelled.
     #: determinism statistical/none: reset(seed) seeds task.np_random (core.py:269-274), but Capping.reset draws its
     #: placement offsets from Python's global random (Capping_Task.py:11,172-173) and the constructor calls reset()
     #: without a seed (core.py:232), so the same seed does not repeat a reset; the offsets are uniform in [0, 0.05).
@@ -217,7 +218,7 @@ class Capping(GymnasiumDriver):
                 "runs 50 PyBullet stepSimulation calls (panda.py:44-62; core.py:139-148; pybullet.py:51-54), and the "
                 "reward reads PyBullet contact points between cap and cap holder (Capping_Task.py:206-209). Actuator "
                 "and sensor dynamics are not modelled: joints are position-controlled with fixed forces "
-                "(panda.py:31-32) and there is no sensor or noise model, so F2 is not claimed",
+                "(panda.py:31-32; pybullet.py:338-343) and there is no sensor or noise model, so F2 is not claimed",
                 "timestep_ms 2.0 is the physics timestep 1/500 s (pybullet.py:39-40); one environment step is 50 "
                 "substeps and therefore a 100 ms control interval (pybullet.py:38,46-54), and timestep_ms names the "
                 "physics step (FID-015)",
@@ -225,9 +226,10 @@ class Capping(GymnasiumDriver):
                 "Capping.reset draws its placement offsets from Python's global random (Capping_Task.py:11,172-173), "
                 "and the constructor calls reset() without a seed (core.py:232), so the same seed does not repeat a "
                 "trajectory; the upstream states no seed control for those offsets",
-                "reset repositions the robot joints and the task object base poses (core.py:269-274; panda.py:95-99; "
-                "Capping_Task.py:169-188); it does not call resetSimulation or rebuild the PyBullet client, and the "
-                "upstream states no full-state checkpoint",
+                "reset is the environment's own episode reset: it repositions the robot joints and the task object "
+                "base poses (core.py:269-274; panda.py:95-99; Capping_Task.py:169-188), but it does not call "
+                "resetSimulation or rewind the PyBullet clock; the upstream's save_state/restore_state are PyBullet "
+                "state ids (core.py:276-287; pybullet.py:60-75), not a state that reset restores",
                 "no wall-clock pacing: realtime_factor 0; step contains no sleep (pybullet.py:51-54). The only sleep "
                 "is render(mode='human') waiting self.dt (pybullet.py:117-119), and the served constructor defaults "
                 "render=False (Capping_PandaTask.py:15-16). The upstream states no wall-clock duration for a step",

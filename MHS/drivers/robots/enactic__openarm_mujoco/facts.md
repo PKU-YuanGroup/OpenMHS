@@ -49,19 +49,31 @@ the upstream MuJoCo engine or a physical arm.
 
 `fidelity_by_backend["sim"]` is the real simulator's contract.  Engine `mujoco`: the launcher imports MuJoCo and
 hands the loaded model and data to `mujoco.viewer.launch` (`src/openarm_mujoco/v2/launch.py:21-22`, `:72-73`,
-`:114-116`).  Level F1: the MJCF declares rigid-body contacts, equalities and position actuators
-(`v1/openarm_bimanual.xml:539-543`, `:547-563`), and the bridge exposes no sensor or noise model, so F2 is not
-claimed.  Determinism `exact` with seed control `none`: the launcher has no seeding code
-(`src/openarm_mujoco/v2/launch.py:30-132`) and the model has no random element (`v1/openarm_bimanual.xml:18-19`);
-the upstream states no determinism guarantee, which the gaps say.  Timestep 1 ms comes from
-`v1/openarm_bimanual.xml:19`; the upstream states no frame-skip or control-decimation constant.  `realtime_factor`
-0 and clock `lockstep` because the driver advances time only inside `cap.world.step.v1`, not on the launcher's
+`:114-116`), and the SDK bridge that this backend actually opens loads the same `v1/scene.xml` with
+`MjModel.from_xml_path` and steps it with `mj_step` (`MHS/sdk/src/mhs/bridge/mujoco.py:164`, `:568`).  Level F1: the
+MJCF declares collision geoms with contact parameters (`v1/openarm_bimanual.xml:46-48`; the floor is
+`v1/scene.xml:38`), equality constraints (`:539-543`) and 16 position actuators (`:547-563`), integrated by the
+engine; the bridge exposes no sensor or noise model, so F2 is not claimed, and the contact parameters (including
+the adjacent-link and hand/finger self-collisions excluded at `v1/openarm_bimanual.xml:575-604`) and the actuator
+parameters are the model file's, not validated against a physical arm, which the first gap records.  Determinism `none` with
+seed control `none`: the clone states no determinism guarantee and has no seeding code
+(`src/openarm_mujoco/v2/launch.py:30-132`), the model has no random element (`v1/openarm_bimanual.xml:18-19`), the
+bridge declares determinism none (`MHS/sdk/src/mhs/bridge/mujoco.py:439-458`), and no same-state repeated-hash
+comparison was run, so exact or seeded repeatability is not claimed.  Timestep 1 ms comes from
+`v1/openarm_bimanual.xml:19`; the bridge reads `model.opt.timestep` and calls `mj_step` once per tick
+(`MHS/sdk/src/mhs/bridge/mujoco.py:178-181`, `:564-569`), and the upstream states no frame-skip or control-decimation
+constant.  `realtime_factor` 0 and clock `lockstep` because the bridge's `mj_step` loop has no sleep and simulated
+time advances only inside `cap.world.step.v1` (`MHS/sdk/src/mhs/bridge/mujoco.py:546-569`), not on the launcher's
 viewer clock (`src/openarm_mujoco/v2/launch.py:114-116`).  Reset `full` restores the model defaults with
-`mj_resetData` + `mj_forward`; the launcher's home-keyframe reset (`src/openarm_mujoco/v2/launch.py:83-90`) is not
-applied, which is a gap.  Snapshot/restore is the SDK bridge's integration-state feature; the upstream states no
-snapshot API.  The sim gaps also record that the clone has no direct `mj_step` call (the managed viewer steps, the
+`mj_resetData` + `mj_forward` (`MHS/sdk/src/mhs/bridge/mujoco.py:524-529`); the launcher's home-keyframe reset
+(`src/openarm_mujoco/v2/launch.py:83-90`) is not applied, which is a gap.  Snapshot/restore is the SDK bridge's
+integration-state feature (`MHS/sdk/src/mhs/bridge/mujoco.py:488-502`, `:785-796`); the upstream states no snapshot
+API.  The sim gaps also record that the pinned source has no direct `mj_step` call (the managed viewer steps, the
 static mode calls only `mj_forward`, `src/openarm_mujoco/v2/launch.py:119-131`), that the five model sensors
-(`v1/openarm_bimanual.xml:606-612`) are not published, and that no physical OpenArm was compared.
+(`v1/openarm_bimanual.xml:606-612`) are not published (the served state is the bridge's time_ms/qpos/qvel/ctrl/tick/
+timestep_ms/seed/native_checkpoint, `MHS/sdk/src/mhs/bridge/mujoco.py:488-506`), that the determinism claim is `none`
+because the clone states no guarantee and no repeated-hash comparison was run, and that no physical OpenArm was
+compared.
 
 ## Safety
 

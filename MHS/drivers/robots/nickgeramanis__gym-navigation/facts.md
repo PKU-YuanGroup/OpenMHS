@@ -46,16 +46,20 @@ snapshot, and was not compared with the upstream environment.
 `fidelity_by_backend["sim"]` is the real simulator's complete contract: engine
 `custom:gym_navigation.envs.navigation_track.NavigationTrack` (Python/NumPy analytic kinematics, no physics engine;
 `navigation_track.py:55-59`, `:62-77`), level F0 (positions and transitions are modelled directly), determinism
-`seeded` with `seed_control` `parameter` (`reset(seed)` calls gymnasium's `Env.reset` at `navigation.py:93`, which
-seeds `self.np_random`; spawn, action noise and sensor noise use it at `navigation_track.py:126-130`, `:55-58` and
-`:75-77`). `timestep_ms` is 0 because the upstream states no step interval: `step` performs one transition
+`none` with `seed_control` `parameter`: every draw in the served reset and step uses `self.np_random`, which
+`reset(seed)` seeds through gymnasium's `Env.reset` (`navigation.py:89-93`; spawn, action noise and sensor noise at
+`navigation_track.py:126-130`, `:55-58` and `:75-77`), so the native trajectory repeats for one seed and action
+sequence; but the MHS Gymnasium bridge's state hash also counts the episode (`mhs/bridge/gymnasium.py:1388-1397`),
+and a reset increments it (`:1862`), so successive resets of one endpoint do not compare, and no whole-path replay
+equality is claimed. `timestep_ms` is 0 because the upstream states no step interval: `step` performs one transition
 (`navigation.py:53-67`) and `render_fps` 30 is a rendering constant only (`navigation.py:36`, `:123`).
 `realtime_factor` 0 and clock `lockstep`: nothing sleeps; only the human renderer calls `Clock.tick`
 (`navigation.py:64-65`, `:123`), and the served `render_mode` is None (`navigation_track.py:39-42`). Reset is `full`
 (`navigation.py:93-97`, `navigation_track.py:118-131`), and no snapshot/restore is offered (the class defines
 `step`, `reset` and `close` only, `navigation.py:53`, `:89`, `:129`). Its gaps also say only track 1 is served, the
-scan is not clamped to its Box, no rendering is opened with `render_mode` None, no physical device was compared and
-F3 is not claimed.
+scan is not clamped to its Box and has no beam width or reflectance model or occluders beyond the walls, no
+rendering is opened with `render_mode` None, no physical device was compared and F3 is not claimed, and the
+same-seed native trajectory is not claimed as whole-path state-hash equality.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

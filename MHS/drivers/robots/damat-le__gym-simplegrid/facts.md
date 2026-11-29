@@ -38,12 +38,15 @@ directly from `.fake:FakeSimpleGridEnv` and ignores `env_module`.
 
 Fidelity contracts (`driver.py`): the class-level `fidelity` is the fake backend's own F0 contract (an analytic pure
 Python stand-in that never calls the upstream transition, with Python's `random.Random` sampling instead of numpy's
-generator); `fidelity_by_backend["sim"]` is the real simulator's F0 contract (`custom:gym_simplegrid.SimpleGridEnv`,
-a Python/NumPy discrete grid state machine with no physics engine, determinism `seeded` with `seed_control`
-`parameter` at `simple_grid.py:68` and `:167-168`, timestep 0 ms because the environment has no time base,
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore). The two backends therefore publish
-different contracts even though both model the same discrete world. The gaps say what each does not model and that no
-physical device was compared.
+generator); `fidelity_by_backend["sim"]` is the real simulator's F0 contract (`custom:gym_simplegrid.envs.SimpleGridEnv`,
+a Python/NumPy discrete grid state machine with no physics engine, determinism `none` with `seed_control` `parameter`:
+`reset(seed)` calls `gymnasium.Env.reset(seed=seed)` at `simple_grid.py:68`, which seeds numpy's generator, and the
+start and goal are sampled from it at `:167-168` and `grid.py:160`, but the Gymnasium bridge's state hash counts the
+episode and tick (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,1862`), so no whole-path replay equality is claimed;
+timestep 0 ms because the environment has no time base, `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
+and restore). The two backends therefore publish different contracts even though both model the same discrete world.
+The gaps say what each does not model, the 200-step TimeLimit of the served registration, and that no physical device
+was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

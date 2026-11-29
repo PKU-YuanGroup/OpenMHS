@@ -161,94 +161,101 @@ class RoboLab(MujocoDriver):
         ],
     }
     #: The real simulator's contract (``--backend sim``).  The sim backend is the MujocoDriver family's real
-    #: ``mujoco`` import: it loads the same committed scene and steps it with ``mujoco.mj_step``.  Each value is
-    #: the upstream line that states it, at the pinned commit; values the upstream does not state are called out
-    #: in the gaps instead of being presented as upstream facts.
+    #: ``mujoco`` import: it loads the same committed scene and steps it with ``mujoco.mj_step``.  Each value cites
+    #: the upstream line that states it, the SDK MujocoBridge for behavior the clone leaves to the served bridge,
+    #: or the sim lock for the pinned engine; where the clone states nothing, the gaps say so rather than
+    #: presenting an engine default as an upstream fact.
     fidelity_by_backend = {
         "sim": {
-            # The upstream imports mujoco (sim/teleop.py:38), loads the scene (sim/teleop.py:195) and steps it
-            # with mujoco.mj_step (sim/teleop.py:366-367).
+            # The upstream imports mujoco (sim/teleop.py:38), loads the scene (sim/teleop.py:195), and the SDK
+            # MujocoBridge loads and steps the same file for the sim backend
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:160-181 and :546-568).
             "engine": "mujoco",
-            # MHS-005 section 2.3: rigid-body dynamics with contacts is F1.  The scene has position actuators and
-            # force limits (scene_blocks.xml:299-315) but no sensor or noise model, so F2 is not claimed; no
-            # physical device was compared, so F3 is not claimed.
+            # MHS-005 section 2.3: rigid-body dynamics with contacts is F1.  The scene has 16 position actuators
+            # and contact/friction parameters (scene_blocks.xml:73, :78-220, :224-297 and :299-315) but no sensor or
+            # noise model, so F2 is not claimed; no physical device was compared, so F3 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                # The upstream seeds only its optional scene scatter: --seed defaults to a fresh OS-entropy
-                # SeedSequence (sim/teleop.py:187), rng = np.random.default_rng(seed) (:188), and each reset
-                # draws a per-episode seed and scatters only under --randomize (sim/teleop.py:244-257).  The
-                # served bridge reset calls mj_resetData + mj_forward and draws no random number; the reset input
-                # seed is accepted by the class contract but the bridge ignores it
-                # (sim/teleop.py:253-257; MHS/sdk/src/mhs/bridge/mujoco.py:522-529).
-                "kind": "exact",
+                # The clone states no determinism claim.  The upstream seeds only its optional --randomize scene
+                # scatter (sim/teleop.py:183-188 and :244-257); the served reset is mj_resetData + mj_forward and
+                # draws no random number (MHS/sdk/src/mhs/bridge/mujoco.py:526-529), and cap.world.reset.v1 accepts
+                # a seed for the class contract but the bridge does not use it (families.py:2100-2104).  The bridge
+                # publishes determinism none (MHS/sdk/src/mhs/bridge/mujoco.py:444-445), and no same-state
+                # repeated-hash or replay comparison was run, so no exact or seeded claim is made.
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "the upstream seeds only its optional --randomize scene scatter: the master seed "
-                         "defaults to a fresh OS-entropy SeedSequence (sim/teleop.py:187), np.random.default_rng "
-                         "draws per-episode seeds (sim/teleop.py:188 and :244-257), and reset_scene scatters only "
-                         "under --randomize (sim/teleop.py:250-257). The served backend loads the committed scene: "
-                         "reset is mj_resetData + mj_forward, draws no random number, and cap.world.reset.v1 "
-                         "accepts a seed that the MuJoCo bridge does not use, so seed_control is none. The same "
-                         "model and ctrl sequence therefore repeat mj_step on the same MuJoCo build; MuJoCo's "
-                         "floating-point results can differ across builds and platforms.",
+                "notes": "the clone states no determinism claim and no same-state repeated-hash or replay "
+                         "comparison was run. The upstream seeds only its optional --randomize scene scatter "
+                         "(sim/teleop.py:187-188 and :244-257), which this package does not serve; the served reset "
+                         "is mj_resetData + mj_forward, draws no random number, and ignores the reset seed the class "
+                         "contract accepts (MHS/sdk/src/mhs/bridge/mujoco.py:444-445 and :526-529). The bridge "
+                         "therefore publishes determinism none; MuJoCo results are not claimed bit-identical across "
+                         "builds or platforms.",
             },
-            # The scene states no timestep (scene_blocks.xml:4 carries only the integrator; sim/scene.py:473
-            # sets only the integrator).  2.0 ms is MuJoCo's library default, which the bridge reads and the
-            # upstream teleop also relies on when it computes substeps from model.opt.timestep
-            # (sim/teleop.py:268).  The upstream states no value, as the gaps say.
-            "timestep_ms": 2.0,
-            # The bridge runs one mj_step per tick and sleeps nowhere, so the served simulator is not paced.
-            # The upstream teleop itself runs a 100 Hz loop with physics_substeps = max(1, round(rate.dt /
-            # model.opt.timestep)) mj_step calls per tick (sim/teleop.py:264-268) and rate.sleep() (:385-386);
-            # that teleop loop is not served.
+            # timestep_ms is not declared here: the pinned source states no physics timestep (scene_blocks.xml:1-317,
+            # sim/scene.py:463-473 and sim/teleop.py:268, searched); the bridge reads the effective
+            # model.opt.timestep at run time (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and reports it.  See the gap.
+            # The bridge runs one mj_step per tick and sleeps nowhere, so the served simulator is not paced
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568).  The upstream teleop's 100 Hz loop and rate.sleep()
+            # (:385-386) are not served.
             "realtime_factor": 0,
-            # mjData.time advances only inside mj_step (sim/teleop.py:366-367), and the bridge's step loop is the
-            # only clock; there is no background loop.
+            # mjData.time advances only inside the served step's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568); there is no background loop.
             "clock": "lockstep",
             # The bridge calls mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-528); upstream
             # reset starts with mj_resetData (sim/teleop.py:253) and calls mj_forward (:257 and :262).
             "reset": "full",
-            # The MuJoCo bridge restores with mj_getState/mj_setState
-            # (MHS/sdk/src/mhs/bridge/mujoco.py:500-503 and :635-812).  The upstream teleop states no
-            # snapshot/restore method; this value is the driver's served mechanism, not an upstream feature.
+            # The MuJoCo bridge restores the integration state with mj_getState/mj_setState
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:500-503, :608-617 and :785-812).  The upstream teleop states no
+            # snapshot/restore method; this value is the served bridge's mechanism, not an upstream feature.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics with contacts, stepped by mujoco.mj_step (sim/teleop.py:366-367); the "
-                "scene's 16 position actuators are the MJCF's (scene_blocks.xml:299-315), but no sensor or noise "
-                "model is present, so F2 is not claimed",
-                "the 16 actuators are the MJCF's ideal position servos with fixed gains and force limits "
-                "(scene_blocks.xml:299-315); motor electrical or thermal dynamics, backlash, compliance, cable "
-                "effects and sensor noise are not modelled",
+                "F1 rigid-body dynamics with contacts, stepped by mujoco.mj_step "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:546-568); the scene's 16 general position actuators are the "
+                "MJCF's (scene_blocks.xml:299-315), and the scene has no <sensor> element or noise model (searched "
+                "scene_blocks.xml:1-317), so F2 is not claimed",
+                "the 16 general actuators are the MJCF's position servos with fixed gains (scene_blocks.xml:"
+                "300-315) and force limits (the arm joints' actuatorfrcrange at :82-163 and the four gripper "
+                "actuators' forcerange at :306-307 and :314-315); motor electrical or thermal dynamics, backlash, "
+                "compliance, cable effects and sensor noise are not modelled",
                 "the engine is MuJoCo: the upstream imports mujoco (sim/teleop.py:38), loads the scene with "
-                "MjModel.from_xml_path (sim/teleop.py:195), and the served backend is the SDK's MuJoCo bridge over "
-                "the same committed scene; the upstream teleop loop, IK, controller, WebXR server, capture and "
-                "training stack are not served",
-                "the scene states no timestep: scene_blocks.xml:4 carries only the integrator and sim/scene.py:473 "
-                "sets only the integrator, so timestep_ms 2.0 is MuJoCo's library default, not a value the upstream "
-                "states; the upstream teleop also reads model.opt.timestep (sim/teleop.py:268), and sim.lock.json "
-                "records mujoco==3.17.0",
-                "the upstream teleop runs a 100 Hz control loop (sim/teleop.py:264) and issues physics_substeps = "
-                "max(1, round(rate.dt / model.opt.timestep)) mj_step calls per tick (sim/teleop.py:268), i.e. five "
-                "2 ms physics steps per 10 ms control tick at these values, then rate.sleep() (:385-386); the served "
-                "bridge issues one mj_step per tick and does not pace, so realtime_factor is 0 and clock is lockstep",
-                "the upstream seeds only its optional --randomize scene scatter (sim/teleop.py:187-188 and "
+                "MjModel.from_xml_path (sim/teleop.py:195), and the served sim backend is the SDK's MuJoCo bridge "
+                "over the same committed scene (MHS/sdk/src/mhs/bridge/mujoco.py:160-181); the upstream teleop "
+                "loop, IK, controller, WebXR server, capture and training stack are not served",
+                "the pinned source does not state the physics timestep: scene_blocks.xml:1-317 (searched) has no "
+                "<option timestep> (line 4 sets only the integrator), sim/scene.py:463-473 (searched) sets only the "
+                "integrator, and sim/teleop.py:268 reads model.opt.timestep without a number; the MuJoCo bridge "
+                "reads the effective model.opt.timestep at run time (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and "
+                "reports it in the world state, and sim.lock.json:38 pins mujoco==3.17.0, so no static timestep is "
+                "declared from the clone",
+                "the upstream teleop runs a 100 Hz control loop (sim/teleop.py:264) and computes physics_substeps = "
+                "max(1, round(rate.dt / model.opt.timestep)) (sim/teleop.py:268), then rate.sleep() (:385-386); that "
+                "loop is not served.  The served bridge issues one mj_step per tick and does not sleep "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:564-570), so there is no wall-clock pacing: realtime_factor is 0 "
+                "and clock is lockstep.  The pinned source states no timestep, so the upstream substep count is not "
+                "evaluated here",
+                "the upstream seeds only its optional --randomize scene scatter (sim/teleop.py:183-188 and "
                 ":244-257); the served reset is mj_resetData + mj_forward and draws no random number, so "
-                "cap.world.reset.v1 accepts a seed that the MuJoCo bridge does not use (seed_control none)",
+                "cap.world.reset.v1 accepts a seed that the MuJoCo bridge does not use (seed_control none).  The "
+                "clone states no determinism claim and no same-state repeated-hash or replay comparison was run, so "
+                "the contract claims neither exact nor seeded determinism; the bridge publishes determinism none "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:444-445)",
                 "the served reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-528); the "
                 "upstream reset also clears the controller state and, under --randomize, scatters the task objects "
                 "(sim/teleop.py:250-262), which this package does not serve",
                 "snapshot_restore true is the MuJoCo bridge's mj_getState/mj_setState codec "
-                "(MHS/sdk/src/mhs/bridge/mujoco.py:500-503 and :635-812), not an upstream teleop feature; the "
-                "upstream states no snapshot/restore method",
-                "the model has head, left_wrist and right_wrist cameras (scene_blocks.xml:74, :104 and :155) and a "
-                "skybox visual backdrop, but the bridge serves the cap.world.* integration state and ctrl vector "
-                "only; no camera stream, rendering or sensor read is exposed",
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:500-503, :608-617 and :785-812), not an upstream teleop feature; "
+                "the upstream states no snapshot/restore method",
+                "the model has head, left_wrist and right_wrist camera elements (scene_blocks.xml:74, :104 and "
+                ":155) and a skybox visual backdrop, but the bridge serves the cap.world.* integration state and "
+                "ctrl vector only (MHS/sdk/src/mhs/bridge/mujoco.py:467-508); no camera stream, rendering or "
+                "sensor read is exposed",
                 "contact, friction, actuator gain/force, mesh and inertia parameters are those of the committed "
-                "MJCF (scene_blocks.xml:78-163, :178-199 and :299-315) and were not identified or validated against a "
-                "physical TRLC DK1; no physical device was compared, so F3 is not claimed",
+                "MJCF (scene_blocks.xml:73, :78-220, :224-297 and :299-315), including the <contact> exclusions at "
+                ":224-297, and were not identified or validated against a physical TRLC DK1; no physical device "
+                "was compared, so F3 is not claimed",
                 "only the card's models[0], the blocks scene, is served; the dishes scene (scene_dishes.xml) and "
                 "the upstream teleop, WebXR, capture and training stacks are not part of this driver",
-                "this contract is the sim backend only. The fake backend is the separate F0 stand-in and was not "
-                "compared with this simulator",
             ],
         },
     }

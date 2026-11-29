@@ -53,19 +53,29 @@ environment.
 
 `fidelity_by_backend["sim"]` is the REAL simulator's own complete contract: engine MuJoCo (`MjModel`/`MjData` at
 `basic_magbot_env.py:292-294`, `mujoco.mj_step` at `basic_single_agent_env.py:227-230`), fidelity level F1 (rigid-body
-dynamics with contacts; the impedance controller at `state_based_global_pushing_env.py:300-311` and `:878-893` and the
-Gaussian observation noise at `:1178-1179` and `:1211-1212` are not claimed as a validated F2 actuator/sensor model),
-determinism `seeded` with `seed_control` `parameter` (`reset(seed)` calls gymnasium `Env.reset` and reseeds
-`rng_noise` at `basic_single_agent_env.py:134-140`; the reset samples the mover start, object start and object goal
-from `np_random` at `state_based_global_pushing_env.py:688-728`), timestep 40 ms (one environment step runs
-`num_cycles` 40 at `state_based_push_box_env.py:96` and `basic_single_agent_env.py:227`, each a 0.001 s MuJoCo step at
-`basic_magbot_env.py:1340`; the physics timestep is 1 ms), `realtime_factor` 0 (the step loop calls `mj_step` and
-`render` without sleeping, `basic_single_agent_env.py:227-256`), clock `lockstep`, reset `full`
-(`basic_single_agent_env.py:134-159`; `state_based_global_pushing_env.py:688-740`), and no snapshot/restore (the
-served lifecycle is `reset` at `basic_single_agent_env.py:116`, `step` at `:181` and `close` at
-`basic_magbot_env.py:358`; the clone defines no `get_state`/`set_state` and the package configures no checkpoint
-profile). Its gaps say what the simulator does not model, that the source states no bit-exact replay guarantee or
-wall-clock duration, and that no physical MagBot was compared (so F3 is not claimed).
+dynamics with contacts; the ideal impedance controller at `state_based_global_pushing_env.py:300-311` and `:878-893` and
+the ideal position/velocity plus Gaussian observation noise at `:1178-1179` and `:1211-1212` are not calibrated F2
+actuator/sensor dynamics), determinism `none` with `seed_control` `parameter` (`reset(seed)` calls gymnasium
+`Env.reset` and reseeds `rng_noise` at `basic_single_agent_env.py:134-140`, the reset samples the mover start, object
+start and object goal from `np_random` at `state_based_global_pushing_env.py:688-728`, and `cap.world.seed.v1` stores
+the seed for the next reset at `MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1435`; however, the Gymnasium bridge's state
+hash includes an incrementing episode counter at
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395` and `:1862`, so successive seeded resets of one endpoint do not
+produce identical state hashes, and the source states no bit-exact replay guarantee), timestep 1 ms (the generated
+model's default option at `basic_magbot_env.py:1340` sets `timestep="0.001"` s and `cycle_time` is
+`model.opt.timestep` at `:297` (the served constructor passes `custom_model_xml_strings=None` at
+`state_based_global_pushing_env.py:220`); one environment step runs `num_cycles` 40 at `state_based_push_box_env.py:96` and
+`basic_single_agent_env.py:227`, a 40 ms control period that is not the timestep), `realtime_factor` 0 (the step loop
+calls `mj_step` and `render` without sleeping, `basic_single_agent_env.py:227-256`), clock `lockstep` (only
+commands advance it; `MHS/spec/05-fidelity.md:77`), reset `full`
+(`basic_single_agent_env.py:134-159`; `state_based_global_pushing_env.py:688-740`), and no snapshot/restore (this
+driver declares no `checkpoint_by_backend`, and the Gymnasium bridge serves protocol snapshots only with an explicit
+profile, `MHS/sdk/docs/gym-checkpoints.md:3` and `:32`; the clone lifecycle is `reset` at
+`basic_single_agent_env.py:116`, `step` at `:181` and `close` at `basic_magbot_env.py:358`). Its gaps add that the
+mover is driven by an ideal impedance controller and the observation is ideal position/velocity plus Gaussian noise,
+that a reset without a seed does not reseed the RNG streams, that no determinism is claimed because of the bridge's
+episode counter, that the source states no wall-clock duration or bit-exact solver guarantee, that rendering is not
+served, and that no physical MagBot was compared (so F3 is not claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

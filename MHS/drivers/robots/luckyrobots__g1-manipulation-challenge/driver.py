@@ -172,42 +172,54 @@ class LuckyRobotsG1(MujocoDriver):
             #: the served model is the MJCF scene g1_table_red_block (scene.xml:1) with its g1.xml include (:8).
             "engine": "mujoco:g1_table_red_block",
             #: F1: mj_step integrates the model's rigid bodies and contacts (g1.xml:1-6; scene.xml:1, :8, :38-39,
-            #: :49-92) with the model's position actuators (g1.xml:400-449).  Not F2: the served state has no
-            #: actuator, sensor or noise model beyond those model parameters.
+            #: :49-92) with the model's position actuators (g1.xml:400-449).  Not F2: the served observation is
+            #: time/qpos/qvel and the world state adds ctrl, tick, timestep_ms, seed and the native checkpoint; it
+            #: exposes no sensor reading or noise value.  The MJCF's four IMU sensors with cutoff/noise
+            #: (g1.xml:459-464) are compiled but not returned.
             "fidelity_level": "F1",
-            #: The clone calls no seed and contains no RNG (run.py and the MJCF files state none).  run.py's loop is
-            #: wall-clock-paced (run.py:659-669), so it makes no exact or seeded replay claim either.  The served
-            #: reset is mj_resetData and ignores cap.world.reset.v1's seed.
+            #: The MuJoCo bridge advertises determinism "none" (MHS/sdk/src/mhs/bridge/mujoco.py:444-460): a state
+            #: API does not establish RNG or callback completeness, so no exact or seeded claim is made.  The
+            #: pinned source states no determinism claim and no seed control either: run.py:1-697 and the MJCF
+            #: files contain no seed handling or RNG call that selects the physics (the four IMU sensors declare
+            #: noise, g1.xml:459-464, but sensor readings are not exposed).  The served reset calls mj_resetData
+            #: and ignores cap.world.reset.v1's seed.
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone states no determinism claim or seed control for the MJCF physics: run.py and "
-                         "the model files contain no seed or RNG code, and the upstream loop advances by wall time "
-                         "(run.py:659-669). The bridge's reset restores the model defaults with mj_resetData and "
-                         "ignores cap.world.reset.v1's seed, so no seed selects or replays a trajectory",
+                "notes": "the MuJoCo bridge advertises determinism none because a state API does not establish "
+                         "RNG or callback completeness; the pinned source states no determinism claim or seed "
+                         "control either: run.py:1-697 and the MJCF files contain no seed handling or RNG call "
+                         "that selects the physics (the four IMU sensors declare noise, g1.xml:459-464, but "
+                         "sensor readings are not exposed), and the served reset restores the model defaults "
+                         "with mj_resetData and ignores cap.world.reset.v1's seed; no seed selects or replays "
+                         "a trajectory",
             },
             #: The model's <option timestep="0.005"> (g1.xml:4) is the 5 ms physics step; run.py sets the same value
-            #: (run.py:527) and the bridge reads model.opt.timestep.
+            #: (run.py:527) and the bridge reads model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:179-181,
+            #: :564-570).
             "timestep_ms": 5.0,
             #: The upstream loop is wall-clock-paced (run.py:659-669), but that loop is not the served backend: the
-            #: MuJoCo bridge calls mj_step synchronously in lockstep.  0 is the deployed lockstep factor (FID-013).
+            #: MuJoCo bridge calls mj_step synchronously and never sleeps (MHS/sdk/src/mhs/bridge/mujoco.py:546-570).
+            #: 0 is the deployed lockstep factor (FID-013).
             "realtime_factor": 0,
-            #: Simulated time advances only inside the served mj_step; the upstream loop advances it inside the same
-            #: step (run.py:663-669).
+            #: Simulated time advances only inside the served mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:564-570); the
+            #: upstream loop advances sim_time after the same mj_step (run.py:663-669).
             "clock": "lockstep",
             #: The bridge reset is mj_resetData + mj_forward and restores the full model defaults (qpos, qvel, ctrl,
-            #: time).  The upstream run.py reset writes a custom pose and clears its controller state
-            #: (run.py:637-655), so the upstream task reset is not the served full reset.
+            #: time; MHS/sdk/src/mhs/bridge/mujoco.py:522-529).  The upstream run.py reset writes a custom pose and
+            #: clears its controller state (run.py:637-655), so the upstream task reset is not the served full reset.
             "reset": "full",
             #: The real mujoco module provides mj_getState/mj_setState/mj_stateSize, so the bridge restores
-            #: mjSTATE_INTEGRATION.  The clone states nothing about snapshot/restore.
+            #: mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:635-670, :785-812).  The pinned source states
+            #: nothing about snapshot/restore, so upstream does not validate the checkpoint profile.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics with contacts: mj_step integrates the scene's rigid bodies and contacts "
                 "(g1.xml:1-6; scene.xml:1, :8, :38-39, :49-92) with the model's position actuators "
-                "(g1.xml:400-449). F2 is not claimed: there is no actuator, sensor or noise model beyond the "
-                "MJCF's kp/kv, armature and actuatorfrcrange values (g1.xml:93-382, :401-449), and the served state "
-                "exposes only time, qpos, qvel, ctrl and the checkpoint",
+                "(g1.xml:400-449). F2 is not claimed: the served observation is time, qpos and qvel and the world "
+                "state adds ctrl, tick, timestep_ms, seed and the native checkpoint, so no sensor reading, actuator "
+                "force or noise value is exposed; the MJCF's four IMU sensors with cutoff/noise (g1.xml:459-464) "
+                "are compiled but not returned",
                 "the served deployment loads scene.xml directly and does not run run.py's set_armature "
                 "(run.py:485-505, called at :528), which overwrites model.dof_armature for the 29 body joints; the "
                 "MJCF's own armature values (g1.xml:93-382) are what the served model uses",
@@ -215,22 +227,28 @@ class LuckyRobotsG1(MujocoDriver):
                 "run.py decimates the policy by 4 (decimation = 4, run.py:623) and updates the target every fourth "
                 "physics step (run.py:664-669), a 20 ms control period; cap.world.step.v1 applies the action at "
                 "every 5 ms tick and does not run that decimation",
-                "no wall-clock pacing in the served backend: realtime_factor 0 and clock lockstep; the upstream "
-                "runner paces its loop to wall time (run.py:659-669, max_catchup 0.05), but that loop is not served",
-                "the clone states no determinism claim or seed control: run.py and the MJCF contain no seed or RNG "
-                "code, and the upstream loop advances by wall time (run.py:659-669); the served reset ignores "
-                "cap.world.reset.v1's seed, so no seeded or exact replay is claimed",
-                "reset is full for the served bridge (mj_resetData + mj_forward). The upstream run.py reset writes a "
-                "custom pose (x -0.6, z 0.76 and model_config.json joint positions) and clears the controller "
-                "state (run.py:637-655), so the upstream task reset is not served",
+                "no wall-clock pacing in the served backend: realtime_factor 0 and clock lockstep; the bridge's "
+                "step loop calls mj_step without a sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), while the "
+                "upstream runner paces its loop to wall time (run.py:659-669, max_catchup 0.05), but that loop is "
+                "not served",
+                "the pinned source states no determinism claim or seed control: run.py:1-697 and the MJCF files "
+                "contain no seed handling or RNG call that selects the physics (the four IMU sensors declare noise, "
+                "g1.xml:459-464, but sensor readings are not exposed); the served reset calls mj_resetData and "
+                "ignores cap.world.reset.v1's seed, so no seeded or exact replay is claimed",
+                "reset is full for the served bridge (mj_resetData + mj_forward; "
+                "MHS/sdk/src/mhs/bridge/mujoco.py:522-529). The upstream run.py reset writes a custom pose "
+                "(x -0.6, z 0.76 and model_config.json joint positions) and clears the controller state "
+                "(run.py:637-655), so the upstream task reset is not served",
                 "snapshot_restore is the bridge's native MuJoCo checkpoint (mj_getState/mj_setState/"
-                "mj_stateSize, mjSTATE_INTEGRATION); the clone states no snapshot or restore procedure",
+                "mj_stateSize, mjSTATE_INTEGRATION; MHS/sdk/src/mhs/bridge/mujoco.py:635-670, :785-812); the "
+                "pinned source documents no snapshot or restore procedure, so upstream does not validate the "
+                "checkpoint profile",
                 "the 14 finger actuators have no ctrlrange (g1.xml:435-449), so the bridge publishes "
                 "action.ctrl[29] to [42] operator_required; the example overlay's finger joint ranges "
                 "(g1.xml:254-289,347-382) are operator data, not bounds the model states",
                 "the upstream runner's ONNX walker, croucher, rotator and right-reacher policies, the keyboard and "
                 "viewer controller, the grip toggle and the model_config.json action scales, and the RGB cameras "
-                "head_cam, wrist_cam, overhead, side_view and tracking (g1.xml:207, :344; scene.xml:95-96) are "
+                "head_cam, wrist_cam, overhead, side_view and tracking (g1.xml:83, :207, :344; scene.xml:95-96) are "
                 "NOT COVERED; cap.world.step.v1 and cap.world.reset.v1 carry the integration state and actuator "
                 "targets only",
                 "no physical G1 is modelled and no trajectory was compared with hardware: F3 is not claimed",

@@ -18,8 +18,10 @@ The class-level ``fidelity`` is this package's FAKE backend's contract (spec 05-
 Python kinematic stand-in, so its level is F0.  ``fidelity_by_backend["sim"]`` is the real simulator's own contract:
 ``gymnasium.make`` builds FetchSlide-v4, whose MuJoCo model (gymnasium_robotics/envs/assets/fetch/slide.xml:4, physics
 timestep 0.002 s) is stepped with ``mujoco.mj_step(nstep=20)`` (gymnasium_robotics/envs/robot_env.py:341), so F1.
-Every constant and rule cites a line of the clone at the pinned commit (b8da02a89191daf8f004e7f7510ff655f7a90100).
-This package is model-authored and unreviewed: it is checked on the fake backend only.
+Every upstream constant and rule cites a line of the clone at the pinned commit
+(b8da02a89191daf8f004e7f7510ff655f7a90100); bridge behavior that is not upstream code cites
+MHS/sdk/src/mhs/bridge/gymnasium.py.  This package is model-authored and unreviewed: it is checked on the fake
+backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -117,25 +119,33 @@ class FetchSlide(GymnasiumDriver):
             "no physical device is modelled and the model was never validated against one",
         ],
     }
-    #: The sim backend's own contract.  Each value cites the upstream line that states it at the pinned commit.
+    #: The sim backend's own contract.  Each upstream value cites the line that states it at the pinned commit;
+    #: bridge behavior that is not upstream code cites MHS/sdk/src/mhs/bridge/gymnasium.py.
     #: engine: MuJoCo loads the FetchSlide model with mujoco.MjModel.from_xml_path (robot_env.py:293), allocates
     #: mjData (:294) and advances it with mujoco.mj_step(nstep=self.n_substeps) (robot_env.py:341); the model is
-    #: fetch/slide.xml (slide.py:8-9).
-    #: fidelity_level F1: the scene is rigid-body dynamics with contacts; the table and puck geoms carry contact
-    #: friction (slide.xml:19 and :24, slide.py:45).  No actuator, sensor or noise model beyond MuJoCo's defaults is
-    #: served, so F2 is not claimed (spec 05-fidelity section 2.3).
-    #: determinism seeded: reset(seed) calls Gymnasium Env.reset (robot_env.py:177) and the object start
-    #: (fetch_env.py:389-391) and the target (fetch_env.py:155-159) are drawn from self.np_random;
-    #: cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+    #: fetch/slide.xml (slide.py:9).
+    #: fidelity_level F1: the scene is rigid-body dynamics with contacts; the floor, table and puck geoms carry
+    #: MuJoCo contacts and the table and puck carry sliding friction (slide.xml:11, :19 and :24).  The model defines no
+    #: actuators and no <sensor> elements and has no noise model, so F2 is not claimed (spec 05-fidelity section 2.3).
+    #: determinism seeded: reset(seed) forwards the seed through BaseRobotEnv.reset (robot_env.py:177) and
+    #: GoalEnv.reset (core.py:31) to Gymnasium Env.reset, which seeds np_random; the object start
+    #: (fetch_env.py:389-391) and the target (fetch_env.py:155-159) are drawn from that generator, and the served
+    #: step path (robot_env.py:114-152, fetch_env.py:295-360) makes no random draw.  cap.world.seed.v1 stores the
+    #: seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436, :1796-1802), so seed_control is
+    #: parameter.  The bridge's state hash also includes its episode counter (gymnasium.py:1391-1397), so a second
+    #: reset on the same endpoint changes the hash even when the native trajectory repeats; a fresh endpoint with
+    #: the same seed and actions is the replayable case.
     #: timestep_ms 2.0 is the model's physics timestep <option timestep="0.002"> (slide.xml:4).  The control period
     #: is 40 ms: n_substeps=20 (slide.py:178) is applied as mj_step(nstep=20) (robot_env.py:341), and dt is
     #: model.opt.timestep * n_substeps (robot_env.py:338); slide.py:49 states 25 Hz and dt=0.002 s.
     #: realtime_factor 0: step does not sleep; render_fps 25 (robot_env.py:39) is metadata, not pacing.  clock
     #: lockstep: simulated time advances only inside step (robot_env.py:341).
-    #: reset full: reset calls mj_resetData and restores the initial qpos/qvel (robot_env.py:305-315) and then
-    #: resamples the object and the goal (fetch_env.py:375-402, robot_env.py:181).
-    #: snapshot_restore false: the served lifecycle is step (robot_env.py:114), reset (:154) and close (:327);
-    #: there is no get_state or set_state.
+    #: reset full: MujocoFetchEnv._reset_sim calls mj_resetData, restores the initial time/qpos/qvel and then
+    #: resamples the object (fetch_env.py:375-402); BaseRobotEnv.reset resamples the goal (robot_env.py:181).
+    #: snapshot_restore false: this driver configures no checkpoint_by_backend profile, and the Gymnasium bridge
+    #: offers protocol snapshots only with an explicit json_state_v1 profile
+    #: (MHS/sdk/src/mhs/bridge/gymnasium.py:996-997, :1013); the environment defines step (robot_env.py:114),
+    #: reset (:154) and close (:327), not get_state or set_state.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco",
@@ -143,11 +153,17 @@ class FetchSlide(GymnasiumDriver):
             "determinism": {
                 "kind": "seeded",
                 "seed_control": "parameter",
-                "notes": "reset(seed) calls gymnasium Env.reset (robot_env.py:177), which seeds np_random, and the "
-                         "object start (fetch_env.py:389-391) and the target (fetch_env.py:155-159) are drawn from "
-                         "that generator; cap.world.seed.v1 stores the seed for the next reset.  MuJoCo repeats a "
-                         "trajectory for the same build, seed and actions; the fake backend is a separate F0 "
-                         "stand-in drawing from Python's random.Random, so one seed does not replay both.",
+                "notes": "reset(seed) forwards the seed through BaseRobotEnv.reset (robot_env.py:177) and "
+                         "GoalEnv.reset (core.py:31) to Gymnasium Env.reset, which seeds np_random; the object "
+                         "start (fetch_env.py:389-391) and the target (fetch_env.py:155-159) are drawn from that "
+                         "generator, and the served step path (robot_env.py:114-152, fetch_env.py:295-360) makes "
+                         "no random draw.  cap.world.seed.v1 stores the seed for the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436, :1796-1802), so seed_control is "
+                         "parameter.  The MHS state hash also includes the bridge's episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397), so a second reset on the same endpoint "
+                         "changes the hash even when the native trajectory repeats; a fresh endpoint with the same "
+                         "seed and actions is the replayable case.  The fake backend is a separate F0 stand-in "
+                         "drawing from Python's random.Random, so one seed does not replay both.",
             },
             "timestep_ms": 2.0,
             "realtime_factor": 0,
@@ -155,19 +171,24 @@ class FetchSlide(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body dynamics: the server steps the MuJoCo model with mujoco.mj_step(nstep=20) "
-                "(robot_env.py:341) at the model's 0.002 s physics timestep (slide.xml:4) for a 40 ms control "
-                "period (20 x 0.002 s, slide.py:49 and :178); contacts and friction are MuJoCo's (slide.xml:19 "
-                "and :24)",
-                "no actuator, sensor or noise model beyond the model's defaults is claimed, so F2 is not claimed; "
-                "the gripper is blocked closed (block_gripper=True, slide.py:177), so grasping is not modelled",
-                "the physics, contact, friction and actuator parameters are those of "
-                "gymnasium_robotics/envs/assets/fetch/slide.xml; no physical Fetch manipulator was compared and "
-                "no F3 validation is claimed",
+                "rigid-body contacts only: the floor, table and puck carry MuJoCo contacts and the table and puck "
+                "carry sliding friction (slide.xml:11, :19 and :24), and the puck is a rigid cylinder "
+                "(slide.xml:22-25); there is no soft-body, adhesion or contact-deformation model",
+                "the model defines no actuators and no <sensor> elements and has no noise model, so F2 is not "
+                "claimed; the arm is moved by the mocap weld (shared.xml:39), and the gripper is blocked closed "
+                "(block_gripper=True, slide.py:177), so grasping is not modelled",
+                "the physics, contact and friction parameters are those of the FetchSlide model (slide.xml with "
+                "its shared.xml and robot.xml includes); no physical Fetch manipulator was compared and no F3 "
+                "validation is claimed",
                 "no wall-clock pacing: realtime_factor 0; a step advances simulated time only (robot_env.py:341), "
                 "and the source states no wall-clock duration for one step",
-                "snapshot and restore are not offered: the environment defines reset (robot_env.py:154), step "
-                "(:114) and close (:327), not get_state or set_state",
+                "snapshot and restore are not offered: this driver configures no checkpoint_by_backend profile "
+                "for the sim backend, and the environment defines reset (robot_env.py:154), step (:114) and close "
+                "(:327), not get_state or set_state (MHS/sdk/src/mhs/bridge/gymnasium.py:996-997, :1013)",
+                "the pinned source does not state that MuJoCo's contact solve is bit-reproducible across builds "
+                "or threads, and no replay comparison of the sim backend was run; the determinism claim rests on "
+                "the seeded reset draws and the absence of random draws in step (searched robot_env.py:114-152, "
+                ":341, fetch_env.py:295-360 and slide.xml:1-32)",
             ],
         },
     }

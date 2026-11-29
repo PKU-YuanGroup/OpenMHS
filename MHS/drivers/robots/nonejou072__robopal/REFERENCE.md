@@ -83,7 +83,7 @@ Outputs:
 - The model integrates with a timestep of 0.0005 s, the implicitfast integrator and gravity -9.81 m/s^2 (upstream_code: robopal/assets/models/manipulators/DianaMed/DianaMed.xml:6)
 - The arm has seven limited joints: j1 -2.56..2.56 rad, j2 -1.57..1.57, j3 -2.56..2.56, j4 0.0..3.05, j5 -3.05..3.05, j6 -3.14..3.14 and j7 -3.14..3.14 (one line per joint) (upstream_code: robopal/assets/models/manipulators/DianaMed/DianaMed.xml:24-53)
 - The seven motors a1..a7 command those joints and their ctrlrange is -80.0 to 80.0 (upstream_code: robopal/assets/models/manipulators/DianaMed/DianaMed.xml:70-76)
-- The arm geoms are visual only (contype 0, conaffinity 0) except the collision geom of the last link, so the template model has almost no contacts (upstream_code: robopal/assets/models/manipulators/DianaMed/DianaMed.xml:22)
+- The arm geoms are visual only (contype 0, conaffinity 0) except the collision geom of the last link, so the template model has almost no contacts (upstream_code: robopal/assets/models/manipulators/DianaMed/DianaMed.xml:21-56)
 - The DrawerCubeEnv manipulation environment builds its robot from the DianaDrawerCube class by default (upstream_code: robopal/envs/manipulation_tasks/demo_cube_drawer.py:9-18)
 - DianaDrawerCube derives from DianaMed, the robot class whose manipulator is the DianaMed template (upstream_code: robopal/robots/diana_med.py:129)
 - A robot class splices its manipulator, gripper and scene into one MJCF model with RobotGenerator and saves that model for the environment (upstream_code: robopal/robots/base.py:53-70)

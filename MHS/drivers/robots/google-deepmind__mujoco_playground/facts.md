@@ -56,22 +56,25 @@ as metadata of the bridge and does not seed a random draw.
   library: the upstream imports it (`acrobot.py:22`) and loads the MJCF into `mujoco.MjModel` (`acrobot.py:64-67`),
   and this package's `sim` backend (omitted from `backends`) leaves `native` None, so the SDK's MuJoCo bridge imports
   the real module and steps the same file with `mujoco.mj_step`. The level is F1 (rigid-body dynamics), with contact
-  and actuator fidelity as gaps: the model disables its constraint solver (`acrobot.xml:19`) and its only actuator is
-  the simple motor with `ctrlrange="-1 1"` (`acrobot.xml:41`). The timestep is 10 ms: `acrobot.xml:18` states it, and
-  the environment writes `sim_dt` (default 0.01, `acrobot.py:35`) into `model.opt.timestep` (`acrobot.py:67`);
-  `ctrl_dt` 0.01 (`acrobot.py:34`) and `sim_dt` 0.01 give `n_substeps` 1 (`mjx_env.py:299-301`), and the default
-  config also sets `action_repeat` 1 (`acrobot.py:37`), so one control step is one 10 ms physics step.
-  `realtime_factor` is 0 and the clock is `lockstep`: `mjx_env.step` is a `jax.lax.scan` over `mjx.step` with no
-  sleep (`mjx_env.py:190-201`; `acrobot.py:105`) and only a step call advances simulated time. Reset is `full`
+  and actuator fidelity as gaps: the served model disables its constraint solver (`acrobot.xml:19`) and its only
+  actuator is the simple motor with `ctrlrange="-1 1"` (`acrobot.xml:41`). The timestep is 10 ms: the served MJCF
+  states `<option timestep="0.01"/>` (`acrobot.xml:18`), which the bridge reads from `model.opt.timestep`, so one tick
+  is one 10 ms physics step. The upstream environment reaches the same value by writing `sim_dt` (default 0.01,
+  `acrobot.py:35`) into `model.opt.timestep` (`acrobot.py:67`); `ctrl_dt` 0.01 (`acrobot.py:34`), `n_substeps` 1
+  (`mjx_env.py:299-301`) and `action_repeat` 1 (`acrobot.py:37`) make its control step one 10 ms physics step too.
+  `realtime_factor` is 0 and the clock is `lockstep`: the served bridge has no pacing and only a command advances
+  simulated time; upstream, `mjx_env.step` is a `jax.lax.scan` over `mjx.step` with no sleep (`mjx_env.py:190-201`;
+  `acrobot.py:105`), and the acrobot environment states no wall-clock pacing or clock mode. Reset is `full`
   (`mj_resetData` + `mj_forward` restores every model default); snapshot/restore is the bridge's integration-state
-  codec. Determinism is `none` with `seed_control` `none`: the clone states no determinism claim, its only random
-  draw is the environment's reset (`jax.random.uniform` of qpos from -pi to pi, `acrobot.py:80-85`), and the served
+  codec. Determinism is `none` with `seed_control` `none`: the acrobot environment states no determinism claim, its
+  only random draw is its reset (`jax.random.uniform` of qpos from -pi to pi, `acrobot.py:80-85`), and the served
   raw-model reset takes no rng, so no seed selects a trajectory. The sim gaps also state that the upstream
   environment is stepped through MJX with `impl="warp"` (`acrobot.py:39` and `:68-70`) while this package steps the
   raw MJCF with the C MuJoCo library, that the environment's observation, reward and NaN terminator are not served,
-  that the engine version comes from `sim.lock.json` rather than the clone (`pyproject.toml:24-38` states only
-  `mujoco>=3.6.0`), that the source states no wall-clock pacing or clock mode, and that no physical device was
-  compared (F3 is not claimed).
+  that the engine version comes from `sim.lock.json` rather than the clone (`pyproject.toml:33-34` states only the
+  minima `mujoco-mjx>=3.6.0` and `mujoco>=3.6.0`), that the acrobot environment and `mjx_env.step` state no
+  wall-clock pacing or clock mode, and that no physical device was compared (F3 is not claimed; the model's damping
+  and mass are its own values, while contact, friction and inertia are MuJoCo's defaults or computed values).
 
 ## Safety
 

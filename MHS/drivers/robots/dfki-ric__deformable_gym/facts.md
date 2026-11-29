@@ -72,18 +72,23 @@ Constrain a simulator installation to `numpy<2`, because `requirements.txt:2` sa
   `full`, no snapshot and restore, and gaps that say the fake has no dynamics (no PyBullet step, contacts,
   deformation, friction, actuator, sensor or noise model) and was never compared with an upstream run;
 * `fidelity_by_backend["sim"]` is the **real simulator's** contract: engine `pybullet`, level F1 (PyBullet
-  rigid-body and deformable soft-body dynamics with contacts), determinism `seeded` with `seed_control` `parameter`
-  (reset passes the seed to gymnasium's `Env.reset`, but the deployed environment uses a `FixedSampler` and draws no
-  random value), `timestep_ms` 10.0 (the control period of one served tick: the 100 Hz `time_step` subsystem makes
-  one environment step run 10 PyBullet steps of the 1 ms physics timestep), `realtime_factor` 0, clock `lockstep`,
-  reset `full` (a default reset does not recreate the PyBullet world; only `options.hard_reset` does), no snapshot
-  and restore, and gaps that say which actuator/sensor models are not validated, that no noise model is stated and
-  that no physical device was compared.
+  rigid-body and deformable soft-body dynamics with contacts), determinism `none` with `seed_control` `none`
+  (reset accepts and passes the seed to gymnasium's `Env.reset`, but the deployed environment uses a `FixedSampler`
+  whose `sample_initial_pose` returns the fixed array without an RNG, so the seed controls no draw; the source
+  states no cross-build bit-exact replay and no repeatability test exists), `timestep_ms` 1.0 (the PyBullet physics
+  timestep: the 100 Hz `time_step` subsystem makes one environment step run to the next trigger, 10 physics steps of
+  1 ms, and the reset pre-runs one physics step, so the first step after a reset runs 9), `realtime_factor` 0, clock
+  `lockstep`, reset `full` (a default reset does not recreate the PyBullet world; only `options.hard_reset` does), no
+  snapshot and restore, and gaps that say which actuator/sensor models are not validated, that no noise model is
+  stated, that determinism is not established and that no physical device was compared.
 
 The sim contract cites the pinned source in the comments beside it; the engine is PyBullet (`BulletSimulation`
 connects a `pybullet_utils` BulletClient whose `stepSimulation` runs in `BulletTiming.step`), the physics timestep is
 `time_delta = 0.001` s in `BaseBulletEnv` (set with `setTimeStep`), and the 100 Hz `time_step` subsystem triggers
-every 10 of those steps.
+every 10 of those steps, so `timestep_ms` is 1.0 and the 10 ms is the control period. `BaseBulletEnv.reset` pre-runs
+one physics step, so the first served step after a reset runs 9 physics steps and later steps 10; a terminating step
+also runs up to 50 further `time_step` triggers in `GraspEnv.calculate_reward`, so its simulated duration exceeds a
+normal tick.
 
 ## Safety
 

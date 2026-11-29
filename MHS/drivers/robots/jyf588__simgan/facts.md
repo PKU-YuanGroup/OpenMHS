@@ -57,17 +57,18 @@ environment (`my_pybullet_envs/__init__.py:34-38`):
 |---|---|---|
 | engine | `pybullet:BulletClient (p.stepSimulation)` | `BulletClient()` at `hopper_env_v3.py:78-80`; `self._p.stepSimulation()` at `:247` |
 | fidelity_level | F1 | PyBullet rigid-body dynamics with gravity (`hopper_env_v3.py:115`), plane contacts (`:165-177`) and substeps (`:243-250`); the direct torque cap (`hopper.py:48-49`, `:124-132`) and uniform noise (`hopper_env_v3.py:233-234`, `:301-302`; `utils.py:102-106`) are modelled, but there is no actuator or sensor dynamics model, so F2 is not claimed |
-| determinism | `seeded`, `seed_control` `parameter` | `seed(seed)` replaces `np_random` (`hopper_env_v3.py:312-315`); reset takes no seed (`:108`), so on a seeded reset the bridge falls back to `env.seed(seed)` and then `env.reset()`; the reset perturbation (`hopper.py:91-96`), action noise (`hopper_env_v3.py:233-234`) and observation noise (`:301-302`) draw from it (`utils.py:102-106`) |
-| timestep_ms | 20.0 | `control_skip=10` (`hopper_env_v3.py:40`) times `_ts = 1/500` s (`:60`) over the loop at `:243-250`; the physics substep is 2 ms |
+| determinism | `seeded`, `seed_control` `parameter` | `seed(seed)` replaces `np_random` (`hopper_env_v3.py:312-315`); reset takes no seed (`:108`), so on a seeded reset the bridge falls back to `env.seed(seed)` and then `env.reset()`; the reset perturbation (`hopper.py:91-96`), action noise (`hopper_env_v3.py:233-234`) and observation noise (`:301-302`) draw from it (`utils.py:102-106`); the bridge's state hash also includes its episode counter (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`, `:1862`), so a second reset on one endpoint changes the hash even when the native trajectory repeats and a fresh endpoint is the replayable case |
+| timestep_ms | 2.0 | `_ts = 1/500` s (`hopper_env_v3.py:60`) is applied with `setTimeStep` (`:114`); one environment step repeats it `control_skip=10` times (`:40`, `:243-250`), so the physics step is 2 ms and the control period is 20 ms |
 | realtime_factor | 0 | `step` sleeps only under `render` (`hopper_env_v3.py:248-249`) and the served constructor is `render=False` (`:77-80`); the clone states no realtime factor or wall-clock step duration |
 | clock | `lockstep` | reset sets `timer = 0` (`hopper_env_v3.py:116`) and step increments it inside the substep loop (`:243-250`); there is no background clock |
-| reset | `full` | `resetSimulation`, `setTimeStep`, gravity, robot/floor rebuild and one settling step (`hopper_env_v3.py:108-121`, `:165-177`, `:184`) |
+| reset | `full` | `resetSimulation`, `setTimeStep`, gravity, robot/floor rebuild and one settling step (`hopper_env_v3.py:108-121`, `:165-177`, `:184`); it does not reseed, so the RNG stream continues unless a seed is supplied |
 | snapshot_restore | false | the class serves `reset` (`hopper_env_v3.py:108`), `step` (`:218`) and `seed` (`:312`) and defines no `get_state`/`set_state` |
 
-The sim `gaps` list the 2 ms physics substep versus the 20 ms bridge tick, the absence of actuator or sensor
-dynamics, no wall-clock pacing, the un-reseeded reset, no snapshot or restore, the `gym.make` truncation wrapper, the
-eleven-value joint observation, and that no physical hopper was compared (F3 not claimed) and the fake was not
-compared with the simulator.
+The sim `gaps` list the 2 ms physics substep (the 20 ms control period is one environment step of `control_skip=10`),
+the absence of actuator or sensor dynamics, no wall-clock pacing, the un-reseeded reset, no snapshot or restore, the
+active `gym.make` TimeLimit at 500 environment steps reported as termination
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1663-1664`), the eleven-value joint-state observation, and that no physical
+hopper was compared (F3 not claimed) and the fake was not compared with the simulator.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the fake

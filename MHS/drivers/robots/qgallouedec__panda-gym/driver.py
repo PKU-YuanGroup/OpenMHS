@@ -141,21 +141,27 @@ class PandaReach(GymnasiumDriver):
     #: Every value below cites the upstream line that states it; where the clone states nothing, the gaps say so.
     #: ``engine``: PyBullet through pybullet_utils' BulletClient (pybullet.py:6-8 and :49), gravity set at :58 and
     #: advanced by ``stepSimulation`` at :66-69.
-    #: ``fidelity_level`` F1: PyBullet integrates the URDF-loaded Panda, the table and the target sphere with
-    #: gravity and contacts (core.py:41-53; reach.py:27-37; pybullet.py:49-58 and :66-69).  The arm joints are
-    #: position-controlled with fixed forces (panda.py:31-41 and :52-70; pybullet.py:333-348); no actuator, sensor
-    #: or noise model is declared, so F2 is not claimed.
-    #: ``determinism``: reset(seed) calls gymnasium Env.reset and gives the task the same numpy generator
-    #: (core.py:276-280), and Reach._sample_goal draws uniformly from it (reach.py:50-53);
-    #: cap.world.seed.v1 stores the seed for the next reset.  The upstream states no bit-exact replay guarantee for
-    #: the PyBullet solver.
-    #: ``timestep_ms`` 40.0: physics timestep 1/500 s (pybullet.py:54) times n_substeps 20 (pybullet.py:28),
-    #: exposed as dt (pybullet.py:61-64); one RobotTaskEnv.step is one PyBullet.step of 20 substeps
-    #: (core.py:316-318; pybullet.py:66-69).
+    #: ``fidelity_level`` F1: PyBullet integrates the URDF-loaded Panda with gravity and contacts against the fixed
+    #: table and plane (core.py:41-53; reach.py:27-37; pybullet.py:49-58, :66-69 and :596-641); the target sphere is
+    #: a ghost with no collision shape (reach.py:30-37; pybullet.py:580-586).  The arm joints are position-controlled
+    #: with fixed forces (panda.py:41 and :52-70; pybullet.py:333-348); actuator gains and response, sensor and noise
+    #: models are not modelled, so F2 is not claimed.
+    #: ``determinism`` none: reset(seed) calls gymnasium Env.reset and gives the task the same numpy generator
+    #: (core.py:276-280), and Reach._sample_goal draws the goal from it (reach.py:50-53); cap.world.seed.v1 stores
+    #: the seed for the next reset, so seed_control is parameter.  But the pinned source states no bit-exact replay
+    #: guarantee and sets no deterministic-overlap or single-thread PyBullet option (searched panda_gym/; the
+    #: client is configured at pybullet.py:49-58), and the bridge state hash includes its episode and tick
+    #: counters (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396, :1860-1863), so identical state hashes from the
+    #: same seed are not established (kind none); no trajectory was repeated here.
+    #: ``timestep_ms`` 2.0: the physics integration step is 1/500 s, set by setTimeStep (pybullet.py:54-55).  One
+    #: RobotTaskEnv.step is one PyBullet.step of n_substeps=20 such steps (pybullet.py:28 and :66-70;
+    #: core.py:316-318), a 40 ms control period exposed as dt (pybullet.py:61-64), not the timestep.
     #: ``realtime_factor`` 0: PyBullet.step loops stepSimulation without sleeping (pybullet.py:66-69).
     #: ``clock`` lockstep: simulated time advances only inside step (core.py:316-318; pybullet.py:66-69).
-    #: ``reset`` full: reset seeds the environment, resets the robot to its neutral joint values and re-samples and
-    #: places the goal (core.py:276-286; panda.py:121-126; reach.py:46-53).
+    #: ``reset`` partial: reset seeds the environment, resets the robot to its neutral joint values and re-samples
+    #: and places the goal (core.py:276-286; panda.py:121-126; reach.py:46-53), but it never calls resetSimulation,
+    #: so the PyBullet client, its clock and caches persist (searched panda_gym/; the only engine setup is
+    #: pybullet.py:49-58).
     #: ``snapshot_restore`` false: the bridge serves no checkpoint profile, and the upstream save_state,
     #: restore_state and remove_state use PyBullet state ids (core.py:288-314; pybullet.py:76-99), not the
     #: get_state/set_state pair the bridge needs.
@@ -164,41 +170,54 @@ class PandaReach(GymnasiumDriver):
             "engine": "pybullet",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset(seed) calls gymnasium Env.reset, then gives the task the same numpy generator "
-                         "(core.py:276-280), and Reach._sample_goal draws uniformly from it (reach.py:50-53). "
-                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. The "
-                         "upstream states no bit-exact replay guarantee for the PyBullet solver, and no trajectory "
-                         "was repeated here",
+                         "(core.py:276-280), and Reach._sample_goal draws the goal from it (reach.py:50-53). "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. But "
+                         "the pinned source states no bit-exact replay guarantee and sets no deterministic-overlap "
+                         "or single-thread PyBullet option (searched panda_gym/; the client is configured at "
+                         "pybullet.py:49-58), and the bridge state hash includes "
+                         "its episode and tick counters (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396, :1860-1863); "
+                         "identical state hashes from the same seed are not established, so the kind is none. No "
+                         "upstream trajectory was repeated here",
             },
-            "timestep_ms": 40.0,
+            "timestep_ms": 2.0,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body dynamics with contacts: PyBullet integrates the URDF-loaded Panda, the table and the "
-                "target sphere with gravity and contacts (core.py:41-53; reach.py:27-37; pybullet.py:49-58 and "
-                ":66-69). The arm is position-controlled with fixed joint forces and no actuator, sensor or noise "
-                "model is declared, so F2 is not claimed (panda.py:52-70; pybullet.py:333-348)",
-                "timestep_ms 40.0 is the control period dt = (1/500 s) * 20 substeps (pybullet.py:28 and :53-64): "
-                "one bridge tick is one environment step (core.py:316-318), which calls PyBullet.step and runs 20 "
-                "physics steps of 1/500 s each (pybullet.py:66-69). The physics timestep itself is 1/500 s",
+                "no F2 actuator, sensor or noise model: PyBullet integrates the URDF-loaded Panda with gravity and "
+                "contacts against the fixed table and plane (core.py:41-53; reach.py:27-37; pybullet.py:49-58, "
+                ":66-69 and :596-641), but the target sphere is created with ghost=True and has no collision "
+                "shape or mass "
+                "(reach.py:30-37; pybullet.py:580-586). The arm is position-controlled with fixed joint forces "
+                "(panda.py:41; pybullet.py:333-348); actuator gains and response, sensor and noise models are not "
+                "modelled, so F2 is not claimed",
+                "timestep_ms 2.0 is the physics integration step: PyBullet sets 1/500 s (pybullet.py:54-55) and one "
+                "bridge tick is one environment step (core.py:316-318) that calls PyBullet.step and runs "
+                "n_substeps=20 physics steps of 1/500 s each (pybullet.py:28 and :66-70). The 40 ms control period "
+                "dt = timestep * n_substeps (pybullet.py:61-64) is not the timestep",
                 "no wall-clock pacing: realtime_factor 0; PyBullet.step runs stepSimulation without sleeping "
                 "(pybullet.py:66-69), and neither reset nor step paces to the wall clock",
-                "reset is the upstream's robot-and-task reset, not a PyBullet resetSimulation: Panda.reset sets the "
-                "neutral joint values (panda.py:121-126) and Reach.reset re-samples and places the goal "
-                "(reach.py:46-53), but the PyBullet client itself is not rebuilt (core.py:276-286)",
+                "reset is partial: it is the upstream's robot-and-task reset, not a PyBullet resetSimulation. "
+                "Panda.reset sets the neutral joint values (panda.py:121-126) and Reach.reset re-samples and places "
+                "the goal (reach.py:46-53), but the PyBullet client itself is not rebuilt and resetSimulation is "
+                "never called (core.py:276-286; searched panda_gym/), so the engine clock and caches persist",
                 "snapshot and restore are not offered: the upstream save_state, restore_state and remove_state use "
                 "PyBullet state ids (core.py:288-314; pybullet.py:76-99), not the get_state/set_state JSON "
                 "checkpoint the bridge serves, and the package configures no checkpoint profile",
                 "rendering (render_mode 'human' or 'rgb_array') is not served by the world capabilities, and "
                 "cap.world.render.v1 is unbound (pybullet.py:101-153; core.py:330-345)",
-                "the upstream states no bit-exact replay guarantee for the PyBullet solver; determinism is seeded "
-                "for the goal draw only (core.py:276-280; reach.py:50-53), and no trajectory was compared with "
-                "another build",
-                "the source states no wall-clock duration for a step or reset, so no wall-clock timing is claimed",
+                "no determinism claim: the reset seed controls only the goal draw (core.py:276-280; reach.py:50-53); "
+                "the pinned source states no bit-exact replay guarantee and sets no deterministic-overlap or "
+                "single-thread PyBullet option (searched panda_gym/; the client is configured at "
+                "pybullet.py:49-58), and the bridge state hash includes its episode "
+                "and tick counters (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396, :1860-1863), so identical state "
+                "hashes from the same seed are not established. No upstream trajectory was run or compared",
+                "the source states no wall-clock duration for a step or reset (searched panda_gym/; PyBullet.step "
+                "and RobotTaskEnv.reset have no duration), so no wall-clock timing is claimed",
                 "no physical Panda or workspace was compared with this simulator: F3 is not claimed",
                 "the fake backend is a separate F0 stand-in and was not compared with this simulator",
             ],

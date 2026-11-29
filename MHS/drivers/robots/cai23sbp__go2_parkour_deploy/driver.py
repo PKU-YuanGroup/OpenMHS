@@ -153,27 +153,30 @@ class Go2Parkour(MujocoDriver):
     #: where the clone states nothing, the gaps say so instead of inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # Engine: the upstream imports mujoco (mujoco_deploy/mujoco_env.py:1), loads the MJCF with
-            # mujoco.MjModel.from_xml_path (:53) and advances it with mujoco.mj_step (:93).
+            # Engine: the served model is the MJCF scene core/go2/scene.xml (core/go2/scene.xml:1); the SDK
+            # MujocoBridge imports the real mujoco module and loads it, as the upstream does
+            # (mujoco_deploy/mujoco_env.py:1, :53), and advances it with mujoco.mj_step (:93).
             "engine": "mujoco",
             # F1: MuJoCo integrates a rigid-body MJCF with contacts. The served scene has a floor
             # (core/go2/scene.xml:19-21) and the go2 model declares collision geoms (core/go2/go2.xml:76-78); the
-            # upstream step writes the computed effort to data.ctrl and calls mj_step
-            # (mujoco_deploy/mujoco_env.py:86-93). No actuator, sensor or noise model beyond the model file is
-            # claimed, so F2 is not claimed.
+            # SDK bridge writes data.ctrl and calls mj_step, and the upstream does the same
+            # (mujoco_deploy/mujoco_env.py:86-93). The model's sensors and sensor noise are not exposed by the
+            # bridge, so no actuator, sensor or noise model beyond the model file is claimed and F2 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                # The clone contains no np.random.seed, random.seed or torch seed call in the simulation path; reset
-                # calls mj_resetData (mujoco_deploy/mujoco_env.py:71-74) and step calls mj_step (:86-93). The bridge's
-                # reset takes no seed either, so no seed selects or replays a trajectory.
+                # The clone contains no seed call in the simulation path; reset calls mj_resetData
+                # (mujoco_deploy/mujoco_env.py:71-74) and step calls mj_step (:86-93). The model declares sensor noise
+                # (core/go2/go2.xml:266-277), but the bridge does not expose sensordata; its reset accepts a seed and
+                # does not use it, so no seed selects or replays a trajectory.
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no seed control and no determinism claim for this simulation: its reset "
                          "calls mj_resetData (mujoco_deploy/mujoco_env.py:71-74) and its step calls mj_step (:86-93) "
-                         "without drawing a random number. The served reset accepts a seed for the class contract "
-                         "but restores the model defaults with mj_resetData and does not use it, so no seed "
-                         "reproduces or selects a trajectory. MuJoCo repeats a run from one state only for a fixed "
-                         "build, model and options, which this clone does not state.",
+                         "without a seed or a Python random draw. The model's sensor noise (core/go2/go2.xml:266-277) "
+                         "affects only sensordata, which the bridge does not expose. The served reset accepts a seed "
+                         "for the class contract but restores the model defaults with mj_resetData and does not use "
+                         "it, so no seed reproduces or selects a trajectory. MuJoCo repeats a run from one state only "
+                         "for a fixed build, model and options, which this clone does not state.",
             },
             # The upstream sets model.opt.timestep from env_cfg.sim.dt (mujoco_deploy/mujoco_env.py:67), but that
             # value is loaded from an external params directory (scripts/go2_deploy.py:15-17) that the clone does
@@ -187,8 +190,9 @@ class Go2Parkour(MujocoDriver):
             # Simulated time advances only inside the served step's mj_step; the upstream viewer loop is not served.
             "clock": "lockstep",
             # The bridge's reset is mj_resetData + mj_forward: the full model defaults (qpos, qvel, ctrl, time), not
-            # the nominal pose/velocity that MujocoEnv.reset writes (mujoco_deploy/mujoco_env.py:71-74) and not the
-            # wrapper's 100 zero steps and stand-up sequence (mujoco_deploy/mujoco_wrapper.py:125-135).
+            # the nominal pose/velocity that MujocoEnv.reset writes (mujoco_deploy/mujoco_env.py:71-74), not the
+            # wrapper's 100 zero steps and stand-up sequence (mujoco_deploy/mujoco_wrapper.py:125-135) and not the
+            # model's home keyframe (core/go2/go2.xml:288-289).
             "reset": "full",
             # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState/mj_stateSize,
             # so the bridge restores mjSTATE_INTEGRATION. The clone states nothing about snapshots.
@@ -196,10 +200,12 @@ class Go2Parkour(MujocoDriver):
             "gaps": [
                 "F1 rigid-body dynamics only: MuJoCo integrates the MJCF and its contacts "
                 "(mujoco_deploy/mujoco_env.py:93; core/go2/scene.xml:19-21; core/go2/go2.xml:76-78). The upstream "
-                "PD effort computation and effort clipping (mujoco_deploy/mujoco_wrapper.py:225-242) and the "
-                "joint/IMU/contact/depth sensor models (mujoco_deploy/mujoco_wrapper.py:48-75) are not part of this "
-                "driver, which serves raw action.ctrl; no actuator, sensor or noise model is claimed, so F2 is not "
-                "claimed",
+                "PD effort computation and effort clipping (mujoco_deploy/mujoco_wrapper.py:225-242) are not part of "
+                "this driver, which serves raw action.ctrl. The model declares joint, actuator-force and IMU sensors "
+                "(core/go2/go2.xml:239-285), including sensor noise (core/go2/go2.xml:266-277), and the upstream adds "
+                "camera, depth and contact sensors (mujoco_deploy/mujoco_wrapper.py:48-75); the bridge exposes no "
+                "sensordata and this contract claims no actuator, sensor or noise model beyond the model file, so F2 "
+                "is not claimed",
                 "the clone states no numeric physics timestep: the upstream assigns model.opt.timestep from "
                 "env_cfg.sim.dt (mujoco_deploy/mujoco_env.py:67), but that configuration is loaded from a logs path "
                 "outside the clone (scripts/go2_deploy.py:15-17) and core/go2/go2.xml:4 states no timestep. The "
@@ -207,15 +213,16 @@ class Go2Parkour(MujocoDriver):
                 "the upstream frame skip is not stated in the clone: MujocoWrapper.step runs the environment "
                 "decimation times per control step (mujoco_deploy/mujoco_wrapper.py:32 and :272), and neither sim.dt "
                 "nor decimation has a numeric value in the clone. This driver advances one mj_step per "
-                "cap.world.step.v1 tick, so the same tick count is a shorter simulated duration than one upstream "
-                "control step",
+                "cap.world.step.v1 tick, so a served tick is one physics step, not the upstream control step that "
+                "runs decimation environment steps",
                 "no wall-clock pacing in the served backend: the upstream MujocoEnv.step sleeps until "
                 "model.opt.timestep has elapsed (mujoco_deploy/mujoco_env.py:90-95), but the SDK MuJoCo bridge does "
                 "not sleep, so realtime_factor 0 and clock lockstep describe the served backend",
                 "the clone states no seed control or determinism claim: the served reset restores the model "
                 "defaults with mj_resetData/mj_forward, not the nominal joint pose and velocity of "
-                "MujocoEnv.reset (mujoco_deploy/mujoco_env.py:71-74) or the wrapper's 100 zero steps and stand-up "
-                "sequence (mujoco_deploy/mujoco_wrapper.py:125-135), and takes no seed that changes a trajectory",
+                "MujocoEnv.reset (mujoco_deploy/mujoco_env.py:71-74), the wrapper's 100 zero steps and stand-up "
+                "sequence (mujoco_deploy/mujoco_wrapper.py:125-135) or the model's home keyframe "
+                "(core/go2/go2.xml:288-289), and takes no seed that changes a trajectory",
                 "snapshot/restore is the SDK bridge's MuJoCo integration-state codec, not a model or upstream "
                 "feature; it does not certify callbacks, plugins, RNG or hardware fidelity",
                 "the served model is the card's models[0], core/go2/scene.xml; the upstream sim2sim entry point "
@@ -224,7 +231,7 @@ class Go2Parkour(MujocoDriver):
                 "the upstream policy, observation history, joystick command, action delay and clipping, and camera, "
                 "depth and contact sensors (mujoco_deploy/mujoco_wrapper.py:48-75, :137-183, :244-282; "
                 "core/deployment_player.py:24-28) are not part of this driver, which exposes only the bridge's "
-                "time, qpos, qvel and ctrl state",
+                "world state (time_ms, qpos, qvel, ctrl, tick, timestep_ms, seed and native_checkpoint)",
                 "no physical GO2 is modelled and nothing was validated against the hardware",
             ],
         },

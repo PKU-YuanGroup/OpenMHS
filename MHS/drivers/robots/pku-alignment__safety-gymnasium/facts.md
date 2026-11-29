@@ -53,14 +53,17 @@ substeps of 2 ms per upstream environment step, the layout RNG, rendering, visio
 
 `fidelity_by_backend["sim"]` is the REAL simulator's contract, served only by `--backend sim`: engine
 `mujoco:mujoco.mj_step (Safety-Gymnasium Point Goal1)` (underlying.py:24,355; world.py:410), level F1 (rigid-body
-dynamics with contacts; point.xml:17-29), determinism `seeded` with `seed_control` `parameter`
-(builder.py:156-159,170-175; random_generator.py:78-80) and `timestep_ms` 20.0: one `Builder.step` runs a binomial
-frameskip of 10 physics steps at probability 1.0 (underlying.py:95-96,345-355) of the point model's 0.002 s physics
-timestep (point.xml:19), so the physics timestep is 2 ms and 20 ms is the control period of one bridge tick. It is
-lockstep with `realtime_factor` 0, reset `full` (builder.py:161-191; underlying.py:295-322) and no snapshot/restore.
-Its gaps say what the real simulator does not model: actuator, sensor and noise dynamics (so not F2), no physical
-Point robot or sensor was compared (so not F3), and the clone states no realtime factor, clock field or snapshot
-binding for the served Builder surface.
+dynamics with contacts; point.xml:17-29), determinism `none` with `seed_control` `parameter`: the upstream reset
+seeds a numpy `RandomState` and the native trajectory repeats for one seed (builder.py:156-159,170-175;
+random_generator.py:78-80), but the Gymnasium bridge's state hash includes an incrementing episode counter
+(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,1862), so no identical-hash claim is made. `timestep_ms` is 2.0,
+the point model's physics timestep (point.xml:19); one `Builder.step` runs a binomial frameskip of 10 physics steps
+at probability 1.0 (underlying.py:95-96,345-355), a 20 ms control period stated in the gaps because the package has
+no operating_notes field. It is lockstep with `realtime_factor` 0, reset `full` (builder.py:161-191;
+underlying.py:295-322) and no snapshot/restore. Its gaps say what the real simulator does not model: actuator, sensor
+and noise dynamics (so not F2), non-colliding task objects and the unconstrained level-1 vase (hazards.py:59-60;
+goal.py:64-65; goal_level1.py:34), no physical Point robot or sensor was compared (so not F3), and the clone states
+no realtime factor, clock field or snapshot binding for the served Builder surface.
 
 ## Safety
 

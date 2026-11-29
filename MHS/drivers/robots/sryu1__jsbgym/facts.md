@@ -54,18 +54,22 @@ Fidelity contracts (`driver.py`):
   contacts, actuator/sensor/noise model, the placeholder observation and reward, the lack of wall-clock pacing and
   rendering, and that the fake was never compared with JSBSim or a physical aircraft.
 - `fidelity_by_backend["sim"]` is the REAL simulator's contract: engine `jsbsim:FGFDMExec` (`simulation.py:39` and
-  `:193`), level F1 for the JSBSim flight dynamics (`README.md:8`), determinism `seeded` with `seed_control`
-  `parameter` (`reset(seed)` passes the seed to gymnasium's `Env.reset` at `environment.py:108`; the served
-  `HeadingControlTask` returns fixed initial conditions at `tasks.py:387-398` and draws no random numbers),
-  `timestep_ms` 1000/60 (the JSBSim integration step: `environment.py:25` and `:234`, `simulation.py:46` and
-  `:151`; one agent interaction is 12 such steps, 200 ms, at `environment.py:35` and `:57`), `realtime_factor` 0
-  (unpaced by default: `simulation.py:50` and `:194-195`; the optional `set_simulation_time_factor` at
-  `simulation.py:209-224` is not called), clock `lockstep` (`tasks.py:150-152`), reset `full` (`environment.py:110`;
-  `tasks.py:450-454`), no snapshot and restore (no `get_state`/`set_state`; `environment.py:70`, `:102` and `:209`),
-  and gaps: the package adds no actuator/sensor/observation-noise model (`tasks.py:147-155` and `:212`), no ground
-  contact is exercised because the landing gear is raised each episode (`tasks.py:216-226`, `simulation.py:246-249`),
-  the upstream states no wall-clock duration for a step or reset, and no physical aircraft was compared, so F2/F3
-  are not claimed.
+  `:193`), level F1 for the JSBSim flight dynamics (`README.md:8`), determinism `none` with `seed_control`
+  `parameter` (`reset(seed)` passes the seed to gymnasium's `Env.reset` at `environment.py:108`, but the served
+  `HeadingControlTask` returns fixed initial conditions at `tasks.py:387-398` and draws no random numbers; the
+  pinned source states no bit-identical replay guarantee and no repeated-run comparison exists, so determinism is
+  a gap), `timestep_ms` 1000/60 (the JSBSim integration step: `environment.py:234` — the served `NoFGJsbSimEnv`
+  value, the base class having the same default at `:25` — and `simulation.py:46` and `:151`; one agent interaction
+  is 12 such steps, 200 ms, at `environment.py:35` and `:57`), `realtime_factor` 0 (unpaced by default:
+  `simulation.py:50` and `:194-195`; the optional `set_simulation_time_factor` at `simulation.py:209-224` is not
+  called), clock `lockstep` (`tasks.py:150-152`), reset `full` (`environment.py:109-115`; `tasks.py:450-454`), no
+  snapshot and restore (no `get_state`/`set_state` in the class body at `environment.py:11-256`; the lifecycle
+  methods are at `:70`, `:102` and `:209`, and no checkpoint backend is configured), and gaps: the package adds no
+  declared actuator/sensor/observation-noise model (`tasks.py:147-155` and `:212`), no ground contact is exercised
+  because the landing gear is raised each episode (`tasks.py:216-226`, `simulation.py:246-249`) and the task
+  terminates on a 1000 ft altitude error (`tasks.py:263` and `:421-431`), the upstream states no wall-clock duration
+  for a step or reset, no physical Cessna 172 was compared (`aircraft.py:23`, `README.md:88`), and the pinned source
+  does not establish determinism (see the gap), so F2/F3 are not claimed.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it step,
 reset and seed are refused until `mhs.safety.reset` clears the latch, and the last observation stays readable.

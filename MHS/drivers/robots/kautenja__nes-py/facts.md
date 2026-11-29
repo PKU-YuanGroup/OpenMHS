@@ -41,19 +41,26 @@ snapshot and restore. Its gaps say what the fake leaves out, that it returns a 2
 
 `fidelity_by_backend = {"sim": {...}}` describes the REAL simulator served by `make_sim_env`: engine
 `nes_emu:NES::Emulator` (the clone's C++ emulator core; `nes_emu/include/nes_emu/emulator.hpp:23-26`,
-`nes_emu/src/nes_emu/emulator.cpp:115-122`), level F0 (it advances digital CPU/PPU cycles,
-`nes_emu/src/nes_emu/emulator.cpp:80-90` and `:115-122`; no forces, contacts, actuators or sensors), determinism
-`seeded` with `seed_control` `parameter` (`reset` accepts a seed at any time, `nes_py/nes_env.py:264` and `:278`,
-while the native reset at `:285` ignores it and the emulator has no random source), timestep 16.67 ms (one
-`frame_advance` per step, `nes_py/nes_env.py:313-317`, `nes_py/_native.pyx:440-445`; 29781 CPU cycles per frame,
-`nes_emu/include/nes_emu/emulator.hpp:30-31`; declared `render_fps` 60, `nes_py/nes_env.py:54`), `realtime_factor` 0
-(no sleep or wall-clock pacing, `nes_py/nes_env.py:313-334`), clock `lockstep` (only reset and step advance it),
-reset `full` (a fresh environment starts with `_has_backup` false, `nes_py/nes_env.py:117`, so reset calls the
-native reset, `nes_py/nes_env.py:282-285`; `nes_emu/include/nes_emu/emulator.hpp:131-132`) and
-`snapshot_restore` false (the bridge does not use `dump_state`/`load_state`, `nes_py/nes_env.py:214-225`). Its gaps
-state the absence of dynamics, the base class's zero reward and no termination (`nes_py/nes_env.py:336-351`), the
-lack of wall-clock pacing and of a stated step duration, the seed's non-effect on the native reset, and that no
-physical NES or other device was compared or validated (F3 is not claimed).
+`nes_emu/src/nes_emu/emulator.cpp:115-120`), level F0 (it advances digital CPU/PPU cycles,
+`nes_emu/src/nes_emu/emulator.cpp:80-90` and `:115-120`; no forces, contacts, actuators or sensors), determinism
+`none` with `seed_control` `parameter` (`reset` accepts a seed at any time, `nes_py/nes_env.py:264` and `:278`,
+while the native reset at `:285` ignores it and the emulator has no random source; the served reset only resets the
+CPU and PPU, `nes_emu/include/nes_emu/emulator.hpp:132`, and the bridge's state hash counts the episode and tick,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 and :1862`, so no replay equality is claimed), timestep `0` (the source states
+one step is one `frame_advance` of 29781 CPU cycles, `nes_py/nes_env.py:313-317`, `nes_py/_native.pyx:440-445`,
+`nes_emu/include/nes_emu/emulator.hpp:30-31` and `:134-135`, but no CPU clock frequency or wall-clock duration;
+`render_fps` 60 at `nes_py/nes_env.py:54` is the playback/render rate at `nes_py/play.py:87`, not the step),
+`realtime_factor` 0 (no sleep or wall-clock pacing, `nes_py/nes_env.py:313-334`), clock `lockstep` (only reset and
+step advance it), reset `partial` (a fresh environment starts with `_has_backup` false, `nes_py/nes_env.py:117`, so
+reset calls the native reset, `nes_py/nes_env.py:282-285`; that reset only resets the CPU and PPU,
+`nes_emu/include/nes_emu/emulator.hpp:132`, and leaves the main-bus RAM and mapper state,
+`nes_emu/include/nes_emu/main_bus.hpp:85-90` and `:143-146`) and `snapshot_restore` false (the bridge serves
+snapshots only for an explicit checkpoint profile, `MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015`; NESEnv's
+`dump_state`/`load_state`, `nes_py/nes_env.py:214-225`, are not configured as its getter/setter). Its gaps state
+the absence of dynamics, the base class's zero reward and no termination (`nes_py/nes_env.py:336-351`), the
+unstated wall-clock step duration with `timestep_ms` 0, the lack of wall-clock pacing, the seed's non-effect on the
+native reset and the episode-counting state hash, the partial reset, that snapshot/restore is not served, and that
+no physical NES or other device was compared or validated (F3 is not claimed).
 
 The sim backend passes the absolute path of `nes_py/tests/games/super-mario-bros-1.nes`
 (`nes_py/tests/test_nes_env.py:42-45`); the installed wheel omits that file (`pyproject.toml:64`). The fake still

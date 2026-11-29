@@ -137,78 +137,109 @@ class KbotFlat(MujocoDriver):
     }
     #: The REAL simulator's contract for the implicit ``sim`` backend: ``backends`` does not name ``sim``, so that
     #: backend leaves ``native`` None and the SDK's MuJoCo bridge imports the real ``mujoco`` library and loads the
-    #: same scene with ``MjModel.from_xml_path``; the step is ``mujoco.mj_step`` and the reset is ``mj_resetData``.
-    #: Each value cites the upstream line that states it; where the clone states nothing, the gaps say so instead
-    #: of inventing a value.
+    #: same scene with ``MjModel.from_xml_path`` (MHS/sdk/src/mhs/bridge/mujoco.py:160-181); the step is
+    #: ``mujoco.mj_step`` (:546-568) and the reset is ``mj_resetData`` + ``mj_forward`` (:522-529).  Each value
+    #: cites the clone line that states the model fact or the SDK line that executes the served call; where the
+    #: clone states nothing, the gaps say so instead of inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # The upstream runner imports mujoco and mujoco.mjx (playground/common/runner.py:17-23), and the
-            # served scene is an MJCF whose root element is <mujoco> (playground/kbot/xmls/
-            # scene_mjx_feetonly_flat_terrain.xml:1).  The SDK bridge steps the loaded model with mujoco.mj_step.
+            # The served scene is an MJCF, so the implicit sim backend compiles it with
+            # mujoco.MjModel.from_xml_path and steps it with mujoco.mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:164, :568).  The upstream runner also imports mujoco and mujoco.mjx
+            # (playground/common/runner.py:17-23); this backend serves the C MuJoCo model, not MJX.
             "engine": "mujoco",
-            # F1: rigid bodies, hinge joints and collision geoms (playground/kbot/xmls/kbot.xml:68-160 and
-            # :136/:162), a floor plane with friction 0.6 and condim 3 (scene_mjx_feetonly_flat_terrain.xml:22-25)
-            # and position actuators (:175-196).  No sensor or noise value is published, so F2 is not claimed.
+            # F1: rigid bodies, hinge joints and inertials (playground/kbot/xmls/kbot.xml:68-160), two foot
+            # collision geoms (:136 and :162) meeting a floor plane with friction 0.6 and condim 3
+            # (scene_mjx_feetonly_flat_terrain.xml:22-25) and 20 position actuators (:175-196).  Only the feet
+            # collide (the other robot geoms are visual-only, kbot.xml:21-22), and the model's sensor noise is not
+            # published, so F1 is the highest supportable level.
             "fidelity_level": "F1",
             "determinism": {
-                # The raw MJCF has no random draw.  The clone declares --seed (playground/zbot/runner.py:36) but
-                # its evaluation loop derives the key from the episode index
+                # The served state path does not use a seed and publishes no random value: the bridge's reset
+                # ignores the class-contract seed and its world state is time, qpos, qvel, ctrl, tick, timestep
+                # and a native checkpoint (MHS/sdk/src/mhs/bridge/mujoco.py:445, :488-507, :522-529, :546-570).
+                # The MJCF's accelerometer, gyro and magnetometer declare noise 0.01, 0.01 and 0.05
+                # (kbot.xml:199-201), but the bridge publishes no sensor reading.  The clone declares --seed
+                # (playground/zbot/runner.py:36) but its evaluation loop derives the key from the episode index
                 # (jax.random.PRNGKey(episode), playground/common/runner.py:223), and the ZBot reset draws from
-                # that key (playground/zbot/joystick.py:164-195); the served reset applies neither.
+                # that key (playground/zbot/joystick.py:164-195); none of that is served.
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the served scene is the raw MJCF and declares no random draw; the clone declares "
-                         "--seed (playground/zbot/runner.py:36) but its evaluation loop derives the key from the "
-                         "episode index (jax.random.PRNGKey(episode), playground/common/runner.py:223), and the "
-                         "ZBot reset draws from that key (playground/zbot/joystick.py:164-195). The served reset "
-                         "applies neither: cap.world.reset.v1 accepts a seed for the class contract, but the "
-                         "reset calls mj_resetData on the model defaults and no seed selects a trajectory. The "
-                         "SDK MuJoCo bridge publishes determinism none for its step and reset.",
+                "notes": "the served state path does not use a seed and publishes no random value: the bridge's reset "
+                         "ignores the class-contract seed and its world state is time, qpos, qvel, ctrl, tick, "
+                         "timestep and a native checkpoint (MHS/sdk/src/mhs/bridge/mujoco.py:445, :488-507, "
+                         ":522-529, :546-570). The MJCF's accelerometer, gyro and magnetometer declare noise "
+                         "0.01, 0.01 and 0.05 (playground/kbot/xmls/kbot.xml:199-201), but the bridge publishes "
+                         "no sensor reading. The clone declares --seed (playground/zbot/runner.py:36) but its "
+                         "evaluation loop derives the key from the episode index (jax.random.PRNGKey(episode), "
+                         "playground/common/runner.py:223), and the ZBot reset draws from that key "
+                         "(playground/zbot/joystick.py:164-195); none of that is served. The SDK MuJoCo bridge "
+                         "publishes determinism none for its step and reset.",
             },
-            # The served scene and kbot.xml declare no <option timestep>.  The upstream ZBot joystick config sets
-            # sim_dt 0.002 s (playground/zbot/joystick.py:21-22) and ZBotEnv assigns it to model.opt.timestep
-            # (playground/zbot/base.py:42), but that is a different robot's environment.  For the served MJCF,
-            # 2.0 ms is MuJoCo's library default, not a value the upstream states.
+            # The served scene and kbot.xml contain no <option> element at all
+            # (scene_mjx_feetonly_flat_terrain.xml:1-32, kbot.xml:1-207), so the bridge compiles MuJoCo's engine
+            # default and reads it from model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:178-181; the derived
+            # fidelity at MHS/sdk/src/mhs/driver/families.py:2178-2189 publishes the same value).  One
+            # cap.world.step.v1 tick is one mj_step, so timestep_ms is the physics step, not a control period
+            # (:564-568).  The pinned engine is mujoco 4.0.1 (sim.lock.json:72), whose library default is 0.002 s;
+            # the clone states no timestep, and the ZBot sim_dt 0.002 s (playground/zbot/joystick.py:21-22;
+            # playground/zbot/base.py:42) is a different robot's environment.
             "timestep_ms": 2.0,
-            # Neither the clone nor the served MJCF states a frame-skip or realtime constant for this scene; the
-            # bridge does not pace.
+            # The served bridge advances only on cap.world.step.v1 and never sleeps
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570); the clone has no K-Bot runner or pacing constant for
+            # this scene, so realtime_factor 0 is the served deployment.
             "realtime_factor": 0,
+            # Simulated time advances only inside the served step's mj_step; the bridge has no internal clock
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), and the MuJoCo family declares clock lockstep
+            # (MHS/sdk/src/mhs/driver/families.py:2191).
             "clock": "lockstep",
-            # The served reset is mj_resetData + mj_forward from the model defaults; the scene's keyframe block is
-            # commented out (scene_mjx_feetonly_flat_terrain.xml:27-30), so no keyframe is applied.
+            # The bridge's reset is mj_resetData + mj_forward: full model defaults
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:522-529), not a keyframe; the scene's keyframe block is commented
+            # out (scene_mjx_feetonly_flat_terrain.xml:27-30).
             "reset": "full",
-            # The SDK MuJoCo bridge serves mj_stateSize/mj_getState/mj_setState; this is not an upstream feature.
+            # sim.lock.json resolves mujoco==4.0.1, whose mj_getState/mj_setState the bridge's integration
+            # checkpoint uses (MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :785-812); the model file states nothing
+            # about snapshots.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics with contacts is MuJoCo's: the model has inertials and hinge joints "
-                "(playground/kbot/xmls/kbot.xml:68-160), collision geoms (playground/kbot/xmls/kbot.xml:136 and "
-                ":162) and a floor plane with friction 0.6 and condim 3 "
-                "(playground/kbot/xmls/scene_mjx_feetonly_flat_terrain.xml:22-25). The actuator model is a "
-                "position servo with kp and forcerange (playground/kbot/xmls/kbot.xml:5-20 and :175-196), and "
-                "the bridge publishes no sensor or noise value, so F2 is not claimed",
-                "the served scene and kbot.xml declare no <option timestep>; timestep_ms 2.0 is MuJoCo's engine "
-                "default, not a value the upstream states for this MJCF. The upstream ZBot joystick config sets "
-                "sim_dt 0.002 s (playground/zbot/joystick.py:21-22) and ZBotEnv assigns it to model.opt.timestep "
-                "(playground/zbot/base.py:42), but that environment is a different robot and is not served",
+                "F1 rigid-body dynamics only: the inertials, hinge joints "
+                "(playground/kbot/xmls/kbot.xml:68-160), two foot collision geoms "
+                "(playground/kbot/xmls/kbot.xml:136 and :162) and the floor plane with friction 0.6 and condim 3 "
+                "(playground/kbot/xmls/scene_mjx_feetonly_flat_terrain.xml:22-25) are the MJCF's; every other "
+                "robot geom is visual-only (contype 0, conaffinity 0, playground/kbot/xmls/kbot.xml:21-22), "
+                "so body and arm contacts, and leg contacts other than the two feet, are not modelled. The "
+                "actuator model is only the MJCF position servo with kp and forcerange "
+                "(playground/kbot/xmls/kbot.xml:5-20 and :175-196); no motor torque-speed, transmission or "
+                "actuator-delay model is applied, and the model's accelerometer, gyro and magnetometer "
+                "sensors with noise 0.01, 0.01 and 0.05 (playground/kbot/xmls/kbot.xml:199-201) are not "
+                "published, so F2 is not claimed",
+                "the served scene and kbot.xml declare no <option timestep>; timestep_ms 2.0 is the MuJoCo "
+                "library default read from model.opt.timestep by the SDK bridge "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:178-181), not a value the upstream states for this MJCF. The "
+                "upstream ZBot joystick config sets sim_dt 0.002 s (playground/zbot/joystick.py:21-22) and ZBotEnv "
+                "assigns it to model.opt.timestep (playground/zbot/base.py:42), but that environment is a "
+                "different robot and is not served",
                 "the upstream runner imports mujoco and mujoco.mjx (playground/common/runner.py:17-23); this "
                 "package's sim backend steps the raw MJCF with the C mujoco library's mj_step through the SDK "
                 "bridge, not MJX, and the clone has no K-Bot Python environment, so no trajectory here is an "
                 "upstream environment or MJX result",
                 "no wall-clock pacing: realtime_factor 0; the bridge steps synchronously when cap.world.step.v1 "
-                "asks for ticks. The upstream states no frame-skip or realtime factor for this scene; clock "
-                "lockstep and realtime_factor 0 are the served deployment",
-                "reset is the bridge's mj_resetData + mj_forward from the model defaults, not a keyframe: the "
-                "scene's keyframe block is commented out "
+                "asks for ticks (MHS/sdk/src/mhs/bridge/mujoco.py:546-570). The upstream states no frame-skip or "
+                "realtime factor for this scene; clock lockstep and realtime_factor 0 are the served deployment",
+                "reset is the bridge's mj_resetData + mj_forward from the model defaults, not a keyframe "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529): the scene's keyframe block is commented out "
                 "(playground/kbot/xmls/scene_mjx_feetonly_flat_terrain.xml:27-30). The reset ignores the "
                 "cap.world.reset.v1 seed",
-                "snapshot_restore is the SDK MuJoCo bridge's mj_getState/mj_setState integration checkpoint, not "
-                "an upstream feature; external callbacks, plugins and RNG completeness are not covered",
+                "snapshot_restore is the SDK MuJoCo bridge's mj_getState/mj_setState integration checkpoint "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :785-812), not an upstream feature; external "
+                "callbacks, plugins and RNG completeness are not covered",
                 "no rendering, cameras or sensor publication: the model's tracking camera "
                 "(playground/kbot/xmls/kbot.xml:171) and accelerometer, gyro, magnetometer and frame sensors "
                 "(playground/kbot/xmls/kbot.xml:198-206) are declared, but the bridge serves only time, qpos, "
-                "qvel, ctrl and the integration counters",
-                "no physical K-Bot was modelled, controlled or compared: the model is a simulation asset, no "
-                "hardware run exists and no validation record is claimed, so F3 is not claimed",
+                "qvel, ctrl, tick, timestep_ms, seed and a native checkpoint "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:488-507), not sensor or camera data",
+                "no physical K-Bot was driven or compared: the model is a simulation asset, no hardware run "
+                "exists and no validation record is claimed, so F3 is not claimed",
                 "the fake backend is a separate F0 stand-in and was not compared with this simulator; its "
                 "contract is the class-level fidelity",
             ],

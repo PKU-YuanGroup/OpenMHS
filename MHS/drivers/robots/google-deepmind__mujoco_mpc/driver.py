@@ -127,88 +127,110 @@ class Fingers(MujocoDriver):
     #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so
     #: MujocoBridge imports the real ``mujoco`` library, loads mjpc/tasks/fingers/task.xml with
-    #: MjModel.from_xml_path and steps it with ``mujoco.mj_step``; the upstream MJPC physics loop calls ``mj_step``
-    #: (app.cc:330 and :356) on the same model.  Every value cites the upstream line that states it; where the
-    #: clone states nothing, the gaps say so rather than inventing a value.
+    #: MjModel.from_xml_path and steps it with ``mujoco.mj_step`` (MHS/sdk/src/mhs/bridge/mujoco.py:160-181,
+    #: :546-568); the upstream MJPC physics loop calls ``mj_step`` (app.cc:330 and :356) on its own model.
+    #: Every value cites the upstream line that states it, or the served SDK bridge for bridge-owned
+    #: behavior; where the clone states nothing, the gaps say so rather than inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # The MJPC README names MuJoCo as the engine (README.md:14-16) and the Python setup installs it with
-            # ``pip install mujoco`` (README.md:173-175); the task's physics loop calls mj_step (app.cc:330, :356)
-            # on the MJCF at task.xml:1.
+            # The MJPC README names MuJoCo as the engine (README.md:14-16) and the Python setup requires
+            # it (python/setup.py:291); the task's MJCF is task.xml:1.  The served bridge loads that file
+            # and calls mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:160-181, :546-568); the upstream app
+            # also calls mj_step on its model/data (app.cc:330, :356), but that app is not served.
             "engine": "mujoco:Free-Floating Fingers (mujoco.mj_step on mjpc/tasks/fingers/task.xml)",
-            # F1 (MHS-005 section 2.3): task.xml gives the free-floating object and target and two actuated
-            # fingers with collision geoms, friction, an elliptic cone, five noslip iterations and the implicit
-            # integrator (task.xml:4, :43-100); mj_step integrates them (app.cc:330).  Not F2: the served state
-            # exposes no sensor or noise model; the model's sensors (task.xml:101-114) are not read by the bridge.
+            # F1 (MHS-005 section 2.3): task.xml gives the free-floating object and target and two
+            # actuated fingers with collision geoms, friction, an elliptic cone, five noslip iterations
+            # and the implicit integrator (task.xml:4, :43-100); the served bridge calls mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568).  Not F2: the served state exposes no sensor or
+            # noise model; the model's sensors (task.xml:101-114) are not read by the bridge.
             "fidelity_level": "F1",
             "determinism": {
-                # The clone states no seed control for its physics: mj_step is called on m, d (app.cc:330, :356)
-                # and the app reset is mj_resetDataKeyframe (app.cc:421-423); the only RNGs are planner draws
-                # (trajectory.cc:139-153; planners/sampling/planner.cc:331-345) and the optional control noise
-                # (app.cc:292-300, mju_standardNormal(nullptr)), none of which this bridge runs.  The served reset
-                # is mj_resetData and ignores cap.world.reset.v1's seed.
+                # The clone states no seed control for its physics: the served bridge publishes
+                # determinism none (MHS/sdk/src/mhs/bridge/mujoco.py:439-462) and its reset calls
+                # mj_resetData + mj_forward and takes no seed (MHS/sdk/src/mhs/bridge/mujoco.py:522-529).
+                # The clone's only RNGs are planner draws (trajectory.cc:139-153;
+                # planners/sampling/planner.cc:331-345) and the optional control noise
+                # (app.cc:292-300, mju_standardNormal(nullptr)); this bridge runs neither.
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone states no determinism claim or seed control for the MJCF physics.  The served "
-                         "step calls mj_step (app.cc:330 and :356) and the served reset calls mj_resetData, which "
-                         "takes no seed; cap.world.reset.v1 accepts a seed for the class contract but it selects no "
-                         "trajectory.  The clone's random draws are the planner's absl::BitGen "
-                         "(trajectory.cc:139-153; planners/sampling/planner.cc:331-345) and the optional control "
-                         "noise mju_standardNormal(nullptr) (app.cc:292-300); neither runs in this bridge.  MuJoCo "
-                         "may repeat a run for a fixed build, model and options, but the clone does not state it",
+                "notes": "the clone states no determinism claim or seed control for the MJCF physics.  The "
+                         "served step calls mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:546-568) and the "
+                         "served reset calls mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529); "
+                         "cap.world.reset.v1 accepts a seed for the class contract but it selects no trajectory.  "
+                         "The clone's random draws are the planner's absl::BitGen (trajectory.cc:139-153; "
+                         "planners/sampling/planner.cc:331-345) and the optional control noise "
+                         "mju_standardNormal(nullptr) (app.cc:292-300); neither runs in this bridge.  MuJoCo may "
+                         "repeat a run for a fixed build, model and options, but the clone does not state it",
             },
-            # task.xml:4 sets <option timestep="0.001">, the 1 ms physics step the bridge reads.  The custom
-            # agent_timestep 0.005 (task.xml:11) is the planner's step (agent.cc:104 and :288), not the served
-            # physics step; the gap says so.
+            # task.xml:4 sets <option timestep="0.001">, the 1 ms physics step the bridge reads from
+            # model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and publishes as timestep_ms
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:488-497).  The upstream agent's copy of the model is set
+            # to the custom agent_timestep 0.005 (task.xml:11) by agent.cc:288, but the served bridge does
+            # not run the agent, which copies the model at agent.cc:74; the gap says so.
             "timestep_ms": 1.0,
             # The upstream MJPC app paces its physics loop toward FLAGS_sim_percent_realtime (app.cc:44-45,
-            # :306-312) using syncMisalign and simRefreshFraction (app.cc:59-64); that app loop is not served.
-            # The bridge's lockstep step calls mj_step and never sleeps, and the clone states no wall-clock
-            # factor for the model, so realtime_factor is 0.
+            # :306-312) using syncMisalign and simRefreshFraction (app.cc:59-64); that app loop is not
+            # served.  The served bridge's lockstep step calls mj_step and never sleeps
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), and the clone states no wall-clock factor for
+            # the model, so realtime_factor is 0.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served mj_step, as d->time advances only in the app's
-            # physics loop (app.cc:330, :356); there is no background clock.
+            # Simulated time advances only inside the served step's mj_step loop
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570, :488-497); there is no background clock.  The
+            # upstream app's physics loop (app.cc:330, :356) is not served.
             "clock": "lockstep",
-            # The bridge reset is mj_resetData + mj_forward: the full model defaults (time, qpos, qvel, ctrl).
-            # The upstream app resets to the home keyframe (app.cc:421-423; task.xml:20-34), which is not the
-            # served reset; see gaps.
+            # The served bridge reset is mj_resetData + mj_forward: the full model defaults (time, qpos,
+            # qvel, ctrl) (MHS/sdk/src/mhs/bridge/mujoco.py:522-529).  The upstream app resets to the home
+            # keyframe (app.cc:421-423; task.xml:20-34), which is not the served reset; see gaps.
             "reset": "full",
             # The real mujoco module provides mj_getState/mj_setState/mj_stateSize, so the bridge restores
-            # mjSTATE_INTEGRATION.  The clone states nothing about snapshot/restore; see gaps.
+            # mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:607-617, :635, :785-812); the pinned
+            # sim environment resolves mujoco==3.17.0 (sim.lock.json:29, :38).  The clone states nothing
+            # about snapshot/restore; see gaps.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: mj_step integrates the object and target free bodies and the two "
-                "actuated fingers with the MJCF contacts, friction, elliptic cone, five noslip iterations and "
-                "implicit integrator (task.xml:4, :43-100), but the served state exposes no sensor or noise model; "
-                "the model's Reach, Bring, Control and framepos sensors (task.xml:101-114) are declared and not read "
-                "by the bridge, so F2 is not claimed",
+                "F1 rigid-body dynamics only: mj_step integrates the object and target free bodies and the "
+                "two actuated fingers with the MJCF contacts, friction, elliptic cone, five noslip iterations "
+                "and implicit integrator (task.xml:4, :43-100), but the contact and actuator parameters are "
+                "only the MJCF's: the object-target contact pair is excluded (task.xml:89-91), the target "
+                "geom has contype/conaffinity 0 (task.xml:68), and the six intvelocity actuators use the "
+                "model's kp 1000 and ctrlrange -.99..99 (task.xml:93-100); no contact or actuator noise or "
+                "measured friction/actuator model is served.  The served state also exposes no sensor model: "
+                "the model's Reach, Bring, Control and framepos sensors (task.xml:101-114) are declared and "
+                "not read by the bridge, so F2 is not claimed",
                 "the MJPC task layer is NOT COVERED: the C++ Fingers residual (fingers.cc:30-57), the custom planner "
                 "settings of task.xml:7-18, the planners (which draw from an unseeded absl::BitGen, "
                 "trajectory.cc:139-153 and planners/sampling/planner.cc:331-345) and the GUI are outside this "
-                "driver, which exposes the raw ctrl vector and the MuJoCo integration state",
-                "the served reset is the bridge's mj_resetData + mj_forward and restores the model defaults, not the "
-                "home keyframe of task.xml:20-34 that the upstream app applies with mj_resetDataKeyframe "
+                "driver, which exposes the raw ctrl vector and the MuJoCo integration state; no renderer, camera "
+                "or image is served",
+                "the served reset is the bridge's mj_resetData + mj_forward "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529) and restores the model defaults, not the home "
+                "keyframe of task.xml:20-34 that the upstream app applies with mj_resetDataKeyframe "
                 "(app.cc:421-423); the served reset takes no seed that changes a trajectory",
                 "the clone states no determinism claim or seed control for the physics; its random draws are the "
                 "planner's absl::BitGen (trajectory.cc:139-153; planners/sampling/planner.cc:331-345) and the "
                 "optional control noise mju_standardNormal(nullptr) (app.cc:292-300), none of which this bridge "
-                "runs.  The served reset ignores cap.world.reset.v1's seed, so no seed replays a trajectory; MuJoCo "
-                "may repeat a fixed run but the clone does not state it",
+                "runs.  The served reset ignores cap.world.reset.v1's seed and the bridge publishes determinism "
+                "none (MHS/sdk/src/mhs/bridge/mujoco.py:439-462, :522-529), so no seed replays a trajectory; "
+                "MuJoCo may repeat a fixed run but the clone does not state it",
                 "no wall-clock pacing: realtime_factor 0 is the bridge's lockstep deployment.  The upstream MJPC app "
                 "paces its physics loop toward FLAGS_sim_percent_realtime (app.cc:44-45, :306-312) with syncMisalign "
                 "0.1 s and simRefreshFraction 0.7 (app.cc:59-64); that app loop is not served, and simulated time "
-                "advances only by mj_step (app.cc:330, :356)",
-                "the task XML's custom agent_timestep 0.005 s (task.xml:11) is the planner's timestep "
-                "(agent.cc:104, :288), not the physics step; this driver serves the 0.001 s physics step of "
-                "task.xml:4 and no planner",
-                "the clone states nothing about snapshot/restore; snapshot_restore true is the SDK bridge's MuJoCo "
-                "integration-state codec (mj_getState/mj_setState), not an upstream feature, and it does not "
-                "certify callbacks, plugins, RNG or hardware fidelity",
+                "advances only by the served mj_step loop (MHS/sdk/src/mhs/bridge/mujoco.py:546-570; app.cc:330, :356)",
+                "the task XML's custom agent_timestep 0.005 s (task.xml:11) is the planner's timestep: "
+                "Agent::Initialize copies the model (agent.cc:74) and PlanIteration sets the copy's "
+                "model_->opt.timestep to it (agent.cc:104, :288).  The served bridge does not run the agent "
+                "and steps the model with task.xml:4's 0.001 s timestep "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:179-181, :546-568); no planner is served",
+                "the clone states nothing about snapshot/restore; snapshot_restore true is the SDK bridge's "
+                "MuJoCo integration-state codec (MHS/sdk/src/mhs/bridge/mujoco.py:607-617, :785-812), not an "
+                "upstream feature, and it does not certify callbacks, plugins, RNG or hardware fidelity",
                 "no physical device is modelled or was validated: MJPC is a simulator application (README.md:14-16) "
                 "with no hardware record, no physical device was compared, and F3 is not claimed",
-                "the recorded sim environment installs the modern ``mujoco`` wheel (sim.lock.json: pip install "
-                "mujoco; mujoco 3.17.0) while the upstream only says ``pip install mujoco`` (README.md:173-175); the "
-                "engine is MuJoCo, but the clone pins no exact build",
+                "the recorded sim environment installs the modern ``mujoco`` wheel (sim.lock.json:29, :38: "
+                "pip install mujoco; mujoco==3.17.0) while the clone's Python setup only requires "
+                "``mujoco >= 3.1.1`` (python/setup.py:291) and its C++ build pins MuJoCo commit "
+                "``088079eff0450e32b98ee743141780ed68307506`` (CMakeLists.txt:58-59); the served Python engine "
+                "build is therefore the wheel's, not the C++ pin",
                 "this contract is the sim backend only; the fake backend is the separate F0 stand-in (fake.py) and "
                 "was not compared with this simulator",
             ],

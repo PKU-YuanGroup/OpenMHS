@@ -61,10 +61,15 @@ environment's state methods and that no physical device was compared.
 `robohive/physics/mj_sim_scene.py:37-54` and advanced with `Physics.step` at `:50-54`), level F1 (rigid-body
 dynamics with contacts in the Franka scene), determinism `none` because the registration passes no seed and
 `reset(seed)` reaches `robot.reset`, which never reseeds `np_random` (`robohive/envs/arms/__init__.py:25-31`,
-`robohive/envs/env_base.py:512-513`, `robohive/robot/robot.py:713-780`), timestep 80 ms (one environment step: 40
-frames of 2 ms; the MuJoCo physics step inside it is 2 ms), `realtime_factor` 0, clock `lockstep`, reset `full`, no
-snapshot and restore. Its gaps say that contact and actuator fidelity are model defaults,
-that this contract declares no actuator, sensor or noise model so F2 is not claimed, that the observation carries no
+`robohive/envs/env_base.py:496-504`, `robohive/robot/robot.py:713-780`), timestep 2 ms (the model's
+`<option timestep="0.002"/>` at `robohive/simhive/franka_sim/assets/assets.xml:12`, included by
+`robohive/envs/arms/franka/assets/franka_reach_v0.xml:14`; one environment step is 40 physics steps, i.e. 80 ms at
+`robohive/envs/arms/reach_base_v0.py:53` and `robohive/envs/env_base.py:520-522`), `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot and restore. Its gaps say that the position-servo gains, force and control ranges
+are explicit model values (`robohive/simhive/franka_sim/assets/actuator0.xml:11-17`) and the collision classes set
+contype, conaffinity and the finger friction/solref/condim (`robohive/simhive/franka_sim/assets/assets.xml:52-63`),
+but neither was identified or validated against a physical arm; that the contract describes no identified actuator,
+sensor or noise model so F2 is not claimed, that the observation carries no
 images or contact forces, that the served target is fixed,
 that no seed-controlled replay or wall-clock pacing is claimed, that this package does not wire the environment's
 `get_env_state`/`set_env_state`, that the backend selection follows the `sim_backend` environment variable, that the

@@ -48,12 +48,21 @@ copied from MuJoCo's library default, because the served model states no `<optio
 fake is deterministic (`exact`, no seed control), serves `reset: full`, and its basic checkpoint is the bridge's
 native time and actuation state. The real simulator's separate F1 contract is `fidelity_by_backend["sim"]`: engine
 `mujoco`, stepped by `mujoco._functions.mj_step` (mujoco_server.py:378) on the model loaded at
-mujoco_server.py:252-258. Its `timestep_ms` 2.0 is MuJoCo's library default and is not stated by the upstream; its
-`realtime_factor` is 0 and `clock` lockstep because this driver's sim backend is the SDK MuJoCo bridge, not the
-upstream server's own physics thread (mujoco_server.py:371-384); its reset restores the model defaults rather than the
-upstream's home keyframe (stretch_mujoco_simulator.py:136, :213-219); and its snapshot/restore is the SDK bridge's
-MuJoCo integration-state feature, which the upstream does not state. MuJoCo was not importable where the fake gate ran
-(no network, no pip), so no trajectory was compared with the real engine, and no physical Stretch was compared. The
-gaps of both contracts are listed in `driver.py`.
+mujoco_server.py:252-258 through the SDK MuJoCo bridge. It makes no determinism claim (`kind: none`,
+`seed_control: none`): the clone has no seed or RNG call (mujoco_server.py:371-384) but states no determinism
+guarantee, the upstream physics thread is wall-clock paced (mujoco_server.py:381-384) although the served bridge is
+not (mhs/bridge/mujoco.py:546-570), and no repeat or replay comparison was run. Its `timestep_ms` 2.0 is the library
+default of the pinned `mujoco==3.2.6` (pyproject.toml:12) that the served bridge reads from `model.opt.timestep`
+(mhs/bridge/mujoco.py:179-181), not a value the clone states; one `cap.world.step.v1` tick is one `mj_step`
+(mhs/bridge/mujoco.py:564-569). Its `realtime_factor` is 0 and `clock` lockstep because the served bridge advances
+only inside `cap.world.step.v1` and never sleeps (mhs/bridge/mujoco.py:546-570); its reset is full to the model
+defaults with `mj_resetData` + `mj_forward` (mhs/bridge/mujoco.py:522-529), not the upstream home keyframe
+(stretch_mujoco_simulator.py:136, :213-219; mujoco_server.py:571-574); and its snapshot/restore is the SDK bridge's
+MuJoCo integration-state feature (mhs/bridge/mujoco.py:606-617, :785-812), which the upstream does not state. The F1
+model excludes many link-pair self-collisions (stretch.xml:476-505), its gyro, accelerometer and rangefinder are ideal
+MJCF sensors with no noise model (stretch.xml:537-541), and its ctrlrange and forcerange do saturate those controls
+(stretch.xml:16-62); no physical Stretch was compared with it. MuJoCo was not importable where the fake gate ran (no
+network, no pip), so no trajectory was compared with the real engine. The gaps of both contracts are listed in
+`driver.py`.
 
 Tags: stretch, hello-robot, mobile-manipulator, mujoco, simulation, robot

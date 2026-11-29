@@ -19,9 +19,10 @@ the environment's own example and tests use.  The upstream package was not run h
 The class-level ``fidelity`` is the FAKE backend's contract (spec 05-fidelity FID-002): the pure Python kinematic
 stand-in in ``fake.py`` never calls MuJoCo and is F0.  ``fidelity_by_backend["sim"]`` is the REAL simulator's own
 complete contract: MuJoCo rigid-body dynamics with contacts stepped by ``mujoco.mj_step``, so it is F1.  Every
-constant and rule cites a line of the clone at the pinned commit (694e8582164de71fe58c7ef36c68fd4f2b57e054).  This
-package is model-authored and unreviewed: it is checked on the fake backend only, and a run on the real simulator is
-needed to confirm the sim contract.
+upstream constant and rule cites a line of the clone at the pinned commit (694e8582164de71fe58c7ef36c68fd4f2b57e054);
+bridge-owned state-hash and checkpoint behavior is supported by the SDK.  This package is model-authored and
+unreviewed: it is checked on the fake backend only, and a run on the real simulator is needed to confirm the sim
+contract.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -163,72 +164,98 @@ class MagBotSimPushBox(GymnasiumDriver):
     #: The REAL simulator's complete contract (MHS-005 section 2.3 F1; driver-authoring.md, the
     #: ``fidelity_by_backend`` paragraph).  The ``sim`` backend is the Gymnasium family default:
     #: ``gymnasium.make("StateBasedPushBoxEnv-v0", render_mode=None)`` after ``env_module`` imports ``magbotsim``
-    #: (magbotsim/__init__.py:58-62 and :91).  Every value cites the upstream line that states it; where the clone
-    #: states nothing, the gaps say so.
+    #: (magbotsim/__init__.py:58-62 and :91).  Every upstream value cites the line that states it, bridge-owned
+    #: behavior is supported by the SDK, and where the clone states nothing, the gaps say so.
     #:
     #: ``engine``: MuJoCo.  The environment builds ``MjModel``/``MjData`` from its generated XML
     #: (basic_magbot_env.py:292-294) and every control cycle calls ``mujoco.mj_step``
     #: (basic_single_agent_env.py:227-230).
-    #: ``fidelity_level`` F1: MuJoCo rigid-body dynamics with contacts.  An impedance controller writes the mover
-    #: actuator forces (state_based_global_pushing_env.py:300-311 and :878-893) and observations add Gaussian noise
-    #: (:1178-1179 and :1211-1212), but neither is a validated actuator/sensor model, so F2 is not claimed.
-    #: ``determinism``: reset(seed) calls gymnasium Env.reset and reseeds rng_noise
+    #: ``fidelity_level`` F1: MuJoCo rigid-body dynamics with contacts.  An ideal impedance controller with fixed
+    #: translational and rotational stiffness writes the mover actuator forces
+    #: (state_based_global_pushing_env.py:300-311 and :878-893) and observations are ideal mover position/velocity
+    #: plus Gaussian noise (:1178-1179 and :1211-1212), not calibrated actuator or sensor dynamics, so F2 is not
+    #: claimed.
+    #: ``determinism`` none: reset(seed) calls gymnasium Env.reset and reseeds rng_noise
     #: (basic_single_agent_env.py:134-140); the reset draws the mover start, object start and object goal from
-    #: np_random (state_based_global_pushing_env.py:688-728); cap.world.seed.v1 stores the seed for the next reset.
-    #: The source states no bit-exact replay guarantee for the MuJoCo solver.
-    #: ``timestep_ms`` 40.0: one environment step runs num_cycles 40 (state_based_push_box_env.py:96;
-    #: basic_single_agent_env.py:227) MuJoCo steps of the 0.001 s default timestep (basic_magbot_env.py:1340), so
-    #: the control period is 40 ms and the physics timestep is 1 ms.
+    #: np_random (state_based_global_pushing_env.py:688-728); cap.world.seed.v1 stores the seed for the next reset,
+    #: so seed_control is parameter.  The Gymnasium bridge hashes an incrementing episode counter
+    #: (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395 and :1862), so successive seeded resets of one endpoint do not
+    #: produce identical state hashes, and the source states no bit-exact replay guarantee for the MuJoCo solver.
+    #: ``timestep_ms`` 1.0 is the physics integration step: the generated model's default option sets
+    #: timestep="0.001" s (basic_magbot_env.py:1340) and cycle_time is model.opt.timestep (:297); the served
+    #: constructor passes no custom XML (state_based_global_pushing_env.py:220).  One environment step runs
+    #: num_cycles 40 (state_based_push_box_env.py:96; basic_single_agent_env.py:227) such steps, a 40 ms control
+    #: period; the 40 ms period is not the timestep.
     #: ``realtime_factor`` 0: the step loop calls mj_step and render without sleeping (basic_single_agent_env.py:227-256).
-    #: ``clock`` lockstep: only step advances the state, no free-running thread exists.
-    #: ``reset`` full: reset reseeds, samples new positions, reloads the model, calls mj_forward and renders
-    #: (basic_single_agent_env.py:134-159; state_based_global_pushing_env.py:688-740).
-    #: ``snapshot_restore`` false: the served lifecycle is reset (basic_single_agent_env.py:116), step (:181) and
-    #: close (basic_magbot_env.py:358); the clone defines no get_state/set_state and the package configures no
-    #: checkpoint profile.
+    #: ``clock`` lockstep: only commands advance the state, no free-running thread exists
+    #: (MHS/spec/05-fidelity.md:77; basic_single_agent_env.py:227-256).
+    #: ``reset`` full: reset reseeds when a seed is supplied, samples new positions, reloads the model, calls
+    #: mj_forward and renders (basic_single_agent_env.py:134-159; state_based_global_pushing_env.py:688-740).
+    #: ``snapshot_restore`` false: this driver declares no ``checkpoint_by_backend``, and the Gymnasium bridge
+    #: serves protocol snapshots only with an explicit profile (MHS/sdk/docs/gym-checkpoints.md:3 and :32); the
+    #: clone defines no get_state/set_state and its lifecycle is reset (basic_single_agent_env.py:116), step (:181)
+    #: and close (basic_magbot_env.py:358).
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:StateBasedPushBoxEnv-v0",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset(seed) calls gymnasium Env.reset and reseeds rng_noise "
                          "(basic_single_agent_env.py:134-140); the reset draws the mover start, object start and "
                          "object goal from np_random (state_based_global_pushing_env.py:688-728), and the "
                          "observations add Gaussian noise from rng_noise (state_based_global_pushing_env.py:1178-1179 "
                          "and :1211-1212; basic_magbot_env.py:945-946 and :964-965). cap.world.seed.v1 stores the "
-                         "seed for the next reset, so seed_control is parameter. The source states no bit-exact "
-                         "replay guarantee for the MuJoCo solver, and no trajectory was repeated here",
+                         "seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1435), so seed_control "
+                         "is parameter. However, the Gymnasium bridge's "
+                         "state hash includes an incrementing episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395 and :1862), so successive seeded resets of "
+                         "one endpoint do not produce identical state hashes; the source states no bit-exact replay "
+                         "guarantee for the MuJoCo solver, and no trajectory was repeated here. Determinism is "
+                         "therefore not claimed",
             },
-            "timestep_ms": 40.0,
+            "timestep_ms": 1.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
                 "F1 rigid-body dynamics with contacts: MuJoCo integrates the generated model "
-                "(basic_magbot_env.py:292-294; basic_single_agent_env.py:227-230). The mover is driven by an "
-                "impedance controller whose stiffness and damping were not validated against a physical MagBot "
-                "(state_based_global_pushing_env.py:300-311 and :878-893), and the sensor model is Gaussian "
-                "observation noise only (state_based_global_pushing_env.py:1178-1179 and :1211-1212; "
-                "basic_magbot_env.py:945-946 and :964-965), so F2 is not claimed",
-                "timestep_ms 40.0 is the control period: one environment step runs num_cycles 40 "
-                "(state_based_push_box_env.py:96; basic_single_agent_env.py:227) MuJoCo steps of the 0.001 s "
-                "default timestep (basic_magbot_env.py:1340). The physics timestep itself is 1.0 ms; this package "
-                "does not declare timing_by_backend",
+                "(basic_magbot_env.py:292-294; basic_single_agent_env.py:227-230). The mover is driven by an ideal "
+                "impedance controller with fixed translational and rotational stiffness "
+                "(state_based_global_pushing_env.py:300-311) that writes the commanded acceleration before each step "
+                "(:878-893), and the observation is ideal mover position/velocity plus Gaussian noise "
+                "(state_based_global_pushing_env.py:1178-1179 and :1211-1212; basic_magbot_env.py:945-946 and "
+                ":964-965), not calibrated actuator or sensor dynamics, so F2 is not claimed",
+                "timestep_ms 1.0 is the physics integration step: the generated model's default option sets "
+                "timestep=\"0.001\" s (basic_magbot_env.py:1340) and cycle_time is model.opt.timestep (:297); the "
+                "served constructor passes custom_model_xml_strings=None "
+                "(state_based_global_pushing_env.py:220). One environment step runs num_cycles 40 "
+                "(state_based_push_box_env.py:96; basic_single_agent_env.py:227) such steps, a 40 ms control period; "
+                "one cap.world.step.v1 tick is that whole environment step, not one 1 ms physics step, and this "
+                "package does not declare timing_by_backend",
                 "no wall-clock pacing: realtime_factor 0; the step loop calls mj_step and render without sleeping "
                 "(basic_single_agent_env.py:227-256), and clock is lockstep",
-                "reset is full: it reseeds, samples new positions, reloads the model, calls mj_forward and renders "
-                "(basic_single_agent_env.py:134-159; state_based_global_pushing_env.py:688-740)",
-                "snapshot and restore are not offered: the served lifecycle is reset (basic_single_agent_env.py:116), "
-                "step (:181) and close (basic_magbot_env.py:358); the clone defines no get_state/set_state and this "
-                "package configures no checkpoint profile",
+                "a reset without a seed does not reseed the environment: reset(seed=None) calls "
+                "super().reset(seed=None) and leaves rng_noise unchanged (basic_single_agent_env.py:134-137), so a "
+                "reset that supplies no seed continues both RNG streams instead of restarting them; the bridge "
+                "supplies a seed only on the first reset or when one is given "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1792-1802)",
+                "snapshot and restore are not offered: this driver declares no checkpoint_by_backend, and the "
+                "Gymnasium bridge serves protocol snapshots only with an explicit profile "
+                "(MHS/sdk/docs/gym-checkpoints.md:3 and :32); the clone defines no get_state/set_state and its "
+                "lifecycle is reset (basic_single_agent_env.py:116), step (:181) and close "
+                "(basic_magbot_env.py:358)",
                 "rendering is not served: env_kwargs render_mode None builds no viewer "
                 "(state_based_push_box_env.py:94; basic_magbot_env.py:313-314), and cap.world.render.v1 is unbound",
                 "the source states no wall-clock duration for a step or reset, so no wall-clock timing is claimed",
-                "the source states no bit-exact replay guarantee for the MuJoCo solver; determinism is seeded for "
-                "the RNG draws, not a replay guarantee",
+                "no determinism claim: reset(seed) seeds gymnasium's np_random and rng_noise "
+                "(basic_single_agent_env.py:134-140) and the RNG draws are seeded, but the Gymnasium bridge's state "
+                "hash includes an incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1395 and "
+                ":1862), so successive seeded resets of one endpoint do not produce identical state hashes; the "
+                "source states no bit-exact replay guarantee for the MuJoCo solver, and no trajectory was repeated "
+                "here",
                 "no physical MagBot was modelled or compared with this simulator: F3 is not claimed",
                 "the fake backend is a separate F0 stand-in and was not compared with this simulator",
             ],

@@ -187,24 +187,32 @@ class UnitreeB1(GymnasiumDriver):
     }
     #: The sim backend's own contract: ``_build_sim_b1`` constructs the upstream ``B1Sim`` (B1Env/b1_env.py:19)
     #: with its constructor defaults (:20-21), so the served engine is PyBullet (``import pybullet as p`` at
-    #: B1Env/b1_env.py:4) and ``step`` calls ``p.stepSimulation()`` (:133).
-    #: engine ``pybullet``: B1Env/b1_env.py:4 imports it; the constructor sets gravity (0, 0, -9.81) and the time
-    #: step 1/240 s (:38-39), loads plane.urdf (:42-43) and b1_raw.urdf (:46-52), and step advances it (:132-133).
-    #: fidelity_level F1: rigid-body dynamics with contacts (``p.stepSimulation``, :133), but no actuator model
-    #: beyond direct torque with zero position and velocity gains (:203-219) and no sensor or noise model (the
-    #: observation is ``p.getJointState`` at :162-176 plus a pinocchio kinematics update at :178-201), so F2 is not
-    #: claimed; no physical device was compared, so F3 is not claimed.
+    #: B1Env/b1_env.py:4; the default ``render_mode`` None opens ``p.DIRECT`` at :35-36) and ``step`` calls
+    #: ``p.stepSimulation()`` (:133).
+    #: engine ``pybullet``: B1Env/b1_env.py:4 imports it and :35-36 opens the default DIRECT client; the constructor
+    #: sets gravity (0, 0, -9.81) and the time step 1/240 s (:38-39), loads plane.urdf (:42-43) and b1_raw.urdf
+    #: (:46-52), and step advances it (:132-133).
+    #: fidelity_level F1: rigid-body dynamics with contacts (``p.stepSimulation``, :133; the served b1_raw.urdf
+    #: declares collision shapes, e.g. B1Env/robots/b1_raw.urdf:43-48), but no actuator model beyond direct torque
+    #: with zero position and velocity gains (:203-219), no sensor or noise model (the observation is
+    #: ``p.getJointState`` at :162-176 plus a pinocchio kinematics update at :178-201), and no contact surface
+    #: parameters in the served URDF or code (a gap below), so F2 is not claimed; no physical device was compared,
+    #: so F3 is not claimed.
     #: determinism none: ``reset`` accepts seed and options and draws nothing from them, and seeds no generator
-    #: (:97-121); no numpy, Python or PyBullet RNG is seeded.  The source states no determinism guarantee, and
-    #: reset restores only the 12 actuated joints (:113-116), not the floating base or the PyBullet world, so no
-    #: reset-based replay is claimed.
+    #: (:97-121); no numpy, Python or PyBullet RNG is seeded.  The source states no determinism guarantee and sets
+    #: no PyBullet deterministic-overlap, single-thread or solver option (the only ``changeDynamics`` call is in the
+    #: unserved B1Env/b1wrapper.py:52-59); reset restores only the 12 actuated joints (:113-116), not the floating
+    #: base, the PyBullet world or its clock, and the Gymnasium bridge includes the incrementing episode and tick
+    #: counters in its state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 and :1862), so no reset-based
+    #: replay is claimed.
     #: timestep_ms 1000/240: ``p.setTimeStep(1 / 240)`` (:39); ``step`` calls one ``p.stepSimulation()`` (:132-138)
     #: and the source has no frame-skip or decimation constant.  realtime_factor 0 and clock lockstep: ``step``
-    #: calls ``p.stepSimulation`` and returns with no sleep or wall-clock sync (:132-138); simulated time advances
-    #: only inside ``cap.world.step.v1``.
-    #: reset partial: only the 12 actuated joints are zeroed (:113-116); the floating base, plane and PyBullet
-    #: world remain.  snapshot_restore false: ``get_state`` (:162-176) exists but there is no ``set_state``,
-    #: snapshot or restore method.
+    #: calls ``p.stepSimulation`` and returns with no sleep or wall-clock sync (:132-138), and the clone calls no
+    #: ``p.setRealTimeSimulation``; simulated time advances only inside ``cap.world.step.v1``.
+    #: reset partial: only the 12 actuated joints are zeroed (:113-116); the floating base, plane, contact caches
+    #: and PyBullet clock remain (no ``resetSimulation`` call).  snapshot_restore false: ``get_state`` (:162-176)
+    #: exists but there is no ``set_state``, snapshot or restore method, and the driver configures no JSON
+    #: checkpoint profile (MHS/sdk/src/mhs/bridge/gymnasium.py:992-997 and :1013-1015).
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet",
@@ -214,8 +222,13 @@ class UnitreeB1(GymnasiumDriver):
                 "seed_control": "none",
                 "notes": "the upstream reset accepts seed and options but draws nothing from them and seeds no "
                          "generator (B1Env/b1_env.py:97-121); no numpy, Python or PyBullet generator is seeded. "
-                         "The source states no determinism guarantee, and reset leaves the floating base and the "
-                         "PyBullet world in place, so it does not restore a known initial state",
+                         "The source states no determinism guarantee and sets no PyBullet deterministic-overlap, "
+                         "single-thread or solver option (the only changeDynamics call is in the unserved "
+                         "B1Env/b1wrapper.py:52-59), so contact ordering and solver determinism are not "
+                         "established. Reset leaves the floating base and the PyBullet world in place, and the "
+                         "Gymnasium bridge includes the incrementing episode and tick counters in its state hash "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 and :1862), so it does not restore a known "
+                         "initial state or a repeatable hash sequence",
             },
             "timestep_ms": 1000.0 / 240.0,
             "realtime_factor": 0,
@@ -223,30 +236,57 @@ class UnitreeB1(GymnasiumDriver):
             "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body dynamics with contacts only: step calls p.stepSimulation (B1Env/b1_env.py:133) with "
-                "gravity (0, 0, -9.81) (:38) on plane.urdf (:42-43) and b1_raw.urdf (:46-52). There is no actuator "
-                "model beyond direct torque with zero position and velocity gains (:203-219) and no sensor or noise "
-                "model: the observation is p.getJointState (:162-176) plus the pinocchio kinematics update "
-                "(:178-201), so F2 is not claimed",
+                "F1 rigid-body dynamics with contacts only, not F2: step calls p.stepSimulation "
+                "(B1Env/b1_env.py:133) with gravity (0, 0, -9.81) (:38) on plane.urdf (:42-43) and b1_raw.urdf "
+                "(:46-52); the served URDF declares collision shapes (B1Env/robots/b1_raw.urdf:43-48) and sets the "
+                "actuated joints' damping and friction to zero (e.g. :61; the same line repeats for the other "
+                "eleven). There is no actuator model beyond direct "
+                "torque with zero position and velocity gains (:203-219) and no sensor or noise model: the "
+                "observation is p.getJointState (:162-176) plus the pinocchio kinematics update (:178-201), so F2 "
+                "is not claimed",
+                "the pinned source does not state the contact surface parameters for the served B1Sim path: the "
+                "served b1_raw.urdf declares "
+                "collision shapes (B1Env/robots/b1_raw.urdf:43-48) but no friction, restitution or contact-stiffness "
+                "values, B1Sim calls no p.changeDynamics or p.setPhysicsEngineParameter (searched "
+                "B1Env/b1_env.py:1-219 and B1Env/robots/b1_raw.urdf:1-842), and plane.urdf comes from pybullet_data "
+                "(B1Env/b1_env.py:42-43); the changeDynamics call at B1Env/b1wrapper.py:52-59 and the "
+                "lateral_friction/restitution values in B1Env/robots/b1_box_collide.urdf:279-280 and "
+                "B1Env/robots/b1_mesh_collide.urdf:279-280 are on paths the served B1Sim does not use, so contact "
+                "friction, restitution, contact stiffness and solver parameters are PyBullet defaults, not stated "
+                "by the pinned source",
                 "no physical Unitree B1 was compared or measured; the source states no validation record, so F3 is "
                 "not claimed",
                 "reset is partial: it zeroes only the 12 actuated joints and sets their velocity to 0 "
-                "(B1Env/b1_env.py:113-116); it restores neither the floating base nor the PyBullet world, and it "
-                "ignores seed and options (:97-121), so a reset does not return to a known initial state",
-                "the source states no determinism guarantee and seeds no random generator; determinism.kind none is "
-                "the absence of a claim, not a claim that runs vary",
+                "(B1Env/b1_env.py:113-116); it restores neither the floating base nor the PyBullet world, never "
+                "calls p.resetSimulation, and ignores seed and options (:97-121), so the simulation clock, contact "
+                "caches and base state persist and a reset does not return to a known initial state",
+                "no determinism claim: the source states no determinism guarantee and seeds no random generator "
+                "(B1Env/b1_env.py:97-121); it sets no PyBullet deterministic-overlap, single-thread or solver option "
+                "(no p.setPhysicsEngineParameter call in B1Env/b1_env.py; the changeDynamics call at "
+                "B1Env/b1wrapper.py:52-59 is not on the served B1Sim path), and reset leaves the floating base and "
+                "the PyBullet world in place (:113-116), so reset does not return to a known initial state. The "
+                "Gymnasium bridge also includes the incrementing episode and tick counters in its state hash "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 and :1862), so identical state hashes from the same "
+                "actions are not established; determinism.kind none is the absence of a claim, not a claim that runs "
+                "vary",
                 "reset and step return only {'q', 'dq'} (B1Env/b1_env.py:118-121 and :132-138). The driver supplies "
                 "reward 0 and terminated/truncated false for the Gymnasium five-tuple; the upstream models neither a "
                 "reward nor episode termination",
                 "the 0.0 reset angle is inside the observation Box only for the hip and thigh joints: the four knees "
                 "have the URDF upper limit -0.6 (B1Env/robots/b1_raw.urdf:176), so those reset positions lie outside "
                 "the observation Box; the bridge carries the observation as returned and does not reject it",
-                "no wall-clock pacing: realtime_factor 0; simulated time advances only inside cap.world.step.v1, one "
-                "1/240 s PyBullet step per tick (B1Env/b1_env.py:39 and :133), with no frame-skip constant",
+                "no wall-clock pacing: realtime_factor 0; B1Sim calls no p.setRealTimeSimulation, and step calls "
+                "p.stepSimulation and returns without sleeping or wall-clock sync (B1Env/b1_env.py:132-138); "
+                "simulated time advances only inside cap.world.step.v1, one 1/240 s PyBullet step per tick (:39 and "
+                ":133), with no frame-skip constant",
                 "snapshot and restore are not offered: B1Sim defines get_state (B1Env/b1_env.py:162-176) but no "
-                "set_state or snapshot/restore method",
-                "rendering (render_mode 'human', B1Env/b1_env.py:31-34) is not exposed by the cap.world.* classes",
-                "the source states no wall-clock duration for a step; 1/240 s is the simulated physics step "
+                "set_state or snapshot/restore method, and the driver configures no JSON checkpoint profile, so the "
+                "Gymnasium bridge has no protocol snapshot support (MHS/sdk/src/mhs/bridge/gymnasium.py:992-997 and "
+                ":1013-1015)",
+                "rendering (render_mode 'human', B1Env/b1_env.py:31-34) is not exposed by the cap.world.* classes; "
+                "the served constructor default is render_mode None, which opens the DIRECT client (:20-21 and "
+                ":35-36)",
+                "the source states no wall-clock duration for a step or reset; 1/240 s is the simulated physics step "
                 "(B1Env/b1_env.py:39), not a measured runtime",
             ],
         },

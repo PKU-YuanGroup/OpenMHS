@@ -132,21 +132,26 @@ class VLABenchXArm7(MujocoDriver):
     #: nothing, the gaps say so instead of inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # Engine: the clone's package declares mujoco as a core requirement (setup.py:7-13) and the entry symbol
-            # is a dm_control composer.Environment (dm_env.py:3, :7) whose step calls the physics step
-            # (dm_env.py:35-41); the served model is the MJCF scene at scene.xml:1-2 and xarm7.xml:1.
+            # Engine: the clone's package declares mujoco as a core requirement (setup.py:7-13, line 10) and the
+            # served model is the MJCF scene at scene.xml:1-2 (which includes xarm7.xml, whose root is xarm7.xml:1).
+            # The SDK MuJoCo bridge loads that scene with mujoco.MjModel.from_xml_path and steps it with
+            # mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:160-181, :546-568); it does not load or run the
+            # upstream dm_control environment (dm_env.py:3, :7, :35-41), which is listed in the gaps.
             "engine": "mujoco:VLABench xarm7 scene (mujoco.mj_step on VLABench/assets/robots/xarm7/scene.xml)",
             # F1 (MHS-005 section 2.3): the MJCF declares rigid bodies, 13 hinge joints, collision geoms, a tendon
             # and eight actuators (xarm7.xml:1-2, :30-33, :64-136, :158-161, :171-180), with a floor and a cylinder
-            # in the scene (scene.xml:19-22); mujoco.mj_step integrates them.  F2 is not claimed because the served
-            # state exposes no sensor, actuator or noise model beyond the model's direct actuators, and F3 is not
-            # claimed because no physical device was compared.
+            # in the scene (scene.xml:19-22); mujoco.mj_step integrates them
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568).  F2 is not claimed because the served model declares no
+            # sensor or noise model and no actuator dynamics beyond the model's direct actuators; the first gap
+            # states the actuator and sensor/noise limitation.  F3 is not claimed because no physical device was
+            # compared.
             "fidelity_level": "F1",
             "determinism": {
                 # The clone's only seeding code is the evaluation loop's np.random.seed(seed) and random.seed(seed)
-                # with seed default 42 (VLABench/evaluation/evaluator/base.py:111, :122-124); the environment's
-                # reset takes no seed (dm_env.py:19-30) and the served MuJoCo bridge reset is mj_resetData, which
-                # also takes no seed.
+                # with seed default 42 (VLABench/evaluation/evaluator/base.py:111, :122-124); the served MuJoCo
+                # bridge reset is mj_resetData + mj_forward and does not use cap.world.reset.v1's seed
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:444-461, :522-529), and the upstream environment's reset also
+                # takes no seed (dm_env.py:19-30).
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no determinism or seed claim for the served MJCF physics. Its seeding code "
@@ -157,24 +162,30 @@ class VLABenchXArm7(MujocoDriver):
                          "never uses cap.world.reset.v1's seed, so no seed selects or replays a trajectory. MuJoCo may "
                          "repeat a fixed run, but the clone states no such claim",
             },
-            # xarm7.xml:4 carries only integrator="implicitfast" and no <option timestep>, so the bridge reads
-            # MuJoCo's library default 0.002 s.  2.0 is that engine default, not a value the clone states (see
-            # gaps).  The upstream task sets control_timestep = physics_timestep * NUM_SUBSTEPS with
-            # NUM_SUBSTEPS = 100 (VLABench/tasks/dm_task.py:25, :62); that 200 ms control period is not the served
-            # step, whose tick is one 2 ms physics step.
-            "timestep_ms": 2.0,
-            # The served bridge calls mj_step as fast as the caller steps and never sleeps; the upstream step
-            # (dm_env.py:35-41) and the evaluation loop state no wall-clock pacing, so realtime_factor is 0.
+            # xarm7.xml:4 carries only integrator="implicitfast" and no <option timestep>; scene.xml:1-24 has no
+            # <option timestep> either.  The bridge reads the compiled model.opt.timestep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:179-181, :496), and MuJoCo supplies its library default because the
+            # XML states none.  The pinned source does not state that default, so timestep_ms is 0.0 (not stated)
+            # and the bridge reports the effective value in the world state; the upstream task's
+            # control_timestep = physics_timestep * NUM_SUBSTEPS with NUM_SUBSTEPS = 100
+            # (VLABench/tasks/dm_task.py:25, :62) is a 100-substep control period, not the integration step.  See
+            # gaps.
+            "timestep_ms": 0.0,
+            # The served bridge calls mj_step as fast as the caller steps and never sleeps
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568); the upstream step (dm_env.py:35-41) and the evaluation
+            # loop state no wall-clock pacing, so realtime_factor is 0.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served mj_step; the clone declares no independent clock.
+            # Simulated time advances only inside the served mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568); the clone declares no independent clock.
             "clock": "lockstep",
-            # The bridge reset is mj_resetData + mj_forward: the full model defaults.  The upstream reset
-            # (dm_env.py:19-30) additionally runs reset_wait_step steps and changes gravity and fluid, which is not
-            # the served reset; see gaps.
+            # The bridge reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529): the full
+            # model defaults.  The upstream reset (dm_env.py:19-30) additionally runs reset_wait_step steps and
+            # changes gravity and fluid, which is not the served reset; see gaps.
             "reset": "full",
-            # The real mujoco module provides mj_getState/mj_setState/mj_stateSize, so the bridge restores
-            # mjSTATE_INTEGRATION.  The upstream environment exposes no snapshot API, and no physical device was
-            # compared; see gaps.
+            # The pinned MuJoCo (sim.lock.json:59 resolves mujoco==3.17.0) provides mj_getState/mj_setState/
+            # mj_stateSize, so the bridge restores mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:608-617,
+            # :785-812).  The upstream environment exposes no snapshot API, and no physical device was compared;
+            # see gaps.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics only: mj_step integrates the xarm7 MJCF (xarm7.xml:1-2, :64-136, :171-180) "
@@ -183,20 +194,28 @@ class VLABenchXArm7(MujocoDriver):
                 "segmentation and point-cloud observations (dm_env.py:118-160) are not served, so F2 is not claimed",
                 "the served model is the raw MJCF scene (scene.xml:1-2 and xarm7.xml:1), not the upstream dm_control "
                 "environment LM4ManipDMEnv or a task scene: the environment's reset_wait_step, gravity and fluid "
-                "changes (dm_env.py:19-30, :153-169), task layout, distractors and random initialization "
-                "(envs/__init__.py:42-54) are not modelled",
-                "the model sets no <option timestep> (xarm7.xml:4), so timestep_ms 2.0 is MuJoCo's library default that "
-                "the bridge reads from model.opt.timestep, not a value the clone states; the upstream task sets "
+                "changes (dm_env.py:19-30, :153-169), task layout and random initialization (envs/__init__.py:42-54) "
+                "and distractors (dm_env.py:12) are not modelled",
+                "the pinned source does not state the physics timestep: xarm7.xml:4 sets only "
+                "integrator=\"implicitfast\" and no <option timestep>, scene.xml:1-24 has no <option timestep>, and "
+                "dm_env.py:35-41 calls the dm_control step without a step size; the environment's self.timestep "
+                "(dm_env.py:10) is an episode step counter, and the upstream task's "
                 "control_timestep = physics_timestep * NUM_SUBSTEPS with NUM_SUBSTEPS = 100 "
-                "(VLABench/tasks/dm_task.py:25, :62), a 200 ms control period the 2 ms served step does not match",
-                "no seed controls the served reset: the environment reset takes no seed (dm_env.py:19-30) and the "
-                "bridge reset is mj_resetData; the clone's only seeding code seeds the evaluation task layout and the "
-                "global Python/numpy RNGs (VLABench/evaluation/evaluator/base.py:111, :122-124), not this physics",
-                "no wall-clock pacing: realtime_factor 0; the served mj_step advances simulated time by 2 ms per tick "
-                "and never sleeps, and the clone states no wall-clock factor for the model",
+                "(VLABench/tasks/dm_task.py:25, :62) is a 100-substep control period, not the integration step. "
+                "timestep_ms is 0 because no upstream line states the step; the bridge reports the effective "
+                "model.opt.timestep in the world state (MHS/sdk/src/mhs/bridge/mujoco.py:179-181, :496)",
+                "no seed controls the served reset: the bridge reset is mj_resetData + mj_forward and does not use "
+                "the reset input's seed (MHS/sdk/src/mhs/bridge/mujoco.py:522-529), and the upstream environment's "
+                "reset also takes no seed (dm_env.py:19-30); the clone's only seeding code seeds the evaluation "
+                "task layout and the global Python/numpy RNGs "
+                "(VLABench/evaluation/evaluator/base.py:111, :122-124), not this physics",
+                "no wall-clock pacing: realtime_factor 0; the served mj_step advances simulated time by the model's "
+                "effective timestep per tick and never sleeps "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:546-568), and the clone states no wall-clock factor for the model",
                 "snapshot/restore is the SDK MuJoCo bridge's integration-state checkpoint, not an upstream feature: "
-                "the environment exposes no get_state/set_state, and restoring a checkpoint is not a physical replay "
-                "claim",
+                "the bridge uses mj_getState/mj_setState (MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :785-812), the "
+                "environment exposes no get_state/set_state (dm_env.py:1-237 searched), and restoring a checkpoint is "
+                "not a physical replay claim",
                 "no physical xArm hardware is modelled or was compared, so F3 is not claimed; the fake backend is the "
                 "separate F0 stand-in and was not compared with this simulator",
             ],

@@ -130,15 +130,15 @@ class Jvrc1(MujocoDriver):
     #: inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # xml/scene.xml:1-3 is <mujoco model="jvrc1 scene"> including jvrc1.xml; xml/jvrc1.xml:1 is
+            # xml/scene.xml:1-3 is <mujoco model="jvrc1 scene"> including jvrc1.xml; xml/jvrc1.xml:2 is
             # <mujoco model="jvrc1"> and :8 sets the Newton solver and its options; README.md:5 gives the model
             # files for MuJoCo.  The clone has no controller or step loop; the SDK bridge supplies the step,
             # mujoco.mj_step.
             "engine": "mujoco:jvrc1 scene (mujoco.mj_step on xml/scene.xml)",
-            # F1: a rigid-body MJCF with collision meshes and contact exclusions (xml/jvrc1.xml:143-200) and a
-            # free base (xml/jvrc1.xml:206-207), integrated by MuJoCo.  Not F2: the motors are direct torque
-            # motors with ctrllimited=false and forcelimited=false (xml/jvrc1.xml:11-13, :495-536) and no
-            # actuator or noise model beyond them is declared.
+            # F1: a rigid-body MJCF with collision meshes and contact exclusions (xml/jvrc1.xml:208-210,
+            # :143-200) and a free base (xml/jvrc1.xml:206-207), integrated by MuJoCo.  Not F2: the motors are
+            # direct torque motors with ctrllimited=false and forcelimited=false (xml/jvrc1.xml:11-13, :495-536)
+            # and no actuator or noise model beyond them is declared.
             "fidelity_level": "F1",
             "determinism": {
                 # The clone states no seed control and no determinism claim: its only <option> element
@@ -169,10 +169,10 @@ class Jvrc1(MujocoDriver):
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics and contacts only: the scene composes collision meshes and contacts "
-                "(xml/jvrc1.xml:143-200 excludes adjacent body pairs) and a free base (xml/jvrc1.xml:206-207); the "
-                "motors are direct torque motors with ctrllimited=false and forcelimited=false "
-                "(xml/jvrc1.xml:11-13, :495-536), so no actuator or noise dynamics model is declared and the "
-                "declared sensors are not served by this bridge, so F2 is not claimed",
+                "(xml/jvrc1.xml:208-210, :143-200 excludes adjacent body pairs) and a free base "
+                "(xml/jvrc1.xml:206-207); the motors are direct torque motors with ctrllimited=false and "
+                "forcelimited=false (xml/jvrc1.xml:11-13, :495-536), so no actuator or noise dynamics model is "
+                "declared and the declared sensors are not served by this bridge, so F2 is not claimed",
                 "the sensor section (xml/jvrc1.xml:538-554) is not served by this bridge: the world state is time, "
                 "qpos, qvel and ctrl, and no force/torque, gyro, accelerometer or noise reading is exposed",
                 "the clone states no seed control or determinism claim: its only <option> element "
@@ -182,14 +182,19 @@ class Jvrc1(MujocoDriver):
                 "description installed for mc_mujoco (README.md:5, CMakeLists.txt:14-15, "
                 "mc_mujoco/jvrc1.in.yaml:1-2), and the SDK bridge calls mj_step as the caller steps; "
                 "realtime_factor 0",
-                "contact, friction, inertia and actuator parameters are those of the model file "
-                "(xml/jvrc1.xml:11-13, :216, :265; collision meshes and exclusions at xml/jvrc1.xml:143-200) and "
-                "were not compared with a physical JVRC1; no physical device was measured, so F3 is not claimed",
+                "the model file's collision geometry, body inertias and actuator parameters were not compared with "
+                "a physical JVRC1: the pelvis collision geom and inertial at xml/jvrc1.xml:208-210, further "
+                "inertials and joint armature at :215-216, :264-265, the contact exclusions at :143-200 and the "
+                "direct-torque motor defaults at :11-13, :495-536; no physical device was measured, so F3 is not "
+                "claimed",
+                "the pinned model states no friction coefficient: no friction attribute occurs in "
+                "xml/jvrc1.xml:1-556 or xml/scene.xml:1-25, so contact friction is not a value the clone states "
+                "and this contract cites none",
                 "snapshot/restore is the SDK bridge's integration-state codec on the pinned mujoco library, not a "
                 "model feature; the clone states nothing about snapshots and this does not certify callbacks, "
                 "plugins, RNG or hardware fidelity",
                 "no rendering is served: the bridge exposes time, qpos, qvel and ctrl, not the scene's skybox, "
-                "textures, cameras or a rendered image",
+                "textures or a rendered image (the scene declares no camera, xml/scene.xml:1-25)",
                 "the fake backend is the separate F0 stand-in (fake.py) and was not compared with the real "
                 "simulator",
             ],

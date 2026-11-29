@@ -38,12 +38,16 @@ because the stand-in never calls the upstream step), determinism `seeded` with `
 `fidelity_by_backend["sim"]` is the real upstream contract: engine
 `custom:fancy_gym.envs.classic_control.base_reacher.base_reacher_torque:BaseReacherTorqueEnv.step (Python/NumPy
 torque integration; no physics engine)`, level F0 (kinematic/analytic state transitions, no rigid-body dynamics or
-contacts), determinism `seeded` with `seed_control` `parameter` through `gymnasium.Env.reset` at
-`base_reacher.py:76`, the random start at `:82` and the goal at `simple_reacher.py:91-92`, timestep 10 ms
-(`dt = 0.01` s, `base_reacher.py:21`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.
-The sim gaps name what the real simulator does not model (link inertias, gravity, friction, contact forces,
-actuator dynamics or contact response) and that no physical device was compared; the fake gaps additionally name
-the Python stand-in's differences.
+contacts), determinism `none` with `seed_control` `none`: the pinned source seeds its NumPy generator through
+`gymnasium.Env.reset` at `base_reacher.py:76` (the random start at `:82`, the goal at `simple_reacher.py:91-92`
+and the double reset at `simple_reacher.py:51-54`) and step has no randomness, but the Gymnasium bridge includes an
+incrementing episode counter in its state hash (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,1862`), so no
+hash-equality claim is made; timestep 10 ms (`dt = 0.01` s, `base_reacher.py:21`), `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot and restore. The sim gaps name what the real simulator does not model (link
+inertias, gravity, friction, contact forces, actuator dynamics or contact response, and any motion effect of the
+self-collision flag), that episode truncation comes from the registration's TimeLimit wrapper, that its MHS state
+hash does not repeat across resets on one endpoint, and that no physical device was compared; the fake gaps
+additionally name the Python stand-in's differences.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. There is no hardware

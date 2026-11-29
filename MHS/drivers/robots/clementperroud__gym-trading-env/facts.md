@@ -42,14 +42,19 @@ contract describes.
 `gymnasium.make("TradingEnv", **env_kwargs)`). Engine `analytic:gym_trading_env.TradingEnv` (numpy/pandas market
 replay over the supplied DataFrame; no physics engine: `src/gym_trading_env/environments.py:26`, `:140-143` and
 `:233-272`), level F0 (a step trades to a position and advances one row directly: `environments.py:233-272`),
-determinism `none` with `seed_control` `none`: `reset(seed)` calls gymnasium's `Env.reset` (`environments.py:164`),
-but the initial position is `np.random.choice` (`:167`) and a random start is `np.random.randint` (`:174-177`) from
-numpy's global RNG, and the clone calls no `np.random.seed`; timestep 0 ms and `realtime_factor` 0 because one step
+determinism `none` with `seed_control` `none`: `reset(seed)` forwards the seed to gymnasium's `Env.reset`
+(`environments.py:164`), but the served call passes only `df`, so `initial_position` keeps its `'random'` default
+(`:88`) and the initial position is drawn with `np.random.choice` (`:167`) from numpy's global RNG; the
+`max_episode_duration` random-start branch (`:174-177`) is not executed because that option keeps its `'max'`
+default (`:89`), and the clone calls no `np.random.seed`; timestep 0 ms and `realtime_factor` 0 because one step
 advances one row (`:235`), the `DatetimeIndex` value is only recorded as history (`:189` and `:256`), and `step`
-never sleeps (`:233-272`); clock `lockstep`, reset `full` (`:163-199`), no snapshot and restore (`:163` and `:233`).
-Its gaps say that no order book, slippage, latency or market impact is modelled, that the supplied 120-row OHLC
-frame is test data, that the upstream states no step interval or wall-clock pacing, that the seed does not control
-replay, that no physical device and no market were compared, and that the fake is a separate stand-in.
+never sleeps (`:233-272`); clock `lockstep`, reset `full` (`:163-199`), no snapshot or restore (`:163` and `:233`;
+no `checkpoint_by_backend` profile). Its gaps say that the served call keeps `trading_fees` and
+`borrow_interest_rate` at their 0 defaults (`:85-86`) and uses the default log-return reward (`:17-18`, `:83`), that
+the bridge never populates the optional limit-order dict (`:217-231`), that no order book, slippage, latency or
+market impact is modelled, that the supplied 120-row OHLC frame is test data, that the upstream states no step
+interval or wall-clock pacing, that the seed does not control replay and does not guarantee a repeated trajectory,
+that no physical device and no market were compared, and that the fake is a separate stand-in.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

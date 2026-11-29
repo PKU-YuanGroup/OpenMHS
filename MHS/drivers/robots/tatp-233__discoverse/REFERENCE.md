@@ -87,7 +87,7 @@ Outputs:
 - MMK2Cfg's init_state gives the base position and orientation and zero positions for the slide, head, arm and gripper joints (upstream_code: discoverse/robots_env/mmk2_base.py:18-27)
 - MMK2Base.resetState sets the configured init pose and ctrl after mj_resetData (upstream_code: discoverse/robots_env/mmk2_base.py:186-190)
 - MMK2Base.updateControl clips the action to the actuator ctrlrange (upstream_code: discoverse/robots_env/mmk2_base.py:192-193)
-- MMK2Base.getObservation publishes images, depth, joint positions and the base pose and velocity (upstream_code: discoverse/robots_env/mmk2_base.py:198-209)
+- MMK2Base.getObservation publishes images, depth, joint positions and the base pose (position and orientation) (upstream_code: discoverse/robots_env/mmk2_base.py:198-209)
 - SimulatorBase copies config.timestep onto model.opt.timestep after loading the model (upstream_code: discoverse/envs/simulator.py:220)
 - SimulatorBase sets delta_t to the model timestep times the decimation (upstream_code: discoverse/envs/simulator.py:88-89)
 - SimulatorBase.step runs updateControl and mj_step decimation times per call (upstream_code: discoverse/envs/simulator.py:639-642)

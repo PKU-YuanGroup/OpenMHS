@@ -44,17 +44,31 @@ bridge publishes them as the numeric `action.ctrl` interval without a unit, and 
 Fidelity: the class-level `fidelity` is the fake backend's contract. The stand-in for the MuJoCo library (fake.py)
 is kinematic (F0): it reads the scene and the included robot file for the joint dimensions (30 qpos, 29 qvel), the
 23 actuator ranges and the 1 ms timestep, but its integration is a placeholder first-order motion, and it resolves
-no mesh, contact, equality, tendon or muscle model and has no seed control. The real simulator's own complete
-contract is `fidelity_by_backend["sim"]` in `driver.py`: MuJoCo 3.2.0 (`README.md:12`) rigid-body dynamics with
-contacts (F1), stepped by `mujoco.mj_step` (`simulate_python/pnd_mujoco.py:74`) at the 1 ms `SIMULATE_DT`
-(`simulate_python/config.py:21`, assigned at `simulate_python/pnd_mujoco.py:36`), with no seed or seeding call in the
-upstream (`simulate_python/pnd_mujoco.py:41-82`), the bridge's full reset (`mj_resetData` + `mj_forward`) and its
-snapshot/restore, a lockstep clock and `realtime_factor` 0 because the served bridge does not pace. The upstream's
+no mesh, contact, equality, tendon or muscle model and has no seed control. The real sim backend's complete contract
+is `fidelity_by_backend["sim"]` in `driver.py`: the family's `MujocoBridge` loads the card's
+`pnd_robots/adam_lite/scene.xml` with `mujoco.MjModel.from_xml_path` and steps it with `mujoco.mj_step`
+(`MHS/sdk/src/mhs/bridge/mujoco.py:164`, `:568`), so the engine is MuJoCo 3.2.0 (`README.md:12`) and the model is
+the Adam-Lite scene (`pnd_robots/adam_lite/scene.xml:1-2`). The level is F1 because the scene has a plane floor
+(`pnd_robots/adam_lite/scene.xml:16`) and the robot has collision geoms
+(`pnd_robots/adam_lite/adam_lite.xml:104`). The served `timestep_ms` is 1.0 from the scene's
+`<option timestep="0.001"/>` (`pnd_robots/adam_lite/scene.xml:18`), which the bridge reads as `model.opt.timestep`
+and applies with one `mujoco.mj_step` per tick (`MHS/sdk/src/mhs/bridge/mujoco.py:564-569`); the upstream's
+`SIMULATE_DT` is the same value (`simulate_python/config.py:21`, assigned at
+`simulate_python/pnd_mujoco.py:36`), but the bridge loads the scene directly, so those upstream lines are not the
+served path. The upstream takes no seed and calls no seeding function
+(`simulate_python/pnd_mujoco.py:16-17`, `:41-82`); the bridge publishes determinism `none` for `mj_step` and reset
+(`MHS/sdk/src/mhs/bridge/mujoco.py:444-460`), and its reset accepts a seed input for the class contract but does not
+use it (`MHS/sdk/src/mhs/driver/families.py:2100-2103`), so `determinism.kind` is `none` and `seed_control` is
+`none`. The bridge provides the full reset (`mj_resetData` + `mj_forward`,
+`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`) and the snapshot/restore integration profile
+(`MHS/sdk/src/mhs/bridge/mujoco.py:607-617`, `:785-796`), and it advances only on `cap.world.step.v1` without
+sleeping (`MHS/sdk/src/mhs/bridge/mujoco.py:546-570`), hence a lockstep clock and `realtime_factor` 0. The upstream's
 own loop sleeps the rest of each 1 ms timestep (`simulate_python/pnd_mujoco.py:64-82`) and so targets 1x, but that
 loop is not the served backend. The upstream viewer, elastic hoist, joystick and DDS/ROS2 bridges are not modelled.
 No physical Adam-Lite was validated, so F3 is not claimed.
 
-The package is model-authored (`driver.lock.json` `authored_by` kind model) and unreviewed (`reviewed_by` null); it
-was checked on the fake backend only, and no hardware was attached.
+The package is model-authored (`driver.lock.json` `authored_by` kind model) and unreviewed (`reviewed_by` null); the
+acceptance gate checks the fake backend, `sim.lock.json` records a contract check of the sim backend on linux/arm64,
+and no hardware was attached.
 
 Tags: adam, adam-lite, humanoid, mujoco, pndbotics, robot, simulation

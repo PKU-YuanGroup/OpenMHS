@@ -52,11 +52,15 @@ acceleration and rotor speeds (`drone.py:101-115`) and the reset observation rea
 The real simulator's complete contract is `fidelity_by_backend["sim"]`: F1, engine
 `custom:drone_sim.sim.drone:Drone (numpy Euler integration; no external physics engine)`, because
 `SimpleDroneEnv.step` calls the repository's own numpy `Drone.update` (`simple_drone_env.py:42-46`;
-`drone.py:117-122` and `:199-228`) and the only numerical dependency is numpy (`requirements.txt:1-2`). Its
-determinism, timestep, clock, reset and snapshot fields cite the same lines; its gaps say that there is no contact,
-ground or obstacle model (`simple_drone_env.py:64-78`), the rotor input has no motor, battery or aerodynamic model
-(`drone.py:163-185`; `parameters.py:8-25`), the noisy GPS/IMU sensors are not attached (`simple_drone_env.py:19-25`),
-the upstream states no determinism/seed control or realtime factor, reset is partial, and no physical device was
+`drone.py:117-122` and `:199-228`) and the numerical dependency is numpy (`requirements.txt:2`). Its determinism is
+`none`: the served reset and step use no RNG and reset takes no seed (`simple_drone_env.py:86-97`;
+`drone.py:101-115`), but the Gymnasium bridge's state hash includes the episode and tick
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`, `:1862`), so successive resets of one endpoint do not produce
+identical hashes and no replay equality is claimed; `seed_control` is `none`. Its timestep, clock, reset and snapshot
+fields cite the same lines; its gaps say that there is no contact, ground or obstacle model
+(`simple_drone_env.py:64-78`), the rotor input has no motor, battery or aerodynamic model (`drone.py:163-185`;
+`parameters.py:8-25`), the noisy GPS/IMU sensors are not attached (`simple_drone_env.py:19-25`), the upstream states
+no frame-skip or control-decimation constant and no realtime factor, reset is partial, and no physical device was
 compared (so F3 is not claimed).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or

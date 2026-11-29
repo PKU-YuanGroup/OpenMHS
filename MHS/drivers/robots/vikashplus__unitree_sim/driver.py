@@ -115,13 +115,13 @@ class UnitreeA1(MujocoDriver):
     #: The REAL simulator's complete contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
     #: MujocoBridge imports the real ``mujoco`` library and loads the same model; the step is ``mujoco.mj_step``.
-    #: Every value cites the upstream line that states it; where the clone states nothing, the gaps say so rather
-    #: than inventing a value.
+    #: Every value cites the line that states it: the upstream clone where it does, and the SDK bridge or the sim
+    #: lock for behavior the clone leaves to the engine; where the clone states nothing, the gaps say so.
     fidelity_by_backend = {
         "sim": {
-            # The model is MJCF for MuJoCo: its root element is <mujoco model="unitree_a1"> (a1.xml:10) and its
-            # header names MuJoCoV2.0 (a1.xml:3).  The clone has no Python code or step loop; the SDK's MuJoCo
-            # bridge supplies the step, mujoco.mj_step, with the mujoco library sim.lock.json pins.
+            # The model is MJCF for MuJoCo: a1.xml:10 is <mujoco model="unitree_a1">.  The clone has no controller
+            # or step loop; the SDK bridge loads the file with the pinned mujoco 3.17.0 (sim.lock.json:38) and
+            # supplies the step, mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:160-181, :546-568).
             "engine": "mujoco:unitree_a1",
             # F1: a floating-base rigid body with inertial masses and collision geoms (a1.xml:36-59), an included
             # ground plane (a1.xml:33; basic_scene.xml:20) and 12 position servos (a1.xml:126-139).  The model
@@ -130,43 +130,56 @@ class UnitreeA1(MujocoDriver):
             "determinism": {
                 # The clone is MJCF and README text only (a1.xml:10, README.md:2): no seeding code, no noise or
                 # random element, and no determinism statement.  The served reset is mj_resetData + mj_forward and
-                # does not use the seed.
+                # takes no seed; the bridge publishes determinism none
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:445, :522-529).
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no seed control and no determinism claim for this model: a1.xml declares "
-                         "no random or noise element and the repository has no Python seeding code. "
-                         "cap.world.reset.v1 accepts a seed for the class contract but restores the model defaults "
-                         "with mj_resetData and mj_forward and does not use it, so no seed reproduces or selects a "
-                         "trajectory. MuJoCo repeats a run from one state only for a fixed build, model and "
-                         "options, which this clone does not state",
+                         "no random or noise element and the repository has no Python code. cap.world.reset.v1 "
+                         "accepts a seed for the class contract but restores the model defaults with mj_resetData "
+                         "and mj_forward and does not use it, so no seed reproduces or selects a trajectory. The "
+                         "served step is mj_step and no same-state repeated-hash comparison was run, so no higher "
+                         "determinism kind is claimed",
             },
-            # a1.xml declares no <option timestep>: its header (a1.xml:10-12) goes from <mujoco> to <asset>.  2 ms
-            # is MuJoCo's library default, which is what the real simulator uses; the clone does not state it.
-            "timestep_ms": 2.0,
-            # The clone has no step loop, frame skip or pacing constant and a1.xml declares no option; the SDK
-            # bridge calls mj_step as fast as the caller steps and does not sleep.
+            # The pinned source states no physics timestep: a1.xml:1-141 and basic_scene.xml:1-22 have no <option
+            # timestep> (a1.xml:10-12 goes from <mujoco> to <asset>).  timestep_ms is 0 because no upstream line
+            # states the step; the bridge reads and reports the effective model.opt.timestep
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:179-181, :496) from the pinned mujoco 3.17.0 (sim.lock.json:38).
+            "timestep_ms": 0.0,
+            # The clone has no step loop, frame skip or pacing constant; the SDK bridge calls mj_step as fast as the
+            # caller steps and does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-568), so simulated seconds per
+            # wall-clock second are not modelled.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step; the model declares no clock.
+            # Simulated time advances only inside the served step's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568); the model declares no clock.
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward: the full model defaults, not a keyframe (a1.xml
-            # declares no <keyframe>).
+            # The bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529): the full
+            # model defaults, not a keyframe (a1.xml declares no <keyframe>).
             "reset": "full",
-            # The pinned mujoco (sim.lock.json) provides mj_getState/mj_setState, so the bridge restores
-            # mjSTATE_INTEGRATION.  The model file states nothing about snapshots.
+            # The pinned mujoco (sim.lock.json:38) provides mj_getState/mj_setState, so the bridge restores
+            # mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:607-617, :785-812).  The model file states
+            # nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics: the sim backend calls mujoco.mj_step on the MJCF's floating base, "
                 "inertial masses and collision geoms (a1.xml:36-59), the included ground plane (a1.xml:33, "
                 "basic_scene.xml:20) and the 12 position servos (a1.xml:126-139). The model declares no sensor "
                 "or noise model, so F2 is not claimed",
-                "contact, friction, inertia and actuator parameters are those of the model file (a1.xml:24-26, "
-                ":36-59 and :126-139) and were not compared with a physical Unitree A1; no physical device was "
-                "measured and nothing was validated against hardware",
+                "the model states joint damping, armature and frictionloss, the geom contact settings contype, "
+                "conaffinity, condim, margin, solref and solimp, the body inertials and collision geoms, and the "
+                "position servo kp and ctrlrange (a1.xml:24-26, :36-59, :126-139), but it states no contact "
+                "friction coefficient: no friction attribute occurs in a1.xml:1-141 or basic_scene.xml:1-22, so "
+                "contact friction is not a value this contract states. None of these parameters was compared with "
+                "a physical Unitree A1, and nothing was validated against hardware",
                 "the clone states no seed control or determinism claim: a1.xml declares no random or noise "
                 "element and the repository has no Python code; the served reset restores the model defaults "
                 "with mj_resetData/mj_forward and takes no seed that changes a trajectory",
-                "the clone states no timestep: a1.xml has no <option timestep> (a1.xml:10-12). timestep_ms 2.0 "
-                "is MuJoCo's library default, not a value the upstream states",
+                "the pinned source does not state the physics timestep: a1.xml:1-141 and basic_scene.xml:1-22 "
+                "have no <option timestep> or integrator setting (a1.xml:10-12 goes from <mujoco> to <asset>), "
+                "and the clone has no step loop; timestep_ms is 0 because no upstream line states the step, and "
+                "the bridge reports the effective model.opt.timestep in the world state "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:179-181, :496) from the pinned mujoco 3.17.0 "
+                "(sim.lock.json:38)",
                 "the clone states no frame-skip, control decimation, realtime factor or wall-clock pacing; "
                 "realtime_factor 0 and clock lockstep are the SDK bridge's synchronous step, not upstream "
                 "constants. No wall-clock pacing",
@@ -178,7 +191,8 @@ class UnitreeA1(MujocoDriver):
                 "fidelity",
                 "the bridge exposes time, qpos, qvel and ctrl, not rendered images, meshes or textures; the sim "
                 "backend loads the model's mesh assets, but the observation carries only the integration state",
-                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",
+                "the fake backend is the separate F0 stand-in (fake.py) and no trajectory of this simulator was "
+                "compared with it; no physical Unitree A1 was measured either",
             ],
         },
     }

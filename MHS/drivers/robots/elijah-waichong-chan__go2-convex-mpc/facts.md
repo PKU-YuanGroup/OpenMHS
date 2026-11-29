@@ -54,19 +54,21 @@ the primary scene, and was never compared with the engine or a physical Go2.
 
 `driver.py` `fidelity_by_backend["sim"]` describes the REAL simulator: engine `mujoco` (`MjModel.from_xml_path` and
 `MjData` at `src/convex_mpc/mujoco_model.py:20-21`; the demos step with `mj_step1`/`mj_step2` at
-`examples/ex00_demo.py:311-314`), level F1 (rigid-body MJCF with contacts, no F2 actuator/sensor/noise claim),
-determinism `none` with seed control `none` (the clone has no seed or random call on the simulation path and
-`cap.world.reset.v1`'s seed is not used), timestep 2 ms (the served scene states no `<option timestep>`, so the
-bridge compiles MuJoCo's library default; the gap records that the demos set `model.opt.timestep` to 1 ms and run a
-5-step control decimation, which the raw-scene bridge does not apply), `realtime_factor` 0 (the physics loop does not
-sleep; only the separate replay viewer uses `REALTIME_FACTOR = 1`), clock `lockstep`, reset `full`, and
-snapshot/restore through the bridge's MuJoCo integration-state codec (`sim.lock.json` resolves `mujoco==3.17.0`).
-Its gaps say that only F1 rigid-body/contact dynamics is claimed, that the upstream MPC, gait, leg controller and
-torque saturation are not served, that the timestep and 5-step control decimation are not reproduced, that the clone
-states no seed control, that reset does not apply the demo's initial pose or the home keyframe, that the ctrl order
-differs, that the served backend is not wall-clock paced, that sensors and rendering are not published, that only
-the primary scene is served, and that no physical device was compared (F3 is not claimed); the fake is the separate
-F0 stand-in and was not compared with the simulator.
+`examples/ex00_demo.py:311-314`; the served bridge loads the same scene and calls `mujoco.mj_step`), level F1
+(rigid-body MJCF with contacts, no F2 actuator/sensor/noise claim), determinism `none` with seed control `none` (the
+clone has no seed or random call on the simulation path, `cap.world.reset.v1`'s seed is not used, and no same-state
+repeated-hash comparison was run), timestep unstated (the served scene has no `<option timestep>`, so `timestep_ms`
+is the 0 not-stated marker and the bridge reports the effective `model.opt.timestep`; the gap records that the demos
+set `model.opt.timestep` to 1 ms and run a 5-step control decimation, which the raw-scene bridge does not apply),
+`realtime_factor` 0 (the physics loop does not sleep; only the separate replay viewer uses `REALTIME_FACTOR = 1`),
+clock `lockstep`, reset `full`, and snapshot/restore through the bridge's MuJoCo integration-state codec
+(`sim.lock.json` resolves `mujoco==3.17.0`). Its gaps say that only F1 rigid-body/contact dynamics is claimed, that
+the upstream MPC, gait, leg controller and torque saturation are not served, that the pinned source states no
+timestep and the demos' 1 ms step and 5-step control decimation are not reproduced, that the clone states no seed
+control, that reset does not apply the demo's initial pose or the home keyframe, that the ctrl order differs, that
+the served backend is not wall-clock paced, that sensors and rendering are not published, that only the primary
+scene is served, and that no physical device was compared (F3 is not claimed); the fake is the separate F0 stand-in
+and was not compared with the simulator.
 
 ## Safety
 

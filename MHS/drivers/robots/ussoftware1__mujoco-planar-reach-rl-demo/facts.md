@@ -55,12 +55,15 @@ loads `MjModel` with `mujoco.MjModel.from_xml_path` at `mujoco_planar_reach_rl/e
 `mujoco.mj_step` at `:134-135`), level F1 for the rigid-body model with contacts, timestep 2 ms
 (`mujoco_planar_reach_rl/assets/planar_reach.xml:3`), `realtime_factor` 0, clock `lockstep`, reset `full` (the
 upstream `mj_resetData` is at `env.py:110`), and snapshot/restore through the SDK MuJoCo bridge's integration-state
-checkpoint (the upstream defines no such method).  Its determinism is `exact` with seed control `none`: the served
+checkpoint (the upstream defines no such method).  Its determinism is `none` with seed control `none`: the served
 backend is the raw MuJoCo world, whose reset is `mj_resetData`, so the upstream `reset(seed)` at `env.py:109` and its
-random start and target (`:116-117`, `:195-198`) are not applied.  Its gaps state the F1 limits (rigid-body and
-contact dynamics only; no actuator, sensor or noise model beyond the direct motors), the 20 ms `frame_skip` control
-period and the upstream seeded random reset/target that are not applied, no wall-clock pacing, no rendering, no
-upstream snapshot method, and no physical arm comparison, so F2 and F3 are not claimed.
+random start and target (`:116-117`, `:195-198`) are not applied; the pinned source states no bit-identical
+determinism guarantee (its "reproducible reset and evaluation" at `env.py:14` is a seeding intention, not a
+repeated-hash comparison) and this package ran no repeat or replay comparison, so bit-identical state hashes are not
+established.  Its gaps state the F1 limits (rigid-body and contact dynamics only; no actuator, sensor or noise model
+beyond the direct motors), the 20 ms `frame_skip` control period and the upstream seeded random reset/target that are
+not applied, no determinism claim, no wall-clock pacing, no rendering, no upstream snapshot method, and no physical arm
+comparison, so F2 and F3 are not claimed.
 
 ## Safety
 

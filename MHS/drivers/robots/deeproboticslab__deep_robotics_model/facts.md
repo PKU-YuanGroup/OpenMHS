@@ -45,17 +45,26 @@ The package has two backends that are different implementations, so `driver.py` 
   mesh, resolves no contacts, inertias, friction, joint limits, gear or actuator dynamics, serves no camera or sensor
   data, was not compared with MuJoCo, and that no physical Lite3 was modelled.
 - **Real simulator (`fidelity_by_backend["sim"]`, the implicit `sim` backend).** The backend imports the real `mujoco`
-  library and loads `Lite3/mjcf/Lite3.xml` (`<mujoco model="Lite3">`, `Lite3.xml:1`); the step is `mujoco.mj_step`.
-  Engine `mujoco`, level **F1**: the model gives rigid bodies and inertials (`Lite3.xml:48-146`), collision geoms and
-  contact exclusions (`Lite3.xml:168-185`), and direct motor torque with gear 1 and ctrlrange -30 to 30
-  (`Lite3.xml:153-166`); no sensor or noise model is published, so F2 is not claimed.  Determinism `exact` with seed
-  control `none`: the MJCF declares no random element, noise model or keyframe (`Lite3.xml:1-195`) and there is no
-  upstream seeding code, while reset calls `mj_resetData`.  `timestep_ms` 2.0 is MuJoCo's library default because the
-  upstream states no timestep; `realtime_factor` 0, clock `lockstep`, reset `full`, `snapshot_restore` true (the SDK
-  bridge's `mj_getState`/`mj_setState` checkpoint).  Its gaps say the timestep, clock and pacing are not model-authored
-  values, that nothing is rendered or published from the cameras (`Lite3.xml:148-149`) or sensors
-  (`Lite3.xml:187-195`), that one model of eight is served, that the fake is a separate F0 stand-in, and that no
-  physical Lite3 was compared, so F3 is not claimed.
+  library and loads `Lite3/mjcf/Lite3.xml` (`<mujoco model="Lite3">`, `Lite3.xml:1`); the step is `mujoco.mj_step`
+  (`MHS/sdk/src/mhs/bridge/mujoco.py:546-570`).  Engine `mujoco`, level **F1**: the model gives rigid bodies and
+  inertials with collision geoms (`Lite3.xml:45` and `:48-146`), contact exclusions (`:168-185`), and direct motor
+  torque with gear 1 and ctrlrange -30 to 30 (`:153-166`); the collision geoms set contype 0 and conaffinity 1
+  (`:12`), so the robot's links do not collide with each other, and the seven declared sensors (`:187-195`) are not
+  published and no noise model is declared, so F2 is not claimed.  Determinism is `none` with seed control `none`:
+  the pinned source states no determinism claim or seed control (`Lite3.xml:1-196`), the SDK bridge advertises
+  determinism `none` (`mujoco.py:444-460`), and its reset restores the model defaults with `mj_resetData` +
+  `mj_forward` and does not use the accepted seed (`mujoco.py:526-529`;
+  `MHS/sdk/src/mhs/driver/families.py:2100-2104`); no same-seed replay comparison is provided.  `timestep_ms` 2.0 is
+  the library default because the model states no `<option timestep>` (`Lite3.xml:1-196` contains no `<option>`); the
+  bridge reads `model.opt.timestep` from the loaded model (`mujoco.py:178-181`) and `sim.lock.json` resolves
+  `mujoco==3.17.0`, whose default is 0.002 s.  The clone does not state the number.  `realtime_factor` 0 (the bridge
+  does not sleep, `mujoco.py:546-570`), clock `lockstep`, reset `full` (`mj_resetData` + `mj_forward`,
+  `mujoco.py:526-527`), `snapshot_restore` true (the bridge's `mj_stateSize`/`mj_getState`/`mj_setState` integration
+  checkpoint, `mujoco.py:608-618` and `:785-812`).  Its gaps say the pinned source states no timestep, determinism,
+  seed control, clock or pacing; that the collision geoms are contype 0 so the robot's links do not self-collide; that
+  nothing is rendered or published from the cameras (`Lite3.xml:148-149`) or sensors (`Lite3.xml:187-195`); that one
+  model of eight is served; that the fake is a separate F0 stand-in; and that no physical Lite3 was compared, so F3 is
+  not claimed.
 
 ## Safety
 

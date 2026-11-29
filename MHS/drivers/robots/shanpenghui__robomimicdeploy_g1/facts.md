@@ -60,15 +60,22 @@ integration is a placeholder and it resolves no mesh, texture, contact, constrai
 gaps say that it never calls `mujoco.mj_step` (`deploy_mujoco/deploy_mujoco.py:88`) and that it was not compared with
 MuJoCo or a physical G1.
 
-The real simulator's contract is `fidelity_by_backend["sim"]`: engine `mujoco:g1_29dof_rev_1_0` (the upstream imports
-`mujoco` at `deploy_mujoco/deploy_mujoco.py:9`, loads the scene at `:33`, creates `MjData` at `:34` and steps with
-`mujoco.mj_step` at `:88`), F1 rigid-body dynamics with contacts, exact determinism with `seed_control` none (the
-upstream loop has no seed call; `reset` restores model defaults and takes no seed), `timestep_ms` 2.0 from the model's
-`<option timestep="0.002"/>` (`g1_29dof_rev_1_0.xml:10`), `realtime_factor` 0 and clock lockstep (the bridge steps only
-on a command and never sleeps), full reset and `snapshot_restore` true (what the MuJoCo bridge serves). Its gaps state
-that contact and actuator fidelity beyond the MJCF are not claimed, that no physical G1 was compared (F3 not claimed),
-that the upstream loop overrides the timestep to 0.003 s and runs its FSM every 7 steps (`deploy_mujoco.py:35`,
-`:89-90`; `config/mujoco.yaml:3-4`) and sleeps to its timestep (`:109-111`), and that this driver serves neither that
+The real simulator's contract is `fidelity_by_backend["sim"]`: engine `mujoco:g1_29dof_rev_1_0` (the served
+`MujocoBridge` imports `mujoco` and loads the scene with `MjModel.from_xml_path`
+(`MHS/sdk/src/mhs/bridge/mujoco.py:137-172`), then steps with `mujoco.mj_step` (`:564-568`); the upstream loads the same
+scene at `deploy_mujoco/deploy_mujoco.py:9`, `:33-34`, `:88`), F1 rigid-body dynamics with contacts, no determinism claim
+(`kind` none, `seed_control` none: the pinned source has no seed call, the bridge publishes determinism `none`
+(`MHS/sdk/src/mhs/bridge/mujoco.py:444-461`), its reset accepts the class seed but does not use it (`:526-529`), and no
+same-seed or state-hash comparison of the real engine is supplied), `timestep_ms` 2.0 from the model's
+`<option timestep="0.002"/>` (`g1_29dof_rev_1_0.xml:10`, read by the bridge from `model.opt.timestep`,
+`MHS/sdk/src/mhs/bridge/mujoco.py:180-181`), `realtime_factor` 0 and clock lockstep (the bridge steps only on a command
+and never sleeps, `:546-570`), full reset and `snapshot_restore` true (the bridge's `mj_resetData` + `mj_forward` and
+`mj_getState`/`mj_setState` codec, `:526-529`, `:608-618`, `:785-812`, with the mujoco 3.17.0 API that `sim.lock.json`
+resolves). Its gaps state that contact, actuator and sensor fidelity beyond the MJCF are not claimed (the bridge publishes
+only the integration state, not the model's gyro/accelerometer sensors), that no physical G1 was compared (F3 not
+claimed), that the upstream loop overrides the timestep to 0.003 s and runs its FSM every 7 steps (`deploy_mujoco.py:35`,
+`:89-90`; `config/mujoco.yaml:3-4`, a 21 ms control period this driver does not serve), that the bridge has no wall-clock
+pacing while the upstream loop sleeps to its timestep (`:109-111`), and that this driver serves neither that
 joystick/policy loop nor the wall-clock pacing. `sim.lock.json` records the orchestrator's run of the sim backend; the
 gate in this worktree checks the fake backend.
 

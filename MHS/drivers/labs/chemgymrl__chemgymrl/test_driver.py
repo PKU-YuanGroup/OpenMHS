@@ -133,13 +133,15 @@ class GenWurtzExtractCases(unittest.TestCase):
         self.assertNotEqual(fake, sim)
         self.assertEqual((sim["engine"], sim["fidelity_level"]),
                          ("chemistrylab:GenWurtzExtract-v2 (numba layer-separation kernels)", "F0"))
-        self.assertEqual(sim["determinism"]["kind"], "seeded")
+        self.assertEqual(sim["determinism"]["kind"], "none")
+        self.assertEqual(sim["determinism"]["seed_control"], "none")
         self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]),
                          (0.0, 0, "lockstep"))
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
         joined = " ".join(sim["gaps"])
         self.assertIn("general_bench.py:201-222", joined)
         self.assertIn("no physical device", joined)
+        self.assertIn("not reproducible from the reset seed", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

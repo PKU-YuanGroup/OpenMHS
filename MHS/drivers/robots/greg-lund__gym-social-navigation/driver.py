@@ -232,8 +232,9 @@ class SocialNav(GymnasiumDriver):
                          "dataset, start time, start, goal and heading from numpy's global generator with "
                          "np.random.randint, np.random.random and np.random.normal (social_nav_env.py:117-121, "
                          ":138, :192 and :200); no seeding code exists, so cap.world.seed.v1 and the reset seed "
-                         "cannot select or replay a run. The bridge stores a pending seed for the next reset but "
-                         "SocialNavEnv.reset() accepts no keyword, so the value is not used",
+                         "cannot select or replay a run. The bridge stores a pending seed for the next reset, but "
+                         "SocialNavEnv.reset() accepts no keyword and the value cannot seed the np.random global "
+                         "generator that reset draws from",
             },
             # self.timestep = 0.4 s is the dataset discretisation used by every pose update
             # (social_nav_env.py:51 and :224-241), and step increments self.time by one (social_nav_env.py:247).
@@ -249,12 +250,15 @@ class SocialNav(GymnasiumDriver):
             # The clone defines reset (social_nav_env.py:186), step (:219) and render (:296) and no get_state/set_state.
             "snapshot_restore": False,
             "gaps": [
-                "no physics engine and no dynamics: SocialNavEnv.step moves the pose directly with the fixed "
-                "30-degree steering angle and the 0.4 s dataset timestep (social_nav_env.py:14, :51 and :224-241); "
-                "it models no forces, contacts, friction, actuator, sensor or noise dynamics",
+                "no physics engine and no dynamics beyond the kinematic pose update: SocialNavEnv.step moves the "
+                "pose directly with the fixed 30-degree steering angle and the 0.4 s dataset timestep "
+                "(social_nav_env.py:14, :51 and :224-241); it models no forces, contact dynamics, friction, "
+                "actuator, sensor or noise dynamics, and the only contact is the collision distance test "
+                "(social_nav_env.py:266-275)",
                 "pedestrians replay the ETH Pedestrian dataset traces loaded with np.loadtxt "
-                "(social_nav_env.py:67-109; README.md:3); they do not react to the robot, and the only interaction "
-                "is the collision-distance check (social_nav_env.py:266-275)",
+                "(social_nav_env.py:67-109; README.md:3); they do not react to the robot, and the robot's only "
+                "interaction with them is the collision-distance check in step (social_nav_env.py:266-275) and the "
+                "start-clearance check in reset (social_nav_env.py:128-135)",
                 "no wall-clock pacing: realtime_factor 0; step increments self.time by one dataset timestep "
                 "(social_nav_env.py:51 and :247). The render method's plt.pause(0.05) (social_nav_env.py:317) is "
                 "not part of step and cap.world.render.v1 is unbound",
@@ -264,7 +268,7 @@ class SocialNav(GymnasiumDriver):
                 "seed do not control or replay a run",
                 "the driver sets autoreset=True, so a step after a terminal state resets the real environment and "
                 "starts a new episode; upstream SocialNavEnv.step requires an explicit reset() and keeps the "
-                "terminal state (social_nav_env.py:294)",
+                "terminal state (social_nav_env.py:219-294)",
                 "rendering with matplotlib pyplot (social_nav_env.py:296-317) is not part of the served step; "
                 "cap.world.render.v1 is unbound and no camera or display is modelled",
                 "snapshot_restore is false: the clone defines reset (social_nav_env.py:186), step (:219) and render "

@@ -14,9 +14,9 @@ call at chemistrylab/__init__.py:15-18, and then ``gymnasium.make("GenWurtzExtra
 
 ``fidelity`` is the fake backend's contract: the package stand-in is F0 and runs no chemistrylab dynamics.
 ``fidelity_by_backend["sim"]`` is the real upstream simulator's own contract (F0: an event-driven chemistry model
-whose engine is ``chemistrylab`` with numba layer-separation kernels).  Every constant and rule below cites a line
-of the clone at the pinned commit (ab8227b6b33f13617b7e551bdf6b894df7eec68d).  This package is model-authored and
-unreviewed: it is checked on the fake backend only.
+whose engine is ``chemistrylab`` with numba layer-separation kernels).  Every upstream constant and rule below cites
+a line of the clone at the pinned commit (ab8227b6b33f13617b7e551bdf6b894df7eec68d); the Gymnasium bridge behavior
+cites the SDK.  This package is model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -122,18 +122,21 @@ class GenWurtzExtract(GymnasiumDriver):
             "seven-element target one-hot) but the values are placeholder data",
         ],
     }
-    #: The sim backend's own contract: the REAL upstream simulator, not the stand-in above.  Each value is read from
-    #: the pinned source at ab8227b6b33f13617b7e551bdf6b894df7eec68d.
+    #: The sim backend's own contract: the REAL upstream simulator, not the stand-in above.  The upstream values are
+    #: read from the pinned source at ab8227b6b33f13617b7e551bdf6b894df7eec68d; the bridge state-hash behavior cites
+    #: the SDK.
     #: engine: a step applies vessel events and the numba layer-separation kernels
     #: (chemistrylab/extract_algorithms/separate.py:20,175, called from chemistrylab/vessel.py:524,553); no physics
     #: engine is stepped.
     #: fidelity_level F0: the bench applies discrete vessel state transitions (general_bench.py:201-222) and an
-    #: analytic layer map (characterization_bench.py:150-154); it has no rigid-body, contact, actuator or sensor
-    #: dynamics, so F0 of MHS-005 section 2.3 is the claim.
-    #: determinism seeded/parameter: reset(seed) calls np.random.seed(seed) and action_space.seed(seed) and draws
-    #: the target with np.random.choice (general_bench.py:235-240); separate.map_to_state also draws np.random.rand
-    #: (separate.py:126), so the reset seed controls both.  The family's cap.world.seed.v1 stores the seed for the
-    #: next reset, hence seed_control is parameter.
+    #: analytic layer map (separate.py:20-22,175-177, called from vessel.py:553); it has no rigid-body, contact,
+    #: actuator or sensor dynamics, so F0 of MHS-005 section 2.3 is the claim.
+    #: determinism none/none: reset(seed) calls np.random.seed(seed), seeds the action space and draws the target
+    #: with np.random.choice (general_bench.py:235-240), but separate.map_to_state draws np.random.rand inside a
+    #: numba nopython kernel (separate.py:20,126); numba's RNG is not seeded by numpy's global seed, so the same
+    #: seed does not repeat the layer map.  cap.world.seed.v1 stores a seed for the next reset, but no trajectory
+    #: repeatability is established; the Gymnasium bridge also mixes an incrementing episode counter into its state
+    #: hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397,1862).
     #: timestep_ms 0.0: event-driven; each Action carries dt 0.01 s or 0 (extract_bench.py:169-178), passed to
     #: push_event_to_queue (general_bench.py:184,189).  There is no fixed integration interval.
     #: realtime_factor 0: step has no sleep or wall-clock pacing (general_bench.py:201-222); render_fps 10
@@ -147,13 +150,16 @@ class GenWurtzExtract(GymnasiumDriver):
             "engine": "chemistrylab:GenWurtzExtract-v2 (numba layer-separation kernels)",
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "seeded",
-                "seed_control": "parameter",
-                "notes": "reset(seed) calls np.random.seed(seed) and action_space.seed(seed) and draws the target "
-                         "with np.random.choice (general_bench.py:235-240); the layer view also draws np.random.rand "
-                         "in separate.map_to_state (separate.py:126), so the reset seed controls both. "
-                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. No "
-                         "upstream trajectory was run or compared here; this is the upstream's seeding code.",
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "reset(seed) calls np.random.seed(seed), seeds the action space and draws the target with "
+                         "np.random.choice (general_bench.py:235-240), but separate.map_to_state draws np.random.rand "
+                         "(separate.py:126) inside a numba nopython kernel (separate.py:20); numba's RNG state is not "
+                         "seeded by numpy's global seed, so the same seed does not repeat the layer placement. "
+                         "cap.world.seed.v1 stores a seed for the next reset but cannot make the trajectory "
+                         "reproducible; the Gymnasium bridge also includes an incrementing episode counter in its "
+                         "state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397,1862). No upstream "
+                         "trajectory was run or compared here.",
             },
             "timestep_ms": 0.0,
             "realtime_factor": 0,
@@ -162,8 +168,9 @@ class GenWurtzExtract(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "F0 analytic chemistry, not a physical device: the bench applies discrete vessel events "
-                "(extract_bench.py:169-178; general_bench.py:201-222) and models no rigid-body dynamics, contacts, "
-                "fluid mechanics, robot actuators or sensors",
+                "(extract_bench.py:169-178; general_bench.py:201-222) and an analytic layer map "
+                "(separate.py:20-22,175-177), and models no rigid-body dynamics, contacts, continuum fluid mechanics, "
+                "robot actuators or sensors",
                 "the chemistry is simplified separation bookkeeping: mixing and layer placement are the numba "
                 "separate.mix and separate.map_to_state model (vessel.py:524,553; separate.py:20,175), not a "
                 "first-principles thermodynamic or kinetic solver. GeneralWurtzExtract_v2 passes no default_events "
@@ -175,6 +182,11 @@ class GenWurtzExtract(GymnasiumDriver):
                 "timestep_ms is 0 because the environment is event-driven: each Action carries dt 0.01 s or 0 "
                 "(extract_bench.py:169-178), passed to push_event_to_queue (general_bench.py:184,189); there is no "
                 "fixed integration interval",
+                "the layer map is not reproducible from the reset seed: separate.map_to_state draws np.random.rand "
+                "(separate.py:126) inside a numba nopython kernel (separate.py:20,175) whose RNG state is not seeded "
+                "by reset's np.random.seed (general_bench.py:237), so the same seed does not repeat the layer "
+                "placement; the Gymnasium bridge's state hash also includes an incrementing episode counter "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397,1862)",
                 "no wall-clock pacing: realtime_factor 0; step contains no sleep (general_bench.py:201-222) and the "
                 "upstream states no wall-clock duration for a step. The metadata's render_fps 10 "
                 "(extract_bench.py:152-155) is a rendering rate, not a step rate",

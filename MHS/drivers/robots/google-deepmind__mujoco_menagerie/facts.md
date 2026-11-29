@@ -43,10 +43,13 @@ stand-in `mujoco` module (fake.py), which reads the model file for the joint cou
 ranges but integrates a placeholder first-order motion and resolves no mesh, contact, equality or tendon constraint.
 Its 2 ms step is a placeholder copy of MuJoCo's library default, and the model states no timestep
 (`agilex_piper/piper.xml:4`). `fidelity_by_backend["sim"]` is the real simulator's own: F1, the pinned `mujoco`
-library stepping the same `agilex_piper/scene.xml` with `mujoco.mj_step`, 2 ms (the library default, because
-`piper.xml:4` sets none), lockstep, a full reset with `mj_resetData`/`mj_forward`, snapshot/restore through the
-bridge, determinism `none` (the clone states no seed control), and gaps for contact and actuator fidelity, no
-physical PiPER comparison, the home keyframe (`piper.xml:272-273`) not being applied, no rendering and no controller.
-Every value is cited at the pinned commit in `driver.py`; where the clone states nothing, the gap says so.
+3.17.0 (`sim.lock.json:38`) stepping the same `agilex_piper/scene.xml` with `mujoco.mj_step`, 2 ms (the library
+default the bridge reads from `model.opt.timestep`, because `piper.xml:1-275` and `scene.xml:1-21` set no timestep),
+lockstep, a full reset with `mj_resetData`/`mj_forward` (not the home keyframe at `piper.xml:272-273`),
+snapshot/restore through the bridge, determinism `none` (the pinned source states no seed control), and gaps for
+contact and actuator fidelity (the collision geoms' contact friction, condim, solref and solimp are MuJoCo defaults;
+the model's inertias, joint frictionloss/armature and servo gains were not compared with a physical PiPER), no
+wall-clock pacing, no rendering and no controller. Every value is cited in `driver.py` to the pinned commit or, for
+bridge-owned behavior, to the SDK bridge and sim lock; where the clone states nothing, the gap says so.
 
 Tags: agilex, arm, manipulator, menagerie, mujoco, piper, robot, simulation

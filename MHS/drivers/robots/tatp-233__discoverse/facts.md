@@ -22,7 +22,7 @@ model nor its meshes. The card's five entry symbols are confirmed real-robot pol
 | MMK2Cfg's init_state gives the base position and orientation and zero positions for the slide, head, arm and gripper joints | upstream_code | discoverse/robots_env/mmk2_base.py:18-27 |
 | MMK2Base.resetState sets the configured init pose and ctrl after mj_resetData | upstream_code | discoverse/robots_env/mmk2_base.py:186-190 |
 | MMK2Base.updateControl clips the action to the actuator ctrlrange | upstream_code | discoverse/robots_env/mmk2_base.py:192-193 |
-| MMK2Base.getObservation publishes images, depth, joint positions and the base pose and velocity | upstream_code | discoverse/robots_env/mmk2_base.py:198-209 |
+| MMK2Base.getObservation publishes images, depth, joint positions and the base pose (position and orientation) | upstream_code | discoverse/robots_env/mmk2_base.py:198-209 |
 | SimulatorBase copies config.timestep onto model.opt.timestep after loading the model | upstream_code | discoverse/envs/simulator.py:220 |
 | SimulatorBase sets delta_t to the model timestep times the decimation | upstream_code | discoverse/envs/simulator.py:88-89 |
 | SimulatorBase.step runs updateControl and mj_step decimation times per call | upstream_code | discoverse/envs/simulator.py:639-642 |
@@ -78,16 +78,22 @@ and that no physical robot or real engine was compared.
 `fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco:mmk2_floor` (`mujoco.mj_step` at
 `discoverse/envs/simulator.py:642`, with `mujoco>=3.2.0` at `pyproject.toml:40`), level F1 (rigid-body dynamics with
 the floor contact), determinism `none` with seed control `none` because the clone states no determinism claim or
-seed control and its `reset()` and `step(action=None)` take no seed (`discoverse/envs/simulator.py:601-606`, `:639`),
-`timestep_ms` 2.0 (MuJoCo's library default for the loaded model: the model states no `<option timestep>` at
-`models/mjcf/mobile_chassis/mmk2/mmk2_options.xml:2`, and this driver does not apply MMK2Cfg's 0.0025 s and
-decimation 4 from `discoverse/robots_env/mmk2_base.py:9-10`), `realtime_factor` 0 with lockstep clock, reset `full`,
-and snapshot/restore. Its gaps state that the 2.0 ms default is not stated by the clone, that the upstream 0.0025 s
-and four-substep configuration is not applied, that reset restores model defaults rather than the upstream init pose
-or home keyframe, that the upstream clips a control where the bridge refuses it, that the only upstream sleep is the
-render loop's sync wait (`discoverse/envs/simulator.py:425-430`), that no rendering or sensors are published, that
-snapshot is the SDK's MuJoCo integration-state codec, that no physical MMK2 was compared (F3 not claimed), and that
-the fake was not compared with this simulator.
+seed control and its `reset()` and `step(action=None)` take no seed (`discoverse/envs/simulator.py:601-606`, `:639`);
+the SDK bridge also publishes determinism `none` (`MHS/sdk/src/mhs/bridge/mujoco.py:444-445`) and no same-state
+repeated-hash comparison was run. `timestep_ms` is 0 because the pinned source states no physics timestep: the scene
+and every include of its tree contain no `<option timestep>`, and the only `<option>` element names the RK4
+integrator and the Newton solver (`models/mjcf/mobile_chassis/mmk2/mmk2_options.xml:2`); the bridge reads the
+compiled `model.opt.timestep` at run time (`MHS/sdk/src/mhs/bridge/mujoco.py:179-181`) and reports it in the world
+state. The upstream MMK2Cfg's 0.0025 s and decimation 4 (`discoverse/robots_env/mmk2_base.py:9-10`) are not applied,
+so one bridge tick is one `mj_step`, not one upstream 10 ms control step. `realtime_factor` 0 with lockstep clock,
+reset `full`, and snapshot/restore. Its gaps state that the source states no physics timestep, that the upstream
+0.0025 s and four-substep configuration is not applied, that reset restores model defaults and does not read
+`MMK2Cfg.init_state` or the home keyframe (for this config both are the same all-zero pose and zero ctrl as the model
+defaults), that the upstream clips a control where the bridge refuses it, that the only upstream sleep is the render
+loop's sync wait (`discoverse/envs/simulator.py:425-430`), that no rendering, camera, depth or sensor publication is
+served and the base velocity/gyro sensors are not returned by `getObservation`, that snapshot is the SDK's MuJoCo
+integration-state codec, that no physical MMK2 was compared (F3 not claimed), and that the fake was not compared
+with this simulator.
 
 ## Safety
 

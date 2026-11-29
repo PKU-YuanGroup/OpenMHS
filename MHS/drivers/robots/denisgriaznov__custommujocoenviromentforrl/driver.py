@@ -132,57 +132,70 @@ class BallBalance(MujocoDriver):
     #: after the common ``fidelity``), so an agent is told the engine, level and gaps it is actually driving.
     fidelity_by_backend = {
         "sim": {
-            # The real library is MuJoCo; model_viewer.py:21-32 loads the MJCF with MjModel.from_xml_path and
-            # advances it with mujoco.mj_step.  Gymnasium's MujocoEnv does the same for ball_balance_env.py:9,25-28.
+            # The real library is MuJoCo and this is an MJCF model: assets/ball_balance.xml:1 is <mujoco>, and
+            # model_viewer.py:21 loads it with MjModel.from_xml_path then model_viewer.py:31 advances it with
+            # mujoco.mj_step.  The SDK MujocoBridge loads the same file for a backend that backends does not name.
             "engine": "mujoco:assets/ball_balance.xml",
             # F1: rigid-body dynamics with contacts.  The model has a plane floor and box and sphere geoms
-            # (assets/ball_balance.xml:11-20) integrated by mj_step (model_viewer.py:31).  No actuator, sensor or
-            # noise model beyond the model's ctrl is declared, and no physical device was compared: not F2 or F3.
+            # (assets/ball_balance.xml:11-20) integrated by mj_step (model_viewer.py:31); its two general actuators
+            # are direct-force gains (assets/ball_balance.xml:25-27) and it declares no sensor or noise model.  No
+            # physical device was compared: not F2 or F3.
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "exact",
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "mujoco.mj_step advances one model from its data state without a random draw "
-                         "(model_viewer.py:28-32), and the bridge's reset is mj_resetData, so one reset and step "
-                         "sequence repeats on the same MuJoCo build.  The only random draw in the upstream "
-                         "environment is BallBalanceEnv.reset_model's self.np_random uniform noise "
-                         "(ball_balance_env.py:50-56); Gymnasium's reset(seed) seeds that generator, but this "
-                         "driver serves the raw world, whose reset takes no seed, so seed_control is none and the "
-                         "upstream noise is not applied.",
+                "notes": "the clone states no determinism claim.  The served step is mujoco.mj_step with no random "
+                         "draw (model_viewer.py:31; MHS/sdk/src/mhs/bridge/mujoco.py:564-569) and the served reset "
+                         "is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-527), but no same-state "
+                         "repeated-hash comparison was run and the clone does not establish determinism of the "
+                         "pinned MuJoCo build, model and options.  The only upstream random draw is "
+                         "BallBalanceEnv.reset_model's self.np_random uniform noise (ball_balance_env.py:50-56), "
+                         "which this raw-world driver does not apply; cap.world.reset.v1 accepts a seed for the "
+                         "class contract but the reset does not use it, so seed_control is none",
             },
-            # Physics timestep: the model sets no <option timestep> (assets/ball_balance.xml:1-29), so MuJoCo's
-            # library default 0.002 s applies.  The upstream states no timestep; BallBalanceEnv's render_fps 100
-            # (ball_balance_env.py:16) and frame_skip 5 (:25-28) are consistent with 2 ms but do not state it.
-            "timestep_ms": 2.0,
-            # The bridge steps mj_step in a loop with no sleep; the upstream environment's step does not sleep
-            # either (ball_balance_env.py:36-44).  model_viewer.py:33-35 sleeps only for its interactive viewer.
+            # The pinned source states no physics timestep: assets/ball_balance.xml:1-29 has no <option timestep>
+            # (its top-level elements are only asset, worldbody and actuator), model_viewer.py:33 reads
+            # model.opt.timestep without a number, and BallBalanceEnv's render_fps 100 and frame_skip 5
+            # (ball_balance_env.py:16,25-28) are a 10 ms control period, not the integrator step.  timestep_ms is
+            # 0 because no upstream line states the step; the bridge reports the effective model.opt.timestep.
+            "timestep_ms": 0.0,
+            # The bridge steps mj_step in a loop with no sleep (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); the
+            # upstream environment's step does not sleep either (ball_balance_env.py:36-44).
+            # model_viewer.py:33-35 sleeps only for its interactive viewer.
             "realtime_factor": 0,
             # Simulated time advances only inside mj_step (model_viewer.py:30-32); the bridge is lockstep.
             "clock": "lockstep",
             # The bridge's reset calls mj_resetData and mj_forward, clearing time, qpos, qvel and ctrl
-            # (mhs/bridge/mujoco.py); the model supplies the defaults (assets/ball_balance.xml:13-20).
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:522-529); the model supplies the defaults
+            # (assets/ball_balance.xml:13-20).
             "reset": "full",
-            # The SDK's MujocoBridge checkpoints MuJoCo's full integration state with mj_getState/mj_setState when
-            # the installed library provides them (requirements.txt:22 pins mujoco 3.1.4).  The upstream itself
-            # defines no capture or restore of its state.
+            # The SDK's MujocoBridge checkpoints MuJoCo's integration state with mj_getState/mj_setState when the
+            # installed library provides them (requirements.txt:22 pins mujoco 3.1.4; bridge mujoco.py:488-502 and
+            # :785-812).  The upstream itself defines no capture or restore of its state.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics: mj_step integrates the model's plane floor, platform box and ball sphere "
-                "(assets/ball_balance.xml:11-20 and model_viewer.py:31).  Contacts, friction and the hinge damping "
-                "are the model file's; there is no declared actuator, sensor or noise model beyond the direct ctrl, "
-                "so F2 is not claimed",
-                "timestep_ms 2.0 is MuJoCo's library default because the model states no <option timestep> "
-                "(assets/ball_balance.xml:1-29); the upstream does not state the timestep.  BallBalanceEnv declares "
-                "render_fps 100 and frame_skip 5 (ball_balance_env.py:16, :25-28), a 10 ms control period this "
-                "raw-world driver does not apply",
+                "F1 rigid-body dynamics only: mj_step integrates the model's plane floor, platform box and ball "
+                "sphere (assets/ball_balance.xml:11-20 and model_viewer.py:31).  Contacts and the hinge damping 20 "
+                "are the model file's (assets/ball_balance.xml:14-16); contact friction is MuJoCo's default because "
+                "the XML states none.  The two general actuators are direct-force gains with ctrlrange -1 to 1 and "
+                "gainprm '1000 0 0' (assets/ball_balance.xml:25-27), and no sensor or noise model is declared, so "
+                "F2 is not claimed",
+                "the pinned source does not state the physics timestep: assets/ball_balance.xml:1-29 has no "
+                "<option timestep>, model_viewer.py:33 reads model.opt.timestep without a number, and "
+                "BallBalanceEnv's render_fps 100 and frame_skip 5 (ball_balance_env.py:16,25-28) are a 10 ms "
+                "control period, not the integrator step.  timestep_ms is 0 because no upstream line states the "
+                "step; the bridge reports the effective model.opt.timestep in the world state",
                 "the bridge serves the raw MuJoCo world, not BallBalanceEnv: observation selection "
-                "(ball_balance_env.py:62-68), constant reward 1.0, obs[2] < 0 termination and 500-step truncation "
-                "(ball_balance_env.py:20-44) are not applied",
+                "(ball_balance_env.py:62-68), constant reward 1.0, obs[2] < 0 termination and truncation when the "
+                "step counter exceeds 500 (first at step 501; episode_len 500 at ball_balance_env.py:20, the counter "
+                "starts at 0 at :32, increments at :39, and truncates when step_number > episode_len at :43) are not "
+                "applied",
                 "the upstream reset_model adds uniform noise to qpos and qvel from self.np_random "
                 "(ball_balance_env.py:50-56); the served reset is mj_resetData and does not use a seed, so the "
                 "noise and seed control are not applied",
-                "no wall-clock pacing: realtime_factor 0 and clock lockstep; mj_step is called as fast as the "
-                "command runs (model_viewer.py:28-32).  The sleep in model_viewer.py:33-35 belongs to the "
+                "no wall-clock pacing: realtime_factor 0 and clock lockstep; the SDK bridge calls mj_step in a loop "
+                "with no sleep (MHS/sdk/src/mhs/bridge/mujoco.py:564-569), and the upstream environment's step does "
+                "not sleep (ball_balance_env.py:36-44).  The sleep in model_viewer.py:33-35 belongs to the "
                 "interactive viewer, not this backend",
                 "no rendering, camera or visualisation is offered; the MJCF's camera, texture and light "
                 "(assets/ball_balance.xml:3-12) are loaded but not rendered",

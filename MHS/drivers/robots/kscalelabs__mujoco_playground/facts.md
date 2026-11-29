@@ -53,16 +53,20 @@ different implementations. `reference.json` is generated on the fake backend, so
 * **Real simulator (`fidelity_by_backend["sim"] = {...}`, F1).** The implicit `sim` backend imports the real
   `mujoco` library and loads the same scene with `MjModel.from_xml_path`; it steps with `mujoco.mj_step` and resets
   with `mj_resetData` + `mj_forward`. The contract is engine `mujoco`, level F1 (rigid-body dynamics with contacts
-  from `kbot.xml:68-160`, `:136`, `:162` and the floor at `scene_mjx_feetonly_flat_terrain.xml:22-25`; position
-  actuators at `kbot.xml:175-196`), determinism `none` with seed control `none` (the raw MJCF declares no random
-  draw, and the reset ignores the class-contract seed), timestep 2 ms (MuJoCo's default, not an upstream-stated
-  value; the upstream ZBot environment's `sim_dt` 0.002 s at `playground/zbot/joystick.py:22` belongs to a
-  different robot), `realtime_factor` 0, clock `lockstep`, reset `full`, and snapshot/restore through the SDK MuJoCo
-  bridge's integration checkpoint. Its gaps say that the upstream runner also imports `mujoco.mjx`
-  (`playground/common/runner.py:17-23`) while this backend steps the raw MJCF with the C MuJoCo library, that no sensor or
-  noise value is published so F2 is not claimed, that the 2 ms step and the timing/clock/reset/snapshot behaviour
-  are served deployment rather than upstream constants, that no camera or sensor stream is served, and that no
-  physical K-Bot was compared.
+  from `kbot.xml:68-160`, the two foot collision geoms at `:136` and `:162`, and the floor at
+  `scene_mjx_feetonly_flat_terrain.xml:22-25`; position actuators at `kbot.xml:175-196`; only the feet collide,
+  because the other robot geoms are visual-only at `kbot.xml:21-22`), determinism `none` with seed control `none`
+  (the served state path does not use a seed and publishes no random value; the model's sensor noise at
+  `kbot.xml:199-201` is not published, and the reset ignores the class-contract seed), timestep 2 ms (the SDK
+  bridge reads MuJoCo's engine default from `model.opt.timestep`; the pinned source states no timestep, and the
+  upstream ZBot environment's `sim_dt` 0.002 s at `playground/zbot/joystick.py:22` belongs to a different robot),
+  `realtime_factor` 0, clock `lockstep`, reset `full`, and snapshot/restore through the SDK MuJoCo bridge's
+  integration checkpoint. Its gaps say that the contact set is limited to the two feet, that the actuator model is
+  only the MJCF position servo and the sensor noise is not published so F2 is not claimed, that the upstream runner
+  also imports `mujoco.mjx` (`playground/common/runner.py:17-23`) while this backend steps the raw MJCF with the C
+  MuJoCo library, that the 2 ms step and the timing/clock/reset/snapshot behaviour are served deployment rather
+  than upstream constants, that no camera or sensor stream is served, and that no physical K-Bot was driven or
+  compared.
 
 ## Safety
 

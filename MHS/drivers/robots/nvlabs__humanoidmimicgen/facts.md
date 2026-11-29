@@ -57,20 +57,30 @@ the stand-in's placeholder fallback because the model sets no `<option timestep>
 `lockstep`, reset `full`, snapshot/restore through the bridge's basic checkpoint profile. Its gaps say the stand-in
 is not MuJoCo, loads no mesh and resolves no contact, actuator or sensor dynamics.
 
-`fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco` (the clone imports mujoco at
-`humanoidmimicgen/locomanipulation/envs/base.py:22` and pins `mujoco==3.2.6` at `pyproject.toml:22`; the G1 model
-loads `g1_29dof_rev_1_0.xml` at `.../g1_robot.py:25-32`), level F1 (rigid-body MJCF with a free base at
-`g1_29dof_rev_1_0.xml:59-61`, collision geoms and 29 direct motor actuators at `:390-419`, stepped by
-`mujoco.mj_step`), determinism `none` with seed control `none` because the clone's seeding code belongs to the
-RoboSuite environment reset the served raw-MJCF path never calls (`wbc/envs/locomanipulation/utils/locomanip_env.py:83-87`
-sets `self.env.rng = np.random.default_rng(seed)` and `.../envs/base.py:154-175` draws the robot initialization
-noise from `self.rng`), `timestep_ms` 2.0 from MuJoCo's library default (the model states no `<option timestep>`;
-the WBC wrapper's 5 ms default at `locomanip_env.py:35` and `control_freq` 20 at `:50` are not applied),
-`realtime_factor` 0, clock `lockstep`, reset `full`, and snapshot/restore through the bridge's
-`mj_getState`/`mj_setState` integration-state codec. Its gaps say the bare model omits the ground arena, the
-three-finger hands, the four IMU sensors, the four arena cameras and the upstream task/randomization logic, that
-no timestep or frame skip is stated by the clone for the served model, that no deterministic reset is served, and
-that no physical G1 was compared.
+`fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco` (the model is MJCF at
+`humanoidmimicgen/locomanipulation/models/assets/robots/unitree_g1/g1_29dof_rev_1_0.xml:1`, the clone imports
+mujoco at `humanoidmimicgen/locomanipulation/envs/base.py:22` and pins `mujoco==3.2.6` at `pyproject.toml:22`; the
+G1 model loads the file at `humanoidmimicgen/locomanipulation/models/robots/manipulators/g1_robot.py:25-32`,
+and the SDK bridge steps it with `mujoco.mj_step` at
+`MHS/sdk/src/mhs/bridge/mujoco.py:546-570`), level F1 (rigid-body MJCF with a free base at
+`g1_29dof_rev_1_0.xml:59-61`, body inertials at `:63-64`, collision geoms at `:71` and `:80`, and 29 direct motor
+actuators at `:390-419`), determinism `none` with seed control `none` because the clone's seeding code belongs to
+the RoboSuite environment reset the served raw-MJCF path never calls
+(`wbc/envs/locomanipulation/utils/locomanip_env.py:83-87` sets `self.env.rng = np.random.default_rng(seed)` when a
+seed is supplied and `humanoidmimicgen/locomanipulation/envs/base.py:154-175` draws the robot initialization
+noise from `self.rng`), and the
+bridge reset is `mj_resetData` + `mj_forward` without a seed (`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`);
+`timestep_ms` 2.0 is the pinned MuJoCo 3.2.6 library default that the bridge reads from `model.opt.timestep`
+(`MHS/sdk/src/mhs/bridge/mujoco.py:179-181`, `sim.lock.json:44`): the whole model file `g1_29dof_rev_1_0.xml:1-431`
+has no `<option timestep>`, and the WBC wrapper's 5 ms default at
+`wbc/envs/locomanipulation/utils/locomanip_env.py:35` and `control_freq` 20 at
+`:50` are not applied; `realtime_factor` 0, clock `lockstep` (`MHS/spec/05-fidelity.md:77`), reset `full`
+(`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`), and snapshot/restore through the bridge's
+`mj_getState`/`mj_setState` integration-state codec (`MHS/sdk/src/mhs/bridge/mujoco.py:608-617`, `:785-812`). Its
+gaps say the bare model omits the ground arena, the three-finger hands, the four IMU sensors, the four arena
+cameras and the upstream task/randomization logic; that the pinned source does not state the timestep (the 2 ms
+is the pinned library default, not a clone value); that no seed selects or replays a trajectory; that there is no
+wall-clock pacing; and that no physical G1 was compared, so F3 is not claimed.
 
 ## Safety
 

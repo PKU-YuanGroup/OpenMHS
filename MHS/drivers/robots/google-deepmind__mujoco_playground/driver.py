@@ -154,33 +154,34 @@ class Acrobot(MujocoDriver):
             # F1: the MJCF is a rigid-body model with two hinge joints and capsule geoms (acrobot.xml:28-37), a
             # floor plane (acrobot.xml:24) and an integration option (acrobot.xml:18-20). Its constraints are
             # disabled (acrobot.xml:19) and its only actuator is a simple motor (acrobot.xml:41); contact and
-            # actuator fidelity are gaps, and the clone declares no sensor or noise model, so F2 is not claimed.
+            # actuator fidelity are gaps, and the acrobot model declares no sensor or noise model, so F2 is not
+            # claimed.
             "fidelity_level": "F1",
             "determinism": {
-                # The clone's only random draw is Balance.reset: it splits the rng parameter and draws qpos
-                # uniformly from -pi to pi (acrobot.py:80-85). The served reset is the bridge's mj_resetData +
-                # mj_forward and takes no rng; the bridge publishes determinism none for its step and reset.
+                # The acrobot environment's only random draw is Balance.reset: it splits the rng parameter and
+                # draws qpos uniformly from -pi to pi (acrobot.py:80-85). The served reset is the bridge's
+                # mj_resetData + mj_forward and takes no rng; the bridge publishes determinism none.
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone states no determinism claim or seed input for the MJCF physics; its only "
-                         "random draw is the environment reset, which takes a JAX rng and draws qpos "
-                         "uniformly from -pi to pi (acrobot.py:80-85). cap.world.reset.v1 accepts a seed for the "
-                         "class contract but the served reset restores the model defaults with mj_resetData and "
-                         "does not use it, so no seed selects or repeats a trajectory. The SDK MuJoCo bridge "
-                         "publishes determinism none for its step and reset.",
+                "notes": "the acrobot environment states no determinism claim; its only random draw is its reset, "
+                         "which takes a JAX rng and draws qpos uniformly from -pi to pi (acrobot.py:80-85). "
+                         "cap.world.reset.v1 accepts a seed for the class contract but the served reset restores "
+                         "the model defaults with mj_resetData and does not use it, so no seed selects a "
+                         "trajectory. The SDK MuJoCo bridge publishes determinism none for its step and reset.",
             },
-            # The model's <option timestep="0.01"/> (acrobot.xml:18) is the integration step the bridge reads; the
-            # environment overwrites model.opt.timestep with sim_dt (acrobot.py:67), whose default is 0.01
-            # (acrobot.py:35). ctrl_dt is also 0.01 (acrobot.py:34), so n_substeps = round(ctrl_dt / sim_dt) = 1
-            # (mjx_env.py:299-301); the default config also sets action_repeat 1 (acrobot.py:37), so one control
-            # step is one 10 ms physics step, with no frame skip to declare.
+            # The served model's <option timestep="0.01"/> (acrobot.xml:18) is the integration step the bridge
+            # reads from model.opt.timestep; one tick is one 10 ms physics step. The upstream environment reaches
+            # the same value by overwriting model.opt.timestep with sim_dt (acrobot.py:67), whose default is 0.01
+            # (acrobot.py:35); its ctrl_dt is also 0.01 (acrobot.py:34) and action_repeat is 1 (acrobot.py:37), so
+            # n_substeps = round(ctrl_dt / sim_dt) = 1 (mjx_env.py:299-301) and its control step is one physics step.
             "timestep_ms": 10.0,
             # mjx_env.step is a jax.lax.scan over mjx.step with no sleep (mjx_env.py:190-201; acrobot.py:105); the
-            # clone states no wall-clock pacing or realtime factor, and the served bridge does not pace either.
+            # acrobot environment and mjx_env.step state no wall-clock pacing or realtime factor, and the served
+            # bridge does not pace either.
             "realtime_factor": 0,
             # Simulated time advances only inside the served step's mj_step, as the upstream environment's
-            # mjx_env.step is the only call that advances its model (acrobot.py:104-110). The clone states no clock
-            # mode; lockstep is the served deployment.
+            # mjx_env.step is the only call that advances its model (acrobot.py:104-110). The acrobot environment
+            # states no clock mode; lockstep is the served deployment.
             "clock": "lockstep",
             # The served reset is mj_resetData + mj_forward: every model default, not a keyframe (the MJCF declares
             # no <keyframe>). Upstream Balance.reset instead builds new data and draws qpos (acrobot.py:80-93),
@@ -191,7 +192,7 @@ class Acrobot(MujocoDriver):
             # are reset at acrobot.py:80 and step at :104), so snapshots are the bridge's, not an upstream feature.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics with contacts is MuJoCo's, but the model disables its constraint solver "
+                "the served model is stepped by MuJoCo's rigid-body dynamics, but it disables its constraint solver "
                 "(<flag constraint=\"disable\"/>, acrobot.xml:19) and its only actuator is a simple motor with gear "
                 "2 and ctrlrange -1 to 1 (acrobot.xml:41); contact, constraint, friction and actuator fidelity are "
                 "not claimed, and no sensor or noise model is declared, so F2 is not claimed",
@@ -209,14 +210,17 @@ class Acrobot(MujocoDriver):
                 "snapshot and restore are the SDK bridge's integration-state codec (mj_getState/mj_setState), not "
                 "an upstream feature: Balance's state entry points are reset (acrobot.py:80) and step "
                 "(acrobot.py:104); the codec does not certify callbacks, plugins or RNG completeness",
-                "the clone states no determinism claim, no seed control for the served reset, and no wall-clock "
-                "pacing or realtime factor: realtime_factor 0 and clock lockstep are the served deployment "
-                "(mjx_env.step is a jax.lax.scan, mjx_env.py:190-201), not upstream constants",
-                "the clone states only mujoco>=3.6.0 (pyproject.toml:24-38); the engine version served in the "
-                "2026-11-28 container run is the resolved mujoco==4.0.1 in sim.lock.json, outside the clone",
-                "the MJCF is a simulation asset: contact, friction, inertia, damping and actuator parameters are "
-                "those of the model file (acrobot.xml:13-16 and :41) and were not compared with a physical "
-                "acrobot; no physical device was compared, so F3 is not claimed",
+                "the acrobot environment and the served bridge make no determinism claim, the served reset takes "
+                "no rng, and neither the acrobot environment nor the bridge has wall-clock pacing or a realtime "
+                "factor: realtime_factor 0 and clock lockstep are the served deployment (mjx_env.step is a "
+                "jax.lax.scan, mjx_env.py:190-201), not upstream constants",
+                "the clone states only the minimum versions mujoco-mjx>=3.6.0 and mujoco>=3.6.0 "
+                "(pyproject.toml:33-34); the engine version served in the 2026-11-28 container run is the resolved "
+                "mujoco==4.0.1 in sim.lock.json, outside the clone",
+                "the MJCF is a simulation asset: its joint damping and geom mass are the values in the model file "
+                "(acrobot.xml:13-16), its only actuator is the motor at :41, and contact, friction and inertia are "
+                "MuJoCo's defaults or computed values for that file; no physical acrobot was compared, so F3 is "
+                "not claimed",
             ],
         },
     }

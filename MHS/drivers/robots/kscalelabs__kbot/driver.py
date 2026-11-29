@@ -19,8 +19,9 @@ tree, but its integration is a placeholder, not MuJoCo's physics.  The class-lev
 own F0 contract and its ``gaps`` list every difference.  A backend name that ``backends`` does not list (``sim``)
 imports the real ``mujoco`` module and loads the same file; its own complete contract is
 ``fidelity_by_backend["sim"]`` (F1, the pinned ``mujoco==3.17.0`` of ``sim.lock.json`` stepping the scene with
-``mujoco.mj_step``), with each value citing a line of the clone at the pinned commit.  ``sim.lock.json`` records a
-sim-backend run on linux/arm64 and resolves ``mujoco==3.17.0``.
+``mujoco.mj_step``); each value cites the line that establishes it (the clone or its pinned submodule for model
+facts, the SDK MuJoCo bridge for bridge-owned behaviour, and ``sim.lock.json`` for the engine version).
+``sim.lock.json`` records a sim-backend run on linux/arm64 and resolves ``mujoco==3.17.0``.
 
 The model files are read from the read-only upstream clone at the pinned commit (they are never copied into this
 package and never imported).  The card's model files are inside the ``ksim-kbot`` git submodule, which the pinned
@@ -116,110 +117,136 @@ class Kbot(MujocoDriver):
     }
     #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the ``fidelity_by_backend``
     #: paragraph).  ``backends`` does not name ``sim``, so the SDK MuJoCo bridge imports the pinned real ``mujoco``
-    #: library and loads the same scene with ``mujoco.mj_step``.  Each value cites the upstream line that states it;
-    #: where the clone states nothing, the gaps say so rather than inventing a value.  ``sim.lock.json`` records a
-    #: sim-backend run on linux/arm64 and resolves ``mujoco==3.17.0``.
+    #: library and loads the same scene with ``mujoco.mj_step``.  Each value cites the line that establishes it (the
+    #: clone or its pinned submodule for model facts, the SDK MuJoCo bridge for bridge-owned behaviour, and
+    #: ``sim.lock.json`` for the engine version); where the clone states nothing, the gaps say so rather than
+    #: inventing a value.
     fidelity_by_backend = {
         "sim": {
             # The upstream imports mujoco (ksim-kbot/ksim_kbot/standing/standing.py:14) and loads a scene.mjcf from
             # its configured asset directory with mujoco.MjModel.from_xml_path
             # (ksim-kbot/ksim_kbot/standing/standing.py:252-254; the default path at :186-188 is the sibling
             # kbot-v2-lw-feet scene).  KSim owns the training step and imports MJX
-            # (mujoco.mjx at ksim-kbot/ksim_kbot/standing/standing.py:18); this package's sim backend runs the C
-            # mujoco library's mj_step through the SDK bridge instead, which the gaps state.
+            # (mujoco.mjx at ksim-kbot/ksim_kbot/standing/standing.py:18); this package's sim backend loads the
+            # served scene with MjModel.from_xml_path and runs the C mujoco library's mj_step through the SDK
+            # bridge instead (MHS/sdk/src/mhs/bridge/mujoco.py:164, :568), which the gaps state.
             "engine": "mujoco",
             # F1: the MJCF is a rigid-body model with 20 motor actuators
             # (ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/robot.mjcf:189-210), collision boxes meeting the
             # scene heightfield floor (robot.mjcf:145, :171, :212-215; scene.mjcf:17, :21) and an implicit free
-            # joint (robot.mjcf:70).  The model declares 7 sensors with noise (robot.mjcf:217-225), but this driver
-            # reads only qpos/qvel/time and serves no sensor or noise output, so F2 is not claimed.
+            # joint (robot.mjcf:70).  The model declares 7 sensors, three with a noise attribute
+            # (robot.mjcf:217-225), but the bridge's observation is time/qpos/qvel and it serves no sensor or
+            # noise output, so F2 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                # The clone states no determinism claim for the raw scene.  The training environment receives JAX
-                # rng keys and randomizes base/joint state (ksim-kbot/ksim_kbot/standing/standing.py:333-375;
-                # ksim-kbot/ksim_kbot/common.py:106-117) and samples actions with seed=rng
-                # (standing.py:589); the served reset is mj_resetData + mj_forward and does not use the seed.
-                # The SDK MuJoCo bridge publishes determinism none for its step and reset because a state API does
-                # not establish callback, plugin or RNG determinism.
+                # The clone states no determinism claim for the raw scene.  The training task constructs KSim
+                # reset components (ksim-kbot/ksim_kbot/standing/standing.py:333-338; the fixed
+                # ResetDefaultJointPosition is common.py:104-117) and samples actions with seed=rng
+                # (standing.py:589), but that environment is not served; the served reset is mj_resetData +
+                # mj_forward and does not use the seed.  The SDK MuJoCo bridge publishes determinism none for its
+                # step and reset because a state API does not establish callback, plugin or RNG determinism
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:444-460).
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no determinism claim for the raw scene this package serves. The "
-                         "training environment randomizes base velocity, joint position and joint velocity from a "
-                         "JAX rng (ksim-kbot/ksim_kbot/standing/standing.py:333-375; "
-                         "ksim-kbot/ksim_kbot/common.py:106-117) and samples actions with seed=rng "
-                         "(ksim-kbot/ksim_kbot/standing/standing.py:589), but that environment is not served: "
-                         "cap.world.reset.v1 accepts a seed for the class contract and restores the model defaults "
-                         "with mj_resetData, so the seed is not used and no seed replays an upstream training "
-                         "trajectory. The SDK MuJoCo bridge publishes determinism none for its step and reset "
+                         "training task constructs KSim reset components (ksim.RandomBaseVelocityXYReset, "
+                         "ksim.RandomJointPositionReset and ksim.RandomJointVelocityReset at "
+                         "ksim-kbot/ksim_kbot/standing/standing.py:333-338, next to the fixed "
+                         "ResetDefaultJointPosition at ksim-kbot/ksim_kbot/common.py:104-117) and samples actions "
+                         "with seed=rng (ksim-kbot/ksim_kbot/standing/standing.py:589), but that environment is not "
+                         "served: cap.world.reset.v1 accepts a seed for the class contract and restores the model "
+                         "defaults with mj_resetData (MHS/sdk/src/mhs/bridge/mujoco.py:526-529), so the seed is not "
+                         "used and no seed replays an upstream training trajectory. The SDK MuJoCo bridge publishes "
+                         "determinism none for its step and reset (MHS/sdk/src/mhs/bridge/mujoco.py:444-460) "
                          "because a state API does not establish callback, plugin or RNG determinism.",
             },
             # The served scene and its robot.mjcf include set no <option timestep>
-            # (ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/scene.mjcf:1-23; .../robot.mjcf:1-226), so MuJoCo
-            # compiles its library default 0.002 s.  The upstream training config states dt=0.002
-            # (ksim-kbot/ksim_kbot/standing/standing.py:639) and assigns it to mj_model.opt.timestep
-            # (standing.py:256), matching that default; the model file itself states no timestep.
+            # (ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/scene.mjcf:1-23; .../robot.mjcf:1-226), so the
+            # pinned source states no timestep for this model.  The SDK bridge reads model.opt.timestep from the
+            # loaded model (MHS/sdk/src/mhs/bridge/mujoco.py:178-181); sim.lock.json resolves mujoco==3.17.0,
+            # whose library default is 0.002 s, and the gap says the pinned source does not state the number.  The
+            # upstream training config states dt=0.002 (ksim-kbot/ksim_kbot/standing/standing.py:639) and assigns
+            # it (:256) for the sibling lw-feet default, but that assignment is not applied to the served scene.
             "timestep_ms": 2.0,
             # The clone states no wall-clock pacing or step loop for the raw scene; the SDK bridge calls mj_step
-            # as fast as the caller steps and does not sleep, so realtime_factor 0 and clock lockstep are the
-            # served deployment.
+            # as the caller requests ticks and does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-570), so
+            # realtime_factor 0 and clock lockstep are the served deployment (MHS-005 section 2.1 names lockstep
+            # for the MuJoCo family).
             "realtime_factor": 0,
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward: the full model defaults, not a keyframe (the model
-            # declares none).  The upstream training resets randomize base/joint state
-            # (ksim-kbot/ksim_kbot/standing/standing.py:333-375), which this package does not reproduce (gap).
+            # The bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-527): the full
+            # model defaults, not a keyframe (the model declares none; robot.mjcf:1-226).  The upstream training
+            # reset components (ksim-kbot/ksim_kbot/standing/standing.py:333-375) are not reproduced (gap).
             "reset": "full",
             # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState/
-            # mj_stateSize, so the bridge restores mjSTATE_INTEGRATION.  The model states nothing about snapshots.
+            # mj_stateSize, so the bridge's snapshot_exact path restores mjSTATE_INTEGRATION
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:608-618, :785-812).  The model states nothing about snapshots
+            # (robot.mjcf:1-226; scene.mjcf:1-23).
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics with contacts is MuJoCo's: the model has 20 motor actuators "
                 "(ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/robot.mjcf:189-210), collision boxes on both feet "
                 "meeting the scene's heightfield floor (robot.mjcf:145, :171, :212-215; scene.mjcf:17, :21) and 7 "
-                "sensors with noise (robot.mjcf:217-225). The driver reads only qpos/qvel/time and serves no sensor "
-                "or noise output, so sensor and noise fidelity are not claimed and F2 is not claimed",
+                "sensors, three with a noise attribute (robot.mjcf:217-225). The bridge's observation is "
+                "time/qpos/qvel and it serves no sensor or noise output, so sensor and noise fidelity are not "
+                "claimed and F2 is not claimed",
                 "engine is the C mujoco library: the upstream loads a scene.mjcf with "
                 "mujoco.MjModel.from_xml_path (ksim-kbot/ksim_kbot/standing/standing.py:252-254) and imports MJX "
                 "for its KSim training step (mujoco.mjx at ksim-kbot/ksim_kbot/standing/standing.py:18), and it "
                 "overrides the model options (timestep, iterations 6, ls_iterations 6, disableflags EULERDAMP, "
                 "solver CG; ksim-kbot/ksim_kbot/standing/standing.py:256-260). This package's sim backend uses the "
-                "raw model's MuJoCo defaults and C mujoco.mj_step through the SDK bridge, so no trajectory here is "
-                "an MJX or KSim training trajectory",
-                "the served scene and its robot.mjcf include set no <option timestep> "
-                "(ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/scene.mjcf:1-23; .../robot.mjcf:1-226), so "
-                "timestep_ms 2.0 is MuJoCo's library default, not an upstream value. The upstream training config "
-                "states dt=0.002 s (ksim-kbot/ksim_kbot/standing/standing.py:639; its default robot_urdf_path at "
-                ":186-188 is the sibling kbot-v2-lw-feet scene) and assigns it to mj_model.opt.timestep "
-                "(ksim-kbot/ksim_kbot/standing/standing.py:256), matching that default; the model file itself "
-                "states no timestep",
+                "raw model's MuJoCo defaults and C mujoco.mj_step through the SDK bridge "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:164, :568), so no trajectory here is an MJX or KSim training "
+                "trajectory",
+                "the pinned source does not state a timestep for the served scene: its scene.mjcf and robot.mjcf "
+                "include set no <option timestep> (ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/scene.mjcf:1-23; "
+                ".../robot.mjcf:1-226). The served bridge reads model.opt.timestep from the loaded model "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:178-181), and sim.lock.json resolves mujoco==3.17.0, whose "
+                "library default is 0.002 s; timestep_ms 2.0 is that engine default read at run time, not an "
+                "upstream value. The upstream training config states dt=0.002 s "
+                "(ksim-kbot/ksim_kbot/standing/standing.py:639) for its default robot_urdf_path, the sibling "
+                "kbot-v2-lw-feet scene (:186-188), and assigns it to mj_model.opt.timestep "
+                "(ksim-kbot/ksim_kbot/standing/standing.py:256), but that assignment is not applied to the served "
+                "scene",
                 "upstream control is 50 Hz: the asset metadata states control_frequency 50 "
                 "(ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/metadata.json:104) and the training config uses "
                 "ctrl_dt=0.02 s (ksim-kbot/ksim_kbot/standing/standing.py:640) against dt=0.002 s (:639), a 10:1 "
                 "frame skip. This driver's step applies the input ctrl at every mj_step tick and implements no "
-                "control decimation, so its control period is 2 ms, not the upstream 20 ms",
-                "determinism is not claimed: the clone states none for the raw scene, and the training resets "
-                "randomize base velocity, joint position and joint velocity from a JAX rng "
-                "(ksim-kbot/ksim_kbot/standing/standing.py:333-375; ksim-kbot/ksim_kbot/common.py:106-117) while "
-                "sampling actions with seed=rng (ksim-kbot/ksim_kbot/standing/standing.py:589). The served reset is "
-                "mj_resetData + mj_forward and the reset seed input is accepted for the class contract but not "
-                "used, so no seed replays an upstream training trajectory",
-                "reset is full for the served model (mj_resetData + mj_forward): the clone has no raw-scene reset "
-                "step and the model declares no keyframe. It does not reproduce the upstream training resets "
-                "(ksim-kbot/ksim_kbot/standing/standing.py:333-375) or the deployment reset that posts a pose to KOS "
-                "(ksim-kbot/ksim_kbot/deploy/sim.py:137-145)",
+                "control decimation (MHS/sdk/src/mhs/bridge/mujoco.py:561-569), so its control period is 2 ms, not "
+                "the upstream 20 ms",
+                "determinism is not claimed: the clone states none for the raw scene, and the training task "
+                "constructs KSim reset components (ksim.RandomBaseVelocityXYReset, ksim.RandomJointPositionReset "
+                "and ksim.RandomJointVelocityReset at ksim-kbot/ksim_kbot/standing/standing.py:333-338, next to the "
+                "fixed ResetDefaultJointPosition at ksim-kbot/ksim_kbot/common.py:104-117) while sampling actions "
+                "with seed=rng (ksim-kbot/ksim_kbot/standing/standing.py:589). That environment is not served: the "
+                "served reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-529) and the reset "
+                "seed input is accepted for the class contract but not used "
+                "(MHS/sdk/src/mhs/driver/families.py:2100-2104), so no seed replays an upstream training "
+                "trajectory. The SDK bridge publishes determinism none for its step and reset "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:444-460) because a state API does not establish callback, "
+                "plugin or RNG determinism",
+                "reset is full for the served model (mj_resetData + mj_forward; "
+                "MHS/sdk/src/mhs/bridge/mujoco.py:526-527): the clone has no raw-scene reset step and the model "
+                "declares no keyframe (robot.mjcf:1-226). It does not reproduce the upstream training reset "
+                "components (ksim-kbot/ksim_kbot/standing/standing.py:333-375) or the deployment reset that posts a "
+                "pose to KOS (ksim-kbot/ksim_kbot/deploy/sim.py:137-145)",
                 "snapshot_restore is the SDK MuJoCo bridge's integration-state codec (mjSTATE_INTEGRATION via "
-                "mj_getState/mj_setState; sim.lock.json resolves mujoco==3.17.0). The model and the clone state "
-                "nothing about snapshots, and the codec does not certify external callbacks, plugins, RNG or "
-                "hardware fidelity",
+                "mj_getState/mj_setState; MHS/sdk/src/mhs/bridge/mujoco.py:608-618, :785-812; sim.lock.json "
+                "resolves mujoco==3.17.0). The model and the clone state nothing about snapshots, and the codec "
+                "does not certify external callbacks, plugins, RNG or hardware fidelity",
                 "no wall-clock pacing: realtime_factor 0 and clock lockstep are the served deployment; the clone "
-                "states no realtime factor or step loop for the raw scene, and the SDK bridge calls mj_step as fast "
-                "as the caller steps and does not sleep",
-                "contact, friction, inertia, damping, armature and actuator parameters are those of the model file "
-                "(ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/robot.mjcf:5-24, :145, :171, :189-210, :212-215; "
-                "scene.mjcf:17, :21) and were not compared with a physical K-Bot; no physical device was compared, "
-                "so F3 is not claimed",
+                "states no realtime factor or step loop for the raw scene, and the SDK bridge calls mj_step as the "
+                "caller requests ticks and does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-570)",
+                "contact, friction, inertia, armature and actuator parameters are those of the model file: the "
+                "collision classes and their condim/friction (ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/"
+                "robot.mjcf:5-24), the foot collision boxes (:145, :171), body inertials (:73, :143, :169), joint "
+                "armature/frictionloss/actuatorfrcrange and the 20 motor ctrlranges (:5-24, :189-210), the two "
+                "foot-floor contact pairs (:212-215) and the heightfield floor (scene.mjcf:17, :21); they were not "
+                "compared with a physical K-Bot, so F3 is not claimed",
                 "the engine version recorded in sim.lock.json is the resolved mujoco==3.17.0, outside the clone; "
-                "the clone's KSim requirement states only ksim "
-                "(ksim-kbot/ksim_kbot/requirements.txt:3), and KSim pulls mujoco without a version there",
+                "the clone's requirements.txt states only ksim (ksim-kbot/ksim_kbot/requirements.txt:3), and the "
+                "upstream imports mujoco (ksim-kbot/ksim_kbot/standing/standing.py:14) without a pinned version. "
+                "KSim's own dependency set is not in the pinned clone",
                 "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",
             ],
         },

@@ -122,21 +122,28 @@ class AdamLite(MujocoDriver):
             "no physical Adam-Lite robot is modelled by this driver and nothing was validated against the hardware",
         ],
     }
-    #: The sim backend's complete contract, served by the real ``mujoco`` module through the family's MuJoCo
-    #: factory.  Engine: the upstream imports ``mujoco`` (simulate_python/pnd_mujoco.py:2), loads the scene with
-    #: ``mujoco.MjModel.from_xml_path`` (:16) and steps it with ``mujoco.mj_step`` (:74); the model is the card's
-    #: ``models[0]``, pnd_robots/adam_lite/scene.xml.  Level F1: rigid-body dynamics with contacts; the scene has a
-    #: plane floor (scene.xml:16) and the robot has a collision capsule (adam_lite.xml:104), so MuJoCo resolves
-    #: contacts.  Determinism none: the upstream has no seed argument and calls no seeding or random function
-    #: (pnd_mujoco.py:41-82), and the MuJoCo bridge reports 'none' for mj_step and its reset takes no seed (the
-    #: seed input is recorded, not used).  timestep_ms 1.0: config.py:21 sets SIMULATE_DT = 0.001 and
-    #: pnd_mujoco.py:36 assigns it to model.opt.timestep; one tick is one mj_step (pnd_mujoco.py:74), with no
-    #: frame skip.  realtime_factor 0 and clock lockstep: the upstream's own loop steps once per iteration and
-    #: sleeps the rest of the timestep (pnd_mujoco.py:64-82), so that loop targets 1x; the served sim backend is
-    #: the MuJoCo bridge, which advances only on cap.world.step.v1 and does not sleep.  reset full: the upstream
-    #: states no reset, and the bridge restores the model defaults with mj_resetData + mj_forward.
-    #: snapshot_restore true: the bridge serves mj_getState/mj_setState (integration profile), not an upstream
-    #: method.  The gaps below are the sim backend's, not the fake's.
+    #: The sim backend's complete contract, served by the family's ``MujocoBridge`` with the real ``mujoco``
+    #: module and the card's ``models[0]``, pnd_robots/adam_lite/scene.xml.  Engine: the bridge loads that scene
+    #: with ``mujoco.MjModel.from_xml_path`` and steps it with ``mujoco.mj_step``
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:164, :568); the upstream uses the same engine and model file
+    #: (simulate_python/pnd_mujoco.py:2, :16, :74), and scene.xml:1-2 names the Adam-Lite scene.  Level F1:
+    #: rigid-body dynamics with contacts; the scene has a plane floor (pnd_robots/adam_lite/scene.xml:16) and the
+    #: robot has collision geoms (pnd_robots/adam_lite/adam_lite.xml:104), so MuJoCo resolves contacts.
+    #: Determinism none: the bridge publishes determinism 'none' for mj_step and reset
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:444-460); its reset accepts a seed input for the class contract but does
+    #: not use it (MHS/sdk/src/mhs/driver/families.py:2100-2103) and restores the model defaults with
+    #: mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529); the upstream also has no seed argument
+    #: or seeding call (simulate_python/pnd_mujoco.py:16-17, :41-82).  timestep_ms 1.0: the loaded scene sets
+    #: option timestep 0.001 s (pnd_robots/adam_lite/scene.xml:18), which the bridge reads as model.opt.timestep
+    #: and applies with one ``mj_step`` per tick (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); the upstream's
+    #: config.py:21 and pnd_mujoco.py:36 set the same value but are not the served path.  realtime_factor 0 and
+    #: clock lockstep: the bridge advances only on cap.world.step.v1 and does not sleep
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:520-521, :546-570); the upstream's own loop steps once per iteration and
+    #: sleeps the rest of the timestep (simulate_python/pnd_mujoco.py:64-82), so that loop targets 1x, but it is not
+    #: served.  reset full: the bridge restores the model defaults with mj_resetData + mj_forward
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:522-529).  snapshot_restore true: the bridge serves
+    #: mj_getState/mj_setState (integration profile) (MHS/sdk/src/mhs/bridge/mujoco.py:607-617, :785-796), not an
+    #: upstream method.  The gaps below are the sim backend's, not the fake's.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:adam_lite",
@@ -144,51 +151,61 @@ class AdamLite(MujocoDriver):
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the upstream takes no seed and calls no seeding function: it creates MjData from the "
-                         "model defaults (simulate_python/pnd_mujoco.py:16-17) and its loop "
-                         "(simulate_python/pnd_mujoco.py:41-82) has no seed argument; cap.world.reset.v1 restores "
-                         "the model defaults with mj_resetData and takes no seed, and the MuJoCo bridge reports "
-                         "determinism 'none' for mj_step",
+                "notes": "the served MuJoCo bridge publishes determinism 'none' for mj_step and reset "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:444-460); its reset accepts a seed input for the "
+                         "class contract but records the configured seed without using it "
+                         "(MHS/sdk/src/mhs/driver/families.py:2100-2103, MHS/sdk/src/mhs/bridge/mujoco.py:522-529), "
+                         "so the reset seed does not select a different state; the upstream simulator also has no "
+                         "seed argument and calls no seeding function (simulate_python/pnd_mujoco.py:16-17, :41-82)",
             },
-            #: 0.001 s: simulate_python/config.py:21, assigned to model.opt.timestep at
-            #: simulate_python/pnd_mujoco.py:36.  One tick is one mujoco.mj_step (pnd_mujoco.py:74), no frame skip.
+            #: 1.0 ms: the loaded scene sets option timestep 0.001 s (pnd_robots/adam_lite/scene.xml:18), which
+            #: the bridge reads as model.opt.timestep and applies with one mujoco.mj_step per tick
+            #: (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); the upstream's config.py:21/pnd_mujoco.py:36 set the same
+            #: value but are not the served path.  No frame skip.
             "timestep_ms": 1.0,
             #: The upstream loop sleeps the rest of each 1 ms timestep (pnd_mujoco.py:64-82), so it targets 1x.
-            #: The served backend is the MuJoCo bridge, which advances only on step and does not sleep; hence 0.
+            #: The served bridge advances only on cap.world.step.v1 and does not sleep
+            #: (MHS/sdk/src/mhs/bridge/mujoco.py:546-570); hence 0.
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics with contacts: the scene's plane floor (pnd_robots/adam_lite/scene.xml:16) "
-                "and the robot's collision geoms (pnd_robots/adam_lite/adam_lite.xml:104) are resolved by "
-                "mujoco.mj_step (simulate_python/pnd_mujoco.py:74), but actuator, sensor and noise dynamics are not "
-                "claimed beyond the model's direct <motor> controls (adam_lite.xml:294-319) and its sensors "
+                "and the robot's collision geoms (pnd_robots/adam_lite/adam_lite.xml:104) are resolved by the "
+                "served bridge's mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:568; the upstream also steps at "
+                "simulate_python/pnd_mujoco.py:74), but actuator, sensor and noise dynamics are not claimed beyond "
+                "the model's direct <motor> controls (adam_lite.xml:294-319) and its sensors "
                 "(adam_lite.xml:321-405); contact parameters are the MJCF defaults and were not measured on a device",
-                "the served sim backend is the MuJoCo engine over the model, not the upstream viewer/DDS loop: "
-                "upstream steps once per iteration and sleeps the rest of SIMULATE_DT "
+                "no wall-clock pacing: the served sim backend is the MuJoCo engine over the model, not the upstream "
+                "viewer/DDS loop; upstream steps once per iteration and sleeps the rest of SIMULATE_DT "
                 "(simulate_python/pnd_mujoco.py:64-82) with SIMULATE_DT 0.001 s (simulate_python/config.py:21), so "
-                "its own loop targets 1x; the bridge advances only on cap.world.step.v1 and does not pace "
-                "(realtime_factor 0, clock lockstep)",
+                "its own loop targets 1x, while the bridge advances only on cap.world.step.v1 and does not sleep "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:546-570), so realtime_factor is 0 and the clock is lockstep",
                 "the upstream states no seed, RNG or seeding call: it creates MjData from the model "
                 "(simulate_python/pnd_mujoco.py:16-17) and its loop (simulate_python/pnd_mujoco.py:41-82) has no "
-                "seed argument, so determinism is none and cap.world.reset.v1's seed input is recorded but not used",
-                "the upstream states no reset, snapshot or restore entry point: MjData is created once "
-                "(simulate_python/pnd_mujoco.py:16-17) and the loop only steps "
-                "(simulate_python/pnd_mujoco.py:64-82); the served reset is the MuJoCo bridge's mj_resetData + "
-                "mj_forward and the served snapshot/restore is its mj_getState/mj_setState integration profile, "
-                "not an upstream method, and neither certifies callbacks, plugins or RNG",
+                "seed argument; the served bridge also publishes determinism none "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:444-460), and its reset accepts a seed input for the class "
+                "contract but records the configured seed without using it "
+                "(MHS/sdk/src/mhs/driver/families.py:2100-2103, MHS/sdk/src/mhs/bridge/mujoco.py:522-529), so the "
+                "reset seed does not select a state",
+                "reset and snapshot/restore are bridge services, not upstream methods: the upstream creates MjData "
+                "once (simulate_python/pnd_mujoco.py:16-17) and its loop only steps "
+                "(simulate_python/pnd_mujoco.py:64-82); the served reset is mj_resetData + mj_forward "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529) and the served snapshot/restore is the "
+                "mj_getState/mj_setState integration profile "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:607-617, :785-796), and neither certifies callbacks, plugins or RNG",
                 "the upstream viewer, elastic hoist, joystick and DDS/ROS2 bridges "
                 "(simulate_python/pnd_mujoco.py:5-11, :21-33, :45-62, :85-90) are not part of this driver, so the "
-                "served control is only data.ctrl and the state is qpos/qvel/ctrl/time, not the pnd_sdk_python or "
-                "ROS 2 topic layer",
+                "served control is only data.ctrl and the world state is the bridge's "
+                "time_ms/qpos/qvel/ctrl/tick/timestep_ms/seed/native_checkpoint, not the pnd_sdk_python or ROS 2 "
+                "topic layer",
                 "the upstream loads the scene named by config.ROBOT_SCENE, whose default is adam_u_omnipicker "
                 "(simulate_python/config.py:1-2); this package serves models[0], "
                 "pnd_robots/adam_lite/scene.xml, with no XML, mesh or physics edits, and the other four card scenes "
                 "are not served",
-                "no physical Adam-Lite robot is modelled and nothing was validated against the hardware: F3 is not "
-                "claimed; MuJoCo itself was not importable where the fake gate ran, so no trajectory of this "
-                "package was compared with the real engine",
+                "no physical Adam-Lite hardware was available for validation and no trajectory of this package was "
+                "compared with the real robot, so F3 is not claimed",
             ],
         },
     }

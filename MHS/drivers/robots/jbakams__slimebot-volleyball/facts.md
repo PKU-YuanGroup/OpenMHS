@@ -58,18 +58,24 @@ the simplified scoring and the lack of wall-clock pacing.
 integrates its own particles in `Game.step`; `README.md:3` and `README.md:30` call the physics
 slimevolleygym-derived, and Webots is optional visualization, `volleybot.py:24-29`), level F1 (velocities are
 integrated under gravity and contacts exchange momentum, but there is no actuator, sensor or noise model),
-determinism `seeded` with `seed_control` `parameter` (`VolleyBotEnv.seed` calls
+determinism `statistical` with `seed_control` `parameter` (`VolleyBotEnv.seed` calls
 `gym.utils.seeding.np_random` and rebuilds `Game` with it, `volleybot.py:765-769`; `Game.reset` draws the ball
-velocities from it, `volleybot.py:588-604`), timestep 1000/30 ms (`TIMESTEP = 1/30.`, `volleybot.py:36`, added
-to every position and velocity at `:180-193` and `:461-478`), `realtime_factor` 0 and clock `lockstep` (outside
-Webots nothing sleeps in `step`; `supervisor.step(TIME_STEP)` is only in `WEBOTS_MODE`, `volleybot.py:795-799`),
-reset `full` (`init_game_state` sets `t` and `ret` to 0 and calls `Game.reset`, `volleybot.py:853-870` and
-`:588-604`), and no snapshot and restore (`VolleyBotEnv` defines seed, step and reset at `:765`, `:787` and `:866`
-and no `get_state`/`set_state`). Its gaps disclose the custom contact impulse with multiplicative `FRICTION`
-(`volleybot.py:275-315` and `:195-255`), the direct velocity actions with no actuator or sensor model
-(`:420-455`, `:474-519`, `:369-374`), the engine and the optional Webots visualization, the lack of wall-clock
-pacing and that the source states no wall-clock step duration or realtime factor, the full reset, the absent
-snapshot methods, and that no physical device was compared (F3 is not claimed).
+velocities from it, `volleybot.py:588-604`; but the served step passes no `otherAction`, so
+`BaselinePolicy.predict` samples `self.env.action_space` at `volleybot.py:560-565` and `:805-815`, whose RNG
+`seed()` does not seed, so the same seed does not repeat a trajectory), timestep 1000/30 ms (`TIMESTEP = 1/30.`,
+`volleybot.py:36`, added to every position and velocity at `:180-193` and `:461-478`; `VolleyBotEnv.step` calls
+`Game.step` once at `:817`), `realtime_factor` 0 and clock `lockstep` (outside Webots nothing sleeps in `step`;
+`sleep` is imported at `:22` and never called, and `supervisor.step(TIME_STEP)` is only in `WEBOTS_MODE`,
+`volleybot.py:795-799`), reset `full` (`init_game_state` sets `t` and `ret` to 0, calls `Game.reset`, and calls
+`world.setup()` when `update` is false, `volleybot.py:853-870` and `:588-604`), and no snapshot and restore
+(`VolleyBotEnv` defines seed, step and reset at `:765`, `:787` and `:866` and no `get_state`/`set_state`; the
+driver declares no checkpoint profile). Its gaps disclose the custom contact impulse with multiplicative
+`FRICTION` (`volleybot.py:275-315` and `:195-255`), the direct velocity actions with no actuator or sensor model
+(`:420-455`, `:474-519`, `:369-374`), the absent Webots visualization (`:24-29`, `:795-799`), the lack of
+wall-clock pacing and that the source states no wall-clock step duration or realtime factor for the non-Webots path
+(its only Webots clock constant is `TIME_STEP = 32` at `:46`, used at `:799` only in `WEBOTS_MODE`), the absent
+snapshot methods, the unseeded baseline opponent (`:560-565`, `:805-815`), and that no physical device was
+compared (F3 is not claimed).
 
 ## Safety
 

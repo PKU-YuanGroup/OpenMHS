@@ -22,9 +22,10 @@ orchestrator's run.
 
 The ``fidelity`` attribute is the FAKE backend's contract (spec 05-fidelity FID-002): the fake is a kinematic
 reimplementation, so it is F0.  ``fidelity_by_backend["sim"]`` is the REAL simulator's own contract: the upstream
-PyBullet rigid-body model with contacts, at F1, with the upstream's seeded noise.  Every value there cites a line of
-the clone at the pinned commit (23283d7b5629f1653567b2437bb28aac1cc17169).  The fake backend remains the only
-backend checked in this workspace; the orchestrator records the sim run in ``sim.lock.json``.
+PyBullet rigid-body model with contacts, at F1, with the upstream's seeded noise.  Every upstream value there cites
+a line of the clone at the pinned commit (23283d7b5629f1653567b2437bb28aac1cc17169); bridge-owned behavior cites the
+SDK.  The fake backend remains the only backend checked in this workspace; the orchestrator records the sim run in
+``sim.lock.json``.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -145,8 +146,8 @@ class Hopper(GymnasiumDriver):
     #: The REAL simulator's complete contract (spec 05-fidelity section 2.3, F1).  ``sim`` is the family default:
     #: ``gymnasium.make("HopperURDFEnv-v3", render=False)`` after ``my_pybullet_envs`` registers it
     #: (my_pybullet_envs/__init__.py:34-38), so the simulation is the upstream PyBullet environment itself.  Every
-    #: value below cites the pinned upstream line that states it; a value the clone does not state is named in the
-    #: gaps instead of invented.
+    #: upstream value below cites the pinned line that states it; bridge-owned behavior cites the SDK; a value the
+    #: clone does not state is named in the gaps instead of invented.
     fidelity_by_backend = {
         "sim": {
             # Engine: the constructor owns a pybullet_utils.bullet_client.BulletClient (hopper_env_v3.py:78-80) and
@@ -162,25 +163,32 @@ class Hopper(GymnasiumDriver):
             "determinism": {
                 # seed(seed) replaces np_random with gym.utils.seeding.np_random(seed) and gives the robot the same
                 # generator (hopper_env_v3.py:312-315); reset() takes no seed (:108), so on a seeded reset the bridge
-                # falls back to the legacy env.seed(seed) and then calls env.reset(), and cap.world.seed.v1 stores
-                # the seed for the next reset.  The reset perturbation (hopper.py:91-96), action noise (:233-234)
-                # and observation noise (:301-302) all draw from that generator (utils.py:102-106).
+                # falls back to the legacy env.seed(seed) and then calls env.reset()
+                # (MHS/sdk/src/mhs/bridge/gymnasium.py:1805-1811), and cap.world.seed.v1 stores the seed for the
+                # next reset.  The reset perturbation (hopper.py:91-96), action noise (:233-234) and observation
+                # noise (:301-302) all draw from that generator (utils.py:102-106).  The MHS state hash includes
+                # the bridge's episode counter (gymnasium.py:1388-1397, :1862), so a second reset on one endpoint
+                # changes the hash even when the native trajectory repeats; a fresh endpoint with the same seed and
+                # actions is the replayable case.
                 "kind": "seeded",
                 "seed_control": "parameter",
                 "notes": "seed(seed) replaces np_random with gym.utils.seeding.np_random(seed) "
                          "(hopper_env_v3.py:312-315) and gives the robot the same generator; reset() takes no seed "
                          "(hopper_env_v3.py:108), so on a seeded reset the bridge falls back to the legacy "
                          "env.seed(seed) and then calls env.reset(); cap.world.seed.v1 stores the seed for the next "
-                         "reset. The "
-                         "reset perturbation (hopper.py:91-96), action noise (hopper_env_v3.py:233-234) and "
-                         "observation noise (hopper_env_v3.py:301-302) all draw from that generator "
+                         "reset. The reset perturbation (hopper.py:91-96), action noise (hopper_env_v3.py:233-234) "
+                         "and observation noise (hopper_env_v3.py:301-302) all draw from that generator "
                          "(utils.py:102-106). The clone states no bit-identical replay guarantee, and a reset "
-                         "without reseeding continues the stream.",
+                         "without reseeding continues the stream. The MHS state hash also includes the bridge's "
+                         "episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so a second reset "
+                         "on one endpoint changes the hash even when the native trajectory repeats; a fresh "
+                         "endpoint with the same seed and actions is the replayable case.",
             },
-            # One environment step loops range(control_skip) (hopper_env_v3.py:243-250) with a physics timestep of
-            # _ts = 1/500 s (:60) and control_skip default 10 (:40): 10 * 2 ms = 20 ms per bridge tick.  The physics
-            # substep is 2 ms; one tick is one environment step, the way this Gymnasium family maps ticks.
-            "timestep_ms": 20.0,
+            # The physics integration step is _ts = 1/500 s (hopper_env_v3.py:60), applied by
+            # self._p.setTimeStep(self._ts) at :114; the served constructor leaves control_skip at its default 10
+            # (:40), so one environment step (one bridge tick) runs ten 2 ms engine steps, a 20 ms control period.
+            # FID-015 requires the physics step, not the control period, in timestep_ms.
+            "timestep_ms": 2.0,
             # The served constructor is render=False (env_kwargs above; hopper_env_v3.py:77-80).  step sleeps only
             # inside the render branch (hopper_env_v3.py:248-249), so the served simulator is not paced; the clone
             # states no realtime factor and no wall-clock duration for a step or reset.
@@ -195,14 +203,14 @@ class Hopper(GymnasiumDriver):
             # class defines no get_state/set_state pair.
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body dynamics with contacts: PyBullet integrates the URDF hopper (hopper.py:83-87) with "
+                "no actuator or sensor dynamics: PyBullet integrates the URDF hopper (hopper.py:83-87) with "
                 "gravity (hopper_env_v3.py:115) and plane contact parameters (:165-177) over control_skip substeps "
-                "(:243-250). The torque source is a direct force cap (hopper.py:48-49, :124-132) and the uniform "
-                "action and observation noise (hopper_env_v3.py:233-234, :301-302; utils.py:102-106) is modelled, "
-                "but there is no actuator or sensor dynamics model, so F2 is not claimed",
-                "timestep_ms 20.0 is one environment step: control_skip defaults to 10 (hopper_env_v3.py:40) and "
-                "_ts is 1/500 s (hopper_env_v3.py:60), so 10 * 2 ms = 20 ms. The physics substep is 2 ms; one bridge "
-                "tick is one environment step, not one physics substep",
+                "(:243-250), but the torque source is only a direct force cap (hopper.py:48-49, :124-132) and the "
+                "observation is a joint-state read plus uniform noise (hopper_env_v3.py:233-234, :301-302; "
+                "utils.py:102-106); F2 is not claimed",
+                "timestep_ms 2.0 is the physics substep: _ts = 1/500 s (hopper_env_v3.py:60) is applied with "
+                "setTimeStep (:114), and one environment step repeats it control_skip=10 times (:40, :243-250), so "
+                "one bridge tick is a 20 ms control period made of ten 2 ms engine steps",
                 "no wall-clock pacing: the served render=False constructor (hopper_env_v3.py:77-80) never enters "
                 "the render sleep (hopper_env_v3.py:248-249); realtime_factor is 0, and the clone states no "
                 "wall-clock duration for a step or reset",
@@ -211,12 +219,14 @@ class Hopper(GymnasiumDriver):
                 "seed continues the stream and one seed repeats only when it is supplied again",
                 "snapshot and restore are not offered: the served methods are reset, step and seed "
                 "(hopper_env_v3.py:108, :218, :312), and the class defines no get_state/set_state",
-                "the environment class never truncates: it returns the four-tuple (hopper_env_v3.py:283); the "
-                "registered max_episode_steps=500 (my_pybullet_envs/__init__.py:34-38) is a gym.make wrapper, not a "
-                "flag from HopperURDFEnvV3",
-                "the served observation is the eleven joint-position and velocity values (hopper.py:167-175); this "
-                "class has no camera, lidar, contact sensor or other modality, and rendering is not part of the "
-                "served path",
+                "the served sim is wrapped by gym.make's TimeLimit because the registration sets "
+                "max_episode_steps=500 (my_pybullet_envs/__init__.py:34-38): the episode ends after 500 environment "
+                "steps, and because HopperURDFEnvV3.step returns a four-tuple (hopper_env_v3.py:283) the bridge's "
+                "legacy path reports that wrapper done as terminated, never truncated "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1663-1664); the class itself applies no limit",
+                "the served observation is eleven scalar joint-state values (hopper.py:167-175), with the average "
+                "forward speed replacing one velocity (hopper_env_v3.py:297-299); this class has no camera, lidar, "
+                "contact sensor or other modality, and rendering is not part of the served path",
                 "no physical hopper was compared with this simulator, so F3 is not claimed",
                 "the fake backend is a separate F0 stand-in and was not compared with this simulator",
             ],

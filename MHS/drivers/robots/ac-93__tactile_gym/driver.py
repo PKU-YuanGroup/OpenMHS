@@ -152,27 +152,33 @@ class TactileEdgeFollow(GymnasiumDriver):
         ],
     }
     #: The sim backend is the real upstream ``gym.make('edge_follow-v0')`` environment.  Every value below is
-    #: stated by the pinned source:
+    #: stated by the pinned source or disclosed as a gap:
     #: * engine: ``pybullet`` is imported at ``base_tactile_env.py:4-5``, the ``BulletClient`` is connected in
-    #:   DIRECT mode at ``:50-59``, and ``Robot.step_sim`` calls ``self._pb.stepSimulation`` at
-    #:   ``tactile_gym/robots/arms/robot.py:131-141``.
+    #:   DIRECT mode for the default ``show_gui=False`` at ``:50-56``, and ``Robot.step_sim`` calls
+    #:   ``self._pb.stepSimulation`` at ``tactile_gym/robots/arms/robot.py:131-141``.
     #: * fidelity_level F1: ``load_environment`` sets gravity and the fixed timestep (``base_tactile_env.py:125-130``)
     #:   and loads the plane and table URDFs (``:131-139``); the arm and tactile sensor are URDF bodies
     #:   (``tactile_gym/robots/arms/robot.py:102-110``) and the edge is a fixed-base URDF
-    #:   (``edge_follow_env.py:218-229``).  Contact and actuator fidelity are gaps, not claims.
-    #: * determinism: ``BaseTactileEnv.seed`` assigns ``self.np_random`` through ``gym.utils.seeding.np_random``
-    #:   (``base_tactile_env.py:61-64``); ``update_edge`` draws the edge angle from that generator on every reset
-    #:   (``edge_follow_env.py:237-240``), and ``reset`` takes no seed argument (``edge_follow_env.py:311``).
-    #: * timestep_ms 100.0: one bridge tick is one ``EdgeFollowEnv.step``, which holds the action for
-    #:   ``_velocity_action_repeat = floor(control_rate / sim_time_step) = 24`` physics steps of
-    #:   ``_sim_time_step = 1/240`` s (``edge_follow_env.py:32-37``; ``robot.py:180-183``), i.e. the control period
-    #:   of ``_control_rate = 1/10`` s (``edge_follow_env.py:34``).
+    #:   (``edge_follow_env.py:218-229``).  Contact, actuator and tactile fidelity are gaps, not claims.
+    #: * determinism none/parameter: ``BaseTactileEnv.seed`` assigns ``self.np_random`` through
+    #:   ``gym.utils.seeding.np_random`` (``base_tactile_env.py:61-64``) and ``update_edge`` draws the edge angle from
+    #:   it (``edge_follow_env.py:237-240``); ``reset`` takes no seed argument (``edge_follow_env.py:311``), so the
+    #:   bridge's legacy fallback calls ``env.seed(seed)`` before ``env.reset()``.  That seed controls the
+    #:   edge-angle draw only, not PyBullet: the pinned source sets no deterministic-overlap or single-thread physics
+    #:   option (``base_tactile_env.py:128-130``), and the bridge's state hash counts the episode and tick, so
+    #:   identical state hashes from the same seed are not established.
+    #: * timestep_ms 1000/240 (about 4.1667 ms): ``_sim_time_step = 1/240`` s (``edge_follow_env.py:33``) is passed
+    #:   to PyBullet as ``fixedTimeStep`` (``base_tactile_env.py:128-130``).  One bridge tick is one
+    #:   ``EdgeFollowEnv.step``, which repeats the velocity action for ``_velocity_action_repeat = 24``
+    #:   ``stepSimulation`` calls (``edge_follow_env.py:32-37``; ``robot.py:180-183``), a 100 ms control period
+    #:   (``edge_follow_env.py:34``).  The 100 ms control period is not the physics timestep.
     #: * realtime_factor 0 and clock lockstep: the step loop calls ``stepSimulation`` without sleeping
-    #:   (``robot.py:131-141`` and ``:180-183``); the source states no wall-clock pacing or realtime factor.
-    #: * reset full: ``reset`` resets the task and the robot pose and returns the start observation
-    #:   (``edge_follow_env.py:311-336``); only every ``reset_limit`` 1000 resets (``base_tactile_env.py:33-35``)
-    #:   does it call ``resetSimulation`` (``edge_follow_env.py:316-343``).
-    #: * snapshot_restore false: the public surface is ``seed``/``reset``/``step``/``close`` and there is no
+    #:   (``robot.py:131-141`` and ``:180-183``); the source states no wall-clock pacing or clock mode.
+    #: * reset partial: ``reset`` repositions the edge and goal, resets the robot pose and returns the start
+    #:   observation (``edge_follow_env.py:311-336``), but it calls ``resetSimulation`` only every ``reset_limit`` 1000
+    #:   resets (``base_tactile_env.py:33-35``; ``edge_follow_env.py:316-343``), so the PyBullet simulation clock and
+    #:   caches persist across episodes.
+    #: * snapshot_restore false: the served surface is ``seed``/``reset``/``step``/``close`` and there is no
     #:   ``get_state``/``set_state`` pair (``base_tactile_env.py:61-74`` and ``:166-185``;
     #:   ``edge_follow_env.py:311-336``).
     fidelity_by_backend = {
@@ -180,41 +186,55 @@ class TactileEdgeFollow(GymnasiumDriver):
             "engine": "pybullet",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "BaseTactileEnv.seed(seed) assigns self.np_random from gym.utils.seeding.np_random "
                          "(base_tactile_env.py:61-64); EdgeFollowEnv.update_edge draws the edge angle from it on "
                          "every reset (edge_follow_env.py:237-240), and reset itself takes no seed "
-                         "(edge_follow_env.py:311). cap.world.seed.v1 stores the seed for the next reset, so "
-                         "seed_control is parameter. One seed and action sequence repeats the task randomisation; "
-                         "PyBullet exact replay was not tested here.",
+                         "(edge_follow_env.py:311), so the bridge's legacy fallback calls env.seed(seed) before "
+                         "env.reset(). cap.world.seed.v1 stores the seed for the next reset, so seed_control is "
+                         "parameter. That seed controls the edge-angle draw only, not PyBullet: the pinned source "
+                         "sets no deterministic-overlap or single-thread physics option (base_tactile_env.py:128-130), "
+                         "and the bridge's state hash counts the episode and tick, so the same seed and action "
+                         "sequence is not established to repeat identical state hashes. No upstream trajectory was "
+                         "run or compared here.",
             },
-            "timestep_ms": 100.0,
+            "timestep_ms": 1000.0 / 240.0,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body PyBullet dynamics with contacts: load_environment sets gravity and the fixed "
+                "F1 rigid-body PyBullet dynamics with contacts, not F2: load_environment sets gravity and the fixed "
                 "timestep (base_tactile_env.py:125-130) and loads the plane and table URDFs "
                 "(base_tactile_env.py:131-139); the arm and tactile sensor are URDF bodies "
                 "(tactile_gym/robots/arms/robot.py:102-110) and the edge is a fixed-base URDF "
-                "(edge_follow_env.py:218-229). Contact, actuator and tactile fidelity are not validated against "
-                "the physical robot or sensor, so F2 is not claimed",
+                "(edge_follow_env.py:218-229). The arm is driven by PyBullet position/velocity motors with fixed "
+                "gains (tactile_gym/robots/arms/mg400/mg400.py:26-28), the tactile sensor is simulated but was not "
+                "validated against the physical sensor, and there is no noise model; contact and friction parameters "
+                "are the engine and URDF defaults and were not validated against the physical robot or sensor, so F2 "
+                "is not claimed",
                 "one bridge tick is one EdgeFollowEnv.step of 100 ms (control_rate 1/10 s at "
                 "edge_follow_env.py:34): apply_action repeats the velocity command for velocity_action_repeat = 24 "
                 "PyBullet physics steps of 1/240 s each (edge_follow_env.py:32-37; "
-                "tactile_gym/robots/arms/robot.py:180-183). The physics timestep is 1000/240 ms, not the 100 ms "
-                "control interval of this fidelity tick",
+                "tactile_gym/robots/arms/robot.py:180-183). timestep_ms is the 1000/240 ms physics step, not the "
+                "100 ms control period",
                 "no wall-clock pacing: realtime_factor 0; the step loop calls stepSimulation without sleeping "
                 "(tactile_gym/robots/arms/robot.py:131-141 and :180-183), and the source states no realtime factor "
                 "or clock mode. This contract declares realtime_factor 0 and clock lockstep because only step and "
                 "reset calls advance simulation time",
-                "reset is full for the task and robot state (edge_follow_env.py:311-336), but it calls "
-                "resetSimulation only every reset_limit 1000 resets (base_tactile_env.py:33-35; "
-                "edge_follow_env.py:316-343)",
-                "snapshot and restore are not offered: the environment exposes no get_state/set_state pair "
-                "(base_tactile_env.py:61-74; edge_follow_env.py:311-336)",
+                "no determinism claim: the reset seed controls only the edge-angle draw "
+                "(base_tactile_env.py:61-64; edge_follow_env.py:237-240); the pinned source does not set a "
+                "deterministic-overlap or single-thread PyBullet option (the only setPhysicsEngineParameter call "
+                "is base_tactile_env.py:128-130; searched base_tactile_env.py, edge_follow_env.py and "
+                "robots/arms/robot.py), and the bridge state hash counts the episode and tick, so identical state "
+                "hashes from the same seed are not established. No upstream trajectory was run or compared",
+                "reset is partial: it repositions the edge and goal and resets the robot pose "
+                "(edge_follow_env.py:311-336), but it calls resetSimulation only every reset_limit 1000 resets "
+                "(base_tactile_env.py:33-35; edge_follow_env.py:316-343), so the PyBullet simulation clock and "
+                "caches persist across episodes",
+                "snapshot and restore are not offered: the environment defines seed, reset, step and close and no "
+                "get_state/set_state pair (base_tactile_env.py:61-74,166-185; edge_follow_env.py:311-336)",
                 "the deployed observation_mode is oracle, so only the 10-value oracle vector is served "
                 "(edge_follow_env.py:454-475; base_tactile_env.py:89-90); the simulated tactile image and camera "
                 "image are not part of this contract",

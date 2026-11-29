@@ -24,7 +24,8 @@ checks the fake backend, and the orchestrator's ``--backend sim`` run is the evi
 
 The class-level ``fidelity`` describes the ``fake`` backend: a pure-Python placeholder Euler stand-in that never takes
 VMAS's step, so it is F0.  ``fidelity_by_backend["sim"]`` is the real simulator's complete contract: the step is VMAS's
-own PyTorch force/contact solver (``World.step``), F1 rigid-body dynamics with contacts, seeded by ``Environment._seed``,
+own PyTorch force/contact solver (``World.step``), F1 rigid-body dynamics with contacts, a native reset seeded by
+``Environment._seed`` (no hash-level replay claim because the bridge's state hash includes an episode counter),
 100 ms per ``World`` step, no wall-clock pacing, full reset, no snapshot/restore, and no comparison with a physical
 device.
 """
@@ -237,7 +238,8 @@ class VMASBalance(GymnasiumDriver):
     #: num_envs=1, device="cpu", continuous_actions=True, dict_spaces=True, terminated_truncated=True,
     #: wrapper=None)`` (vmas/make_env.py:14-29 and :80-101), so the served object is the real ``Environment``
     #: (vmas/simulator/environment/environment.py:50) for the balance scenario.  Every value below cites the
-    #: upstream line that states it; where the clone states nothing, the gaps say so instead of inventing a value.
+    #: upstream line that states it, or the SDK bridge line for behavior the clone leaves to the bridge; where
+    #: the clone states nothing, the gaps say so instead of inventing a value.
     fidelity_by_backend = {
         "sim": {
             # The step is World.step (vmas/simulator/core.py:1972): VMAS's own PyTorch force/contact solver.  It
@@ -251,7 +253,10 @@ class VMASBalance(GymnasiumDriver):
             # sensor or noise model is claimed, so F2 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                # The native reset is seeded and the step draws no randomness, but the Gymnasium bridge hashes an
+                # episode counter that reset increments, so the served state hashes are not equal across resets;
+                # no hash-level determinism kind is claimed.
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "Environment.reset(seed) calls _reset (vmas/simulator/environment/environment.py:113-130 "
                          "and :216-217), which calls _seed and seeds torch, numpy and Python random "
@@ -259,14 +264,17 @@ class VMASBalance(GymnasiumDriver):
                          "positions from that generator (vmas/scenarios/balance.py:86-153). cap.world.seed.v1 "
                          "stores the seed for the next reset, so seed_control is parameter. The balance Agent "
                          "leaves u_noise at its default 0 (vmas/simulator/core.py:850) and obs_noise at None "
-                         "(vmas/simulator/core.py:849), so "
-                         "_set_action adds no noise (environment.py:707-718) and the balance step makes no random "
-                         "draw (vmas/scenarios/balance.py:223-258); one seed and action sequence repeat a trajectory "
-                         "on this CPU deployment",
+                         "(vmas/simulator/core.py:849), so _set_action adds no noise (environment.py:707-718) "
+                         "and the balance step makes no random draw (vmas/scenarios/balance.py:223-258); one seed "
+                         "and action sequence repeat a trajectory on this CPU deployment. The served bridge's "
+                         "state hash also includes an incrementing episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397) that reset increments (:1862), so two "
+                         "resets of one endpoint with the same seed can return different state hashes for identical "
+                         "native trajectories; hash-level replay is not established and the kind is none",
             },
             # World dt defaults to 0.1 s (vmas/simulator/core.py:1095) and substeps to 1 (core.py:1096), so _sub_dt
-            # is 0.1 s (core.py:1124-1125); balance constructs World without overriding either
-            # (vmas/scenarios/balance.py:33).
+            # is 0.1 s (core.py:1123-1125), used by the integrator (core.py:2871 and :2880); balance constructs
+            # World without overriding either (vmas/scenarios/balance.py:33).
             "timestep_ms": 100.0,
             # Environment.step advances one World.step and returns (environment.py:393-398); it does not sleep.  The
             # only sleep in the clone is a road_traffic pause (vmas/scenarios/road_traffic.py:2416), not the balance
@@ -277,30 +285,47 @@ class VMASBalance(GymnasiumDriver):
             # Environment.reset resets the scenario world and the step counter for every environment
             # (environment.py:113-130 and :204-220); ``_BalanceEnv.reset`` above forwards to it.
             "reset": "full",
-            # The served Environment has reset (environment.py:113) and step (:325) and no get_state/set_state.
+            # The driver declares no checkpoint_by_backend, and the served Environment has reset (environment.py:113)
+            # and step (:325) but no get_state/set_state (searched the file); the bridge serves no snapshot/restore.
             "snapshot_restore": False,
             "gaps": [
                 "F1 rigid-body dynamics, not F2: contact response is VMAS's own force solver (core.py:2104-2197 and "
                 ":2294-2771) with the fixed defaults of the World constructor (core.py:1097-1106), not a validated "
                 "contact engine; the balance action is the agent's force scaled by u_multiplier 0.7 "
-                "(vmas/scenarios/balance.py:35-40; environment.py:707 and dynamics/holonomic.py:15) with no "
-                "actuator, sensor or noise model, so actuator, sensor and noise fidelity are not claimed",
+                "(vmas/scenarios/balance.py:35-40; environment.py:707 and dynamics/holonomic.py:15). The served "
+                "balance agents leave u_noise 0 and obs_noise None and declare no sensors (core.py:849-850; "
+                "balance.py:35-40), so no actuator, sensor or noise model is active and actuator, sensor and noise "
+                "fidelity are not claimed",
                 "the served deployment is make_env(scenario='balance', num_envs=1, device='cpu', "
                 "continuous_actions=True, dict_spaces=True, terminated_truncated=True, wrapper=None) "
-                "(vmas/make_env.py:14-29 and :80-101); the upstream default is num_envs 32 "
+                "(vmas/make_env.py:14-29 and :80-101); the Environment constructor's defaults are num_envs 32 "
                 "(vmas/simulator/environment/environment.py:69) and device cpu (:70), and the batched worlds are not "
                 "deployed here",
                 "no physical device was compared: F3 validation is not claimed",
                 "no wall-clock pacing: realtime_factor 0; Environment.step advances one World.step and does not "
                 "sleep (environment.py:393-398); the only sleep in the clone is a road_traffic pause "
                 "(vmas/scenarios/road_traffic.py:2416), not the balance scenario",
-                "snapshot and restore are not offered: the served Environment defines reset "
-                "(environment.py:113-130) and step (:325-400) and no get_state/set_state",
-                "the source states no wall-clock duration for a reset or a step, so no step duration is declared",
-                "the driver does not call Environment.render (environment.py:752); the balance scenario models no "
-                "camera, lidar or communication channel (balance.py:86-258)",
+                "snapshot and restore are not offered on this backend: the driver declares no checkpoint_by_backend, "
+                "and the pinned Environment defines reset (environment.py:113-130) and step (:325-400) but no "
+                "get_state/set_state (searched vmas/simulator/environment/environment.py); the bridge therefore "
+                "publishes snapshot_restore false",
+                "the pinned source states no wall-clock duration for a reset or a step (searched "
+                "vmas/simulator/environment/environment.py and vmas/scenarios/balance.py; the only sleep in the clone "
+                "is the road_traffic pause at vmas/scenarios/road_traffic.py:2416), so no wall-clock step duration is "
+                "claimed",
+                "no rendered, camera, lidar or communication observation is served: the driver never calls "
+                "Environment.render (environment.py:752), and the balance scenario declares no camera, lidar, sensor "
+                "or communication channel (balance.py:16-84 and :243-258; World dim_c defaults to 0 at core.py:1102)",
                 "the reference file is generated on the fake backend, so the action limits it shows are the fake's "
-                "placeholder Box (fake.py:43-71), not limits read from the real simulator",
+                "placeholder Box (fake.py:43-71), not evidence of the served simulator's action space; the real "
+                "continuous action space is a Dict of one Box per agent with shape (action_size,) and u_range 1.0 "
+                "(environment.py:431-441 and :474-488; core.py:851)",
+                "the pinned reset is seeded (environment.py:113-130, :216-217 and :311-323; balance.py:86-153) and "
+                "the balance step draws no random numbers (balance.py:223-258), but the served bridge's state hash "
+                "includes an incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397) that reset "
+                "increments (:1862), so two resets of one endpoint with the same seed can produce different state "
+                "hashes for identical native trajectories; hash-level replay is not established and determinism.kind "
+                "is none",
             ],
         },
     }

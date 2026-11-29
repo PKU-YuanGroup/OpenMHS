@@ -126,11 +126,13 @@ class OctoMuscleCases(unittest.TestCase):
         self.assertEqual((sim["engine"], sim["fidelity_level"]),
                          ("pyelastica:elastica.PositionVerlet", "F1"))
         self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]),
-                         ("seeded", "parameter"))
-        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (0.3, 0, "lockstep"))
+                         ("none", "parameter"))
+        self.assertAlmostEqual(sim["timestep_ms"], 1000.0 / 60.0 / 56.0, places=9)
+        self.assertEqual((sim["realtime_factor"], sim["clock"]), (0, "lockstep"))
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
         joined = " ".join(sim["gaps"])
         self.assertIn("muscle_crawl_env.py:103", joined)
+        self.assertIn("episode counter", joined)
         self.assertIn("no physical octopus", joined)
 
     def test_channel_0_alone_changes_the_response(self) -> None:

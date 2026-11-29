@@ -36,17 +36,28 @@ restore. Its gaps say the stand-in draws tapes with Python's `random.Random` whi
 (`algorithmic_env.py:64`, `:73`, `:205-217`), that it does not model the registered 200-step TimeLimit wrapper, and
 that it was not compared with the upstream environment.
 
-`fidelity_by_backend["sim"]` is the REAL simulator's complete contract: engine
+`fidelity_by_backend["sim"]` is the REAL simulator's complete contract: the `gym.make("Copy-v0")` backend
+(`gym/envs/__init__.py:6-11`, `gym/envs/registration.py:94-96`), engine
 `gym:gym.envs.algorithmic.copy_:CopyEnv` (Copy-v0), level F0 because its step is a discrete analytic transition of the
-tape and write heads (`algorithmic_env.py:162-196`), determinism `seeded` with `seed_control` `parameter` because
+tape and write heads (`algorithmic_env.py:162-196`), determinism `none` with `seed_control` `parameter`:
 `AlgorithmicEnv.seed` calls `gym.utils.seeding.np_random` (`algorithmic_env.py:91-93`, `gym/utils/seeding.py:11-19`)
-and reset draws the tape from that RandomState (`algorithmic_env.py:227` and `:263-264`), timestep 0 because the
-upstream states no timestep or frame-skip constant and `step` only increments `self.time` (`algorithmic_env.py:168`),
-`realtime_factor` 0 because step and reset do not sleep, clock `lockstep`, reset `full` of the episode state
-(`algorithmic_env.py:219-230`), and no snapshot or restore. Its gaps say no rigid-body dynamics, contacts, actuators,
-sensors or noise are modelled, no physical device was compared and F3 is not claimed, the upstream states no
-timestep/frame-skip constant, there is no wall-clock pacing, the class-level curriculum counters persist across
-resets (`algorithmic_env.py:64`, `:73`, `:205-217`), and no snapshot or restore is offered.
+and reset draws the tape from that RandomState (`algorithmic_env.py:227` and `:263-264`), but the deployed bridge's
+`state_hash` includes the episode and tick counters (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`), the episode
+counter increments on every reset (`:1861-1862`), and reset does not reset the class-level curriculum or the RNG
+stream, so no whole-path replay equality is claimed. `timestep_ms` is 0 because the upstream states no timestep or
+frame-skip constant and `step` only increments `self.time` (`algorithmic_env.py:168`); `realtime_factor` 0 because
+step and reset do not sleep; clock `lockstep`; reset `partial` because the episode state is reinitialized
+(`algorithmic_env.py:220-230`) but the class-level curriculum counters persist (`algorithmic_env.py:64`, `:73`,
+`:205-217`) and the RNG stream continues unless a seed is supplied; no snapshot or restore, because CopyEnv has no
+`get_state`/`set_state` and the driver declares no `checkpoint_by_backend`
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015`). The registered 200-step TimeLimit wrapper is present
+(`gym/envs/__init__.py:6-11`, `gym/envs/registration.py:94-96`) but inert: the environment's own time limit is
+`input_width + len(target) + 4` (`algorithmic_env.py:198-203`), at most 68 for Copy-v0 because `min_length` is capped
+at 30 (`:205-217`), Copy's target is the input tape (`copy_.py:12-13`), and `randint(3)` is at most 2 (`:227`). Its gaps say no rigid-body dynamics, contacts, actuators,
+sensors or noise are modelled; no physical device was compared and F3 is not claimed; the upstream states no
+timestep/frame-skip constant; there is no wall-clock pacing; reset is partial as above; determinism is not claimed for
+the bridge reasons above; the Tuple action elements are not runtime-bounded (the environment asserts at
+`algorithmic_env.py:163`); autoreset is enabled; and no snapshot or restore is offered.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch; after it no step or reset is accepted
 until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware stop exists and none is claimed.

@@ -64,19 +64,25 @@ are placeholders, and that the fake was not compared with the upstream environme
 The real simulator's complete contract is `fidelity_by_backend["sim"]` in `driver.py`: engine
 `pyelastica:elastica.PositionVerlet` (`phase_simulation.py:8`, `:43-50`, `:123` and `:302`), level F1 (the eight
 Cosserat rods and the rigid sphere are integrated with gravity, rod-plane anisotropic friction and sphere-plane
-contact, `phase_simulation.py:179-238`, so it is dynamic; no sensor or noise model is simulated, so F2 is not
-claimed), determinism `seeded` with `seed_control` `parameter` (`reset(seed)` calls gymnasium `Env.reset(seed=seed)`
-at `muscle_crawl_env.py:91` and then builds the simulation from the config at `:92`; the served simulation draws no
-random number, so the seed does not change the trajectory), `timestep_ms` 0.3 (the configured `time_step = 3.0e-4` s,
-`config.py:94`; one environment step is the 1/60 s control interval, `muscle_crawl_env.py:103` and `config.py:95`,
-taken as 56 substeps of `duration / substeps`, `phase_simulation.py:299-302`), `realtime_factor` 0 and clock
-`lockstep` (step calls `advance` without sleeping, `muscle_crawl_env.py:97-121`), reset `full`
-(`muscle_crawl_env.py:87-95`), no snapshot and restore (`OctoMuscleCrawlEnv` defines no `get_state`/`set_state`,
-`muscle_crawl_env.py:87-171`). Its gaps list the disabled rod-rod contact (`config.py:87`), the six-value observation
-without arm shape, muscle activation or suction state (`docs/envs/octopus_muscle.md:132`), the idealised COOMM and
-suction actuation, the absence of wall-clock pacing and the absence of any comparison with a physical octopus. The
-`sim` factory is the registered `gymnasium.make("OctoMuscleCrawl-v0")` path; `sim.lock.json` records its run on the
-real simulator.
+contact, `phase_simulation.py:179-238`, so it is dynamic; the observation is the ideal sphere displacement and
+velocity and no sensor or noise model is defined, `phase_simulation.py:312-320`, so F2 is not claimed),
+determinism `none` with `seed_control` `parameter` (`reset(seed)` calls gymnasium `Env.reset(seed=seed)` at
+`muscle_crawl_env.py:91` and then builds the simulation from the config at `:92`; the served simulation path draws
+no random number, so the seed does not change the trajectory, but the Gymnasium bridge's state hash includes an
+incrementing episode counter and the tick, `MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397` and `:1862`, so
+successive same-seed resets of one endpoint do not produce identical hashes and no replay equality is claimed),
+`timestep_ms` 1000/60/56 = 0.297619 ms (the integration step the Position Verlet timestepper receives: one
+environment step is the 1/60 s control interval, `muscle_crawl_env.py:103` and `config.py:95`, taken as 56
+substeps of `duration / substeps`, `phase_simulation.py:299-302`; the configured `time_step = 3.0e-4` s,
+`config.py:94`, is only the subdivision target), `realtime_factor` 0 and clock `lockstep` (step calls `advance`
+without sleeping, `muscle_crawl_env.py:97-121`), reset `full` (`muscle_crawl_env.py:87-95`), no snapshot and
+restore (`OctoMuscleCrawlEnv` defines no `get_state`/`set_state`, `muscle_crawl_env.py:87-171`). Its gaps list the
+disabled rod-rod contact (`config.py:87`), the rod-sphere tether and the rod-plane and sphere-plane contacts
+(`phase_simulation.py:211-219` and `:179-238`), the six-value observation without arm shape, muscle activation or
+suction state (`docs/envs/octopus_muscle.md:132`), the idealised COOMM and suction actuation, the timing, the
+absence of wall-clock pacing, the missing snapshot/restore, the no-determinism limitation and the absence of any
+comparison with a physical octopus. The `sim` factory is the registered
+`gymnasium.make("OctoMuscleCrawl-v0")` path; `sim.lock.json` records its run on the real simulator.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step,
 reset or seed is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the

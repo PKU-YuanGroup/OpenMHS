@@ -48,17 +48,25 @@ dynamics, and it resolves no mesh, contact, equality or sensor constraint. MuJoC
 class-level `fidelity` attribute of `driver.py`.
 
 The real simulator's contract is `fidelity_by_backend["sim"]`: the pinned `mujoco` library steps the served MJCF with
-`mujoco.mj_step` (`training/envs/go2_mujoco_env.py:215-216` and `:873`), so the engine is MuJoCo and the level is F1
-(rigid bodies, contacts and position actuators; `go2_parkour_scene.xml:8`, `:13`, `:17-20` and `:164-189`). The
-determinism is seeded/parameter from the upstream environment's reset: `Go2MujocoEnv.reset(seed=...)` seeds
-`self.np_random` (`training/envs/go2_mujoco_env.py:799-800`), and the command (`:816`, `:591-593`), domain
-randomisation (`:705-712`), reset leg-joint noise (`:833`), push (`:725-726`) and reach target (`:657-663`) are drawn
-from it. `timestep_ms` is 5 ms (`SIM_DT=0.005` at `:78`, assigned to `model.opt.timestep` at `:217`, and the scene's
-option at `go2_parkour_scene.xml:4`); `CTRL_DECIMATION=4` (`:79`) makes the upstream control period 20 ms (`:80` and
+`mujoco.mj_step` (`MHS/sdk/src/mhs/bridge/mujoco.py:164-172` and `:568`; the upstream environment does the same at
+`training/envs/go2_mujoco_env.py:215-216` and `:873`), so the engine is MuJoCo and the level is F1 (rigid bodies,
+contacts and position actuators; `go2_parkour_scene.xml:8`, `:13`, `:17-20` and `:164-189`). The determinism is
+`none`: the served backend is the SDK's `MujocoBridge`, whose reset is `mj_resetData + mj_forward` and whose step is
+`mj_step`; neither draws a random number, the reset does not use a seed, and the bridge advertises determinism `none`
+(`MHS/sdk/src/mhs/bridge/mujoco.py:444-460`, `:524-529`, `:568`, `:690-691`). The upstream
+`Go2MujocoEnv.reset(seed=...)` seeds `self.np_random` (`training/envs/go2_mujoco_env.py:799-800`) and draws the
+command (`:816`, `:591-593`), domain randomisation (`:705-712`), reset leg-joint noise (`:833`), push (`:725-726`) and
+reach target (`:657-663`) from it, but this driver serves the model, not that environment, so those draws and the seed
+path are not served. `timestep_ms` is 5 ms: the served scene's `<option timestep="0.005">` (`go2_parkour_scene.xml:4`)
+is read from `model.opt.timestep` by the bridge (`MHS/sdk/src/mhs/bridge/mujoco.py:180-181`), and the upstream
+environment independently sets the same value from `SIM_DT=0.005` (`:78`, `:217`). `CTRL_DECIMATION=4` (`:79`) makes
+the upstream control period 20 ms (`:80` and
 `:871-873`), while this driver's step runs one `mj_step` per requested tick. `realtime_factor` is 0, the clock is
 lockstep, reset is full, and snapshot/restore is the bridge's MuJoCo integration-state codec. The sim gaps in
 `driver.py` disclose that the driver serves the model, not `Go2MujocoEnv`: its reset does not apply the environment's
-seeded randomisation, curriculum, observation/reward or rendering, and the served scene is the parkour variant.
+randomisation, curriculum, observation/reward or rendering, the parkour terrain is not rewritten, and the
+actuator/contact fidelity is the model file's, not a calibrated or validated model; the served scene is the parkour
+variant.
 
 The served scene differs from the one the entry class loads: `Go2MujocoEnv` points `SCENE_XML` at
 `training/envs/go2_scene.xml` (`training/envs/go2_mujoco_env.py:11`), while this package serves the card's `models[0]`,

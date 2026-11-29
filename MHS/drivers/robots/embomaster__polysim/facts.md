@@ -49,18 +49,24 @@ because the scene and included model declare no `<option timestep>`), `realtime_
 `full` and snapshot/restore available through the bridge's basic checkpoint profile (the stand-in implements no
 `mj_getState`/`mj_setState`). Its `gaps` list every difference between the stand-in and MuJoCo.
 
-`fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco:g1_29dof`, level F1, determinism
-`none` with `seed_control` `none` (the upstream `seeding()` helper at `humanoidverse/utils/common.py:100-108` is not
-called: its only call is commented out at `humanoidverse/hydra_server.py:160-165`, and the reset/domain randomization
-use unseeded torch RNG), `timestep_ms` 5 ms (the upstream `load_assets` overwrites `model.opt.timestep` with 0.005 s at
-`humanoidverse/simulator/mujoco/mujoco.py:148`; `setup` derives `sim_dt = 1/fps` at `:57` with fps 200 in
-`humanoidverse/config/simulator/mujoco.yaml:15`), control period 20 ms (`control_decimation` 4 in
+`fidelity_by_backend["sim"]` is the real simulator's contract: engine `mujoco:g1_29dof` (the SDK MuJoCo bridge loads
+the card's scene directly with `mujoco.MjModel.from_xml_path` and steps it with `mujoco.mj_step`), level F1,
+determinism `none` with `seed_control` `none` (the bridge's reset and step code draw no random number; the pinned
+source states no seed control or determinism claim for the directly-loaded model, `cap.world.reset.v1`'s seed is
+accepted for the class contract but not used, and no repeated-hash comparison was run; the upstream `seeding()` helper
+at `humanoidverse/utils/common.py:100-108` is not called from its MuJoCo entry point, whose call is commented out at
+`humanoidverse/hydra_server.py:160-165`, and the upstream environment's reset/domain randomization use unseeded torch
+RNG, but this package does not serve that environment), `timestep_ms` 0 because the pinned source states no physics
+timestep for the directly-loaded model: `humanoidverse/data/robots/g1/scene_29dof.xml:1-29` and
+`humanoidverse/data/robots/g1/g1_29dof_old.xml:1-520` declare no `<option timestep>`, and the bridge reads
+`model.opt.timestep` at run time. The upstream class's own 0.005 s overwrite
+(`humanoidverse/simulator/mujoco/mujoco.py:148`) and its 20 ms control period (`control_decimation` 4 in
 `humanoidverse/config/simulator/mujoco.yaml:16`; the loop at
-`humanoidverse/envs/legged_base_task/legged_robot_base.py:235`), `realtime_factor` 0, clock `lockstep`, reset `full`,
-snapshot/restore through the bridge's MuJoCo integration-state codec, and gaps that include the direct-load caveat
-(the served bridge loads the MJCF directly and the model declares no `<option timestep>`, so it would take MuJoCo's
-2 ms default), the upstream control loop that this package does not run, no seed control, no wall-clock pacing, and no
-physical G1 comparison.
+`humanoidverse/envs/legged_base_task/legged_robot_base.py:235`) are not run by this package. `realtime_factor` 0,
+clock `lockstep`, reset `full` (`mj_resetData` + `mj_forward`), snapshot/restore through the bridge's MuJoCo
+integration-state codec (`sim.lock.json` resolves mujoco 3.17.0), and gaps that include the unstated timestep, the
+upstream control loop that this package does not run, no seed control, no wall-clock pacing, the model's declared
+sensors that the bridge does not expose, and no physical G1 comparison.
 
 ## Safety
 

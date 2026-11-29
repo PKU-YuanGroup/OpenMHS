@@ -125,27 +125,37 @@ class FfwBg2(MujocoDriver):
     }
     #: The REAL simulator's complete contract (MHS-005 section 2.3 F1; driver-authoring.md, the
     #: ``fidelity_by_backend`` paragraph).  A backend that ``backends`` does not name (``sim``) leaves ``native``
-    #: None, so MujocoBridge imports the pinned ``mujoco`` library (sim.lock.json resolves mujoco==3.17.0) and
-    #: steps the same scene with ``mujoco.mj_step``.  Every value below cites the upstream line that states it;
-    #: where the clone states nothing, the gaps say so rather than inventing a value.
+    #: None, so MujocoBridge imports the pinned ``mujoco`` library (sim.lock.json:38 resolves mujoco==3.17.0) and
+    #: steps the same scene with ``mujoco.mj_step``.  Each value cites the line that states it: the clone where it
+    #: does; the pinned SDK bridge and sim.lock.json for behaviour the clone leaves to the engine; where the clone
+    #: states nothing, the gaps say so and name the lines searched.
     #:
     #: ``engine``: MuJoCo, the engine this model collection is for (README.md:2 and :32).  The clone has no
     #: controller or step loop, so the SDK bridge supplies ``mujoco.mj_step`` on
-    #: ``robotis_ffw/scene_ffw_bg2.xml`` (scene_ffw_bg2.xml:1-2).
-    #: ``fidelity_level`` F1: the robot bodies carry inertial mass and collision geoms (ffw_bg2.xml:130-146), the
+    #: ``robotis_ffw/scene_ffw_bg2.xml`` (scene_ffw_bg2.xml:1-2; MHS/sdk/src/mhs/bridge/mujoco.py:164-181,
+    #: :546-568).
+    #: ``fidelity_level`` F1: the robot bodies carry inertial mass and collision geoms (ffw_bg2.xml:130-320), the
     #: scene adds a floor plane (scene_ffw_bg2.xml:19-22), the grippers have equality constraints
-    #: (ffw_bg2.xml:375-383) and the model excludes self-contacts (ffw_bg2.xml:351-373), driven by 19 position
-    #: actuators (ffw_bg2.xml:323-348).  The model declares no sensor or noise model, so F2 is not claimed.
-    #: ``determinism`` none/none: the clone is an MJCF model collection with no seeding code (README.md:2-3), and
-    #: the served reset calls ``mj_resetData``, which takes no seed.
-    #: ``timestep_ms`` 2.0: ffw_bg2.xml:4 declares ``<option>`` with no timestep, so MuJoCo compiles its library
-    #: default 0.002 s.  The clone does not state the number (see gaps).
+    #: (ffw_bg2.xml:375-383) and the model excludes 21 body pairs from contact (ffw_bg2.xml:351-373), driven by 19
+    #: position actuators (ffw_bg2.xml:323-348).  The model declares no sensor or noise model, so F2 is not
+    #: claimed.
+    #: ``determinism`` none/none: the clone is an MJCF model collection with no seeding code or step loop
+    #: (README.md:2); the bridge publishes determinism none (MHS/sdk/src/mhs/bridge/mujoco.py:444-462) and its
+    #: reset is ``mj_resetData`` + ``mj_forward`` with no seed (:526-529), so no seed selects or replays a
+    #: trajectory.  MuJoCo repeats a run from one state only for a fixed build, model and options, which the clone
+    #: does not state.
+    #: ``timestep_ms`` 2.0: ffw_bg2.xml:1-386 and scene_ffw_bg2.xml:1-23 (searched) have no ``<option timestep>``;
+    #: ffw_bg2.xml:4 sets only the integrator, cone and impratio.  The bridge reads ``model.opt.timestep``
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:180-181) from the pinned mujoco 3.17.0 (sim.lock.json:38), whose library
+    #: default is 0.002 s.  The clone does not state the number (see gaps).
     #: ``realtime_factor`` 0 and ``clock`` lockstep: the clone states no step loop, frame-skip constant or pacing;
-    #: the served bridge calls ``mj_step`` only when the caller steps.
-    #: ``reset`` full: the served reset is ``mj_resetData`` + ``mj_forward``, and the model file
-    #: (robotis_ffw/ffw_bg2.xml:1-386) declares no keyframe.  ``snapshot_restore`` true: the pinned mujoco
-    #: (sim.lock.json resolves mujoco==3.17.0) provides ``mj_getState``/``mj_setState``, so the bridge restores
-    #: ``mjSTATE_INTEGRATION``; the model file states nothing about snapshots.
+    #: the bridge calls ``mj_step`` only when the caller steps and does not sleep
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:546-568), so simulated time advances only in the served step.
+    #: ``reset`` full: the served reset is ``mj_resetData`` + ``mj_forward``
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:526-527), and the model file (robotis_ffw/ffw_bg2.xml:1-386) declares no
+    #: keyframe.  ``snapshot_restore`` true: the pinned mujoco provides ``mj_getState``/``mj_setState``, so the
+    #: bridge restores ``mjSTATE_INTEGRATION`` (MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :785-812); the model file
+    #: states nothing about snapshots.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:ffw_bg2 (mujoco.mj_step on robotis_ffw/scene_ffw_bg2.xml)",
@@ -153,10 +163,12 @@ class FfwBg2(MujocoDriver):
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone is an MJCF model collection with no seeding code or step loop (README.md:2-3); "
-                         "cap.world.reset.v1 restores the model defaults with mj_resetData and does not use the "
-                         "seed, so no seed selects or replays a trajectory in this model. The clone states no "
-                         "determinism guarantee",
+                "notes": "the clone is an MJCF model collection with no seeding code or step loop (README.md:2); "
+                         "the bridge publishes determinism none (MHS/sdk/src/mhs/bridge/mujoco.py:444-462) and its "
+                         "reset restores the model defaults with mj_resetData + mj_forward and does not use the "
+                         "seed (:526-529), so no seed selects or replays a trajectory in this model. MuJoCo "
+                         "repeats a run from one state only for a fixed build, model and options, which this clone "
+                         "does not state",
             },
             "timestep_ms": 2.0,
             "realtime_factor": 0,
@@ -164,30 +176,44 @@ class FfwBg2(MujocoDriver):
             "reset": "full",
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: contacts, friction, inertial masses and the position servos are the "
-                "MJCF's (robotis_ffw/ffw_bg2.xml:35-125, :130-146, :323-348, :351-383; "
+                "F1 rigid-body dynamics only: the collision geoms, body inertias, joint frictionloss/armature/damping "
+                "and the position servos are the MJCF's (robotis_ffw/ffw_bg2.xml:35-125, :130-320, :323-348; "
                 "robotis_ffw/scene_ffw_bg2.xml:19-22), and the model declares no sensor or noise model, so F2 is "
                 "not claimed",
-                "contact, friction, inertia and actuator parameters are those of the model file "
-                "(robotis_ffw/ffw_bg2.xml:35-125, :130-146, :323-348, :351-383) and were not compared with a "
-                "physical FFW-BG2; no physical device was measured, so F3 is not claimed",
-                "the clone states no timestep: robotis_ffw/ffw_bg2.xml:4 sets integrator, cone and impratio but no "
-                "timestep, so the declared 2 ms is MuJoCo's library default and not an upstream value",
+                "contact, joint friction and actuator parameters: the model states joint "
+                "frictionloss/armature/damping (robotis_ffw/ffw_bg2.xml:35-125), body inertias and collision geoms "
+                "(:130-320), the position servo kp/forcerange (:35-125) and control-range inheritance (:323-348), "
+                "and contact exclusions/equalities (:351-383); it states no contact friction, condim, solref or "
+                "solimp, so those are MuJoCo defaults. None was compared with a physical FFW-BG2, and no physical "
+                "device was measured, so F3 is not claimed",
+                "the pinned source does not state the timestep: robotis_ffw/ffw_bg2.xml:1-386 and "
+                "robotis_ffw/scene_ffw_bg2.xml:1-23 (searched) have no <option timestep>; "
+                "robotis_ffw/ffw_bg2.xml:4 sets only the integrator, cone and impratio. The served bridge reads "
+                "model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:180-181) from the pinned mujoco==3.17.0 "
+                "(sim.lock.json:38), whose library default is 0.002 s, so the 2 ms is the engine's default and not "
+                "a value of the clone",
                 "the clone states no step loop, frame-skip/decimation constant or wall-clock pacing: it is a model "
-                "collection (README.md:2) with no controller, so timing and clock come from the SDK bridge and "
-                "MuJoCo, not from an upstream environment",
+                "collection (README.md:2) with no controller, so the SDK bridge calls mj_step only when the caller "
+                "steps and does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-568); timing and clock come from "
+                "the bridge, not an upstream environment",
                 "the clone states no seed control or determinism claim; reset restores the model defaults with "
-                "mj_resetData and takes no seed that changes a trajectory",
+                "mj_resetData + mj_forward and takes no seed that changes a trajectory "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:526-529), and the bridge publishes determinism none (:444-462)",
                 "the served scene fixes arm_base_link to the world: the model declares no free joint "
                 "(robotis_ffw/ffw_bg2.xml:135-144), so the mobile base cannot translate or rotate; only the lift "
                 "slide and the arm, head and gripper joints move",
                 "the clone states no snapshot or restore API; snapshot_restore is the SDK bridge's MuJoCo "
-                "integration-state codec (sim.lock.json resolves mujoco==3.17.0), not a model feature",
-                "no rendering is served: the bridge publishes time, qpos, qvel and ctrl, not the scene's skybox, "
-                "checker floor, materials or a rendered image (robotis_ffw/scene_ffw_bg2.xml:6-17)",
-                "only the card's models[0] scene is served; the other FFW scenes, OMX, OMY, OP3, "
-                "OpenMANIPULATOR-X and TurtleBot3 models in the repository are not served by this package",
-                "no physical FFW-BG2 robot is modelled or validated: F3 is not claimed",
+                "integration-state codec (MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :785-812) on the pinned "
+                "mujoco==3.17.0 (sim.lock.json:38), not a model feature, and it does not certify callbacks, "
+                "plugins, RNG or hardware fidelity",
+                "no rendering is served: the bridge publishes time, qpos, qvel and ctrl "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:467-498), not the scene's skybox, checker floor, materials or a "
+                "rendered image (robotis_ffw/scene_ffw_bg2.xml:6-17)",
+                "this deployment serves only the card's models[0] scene, robotis_ffw/scene_ffw_bg2.xml; the other "
+                "FFW scenes, OMX, OMY, OP3, OpenMANIPULATOR-X and TurtleBot3 models in the repository are not "
+                "served by this package",
+                "the model was not validated against a physical FFW-BG2: no physical device was measured, so F3 is "
+                "not claimed",
             ],
         },
     }

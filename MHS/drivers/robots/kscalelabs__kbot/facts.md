@@ -39,22 +39,24 @@ the served scene sets no `<option timestep>`), `realtime_factor` 0, clock `locks
 `snapshot_restore` true (the bridge's basic checkpoint profile), and gaps that list the absent dynamics, the
 mesh/contact/actuator/sensor omissions and the unvalidated engine.
 
-`fidelity_by_backend["sim"]` is the real simulator's own complete contract. Every value cites a line of the clone
-at the pinned commit (the model paths are inside the pinned `ksim-kbot` submodule):
+`fidelity_by_backend["sim"]` is the real simulator's own complete contract. Each value cites the line that
+establishes it (the clone or its pinned `ksim-kbot` submodule for model facts, the SDK MuJoCo bridge for
+bridge-owned behaviour, and `sim.lock.json` for the engine version):
 
 | field | value | evidence |
 |---|---|---|
-| engine | `mujoco` | the upstream imports `mujoco` (`ksim-kbot/ksim_kbot/standing/standing.py:14`) and loads a `scene.mjcf` with `mujoco.MjModel.from_xml_path` (`:252-254`; its default asset path at `:186-188` is the sibling `kbot-v2-lw-feet` scene); KSim owns the training step and imports MJX (`:18`) |
-| fidelity_level | F1 | rigid-body scene with 20 motors (`ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/robot.mjcf:189-210`), collision boxes and contact pairs (`:145`, `:171`, `:212-215`) on a heightfield floor (`scene.mjcf:17`, `:21`); the 7 sensors (`:217-225`) are not served, so F2 is not claimed |
-| determinism | `none`, `seed_control` `none` | the clone states no determinism claim; the training resets use a JAX rng (`standing.py:333-375`, `common.py:106-117`) and sample actions with `seed=rng` (`standing.py:589`), but the served reset is `mj_resetData` and does not use the seed |
-| timestep_ms | 2.0 | the scene sets no `<option timestep>` (`scene.mjcf:1-23`, `robot.mjcf:1-226`), so MuJoCo's library default applies; the training config states `dt=0.002` (`standing.py:639`) and assigns it (`:256`) |
-| control period / frame skip | 20 ms, 10:1 | the asset metadata states `control_frequency` 50 (`.../kbot-v2-feet/metadata.json:104`) and the training config uses `ctrl_dt=0.02` (`standing.py:640`); the served step applies `ctrl` every physics tick, so this is a gap |
-| realtime_factor / clock | 0 / `lockstep` | the clone states no pacing or step loop for the raw scene; the SDK bridge calls `mj_step` and does not sleep |
-| reset | `full` | the served reset is `mj_resetData` + `mj_forward`; the clone's training resets are not reproduced |
-| snapshot_restore | true | the pinned `mujoco==3.17.0` (`sim.lock.json`) provides `mj_getState`/`mj_setState`; the bridge restores `mjSTATE_INTEGRATION`; the model states nothing about snapshots |
+| engine | `mujoco` | the upstream imports `mujoco` (`ksim-kbot/ksim_kbot/standing/standing.py:14`) and loads a `scene.mjcf` with `mujoco.MjModel.from_xml_path` (`:252-254`; its default asset path at `:186-188` is the sibling `kbot-v2-lw-feet` scene); KSim owns the training step and imports MJX (`:18`); the served bridge loads the same file with `MjModel.from_xml_path` and calls `mj_step` (`MHS/sdk/src/mhs/bridge/mujoco.py:164`, `:568`) |
+| fidelity_level | F1 | rigid-body scene with 20 motors (`ksim-kbot/ksim_kbot/kscale-assets/kbot-v2-feet/robot.mjcf:189-210`), collision boxes and contact pairs (`:145`, `:171`, `:212-215`) on a heightfield floor (`scene.mjcf:17`, `:21`); the 7 sensors, three with a noise attribute (`:217-225`), are not served, so F2 is not claimed |
+| determinism | `none`, `seed_control` `none` | the clone states no determinism claim; the training task constructs KSim reset components (`standing.py:333-338`; the fixed `ResetDefaultJointPosition` is `common.py:104-117`) and samples actions with `seed=rng` (`standing.py:589`), but the served reset is `mj_resetData` and does not use the seed; the bridge publishes `none` (`MHS/sdk/src/mhs/bridge/mujoco.py:444-460`) |
+| timestep_ms | 2.0 | the scene sets no `<option timestep>` (`scene.mjcf:1-23`, `robot.mjcf:1-226`), so the bridge reads MuJoCo's library default (`MHS/sdk/src/mhs/bridge/mujoco.py:178-181`); the pinned source does not state the number, and the training config for the sibling lw-feet scene states `dt=0.002` (`standing.py:639`) and assigns it (`:256`) |
+| control period / frame skip | 20 ms, 10:1 | the asset metadata states `control_frequency` 50 (`.../kbot-v2-feet/metadata.json:104`) and the training config uses `ctrl_dt=0.02` (`standing.py:640`); the served step applies `ctrl` at every physics tick and has no decimation (`MHS/sdk/src/mhs/bridge/mujoco.py:561-569`), so this is a gap |
+| realtime_factor / clock | 0 / `lockstep` | the clone states no pacing or step loop for the raw scene; the SDK bridge calls `mj_step` as the caller requests ticks and does not sleep (`MHS/sdk/src/mhs/bridge/mujoco.py:546-570`) |
+| reset | `full` | the served reset is `mj_resetData` + `mj_forward` (`MHS/sdk/src/mhs/bridge/mujoco.py:526-527`); the clone's training reset components are not reproduced |
+| snapshot_restore | true | the pinned `mujoco==3.17.0` (`sim.lock.json`) provides `mj_getState`/`mj_setState`; the bridge's `snapshot_exact` path restores `mjSTATE_INTEGRATION` (`MHS/sdk/src/mhs/bridge/mujoco.py:608-618`, `:785-812`); the model states nothing about snapshots |
 
-The real simulator's gaps also say that no physical K-Bot was compared and that the engine version is outside the
-clone (the sim-backend run recorded in `sim.lock.json` resolves `mujoco==3.17.0`).
+The real simulator's gaps also say that the pinned source does not state the timestep, that no physical K-Bot was
+compared, and that the engine version is outside the clone (the sim-backend run recorded in `sim.lock.json` resolves
+`mujoco==3.17.0`).
 
 ## Safety
 

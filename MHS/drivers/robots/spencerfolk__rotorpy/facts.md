@@ -61,17 +61,25 @@ snapshot support.
 
 Fidelity contract, real simulator (`driver.py`, `fidelity_by_backend["sim"]`): engine `torchdiffeq.odeint` with
 method `rk4` (the environment constructs `BatchedMultirotor(..., integrator="rk4")` at
-`rotorpy/learning/quadrotor_environments.py:127-133`, and `BatchedMultirotor.step` calls `odeint` at
-`rotorpy/vehicles/multirotor.py:863`), level F1 (6-DOF rigid-body dynamics with rotor thrust, a first-order motor
-lag and aerodynamic wrenches at `rotorpy/vehicles/multirotor.py:902`, `:914-940` and `:944-996`; no contact model),
-determinism `seeded` with `seed_control` `parameter` (`reset(seed)` seeds numpy and torch at
+`rotorpy/learning/quadrotor_environments.py:127-133`; `BatchedMultirotor` stores that integrator at
+`rotorpy/vehicles/multirotor.py:806-807` and `BatchedMultirotor.step` calls `odeint` at `:863`), level F1 (6-DOF
+rigid-body dynamics with rotor thrust, a first-order motor lag and aerodynamic wrenches at
+`rotorpy/vehicles/multirotor.py:902`, `:914-940` and `:944-996`; no contact model), determinism `none` with
+`seed_control` `parameter` (`reset(seed)` seeds numpy and torch at
 `rotorpy/learning/quadrotor_environments.py:298-300`, a random reset draws with `torch.rand` at `:216-218`, and the
-served `motor_noise_std` is 0.0 at `rotorpy/vehicles/crazyflie_params.py:59`), timestep 10 ms (`sim_rate = 100` at
-`rotorpy/learning/quadrotor_environments.py:83` and `t_step = 1/sim_rate` at `:123`), `realtime_factor` 0 and clock
-`lockstep` (step only advances `self.t` by `t_step` at `:364-365`), reset `full` (`:211-239` and `:262-317`), no
-snapshot/restore (the class defines `close`, `reset` and `step` at `:208-209`, `:262` and `:319`).  Its gaps state
-the missing contact, sensor and validated-actuator/aerodynamic models, no wind in the served deployment, and that no
-physical device was compared.
+served `motor_noise_std` is 0.0 at `rotorpy/vehicles/crazyflie_params.py:59`; `cap.world.seed.v1` stores the seed
+for the next reset at `MHS/sdk/src/mhs/bridge/gymnasium.py:1425-1436` and the reset consumes it at `:1796-1802`; the
+native observation trajectory repeats for one seed in one build, but the Gymnasium bridge hashes the incrementing
+episode counter and tick at
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397` and `:1862`, so successive seeded resets do not produce identical
+state hashes and no replay equality is claimed), timestep 10 ms (`sim_rate = 100` at
+`rotorpy/learning/quadrotor_environments.py:83` and `t_step = 1/sim_rate` at `:123`; step passes it to `odeint` at
+`:361` and `rotorpy/vehicles/multirotor.py:863`), `realtime_factor` 0 and clock `lockstep` (step only advances
+`self.t` by `t_step` at `:364-365`), reset `full` (`:211-239` and `:262-317`), no snapshot/restore (the class
+defines `close`, `reset` and `step` at `:208-209`, `:262` and `:319`, and the driver declares no
+`checkpoint_by_backend`).  Its gaps state the missing contact, sensor and validated-actuator/aerodynamic models, no
+wind in the served deployment, no wall-clock pacing, no snapshot/restore, no replay equality, and that no physical
+device was compared.
 
 Safety: simulated R0 device.  There is no native stop; the e-stop is the runtime's software latch.  After it no
 step or reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

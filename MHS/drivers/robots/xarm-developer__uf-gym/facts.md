@@ -47,12 +47,14 @@ Fidelity contract (`driver.py`): the class-level `fidelity = {...}` is the FAKE 
 reset `full`, no snapshot and restore. Its gaps say what the stand-in leaves out: no rigid-body dynamics, contacts or
 actuators; no wall-clock pacing; a flat placeholder observation; a placeholder reward, goal range and success radius;
 and no validation against hardware. `fidelity_by_backend["sim"]` is the REAL simulator's contract: engine `pybullet`,
-level F1, determinism `seeded` with `seed_control` `parameter` (the seed controls the goal draw and the upstream states
-no bit-exact PyBullet replay guarantee), timestep 40 ms (panda-gym 3.0.7 control period `dt` = 1/500 s times 20
-substeps, `panda_gym/pybullet.py:28`, `:54` and `:61-69`; the clone states neither constant), `realtime_factor` 0,
-clock `lockstep`, reset `full`, no snapshot and restore. The sim gaps say what the PyBullet deployment does not model
-(no actuator, sensor or noise model beyond the position-controlled joints) and that no physical xArm device was
-compared.
+level F1, determinism `none` with `seed_control` `parameter` (the seed controls only the Reach goal draw; the upstream
+states no bit-exact PyBullet replay guarantee and the bridge state hash includes its episode and tick counters, so
+identical state hashes from one seed are not established), timestep 2 ms (the PyBullet physics step, 1/500 s, set at
+`panda_gym/pybullet.py:54-55`; one bridge tick is one environment step of 20 substeps, `:28` and `:66-69`, a 40 ms
+control period `dt` at `:61-64`, not the timestep), `realtime_factor` 0, clock `lockstep`, reset `partial` (the
+robot-and-task reset does not call `resetSimulation`), no snapshot and restore. The sim gaps say what the PyBullet
+deployment does not model (no separate actuator gain/response, sensor or noise model; the target sphere is a ghost
+with no collision shape or mass) and that no physical xArm device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

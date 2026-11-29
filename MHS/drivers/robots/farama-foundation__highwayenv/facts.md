@@ -50,15 +50,20 @@ clone's bicycle and IDM/MOBIL models, the (5, 5) observation array (the fake ret
 the reward values it leaves out. `fidelity_by_backend["sim"]` is the REAL simulator's contract: engine
 `highway_env:Vehicle.step` (the clone's own modified bicycle kinematics, IDM/MOBIL behaviour and geometric collision
 checks, not an external physics engine; `highway_env/vehicle/kinematics.py:132-155`,
-`highway_env/vehicle/behavior.py:93-137`, `highway_env/vehicle/objects.py:95-123`), level `F0`, determinism `seeded`
+`highway_env/vehicle/behavior.py:93-137`, `highway_env/vehicle/objects.py:95-123`), level `F0`, determinism `none`
 with seed control by parameter from `reset(seed)` seeding gymnasium's `np_random`
-(`highway_env/envs/common/abstract.py:234`; `highway_env/envs/highway_env.py:61-65` and `:81-98`), `timestep_ms`
+(`highway_env/envs/common/abstract.py:234`; `highway_env/envs/highway_env.py:61-65`; the draws are at
+`highway_env/vehicle/kinematics.py:76-104` and `highway_env/vehicle/behavior.py:66-69`), `timestep_ms`
 1000/15 = 66.666... ms (the 1/15 s simulation substep; one `cap.world.step.v1` tick is one policy step of 1 s = 15
 substeps, `abstract.py:276` and `:289-309`), `realtime_factor` 0 (no sleep; only an open pygame viewer is throttled,
 `abstract.py:125` and `envs/common/graphics.py:174-178`), clock `lockstep`, full reset (`abstract.py:234-251`;
 `highway_env.py:55-57`) and no snapshot/restore (the clone defines no `get_state`/`set_state`). Its `gaps` say the
 simulator has no rigid-body or contact physics, no actuator/sensor/noise model and no physical-device comparison, and
-that the clone states no stronger determinism or pacing guarantee.
+that no determinism is claimed (the clone states no determinism guarantee): the reset also samples `info["action"]`
+from the action space's unseeded generator
+(`abstract.py:248`; `action.py:252-253`), and the served bridge's state hash includes an episode counter that increments
+on every reset (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`, `:1862`), so successive resets of one endpoint with the
+same seed do not produce identical state hashes. The clone states no real-time pacing factor either.
 
 The `sim` path imports `env_module = "highway_env"` before `gymnasium.make("highway-v0")`: importing the package runs
 `_register_highway_envs()` (`highway_env/__init__.py:193`), which registers the id at `:46-49`, and the package

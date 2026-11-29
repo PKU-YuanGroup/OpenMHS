@@ -31,12 +31,13 @@ Fidelity: the fake backend is a stand-in for the MuJoCo library (fake.py), not M
 joint count, but its integration is a placeholder first-order motion and it resolves no mesh, contact, equality or
 tendon constraint. The `sim` backend imports the real `mujoco` library and loads the same model; its own contract is
 `fidelity_by_backend["sim"]` (F1). MuJoCo steps that MJCF with the model's contact and equality parameters and the 14
-position actuators, while the model states no timestep (`aloha_pbr.xml:20`; the declared 2 ms is MuJoCo's library
-default), no sensor or noise model, and no determinism guarantee. The clone's task environments accept a `random_state`
-seed (`task_suite.py:102` and `:148`) and its tests use `np.random.RandomState(seed=123)`
-(`tasks/test/aloha2_task_test.py:51`), but this package serves the bare model, whose reset restores the model defaults
-and does not use the seed. No physical ALOHA was compared, so F3 is not claimed. MuJoCo was not importable where the
-fake gate ran, so no trajectory of this package was compared with the real engine; `sim.lock.json` records the
-simulator run.
+position actuators, while the model states no physics timestep (`aloha_pbr.xml:20`; the contract declares 0 because the
+pinned source states no step, and the bridge reports the effective `model.opt.timestep` at run time), no sensor or
+noise model, and no determinism guarantee. The clone's task environments accept a `random_state` seed
+(`task_suite.py:102` and `:148`) and its tests use `np.random.RandomState(seed=123)`
+(`aloha_sim/tasks/test/aloha2_task_test.py:51`), but this package serves the bare model, whose reset restores the
+model defaults and does not use the seed. No physical ALOHA was compared, so F3 is not claimed. MuJoCo was not
+importable where the fake gate ran, so no trajectory of this package was compared with the real engine;
+`sim.lock.json` records the simulator run.
 
 Tags: aloha, bimanual, manipulation, mujoco, simulation, robot

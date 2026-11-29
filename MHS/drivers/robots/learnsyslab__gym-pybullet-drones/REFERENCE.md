@@ -111,7 +111,7 @@ Outputs:
 - CtrlAviary's reward is the dummy value -1, its terminated flag is False, its truncated flag is False and its info is {'answer': 42} (upstream_code: gym_pybullet_drones/envs/CtrlAviary.py:142-200)
 - ctrl-aviary-v0 is registered without max_episode_steps, so make() adds no TimeLimit and the environment never truncates (upstream_code: gym_pybullet_drones/__init__.py:3-6)
 - A reset re-creates the PyBullet simulation and zeroes the kinematic state: the drones start at their initial XYZ positions with identity attitude and no velocity (upstream_code: gym_pybullet_drones/envs/BaseAviary.py:220-258)
-- Without initial_xyzs every drone starts on the x axis at multiples of 4*arm, so the single drone of ctrl-aviary-v0 starts at the origin (upstream_code: gym_pybullet_drones/envs/BaseAviary.py:194-205)
+- Without initial_xyzs every drone starts on the x axis at multiples of 4*arm at the default initial height z = COLLISION_H/2 - COLLISION_Z_OFFSET + 0.1, so the single drone of ctrl-aviary-v0 starts at x=0, y=0, not at the 3-D origin (upstream_code: gym_pybullet_drones/envs/BaseAviary.py:194-205)
 - The simulation timestep is 1/pyb_freq = 1/240 s and pyb_freq must be a multiple of ctrl_freq (upstream_code: gym_pybullet_drones/envs/BaseAviary.py:77-83)
 - The drone models are the enumerations CF2X, CF2P and RACE and the physics backends are PYB, DYN, PYB_GND, PYB_DRAG, PYB_DW and PYB_GND_DRAG_DW (upstream_code: gym_pybullet_drones/utils/enums.py:3-21)
 

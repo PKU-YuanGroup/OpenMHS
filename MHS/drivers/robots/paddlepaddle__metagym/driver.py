@@ -13,8 +13,9 @@ stand-in that runs none of the upstream's draws); ``fidelity_by_backend["sim"]``
 simulator's own complete contract (F0: the upstream analytic bandit model, engine ``numpy.random``,
 determinism ``none``, and ``timestep_ms`` 0 because the source states no step or frame-skip
 interval).  ``Bandits`` draws from numpy's global random generator rather than a per-environment
-generator and defines no seed method, so the sim contract claims no determinism; the bridge records
-a supplied seed, but the class's own task and reward draws are not tied to it.
+generator and defines no seed method of its own, so the sim contract claims no determinism; the
+bridge's seed input reaches only the inherited ``gym.Env`` generator, but the class's own task and
+reward draws are not tied to it.
 
 ``backends["fake"]`` is ``.fake:FakeBandits``, a pure Python standard-library stand-in: the fake gate
 has no gym, and importing this module does not import the clone.  The fake starts with a fixed
@@ -158,13 +159,16 @@ class Bandits(GymnasiumDriver):
     #: ``engine``: there is no physics engine.  A step is the upstream's own analytic bandit model, and
     #: its only library step is numpy's global random generator: bandits_env.py:7 imports
     #: ``from numpy import random`` and bandits_env.py:73 draws the Bernoulli reward with
-    #: ``random.random()``; the task draws use the same generator at bandits_env.py:46 and :50.
+    #: ``random.random()``; the served Classical task draw uses the same generator at
+    #: bandits_env.py:46 (the Uniform and Gaussian branches at :50 and :52 are not served).
     #: ``fidelity_level`` F0: an analytic bandit model with no rigid-body dynamics or contacts
     #: (metagym/bandits/bandits_env.py:69-80), so F1 is not claimed (MHS/spec/05-fidelity.md section 2.3).
-    #: ``determinism`` none: Bandits defines no seed method and reset() takes no seed
-    #: (metagym/bandits/bandits_env.py:12-83 and :62), so nothing selects a seed; the task and reward draws
-    #: come from numpy's global generator (bandits_env.py:46, :50 and :73) and a run does not repeat.  The
-    #: bridge's cap.world.seed.v1 records a seed but makes no native call, so seed_control is none.
+    #: ``determinism`` none: the class defines no seed method of its own and reset() takes no seed
+    #: (metagym/bandits/bandits_env.py:12-83 and :62); the file imports gym.utils.seeding at :10 but never
+    #: calls it, so nothing selects a seed; the served Classical task draw and the reward draw come from
+    #: numpy's global generator (bandits_env.py:46 and :73) and a run does not repeat.  The bridge's
+    #: cap.world.seed.v1 can seed only the inherited gym.Env generator, which Bandits never draws from,
+    #: so seed_control is none.
     #: ``timestep_ms`` 0: the upstream states no timestep or frame-skip constant (bandits_env.py:69-80); a
     #: tick is one event-driven Bernoulli draw, not a fixed interval, and no interval is invented here.
     #: ``realtime_factor`` 0 and ``clock`` lockstep: step advances by one draw and returns
@@ -180,11 +184,12 @@ class Bandits(GymnasiumDriver):
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "Bandits defines no seed method and reset() takes no seed "
-                         "(metagym/bandits/bandits_env.py:12-83 and :62); sample_task and step draw from numpy's "
-                         "global random generator (metagym/bandits/bandits_env.py:46, :50 and :73), so the same "
+                "notes": "the class defines no seed method of its own and reset() takes no seed "
+                         "(metagym/bandits/bandits_env.py:12-83 and :62); the file imports gym.utils.seeding at :10 "
+                         "but never calls it; sample_task's served Classical branch draws the task from numpy's "
+                         "global generator (:46) and step draws the Bernoulli reward from it (:73), so the same "
                          "actions from a fresh run do not repeat and cap.world.seed.v1 cannot control a run. The "
-                         "source states no seeding code.",
+                         "source states no seeding call.",
             },
             "timestep_ms": 0,
             "realtime_factor": 0,
@@ -193,8 +198,9 @@ class Bandits(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "absence of dynamics: an analytic bandit model only, with no rigid-body dynamics, contacts, "
-                "actuator, sensor or noise model; a tick is one Bernoulli draw with the selected arm's expected "
-                "gain (metagym/bandits/bandits_env.py:72-73), not a physics step, so F1 is not claimed",
+                "actuator or sensor model and no physical noise model; the step's only randomness is the "
+                "Bernoulli reward draw with the selected arm's expected gain "
+                "(metagym/bandits/bandits_env.py:72-73), which is not a physics step, so F1 is not claimed",
                 "the source states no timestep or frame-skip constant (metagym/bandits/bandits_env.py:69-80): "
                 "timestep_ms 0 does not mean an instantaneous step, it means upstream defines no fixed interval; "
                 "a tick advances no simulated time",
@@ -204,10 +210,12 @@ class Bandits(GymnasiumDriver):
                 "numpy random stream (metagym/bandits/bandits_env.py:62-67); the served sim factory installs one "
                 "sample_task() task through set_task before the first reset "
                 "(metagym/bandits/README.md:37-44) and a reset draws no new task",
-                "determinism is none: there is no seed method and reset() takes no seed "
-                "(metagym/bandits/bandits_env.py:12-83 and :62), and the task and reward draws use numpy's global "
-                "generator (bandits_env.py:46, :50 and :73), so cap.world.seed.v1 only records a seed and does "
-                "not control a run",
+                "determinism is none: the class defines no seed method of its own and reset() takes no seed "
+                "(metagym/bandits/bandits_env.py:12-83 and :62), and the file imports gym.utils.seeding at :10 but "
+                "never calls it; the served Classical task draw and the reward draw use numpy's global generator "
+                "(bandits_env.py:46 and :73), so the same actions from a fresh run do not repeat; the bridge's "
+                "seed input is applied only to the inherited gym.Env generator on the next reset, which Bandits "
+                "never draws from, so cap.world.seed.v1 does not control a run",
                 "the observation is empty: observation_space is None (metagym/bandits/bandits_env.py:24) and "
                 "step returns None as its observation (metagym/bandits/bandits_env.py:80), so the served world "
                 "state carries an empty object",

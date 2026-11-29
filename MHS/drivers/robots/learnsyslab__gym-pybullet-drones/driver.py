@@ -29,9 +29,11 @@ path; it was not run again for this change.
 
 The class-level ``fidelity`` is the FAKE backend's contract (spec 05-fidelity FID-002; the fake never calls PyBullet,
 so it is F0).  ``fidelity_by_backend["sim"]`` is the REAL simulator's own contract (F1: PyBullet rigid-body dynamics
-with contacts), which does not inherit the fake's engine or gaps.  Every constant and rule cites a line of the clone
-at the pinned commit 7ebad1ecabd28a7000add2d05f888aa2e837c2cc.  This package is model-authored and unreviewed: the
-acceptance gate checks the fake backend; the sim backend is a separate contract.
+with contacts), which does not inherit the fake's engine or gaps.  It makes no determinism claim: the upstream reset
+accepts a seed but draws no random numbers, and the MHS bridge hashes an incrementing episode counter into its step
+state hash.  Every constant and rule cites a line of the clone at the pinned commit
+7ebad1ecabd28a7000add2d05f888aa2e837c2cc.  This package is model-authored and unreviewed: the acceptance gate checks
+the fake backend; the sim backend is a separate contract.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -85,8 +87,9 @@ class CtrlAviary(GymnasiumDriver):
         Fact("A reset re-creates the PyBullet simulation and zeroes the kinematic state: the drones start at their "
              "initial XYZ positions with identity attitude and no velocity", source="upstream_code",
              ref=f"{AVIARY}:220-258"),
-        Fact("Without initial_xyzs every drone starts on the x axis at multiples of 4*arm, so the single drone of "
-             "ctrl-aviary-v0 starts at the origin", source="upstream_code", ref=f"{AVIARY}:194-205"),
+        Fact("Without initial_xyzs every drone starts on the x axis at multiples of 4*arm at the default initial "
+             "height z = COLLISION_H/2 - COLLISION_Z_OFFSET + 0.1, so the single drone of ctrl-aviary-v0 starts at "
+             "x=0, y=0, not at the 3-D origin", source="upstream_code", ref=f"{AVIARY}:194-205"),
         Fact("The simulation timestep is 1/pyb_freq = 1/240 s and pyb_freq must be a multiple of ctrl_freq",
              source="upstream_code", ref=f"{AVIARY}:77-83"),
         Fact("The drone models are the enumerations CF2X, CF2P and RACE and the physics backends are PYB, DYN, "
@@ -147,20 +150,21 @@ class CtrlAviary(GymnasiumDriver):
             # modelled (the RPM is turned directly into link forces, BaseAviary.py:693-711), so F2 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                # reset accepts seed and calls gymnasium.Env.reset(seed=seed) (BaseAviary.py:220-243); the bridge
-                # stores that seed for the next reset through cap.world.seed.v1, so seed_control is parameter.
-                # The served CtrlAviary draws no random numbers: reset re-creates the simulation at the fixed
-                # INIT_XYZS/INIT_RPYS (BaseAviary.py:194-205 and :245-255), and the step is a fixed-timestep
-                # PyBullet update (BaseAviary.py:368-370 and :480-481).
-                "kind": "seeded",
+                # The upstream accepts a seed and draws no random numbers (BaseAviary.py:220-243 and :194-205), but
+                # that is not an MHS hash-equality claim: the bridge hashes an incrementing episode counter into its
+                # step state hash (mhs/bridge/gymnasium.py:1391-1397 and :1862), so successive resets of one endpoint
+                # do not repeat it.  No upstream determinism guarantee is stated, so the kind is none.
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset accepts seed and calls gymnasium.Env.reset(seed=seed) (BaseAviary.py:220-243), and "
                          "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. The "
                          "served CtrlAviary draws no random numbers: reset re-creates the PyBullet simulation at "
                          "the fixed INIT_XYZS and INIT_RPYS (BaseAviary.py:194-205 and :245-255), and the step is a "
-                         "fixed-timestep PyBullet update (BaseAviary.py:368-370 and :480-481). One seed and one "
-                         "command sequence therefore repeat on the same build; the upstream states no bit-identical "
-                         "replay guarantee and no trajectory was compared here",
+                         "fixed-timestep PyBullet update (BaseAviary.py:368-370 and :480-481), so the seed does not "
+                         "select a trajectory. The MHS bridge's step state hash also includes an incrementing episode "
+                         "counter (mhs/bridge/gymnasium.py:1391-1397 and :1862), so successive resets of one endpoint "
+                         "do not return the same state-hash sequence. No determinism or replay equality is claimed; "
+                         "the upstream states no determinism guarantee and no trajectory was compared here",
             },
             # Physics timestep: pyb_freq defaults to 240 Hz (CtrlAviary.py:19), PYB_TIMESTEP = 1/PYB_FREQ
             # (BaseAviary.py:83), and PyBullet is given that value with p.setTimeStep (BaseAviary.py:481).  At the
@@ -185,24 +189,29 @@ class CtrlAviary(GymnasiumDriver):
                 "battery or RPM feedback (BaseAviary.py:693-711), so F2 is not claimed",
                 "the served defaults use Physics.PYB only; the upstream ground-effect, drag, downwash and explicit "
                 "DYN models are not served (CtrlAviary.py:18; BaseAviary.py:343-370), and obstacles=False adds no "
-                "obstacle bodies (CtrlAviary.py:23)",
-                "the observation is the exact PyBullet state with no sensor noise, bias or delay; vision_attributes "
-                "is False by default, so the rgb/dep/seg camera arrays and rendering are not part of the served "
-                "observations (CtrlAviary.py:12-26; BaseAviary.py:38 and :133-140)",
+                "obstacle bodies (CtrlAviary.py:23; BaseAviary.py:504-505)",
+                "the observation is the exact PyBullet state with no sensor noise, bias or delay "
+                "(CtrlAviary.py:106-117; BaseAviary.py:541-561); vision_attributes is False by default, so the "
+                "rgb/dep/seg camera arrays are not allocated and rendering is not part of the served observations "
+                "(CtrlAviary.py:12-26; BaseAviary.py:38 and :133-140)",
                 "timestep_ms declares the physics timestep, not a control period: pyb_freq and ctrl_freq both "
-                "default to 240 Hz, so one served step is one physics step here (BaseAviary.py:77-83 and :481)",
+                "default to 240 Hz (CtrlAviary.py:19-20), so one served step is one physics step here "
+                "(BaseAviary.py:77-83 and :481)",
                 "no wall-clock pacing: realtime_factor 0; p.setRealTimeSimulation(0) (BaseAviary.py:480), gui=False "
                 "connects with p.DIRECT (CtrlAviary.py:21; BaseAviary.py:168-170), and step has no sleep",
                 "snapshot and restore are not offered: the served methods are reset (BaseAviary.py:220-258), step "
                 "(:259-383) and close (:416-421), and the environment exposes no get_state/set_state JSON checkpoint",
-                "the clone states no wall-clock duration for a step or reset; no timing model or latency claim is "
-                "made",
-                "the default environment ignores the seed for its trajectory: reset accepts seed and seeds "
-                "gymnasium's np_random (BaseAviary.py:220-243), but CtrlAviary draws no random numbers and starts "
-                "from the fixed INIT_XYZS and INIT_RPYS (BaseAviary.py:194-205 and :245-255)",
+                "the pinned source states no wall-clock duration for a step or reset: step calls p.stepSimulation in "
+                "a loop with no sleep or timer (BaseAviary.py:343-370) and reset re-creates the simulation without "
+                "timing (:220-258), so no timing model or latency claim is made",
+                "no determinism claim: reset accepts a seed and calls gymnasium.Env.reset(seed=seed) "
+                "(BaseAviary.py:220-243), but CtrlAviary draws no random numbers and starts from the fixed INIT_XYZS "
+                "and INIT_RPYS (BaseAviary.py:194-205 and :245-255), so the seed does not select a trajectory; the "
+                "MHS bridge also hashes an incrementing episode counter into its step state hash "
+                "(mhs/bridge/gymnasium.py:1391-1397 and :1862), so successive resets of one endpoint do not return "
+                "the same state-hash sequence",
                 "no physical drone was compared with this simulator and no contact, actuator or aerodynamic "
                 "parameter was validated against one, so F3 is not claimed",
-                "the fake backend is a separate F0 stand-in and was not compared with this simulator (fake.py)",
             ],
         },
     }

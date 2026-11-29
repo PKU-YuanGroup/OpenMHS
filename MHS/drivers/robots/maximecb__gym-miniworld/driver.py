@@ -155,20 +155,26 @@ class MiniWorldMaze(GymnasiumDriver):
         ],
     }
     #: The sim backend's complete contract: ``gymnasium.make("MiniWorld-Maze-v0")`` after ``env_module`` imports
-    #: miniworld.envs, so the real Maze runs.  Each value is the upstream line that states it at the pinned commit.
+    #: miniworld.envs, so the real Maze runs.  Each model value cites the upstream line that states it at the pinned
+    #: commit; bridge-owned seed, state-hash and snapshot behavior cites the SDK.
     #: engine: MiniWorld is written in Python (README.md:22-23) and its only install requirements are numpy, pyglet
     #: and gymnasium (setup.py:59-63); no physics engine is stepped.  MiniWorldEnv.step applies one discrete action
     #: and move_agent/turn_agent set the position and direction directly (miniworld/miniworld.py:620-668 and
-    #: :670-730); pyglet/OpenGL renders the observation (miniworld/miniworld.py:716-717 and :1177-1186).
+    #: :670-730); pyglet/OpenGL renders the observation (miniworld/miniworld.py:507-508, :716-717 and :1177-1221).
     #: fidelity_level F0: positions and state transitions are set directly, with no rigid-body dynamics or contacts
     #: (miniworld/miniworld.py:620-668; README.md:43-45), so the level table claims F0 (MHS/spec/05-fidelity.md
     #: section 2.3).
-    #: determinism seeded: reset calls gymnasium.Env.reset(seed=seed) (miniworld/miniworld.py:551), which seeds
+    #: determinism none: reset calls gymnasium.Env.reset(seed=seed) (miniworld/miniworld.py:551), which seeds
     #: self.np_random; Maze draws the openings from it (miniworld/envs/maze.py:112-120) and place_entity draws the
     #: red box and the agent position and direction from it (miniworld/miniworld.py:878-901).  domain_rand is False
     #: by default (miniworld/miniworld.py:478), so step samples the fixed default parameters through
     #: params.sample(None, ...) (miniworld/miniworld.py:677-680; miniworld/params.py:85-95 and :123-125) and has no
-    #: randomness.  cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+    #: randomness, so the native state repeats for one seed and one action sequence.  cap.world.seed.v1 stores the
+    #: seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436,1796-1802), so seed_control is
+    #: parameter.  No whole-path determinism is claimed: the bridge state_hash counts the episode and tick
+    #: (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397) and reset increments the episode (:1862), so successive
+    #: resets of one endpoint do not produce identical state_hash sequences; pixel-identical rendering across
+    #: graphics drivers is not claimed either (miniworld/miniworld.py:716-717 and :1177-1221).
     #: timestep_ms 0: upstream states no simulated timestep; one step is one discrete action with no integrator or
     #: dt (miniworld/miniworld.py:670-730) and the only timing constant is metadata render_fps 30
     #: (miniworld/miniworld.py:443-448), a rendering/video frame rate.
@@ -177,25 +183,30 @@ class MiniWorldMaze(GymnasiumDriver):
     #: reset full: reset recreates the agent, entities and rooms and regenerates the world and static data
     #: (miniworld/miniworld.py:551-604).
     #: snapshot_restore false: the clone defines reset (miniworld/miniworld.py:544), step (:670), render_obs (:1177)
-    #: and close (:1335-1338), and no get_state/set_state.
+    #: and close (:1335-1338), and no get_state/set_state; the bridge serves snapshots only with an explicit
+    #: json_state_v1 profile (MHS/sdk/src/mhs/bridge/gymnasium.py:991-998,1013-1015), which this driver does not declare.
     fidelity_by_backend = {
         "sim": {
             "engine": "custom:miniworld.MiniWorldEnv (Python/NumPy kinematic entity updates; pyglet/OpenGL "
                       "rendering; no physics engine)",
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset calls gymnasium.Env.reset(seed=seed) (miniworld/miniworld.py:551), which seeds "
                          "self.np_random; Maze draws the maze openings from that generator "
                          "(miniworld/envs/maze.py:112-120) and place_entity draws the red box and the agent "
                          "position and direction from it (miniworld/miniworld.py:878-901). domain_rand is False by "
                          "default (miniworld/miniworld.py:478), so step samples the fixed default parameters "
-                         "(miniworld/miniworld.py:677-680; miniworld/params.py:123-125) and has no randomness; one "
-                         "seed and one action sequence repeat the world state. cap.world.seed.v1 stores the seed for "
-                         "the next reset, so seed_control is parameter. The observation is rendered with OpenGL "
-                         "(miniworld/miniworld.py:716-717 and :1177-1186); pixel-identical rendering across "
-                         "graphics drivers is not claimed",
+                         "through params.sample(None, ...) (miniworld/miniworld.py:677-680; miniworld/params.py:85-95 "
+                         "and :123-125) and has no randomness; the native state therefore repeats for one seed and "
+                         "one action sequence. cap.world.seed.v1 stores the seed for the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436,1796-1802), so seed_control is parameter. "
+                         "No whole-path determinism is claimed: the Gymnasium bridge state_hash counts the episode "
+                         "and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397) and reset increments the episode "
+                         "(:1862), so successive resets of one endpoint do not produce identical state_hash "
+                         "sequences; pixel-identical rendering across graphics drivers is not claimed either "
+                         "(miniworld/miniworld.py:716-717 and :1177-1221)",
             },
             # One step is one discrete action with no integrator or dt (miniworld/miniworld.py:670-730).  Upstream
             # states no simulated timestep; render_fps 30 is metadata for rendering/video (miniworld/miniworld.py:443-448).
@@ -205,13 +216,15 @@ class MiniWorldMaze(GymnasiumDriver):
             "clock": "lockstep",
             # reset recreates the agent, entities and rooms and regenerates the world (miniworld/miniworld.py:551-604).
             "reset": "full",
-            # The clone defines reset (:544), step (:670), render_obs (:1177) and close (:1335-1338), no get_state/set_state.
+            # The clone defines reset (:544), step (:670), render_obs (:1177) and close (:1335-1338), no
+            # get_state/set_state; the bridge serves snapshots only with an explicit json_state_v1 profile
+            # (MHS/sdk/src/mhs/bridge/gymnasium.py:991-998,1013-1015), which this driver does not declare.
             "snapshot_restore": False,
             "gaps": [
                 "no rigid-body dynamics: MiniWorldEnv.step applies one discrete action and move_agent/turn_agent "
                 "set the agent position and direction directly, rejecting a move only on a bounding-circle and "
                 "wall-segment intersection (miniworld/miniworld.py:620-668 and :670-730; :937-963); there is no "
-                "force, contact solver, gravity, actuator, sensor or noise model, so F1 and F2 are not claimed and "
+                "force, contact solver, gravity, actuator or sensor-noise model, so F1 and F2 are not claimed and "
                 "the upstream itself calls its physics very basic (README.md:43-45)",
                 "no physics engine is stepped: the simulator is 100% Python (README.md:22-23) and its install "
                 "requirements are only numpy, pyglet and gymnasium (setup.py:59-63); the engine is MiniWorld's own "
@@ -221,13 +234,20 @@ class MiniWorldMaze(GymnasiumDriver):
                 "rate, not simulated time (miniworld/miniworld.py:443-448)",
                 "no wall-clock pacing (realtime_factor 0): step does not sleep and state advances only inside reset "
                 "and step (miniworld/miniworld.py:544-604 and :670-730)",
-                "rendering is basic 3D OpenGL and nowhere near photorealistic (README.md:43-45); it models no camera "
-                "noise, lens distortion or exposure, and bit-identical pixels across graphics drivers are not "
-                "claimed. The served step observation is the 60x80x3 RGB image "
-                "(miniworld/miniworld.py:473-491); a depth map is produced only by the separate render_depth method "
-                "(miniworld/miniworld.py:1223-1236), which this driver does not serve",
-                "snapshot_restore is false: MiniWorldEnv defines reset (miniworld/miniworld.py:544-604), step "
-                "(:670-730), render_obs (:1177) and close (:1335-1338) and no get_state/set_state",
+                "no whole-path determinism claim: the reset seed seeds the native world, but the Gymnasium bridge "
+                "state_hash counts the episode and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,1862), so "
+                "successive resets of one endpoint do not produce identical state_hash sequences, and pixel-identical "
+                "rendering across graphics drivers is not claimed (miniworld/miniworld.py:716-717 and :1177-1221); "
+                "no same-seed replay comparison was recorded",
+                "rendering is basic 3D OpenGL and nowhere near photorealistic (README.md:43-45; "
+                "miniworld/miniworld.py:1177-1221); it models no camera noise, lens distortion or exposure, and "
+                "bit-identical pixels across graphics drivers are not claimed. The served step observation is the "
+                "60x80x3 RGB image (miniworld/miniworld.py:473-491); a depth map is produced only by the separate "
+                "render_depth method (miniworld/miniworld.py:1223-1236), which this driver does not serve",
+                "snapshot_restore is false: the Gymnasium bridge serves snapshots only with an explicit "
+                "json_state_v1 checkpoint profile (MHS/sdk/src/mhs/bridge/gymnasium.py:991-998,1013-1015), which "
+                "this driver does not declare, and MiniWorldEnv defines reset (miniworld/miniworld.py:544-604), "
+                "step (:670-730), render_obs (:1177) and close (:1335-1338) and no get_state/set_state",
                 "no physical device is modelled or was compared: F3 is not claimed",
             ],
         },

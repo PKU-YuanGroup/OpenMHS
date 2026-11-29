@@ -132,9 +132,14 @@ class KukaBlockStackCases(unittest.TestCase):
         sim = driver.fidelity_for("sim")
         self.assertTrue(sim["engine"].startswith("pybullet:KukaBlockStackParallelGripSparseReward-v0"))
         self.assertEqual(sim["fidelity_level"], "F1")
-        self.assertEqual(sim["determinism"]["kind"], "seeded")
-        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (40.0, 0, "lockstep"))
-        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        # The seed controls the reset draws, but the source sets no deterministic-overlap option and the
+        # bridge state hash counts the episode and tick, so no identical-state-hash claim is made.
+        self.assertEqual(sim["determinism"]["kind"], "none")
+        # PyBullet's fixedTimeStep=0.04 with numSubSteps=20 is a 2 ms integration step; 40 ms is the
+        # per-stepSimulation total and 200 ms is the control period of one env.step.
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (2.0, 0, "lockstep"))
+        # reset repositions the robot and blocks but does not zero block velocities or reset the PyBullet world.
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("partial", False))
         self.assertGreaterEqual(len(sim["gaps"]), 6)
         self.assertNotEqual(sim, fidelity)
 

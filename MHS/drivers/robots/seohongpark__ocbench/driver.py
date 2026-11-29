@@ -29,9 +29,8 @@ MuJoCo rigid-body model with ``mujoco.mj_step`` (``env.py:236``), so it is F1.  
 line that states it at the pinned commit; a value the clone does not state is said so in ``gaps``.  For the
 single-cube task the observation vector is 28 values: six joint positions, six joint velocities, three scaled
 effector positions, cos and sin of the effector yaw, scaled gripper opening, gripper contact, and the cube's
-three positions, four quaternion values and cos and sin of its yaw (``manipulation_env.py:374-393`` and
-``block_env.py:326-333``).  This package is model-authored and unreviewed: it is checked on the fake backend
-only.
+three scaled positions, four quaternion values and cos and sin of its yaw (``block_env.py:308-336``).  This
+package is model-authored and unreviewed: it is checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -96,12 +95,12 @@ class BlockSingleTask1(GymnasiumDriver):
              source="upstream_code", ref=f"{MANIP}:13-17"),
         Fact("CustomMuJoCoEnv defines set_state(qpos, qvel) but no get_state", source="upstream_code",
              ref=f"{ENV}:213-220"),
-        Fact("The upstream requires mujoco >= 3.1.6", source="upstream_code", ref="pyproject.toml:9-14"),
-        Fact("The state observation concatenates joint positions, joint velocities, the scaled effector "
+        Fact("The upstream requires mujoco >= 3.1.6", source="upstream_code", ref="pyproject.toml:10"),
+        Fact("BlockEnv.compute_observation concatenates joint positions, joint velocities, the scaled effector "
              "position, cos and sin of the effector yaw, the scaled gripper opening and gripper contact",
-             source="upstream_code", ref=f"{MANIP}:374-393"),
-        Fact("BlockEnv appends every cube's three positions, four quaternion values, cos yaw and sin yaw to "
-             "the observation", source="upstream_code", ref=f"{BLOCK}:326-333"),
+             source="upstream_code", ref=f"{BLOCK}:317-325"),
+        Fact("BlockEnv appends every cube's three scaled positions, four quaternion values, cos yaw and sin yaw "
+             "to the observation", source="upstream_code", ref=f"{BLOCK}:326-333"),
         Fact("The observation space is a Box from -inf to +inf with the observation shape", source="upstream_code",
              ref=f"{MANIP}:95-105"),
         Fact("The reward is 1.0 when success is true, failure is false and the state is healthy; otherwise 0.0",
@@ -180,17 +179,20 @@ class BlockSingleTask1(GymnasiumDriver):
     #: whose module-level register calls create block-cpu-single-task1-v0 (``ocbench/__init__.py:74-79``), and
     #: builds it with gymnasium.make.  Every value cites the upstream line that states it; where the clone states
     #: nothing, the gaps say so rather than inventing a value.
-    #: engine: MuJoCo (``ocbench/envs/env.py:6``).  CustomMuJoCoEnv compiles the composed MJCF with
-    #: mujoco.MjModel.from_xml_string, allocates MjData and assigns mjModel.opt.timestep (``env.py:148-163``), and
-    #: CustomMuJoCoEnv.step advances it with mujoco.mj_step(nstep=self._n_steps) (``env.py:236``).
+    #: engine: MuJoCo (``ocbench/envs/env.py:153-160`` and ``:236``).  CustomMuJoCoEnv compiles the composed MJCF
+    #: with mujoco.MjModel.from_xml_string, allocates MjData and assigns mjModel.opt.timestep (``env.py:148-163``),
+    #: and CustomMuJoCoEnv.step advances it with mujoco.mj_step(nstep=self._n_steps) (``env.py:236``).
     #: fidelity_level F1: mj_step integrates the rigid UR5e, Robotiq 2F85 and cube geoms and their contacts
     #: (``manipulation_env.py:127-156``; ``block_env.py:150-177``; ``env.py:236-237``).  Not F2: no sensor or noise
     #: model is declared; the observations are direct mjData reads (``manipulation_env.py:331-358``) and the
     #: actuators are position servos with fixed PD gains (``manipulation_env.py:205-208``).
-    #: determinism seeded, seed_control parameter: ManipulationEnv.reset forwards seed to CustomMuJoCoEnv.reset
+    #: determinism none, seed_control parameter: ManipulationEnv.reset forwards seed to CustomMuJoCoEnv.reset
     #: (``manipulation_env.py:229-249``), which calls Gymnasium Env.reset(seed=...) (``env.py:195``); initialize_arm
     #: (``manipulation_env.py:262-280``) and BlockEnv._randomize_blocks (``block_env.py:136-148``) then draw from
-    #: self.np_random, and cap.world.seed.v1 stores the seed for the next reset.
+    #: self.np_random, and cap.world.seed.v1 stores the seed for the next reset.  The clone states no bit-exact
+    #: solver guarantee, no trajectory was repeated here, and the Gymnasium bridge's state hash includes its
+    #: episode counter and tick (``MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`` and ``:1862``), so successive
+    #: seeded resets of one endpoint do not produce identical state hashes; no replay equality is claimed.
     #: timestep_ms 2.0 is the physics timestep: ManipulationEnv defaults physics_timestep=0.002 s and
     #: control_timestep=0.02 s (``manipulation_env.py:16-17``), CustomMuJoCoEnv assigns the physics timestep to
     #: mjModel.opt.timestep (``env.py:160``), and set_timesteps makes n_steps = 0.02 / 0.002 = 10 (``env.py:278-288``)
@@ -207,16 +209,19 @@ class BlockSingleTask1(GymnasiumDriver):
             "engine": "mujoco",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset accepts a seed and forwards it to Gymnasium's Env.reset "
                          "(ocbench/envs/manipulation_env.py:229-249; ocbench/envs/env.py:184-211), which seeds "
                          "np_random; initialize_arm (ocbench/envs/manipulation_env.py:262-280) and "
                          "BlockEnv._randomize_blocks (ocbench/envs/block_env.py:136-148) draw the arm and cube "
-                         "starts from that generator, and the MuJoCo step is deterministic for a fixed build, model "
-                         "and option set (ocbench/envs/env.py:236). cap.world.seed.v1 stores that seed for the next "
-                         "reset, so seed_control is parameter. The clone states no bit-exact replay guarantee and no "
-                         "trajectory was repeated here; this is a seeded claim, not an exact one",
+                         "starts from that generator, and cap.world.seed.v1 stores a seed for the next reset, so "
+                         "seed_control is parameter. The served step (ocbench/envs/env.py:222-244) draws no random "
+                         "number, but the clone states no bit-exact solver guarantee and no trajectory was repeated "
+                         "here. The Gymnasium bridge's state hash also includes its episode counter and tick "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so successive seeded resets of "
+                         "one endpoint do not produce identical state hashes. determinism.kind is none: no replay "
+                         "equality is claimed",
             },
             "timestep_ms": 2.0,
             "realtime_factor": 0,
@@ -227,10 +232,17 @@ class BlockSingleTask1(GymnasiumDriver):
                 "F1 rigid-body dynamics with contacts: CustomMuJoCoEnv.step calls mujoco.mj_step with "
                 "nstep=self._n_steps (ocbench/envs/env.py:236) and then mj_rnePostConstraint for contact forces "
                 "(ocbench/envs/env.py:237); the MJCF composes the UR5e arm and Robotiq 2F85 gripper "
-                "(ocbench/envs/manipulation_env.py:127-156) and the single cube (ocbench/envs/block_env.py:150-177). "
-                "F2 is not claimed: no sensor or noise model is declared, the observations are direct mjData reads "
-                "(ocbench/envs/manipulation_env.py:331-358), and the actuators are position servos with fixed PD "
-                "gains (ocbench/envs/manipulation_env.py:205-208)",
+                "(ocbench/envs/manipulation_env.py:127-156) and the single cube (ocbench/envs/block_env.py:20-21 "
+                "and :150-177). F2 is not claimed: no sensor or noise model is declared, the observations are direct "
+                "mjData reads (ocbench/envs/manipulation_env.py:331-358), and the actuators are position servos with "
+                "fixed PD gains (ocbench/envs/manipulation_env.py:205-208)",
+                "the pinned source states no bit-exact or replay guarantee: reset seeds np_random "
+                "(ocbench/envs/env.py:195), initialize_arm and BlockEnv._randomize_blocks draw the arm and cube "
+                "starts from it (ocbench/envs/manipulation_env.py:262-280; ocbench/envs/block_env.py:136-148), and "
+                "the served step draws no random number (ocbench/envs/env.py:222-244), but no repeated-trajectory "
+                "comparison exists in the clone or was run here; the Gymnasium bridge's state hash also includes its "
+                "episode counter and tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so successive "
+                "seeded resets of one endpoint do not produce identical state hashes and determinism.kind is none",
                 "the upstream states only mujoco >= 3.1.6 (pyproject.toml:10), not an exact engine build; the clone "
                 "states no exact MuJoCo version and no bit-exact solver guarantee",
                 "timestep_ms 2.0 is the physics timestep, not the duration of one bridge tick: ManipulationEnv "
@@ -246,21 +258,22 @@ class BlockSingleTask1(GymnasiumDriver):
                 "ocbench/envs/env.py:162-163; later resets :203-208) and initialize_episode sets the arm home qpos, "
                 "samples the arm effector position and yaw "
                 "(ocbench/envs/manipulation_env.py:262-280) and draws each cube's xy and yaw from np_random "
-                "(ocbench/envs/block_env.py:136-148 and :210-242); a reset without a seed does not reproduce the same "
-                "start state",
+                "(ocbench/envs/block_env.py:136-148 and :210-242); a later reset without a seed does not reproduce "
+                "the same start state",
                 "snapshot_restore is false: the clone defines reset (ocbench/envs/env.py:184), step (:222), close "
                 "(:378) and set_state (:213-220) but no get_state, and this package configures no checkpoint "
                 "profile",
                 "the served deployment is the default ob_type='states' (ocbench/envs/manipulation_env.py:15), so the "
-                "observation is the 28-value state vector (ocbench/envs/manipulation_env.py:374-393; "
-                "ocbench/envs/block_env.py:326-336), not a rendered image; the clone's pixels and render paths "
+                "observation is the 28-value state vector (ocbench/envs/block_env.py:308-336), not a rendered image; "
+                "the clone's pixels and render paths "
                 "(ocbench/envs/manipulation_env.py:102-103 and :369-372) are not served",
                 "episode truncation comes from the registered Gymnasium TimeLimit of 1250 steps "
                 "(ocbench/__init__.py:74-79), not from the environment, whose truncate_episode returns False "
                 "(ocbench/envs/env.py:118-123)",
                 "no physical UR5e, Robotiq 2F85 or cube was compared or measured: the contact, friction and "
                 "actuator parameters are those of the MJCF descriptions and the fixed PD gains "
-                "(ocbench/envs/manipulation_env.py:205-208), so F3 is not claimed",
+                "(ocbench/descriptions/cube_outer.xml:4; ocbench/descriptions/robotiq_2f85/2f85.xml:48-53; "
+                "ocbench/envs/manipulation_env.py:205-208), so F3 is not claimed",
                 "this contract is the sim backend only; the fake backend is the separate F0 stand-in and was not "
                 "compared with this simulator",
             ],

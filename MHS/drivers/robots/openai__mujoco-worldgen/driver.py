@@ -144,65 +144,78 @@ class WorldgenParticle(MujocoDriver):
     fidelity_by_backend = {
         "sim": {
             # MuJoCo is the physics engine the upstream requires and installs through mujoco-py (README.md:13;
-            # requirements.txt:7); it builds MjSim (mujoco_worldgen/builder.py:80, which imports mujoco_py at :6)
-            # and steps it (mujoco_worldgen/env.py:354).  The served model is the card's MJCF
-            # (assets/xmls/particle/main.xml:2-19).  The recorded sim environment installs the modern mujoco
-            # wheel (sim.lock.json), not mujoco-py 1.50; see gaps.
+            # requirements.txt:7); it builds MjSim (mujoco_worldgen/builder.py:6, :80) and steps it
+            # (mujoco_worldgen/env.py:354).  The served model is the card's MJCF
+            # (assets/xmls/particle/main.xml:2-19), loaded and stepped by the bridge with mujoco.mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:160-181, :568).  The recorded sim environment installs the modern
+            # mujoco wheel (sim.lock.json:30, :39), not mujoco-py 1.50; see gaps.
             "engine": "mujoco:worldgen-particle (mujoco.mj_step on assets/xmls/particle/main.xml)",
-            # F1: mj_step integrates the model's rigid bodies with its three slide joints, damping, gear forces
-            # and contacts (assets/xmls/particle/main.xml:5-9, :16-19).  Not F2: the served state has no actuator,
-            # sensor or noise model; the model declares no sensor and its camera is commented out (:10).
+            # F1: mj_step integrates the model's rigid body with its three slide joints, damping and gear forces
+            # (assets/xmls/particle/main.xml:5-9, :16-19).  The only non-particle geom has contype and conaffinity 0
+            # (:13), so the served model has no active contact; that limitation is in the gaps.  Not F2: the two
+            # motors are ideal force sources with no actuator dynamics, the model file declares no <sensor>
+            # (assets/xmls/particle/main.xml:2-19), and its camera is commented out (:10).
             "fidelity_level": "F1",
             "determinism": {
                 # The clone seeds world generation, not the MJCF physics: Env.__init__ takes start_seed and builds
                 # np.random.RandomState(start_seed) (mujoco_worldgen/env.py:97-108); _update_seed reseeds it
                 # (mujoco_worldgen/env.py:213-224), and reset rebuilds the sim from that seed
                 # (mujoco_worldgen/env.py:306-310; mujoco_worldgen/builder.py:18-20).  The served bare model draws
-                # no random number, and the bridge's reset is mj_resetData and ignores cap.world.reset.v1's seed.
-                # The clone states no determinism claim or seed control for the MJCF physics, so the contract
-                # makes none.
+                # no random number; the bridge declares determinism none (MHS/sdk/src/mhs/bridge/mujoco.py:445),
+                # and its reset is mj_resetData and ignores cap.world.reset.v1's seed
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:522-529).  The clone states no determinism claim or seed
+                # control for the MJCF physics, so the contract makes none.
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone seeds world generation, not the MJCF physics: Env.__init__ takes start_seed "
                          "and builds np.random.RandomState(start_seed) (mujoco_worldgen/env.py:97-108), "
                          "_update_seed reseeds it (mujoco_worldgen/env.py:213-224), and reset rebuilds the sim "
                          "from that seed (mujoco_worldgen/env.py:306-310; mujoco_worldgen/builder.py:18-20). The "
-                         "served bare model draws no random number, and the bridge's reset is mj_resetData and "
-                         "ignores cap.world.reset.v1's seed, so no seed selects or replays a trajectory. The "
-                         "clone states no determinism claim or seed control for the MJCF physics; MuJoCo may "
-                         "repeat a fixed run but the clone does not state it",
+                         "served bare model draws no random number; the bridge declares determinism none "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:445), and its reset is mj_resetData and ignores "
+                         "cap.world.reset.v1's seed (MHS/sdk/src/mhs/bridge/mujoco.py:522-529), so no seed selects "
+                         "or replays a trajectory. The clone states no determinism claim or seed control for the "
+                         "MJCF physics; MuJoCo may repeat a fixed run but the clone does not state it",
             },
             # The model's <option timestep="0.005"/> (assets/xmls/particle/main.xml:3) is the 5 ms physics step.
-            # The upstream builds MjSim with nsubsteps=WorldParams.num_substeps (mujoco_worldgen/builder.py:80),
-            # whose default is 1 (mujoco_worldgen/core.py:20, README.md:37), so each Env.step advances one 5 ms
-            # physics step; the bridge's tick is one mj_step.
+            # The bridge reads model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:180-181) and runs one mj_step
+            # per tick (MHS/sdk/src/mhs/bridge/mujoco.py:568).  The upstream builds MjSim with
+            # nsubsteps=WorldParams.num_substeps (mujoco_worldgen/builder.py:80), whose default is 1
+            # (mujoco_worldgen/core.py:20, README.md:37), but that wrapper is not served.
             "timestep_ms": 5.0,
-            # The upstream advances MuJoCo with self.sim.step and calls no sleep (mujoco_worldgen/env.py:346-357);
-            # the clone states no realtime factor, and 0 is the SDK bridge's lockstep deployment, not an upstream
-            # constant.
+            # The served step runs mj_step as fast as the caller requests and sleeps nowhere
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:560-572), so simulated seconds are not paced by wall-clock
+            # seconds; 0 is the SDK bridge's lockstep deployment, not an upstream constant.  The upstream
+            # Env.step also calls no sleep (mujoco_worldgen/env.py:346-357), and the clone states no realtime
+            # factor.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served mj_step; the upstream advances it inside Env.step
-            # (mujoco_worldgen/env.py:346-357), and the model declares no free-running clock.
+            # Simulated time advances only inside the served mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:560-572); the family declares clock lockstep
+            # (MHS/sdk/src/mhs/driver/families.py:2191), and the model declares no free-running clock.
             "clock": "lockstep",
-            # The bridge reset is mj_resetData + mj_forward and restores the full model defaults (qpos, qvel, ctrl,
-            # time).  The upstream Env.reset rebuilds the world from a seed and sets data.time to 0
-            # (mujoco_worldgen/env.py:306-316), which the served bare model does not run; see gaps.
+            # The served reset is mj_resetData + mj_forward and restores the full model defaults (qpos, qvel, ctrl,
+            # time) (MHS/sdk/src/mhs/bridge/mujoco.py:522-529); the family declares reset full
+            # (MHS/sdk/src/mhs/driver/families.py:2192).  The upstream Env.reset rebuilds the world from a seed
+            # and sets data.time to 0 (mujoco_worldgen/env.py:306-316), which the served bare model does not run;
+            # see gaps.
             "reset": "full",
-            # The upstream Env exposes get_state/set_state through mujoco-py's MjSim
-            # (mujoco_worldgen/env.py:161-172), and the real mujoco module provides
-            # mj_getState/mj_setState/mj_stateSize, so the bridge restores mjSTATE_INTEGRATION.  The clone states
-            # nothing about snapshot/restore for the bare model; see gaps.
+            # The upstream Env wrapper exposes get_state/set_state through mujoco-py's MjSim
+            # (mujoco_worldgen/env.py:133-172), but that wrapper is not the served bare model.  The served
+            # snapshot is the SDK bridge's MuJoCo integration-state codec: it uses mj_getState/mj_setState and
+            # mjSTATE_INTEGRATION when the engine provides them (MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :635,
+            # :785-796), and the recorded environment pins mujoco 3.17.0 (sim.lock.json:39); see gaps.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics only: mj_step integrates the model's three slide joints with damping 0.1, "
-                "0.1 and 10000, the mass-1 sphere and the two gear-100 motors "
-                "(assets/xmls/particle/main.xml:5-9, :16-19). The served state exposes no actuator, sensor or "
-                "noise model, so F2 is not claimed; the model declares no sensor and its camera is commented out "
-                "(assets/xmls/particle/main.xml:10)",
+                "0.1 and 10000, the mass-1 sphere and the two gear-100 ideal motor actuators "
+                "(assets/xmls/particle/main.xml:5-9, :16-19). The served state exposes no actuator dynamics, "
+                "sensor model or noise model, so F2 is not claimed; the two motors are ideal force sources with "
+                "no dynamics, the model file declares no <sensor> (assets/xmls/particle/main.xml:2-19), and its "
+                "camera is commented out (:10)",
                 "the served model's only non-particle geom is the outer-bound box with contype 0 and conaffinity 0 "
                 "(assets/xmls/particle/main.xml:13), so it has no active contact; the world-generation layer that "
-                "adds a floor and walls (examples/simple_particle.py:13-18) is not served, so contact and friction "
-                "fidelity are not exercised",
+                "adds a floor (examples/simple_particle.py:13-18) is not served, so contact and friction fidelity "
+                "are not exercised",
                 "the upstream world-generation layer and Env wrapper are NOT COVERED: WorldBuilder placements and "
                 "randomization (mujoco_worldgen/builder.py:18-20 and :64-80), the Env action space with its "
                 "nmocap * 7 + model.nu entries (mujoco_worldgen/env.py:232-250), the action clamp and "
@@ -214,23 +227,26 @@ class WorldgenParticle(MujocoDriver):
                 "from the seed on reset (mujoco_worldgen/env.py:306-310; mujoco_worldgen/builder.py:18-20) control "
                 "the generated world. The served reset is mj_resetData and ignores cap.world.reset.v1's seed, so "
                 "no seed replays a trajectory; the clone states no determinism claim for the MJCF physics",
-                "reset is the bridge's mj_resetData + mj_forward, which restores the full model defaults. Upstream "
-                "Env.reset rebuilds the world from a seed and sets data.time to 0 (mujoco_worldgen/env.py:306-316), "
-                "so the upstream task reset is not the served reset",
-                "no wall-clock pacing: realtime_factor 0 is the SDK bridge's lockstep deployment; the clone states "
-                "no realtime factor and calls no sleep (mujoco_worldgen/env.py:346-357), and simulated time "
+                "reset is the bridge's mj_resetData + mj_forward, which restores the full model defaults "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:522-529). Upstream Env.reset rebuilds the world from a seed and "
+                "sets data.time to 0 (mujoco_worldgen/env.py:306-316), so the upstream task reset is not the served "
+                "reset",
+                "no wall-clock pacing: realtime_factor 0 is the SDK bridge's lockstep deployment; the bridge's "
+                "step loop calls no sleep (MHS/sdk/src/mhs/bridge/mujoco.py:560-572), the clone states no realtime "
+                "factor and its Env.step calls no sleep (mujoco_worldgen/env.py:346-357), and simulated time "
                 "advances only by the model's 5 ms mj_step (assets/xmls/particle/main.xml:3)",
-                "the clone states nothing about snapshot/restore for the bare model; the served snapshot is the SDK "
-                "bridge's MuJoCo integration-state codec (mj_getState/mj_setState), and it does not certify "
-                "callbacks, plugins, RNG or hardware fidelity",
+                "the clone's state API is the Env wrapper's get_state/set_state over mujoco-py "
+                "(mujoco_worldgen/env.py:133-172), not a contract for the served bare MJCF; the served snapshot is "
+                "the SDK bridge's MuJoCo integration-state codec (MHS/sdk/src/mhs/bridge/mujoco.py:608-617, "
+                ":785-796), and it does not certify callbacks, plugins, RNG or hardware fidelity",
                 "the served model declares no actuator ctrlrange (assets/xmls/particle/main.xml:16-19), so "
                 "action.ctrl is operator_required and site-limits.example.json is operator example data, not a "
                 "model bound; the values are simulated controls and nothing was validated against a physical device",
                 "the upstream requires MuJoCo 1.50 and mujoco-py (README.md:13; requirements.txt:7), while the "
-                "recorded sim environment installs the modern mujoco wheel (sim.lock.json: pip install mujoco, "
-                "mujoco 3.17.0); the engine is MuJoCo, but not the upstream's exact build",
-                "no physical device is modelled or compared: the upstream is a simulator repository (README.md:3) "
-                "with no hardware record, and F3 is not claimed",
+                "recorded sim environment installs the modern mujoco wheel (sim.lock.json:30, :39); the engine is "
+                "MuJoCo, but not the upstream's exact build",
+                "no physical device is modelled or compared: the upstream is a MuJoCo environment generator "
+                "(README.md:3-5, :13) with no hardware record, and F3 is not claimed",
                 "this contract is the sim backend only; the fake backend is the separate F0 stand-in (fake.py) and "
                 "was not compared with this simulator",
             ],

@@ -97,40 +97,52 @@ class FlyBody(MujocoDriver):
         ],
     }
     #: The sim backend's own contract: the real MuJoCo engine over the clone's raw fruitfly.xml.
-    #: engine "mujoco": the model is an MJCF document (fruitfly.xml:1) loaded with mjcf.from_path
-    #: (flybody/fruitfly/fruitfly.py:181); the upstream environment drives it through dm_control's MuJoCo wrapper
-    #: (flybody/fruitfly/fruitfly.py:7-14) and sets controls with physics.set_control
-    #: (flybody/fruitfly/fruitfly.py:544), and the package's sim bridge steps the same XML with the mujoco package.
+    #: engine "mujoco": the file is an MJCF document (fruitfly.xml:1).  The sim bridge loads it with
+    #: mujoco.MjModel.from_xml_path and steps it with mujoco.mj_step
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:163-164,564-569), the same engine the upstream uses through
+    #: dm_control's mjcf.from_path (flybody/fruitfly/fruitfly.py:181) and physics.set_control
+    #: (flybody/fruitfly/fruitfly.py:544).
     #: fidelity_level F1: the model's rigid bodies, joints and collision geoms are integrated by MuJoCo; F2 is not
-    #: claimed (see the gaps).  determinism exact/none: the served raw model has no random element; upstream
+    #: claimed (see the gaps).
+    #: determinism none/none: the served raw model has no random element, but the pinned source states no
+    #: determinism guarantee and this package ran no repeat or replay comparison.  The bridge reset is mj_resetData
+    #: + mj_forward and ignores the seed, which it records only (MHS/sdk/src/mhs/bridge/mujoco.py:526-529); upstream
     #: apply_action discards random_state (flybody/fruitfly/fruitfly.py:534) and the task reset only zeroes its step
-    #: counter (flybody/fruitfly/tasks/base.py:193-195); cap.world.reset.v1 restores the model defaults with
-    #: mj_resetData and does not use the seed, which is recorded only.  The upstream environment's random_state
-    #: drives its arena/task/trajectory setup (flybody/fruitfly/fly_envs.py:94-97), which this package does not
-    #: serve, and the upstream states no seed control for the raw model (gaps).
+    #: counter (flybody/tasks/base.py:193-195), while the upstream environment's random_state
+    #: (flybody/fly_envs.py:94-97; flybody/tasks/base.py:177-179) drives task/arena/trajectory setup this package
+    #: does not serve.
     #: timestep_ms 0.1: the XML option timestep 0.0001 s (fruitfly.xml:4), which the bridge reads as
-    #: model.opt.timestep.  The upstream task builds override the physics/control timestep to 5e-5/2e-4 s for flight
-    #: and 2e-4/2e-3 s for walking (flybody/fruitfly/tasks/constants.py:9-17) through set_timesteps
-    #: (flybody/fruitfly/tasks/base.py:158-160); this package serves the raw XML and has no control decimation (gaps).
-    #: realtime_factor 0 and clock lockstep: the bridge steps only when commanded and upstream does not pace its step
-    #: to the wall clock (apply_action only sets ctrl, flybody/fruitfly/fruitfly.py:532-544); the upstream states no
-    #: wall-clock step duration (gaps).  reset full: the bridge serves mj_resetData + mj_forward.  snapshot_restore
-    #: true: the bridge serves native checkpoints; the SDK does not certify external callbacks, plugins, RNG or
-    #: hardware fidelity (gaps).
+    #: model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and integrates once per tick with mj_step
+    #: (mujoco.py:564-569).  The upstream task builds override the physics/control timestep to 5e-5/2e-4 s for
+    #: flight and 2e-4/2e-3 s for walking (flybody/tasks/constants.py:9-17) through set_timesteps
+    #: (flybody/tasks/base.py:158-160); this package serves the raw XML and has no control decimation (gaps).
+    #: realtime_factor 0 and clock lockstep: the bridge steps only when commanded and does not sleep
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); upstream apply_action only sets ctrl
+    #: (flybody/fruitfly/fruitfly.py:532-544) and the upstream states no wall-clock step duration (gaps).
+    #: reset full: the bridge serves mj_resetData + mj_forward
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:526-529).  snapshot_restore true: the bridge serves native checkpoints
+    #: with mj_getState/mj_setState (MHS/sdk/src/mhs/bridge/mujoco.py:606-617,785-812); the SDK does not certify
+    #: external callback, plugin or RNG completeness, and the upstream states no snapshot interface (gaps).
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "exact",
+                # No determinism claim: the served raw model has no random element, but the pinned source states no
+                # determinism guarantee and this package ran no repeat or replay comparison, so bit-identical state
+                # hashes are not established.  The MuJoCo bridge publishes determinism "none" for its own step and
+                # reset (MHS/sdk/src/mhs/bridge/mujoco.py:444-445).
+                "kind": "none",
                 "seed_control": "none",
                 "notes": "the served raw model contains no random element; upstream apply_action discards "
                          "random_state (flybody/fruitfly/fruitfly.py:534) and the task reset only zeroes its step "
-                         "counter (flybody/fruitfly/tasks/base.py:193-195). cap.world.reset.v1 restores the model "
-                         "defaults with mj_resetData and does not use the seed, which is recorded only; the upstream "
-                         "environment's random_state (flybody/fruitfly/fly_envs.py:94-97) drives its "
-                         "task/arena/trajectory setup, which this package does not serve. One MuJoCo build repeats "
-                         "a state and control sequence",
+                         "counter (flybody/tasks/base.py:193-195). The bridge's cap.world.reset.v1 restores the "
+                         "model defaults with mj_resetData + mj_forward and does not use the seed, which it records "
+                         "only (MHS/sdk/src/mhs/bridge/mujoco.py:526-529). The upstream environment's random_state "
+                         "(flybody/fly_envs.py:94-97; flybody/tasks/base.py:177-179) drives its "
+                         "task/arena/trajectory setup, which this package does not serve. The pinned source states "
+                         "no determinism guarantee and this package ran no repeat or replay comparison, so no "
+                         "bit-identical state-hash claim is made.",
             },
             "timestep_ms": 0.1,
             "realtime_factor": 0,
@@ -139,37 +151,40 @@ class FlyBody(MujocoDriver):
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics with contacts only: the raw MJCF is integrated by MuJoCo (fruitfly.xml:1; "
-                "flybody/fruitfly/fruitfly.py:181 and :544), and no actuator, sensor or noise fidelity beyond the "
-                "model file is claimed, so F2 is not claimed. The model's sensors (fruitfly.xml:900-916) and "
-                "cameras are not exposed; the bridge publishes only time, qpos, qvel and ctrl",
+                "MHS/sdk/src/mhs/bridge/mujoco.py:163-164,564-569), and no actuator, sensor or noise fidelity beyond "
+                "the model file is claimed, so F2 is not claimed. The model's sensors (fruitfly.xml:900-916) and "
+                "cameras (fruitfly.xml:311-317,335-336) are not exposed; the bridge's observation is time, qpos and "
+                "qvel, and its world state adds ctrl and bookkeeping (tick, timestep, seed, native checkpoint)",
                 "the served model is the raw XML with its free root joint (fruitfly.xml:309). The upstream "
                 "environment removes that free joint (flybody/fruitfly/fruitfly.py:186-187) and attaches the fly to "
-                "an arena at the spawn site (flybody/fruitfly/tasks/base.py:129-134); no arena, floor or scene is "
-                "served, so the fly is free-floating rather than the task's walker",
+                "an arena at the spawn site (flybody/tasks/base.py:129-134); no arena, floor or scene is served, so "
+                "the fly is free-floating rather than the task's walker",
                 "the served step is the XML option timestep 0.0001 s (0.1 ms, fruitfly.xml:4). The upstream task "
                 "builds set physics/control timesteps of 5e-5/2e-4 s (flight) and 2e-4/2e-3 s (walking) "
-                "(flybody/fruitfly/tasks/constants.py:9-17) through set_timesteps "
-                "(flybody/fruitfly/tasks/base.py:158-160); this package serves the raw XML and has no control "
-                "decimation or frame skip, so one bridge tick is one 0.1 ms physics step",
+                "(flybody/tasks/constants.py:9-17) through set_timesteps (flybody/tasks/base.py:158-160); this "
+                "package serves the raw XML and has no control decimation or frame skip, so one bridge tick is one "
+                "0.1 ms physics step",
                 "the upstream task build removes or retracts body parts and applies joint/adhesion filters, "
                 "force-actuator choices, wing gains, stiffness and damping, and ellipsoid fluid coefficients "
-                "(flybody/fruitfly/fruitfly.py:204-340; flybody/fruitfly/tasks/base.py:300-365); this package "
-                "serves the unmodified XML and applies none of those. The wing-fluid geoms of the raw XML "
-                "(fruitfly.xml:74-75 and :388) get no fluidshape/fluidcoef, so no aerodynamic fluid force is applied",
+                "(flybody/fruitfly/fruitfly.py:204-340; flybody/tasks/base.py:300-365); this package serves the "
+                "unmodified XML and applies none of those. The wing-fluid geoms of the raw XML (fruitfly.xml:74-75 "
+                "and :388, :399) get no fluidshape/fluidcoef, so no aerodynamic fluid force is applied",
                 "the clone's dm_control composer environment (observations, rewards and termination; "
-                "flybody/fruitfly/fly_envs.py:94-97) is not served; this package serves the raw model and the "
-                "bridge's time/qpos/qvel/ctrl state",
+                "flybody/fly_envs.py:94-97) is not served; this package serves the raw model and the bridge's "
+                "time/qpos/qvel/ctrl state",
                 "no wall-clock pacing: realtime_factor 0 and clock lockstep; the bridge steps only when commanded "
-                "(flybody/fruitfly/fruitfly.py:532-544) and the upstream states no wall-clock step duration",
-                "cap.world.reset.v1 is the bridge's mj_resetData + mj_forward to the model defaults; the upstream "
-                "environment reset also runs task initialization (flybody/fruitfly/tasks/base.py:193-195) and "
-                "random_state-driven arena/trajectory setup (flybody/fruitfly/fly_envs.py:94-97), which this package "
-                "does not serve. The upstream states no seed control for the raw model, so seed_control is none and "
-                "the bridge's seed is recorded only",
-                "snapshot and restore are the bridge's native checkpoint (integration profile), not an upstream API; "
-                "the SDK does not certify external callbacks, plugins, RNG or hardware fidelity, and the upstream "
-                "states no snapshot interface",
-                "no physical fly or measured animal was compared with this model, and the upstream states no "
+                "and does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); upstream apply_action only sets "
+                "ctrl (flybody/fruitfly/fruitfly.py:532-544) and the upstream states no wall-clock step duration",
+                "cap.world.reset.v1 is the bridge's mj_resetData + mj_forward to the model defaults "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:526-529); the upstream environment reset also runs task "
+                "initialization (flybody/tasks/base.py:177-195) and random_state-driven arena/trajectory setup "
+                "(flybody/fly_envs.py:73-77,94-97; flybody/tasks/base.py:177-179), which this package does not "
+                "serve. The upstream states no seed control for the raw model, so seed_control is none and the "
+                "bridge's seed is recorded only",
+                "snapshot and restore are the bridge's native checkpoint (integration profile), not an upstream API "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:606-617,785-812); the SDK does not certify external callback, "
+                "plugin or RNG completeness (mujoco.py:20-22,444-445), and the upstream states no snapshot interface",
+                "no physical fly or measured animal was compared with this model, and the pinned clone states no "
                 "quantitative validation of it against a physical device; F3 is not claimed",
             ],
         },

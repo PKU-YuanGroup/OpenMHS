@@ -133,34 +133,44 @@ class SimpleGrid(GymnasiumDriver):
             "no physical device is modelled and the fake was not validated against one",
         ],
     }
-    #: The sim backend's complete contract.  ``gymnasium.make("SimpleGrid-4x4-v0")`` imports ``env_module`` and builds
-    #: the real ``SimpleGridEnv`` (gym_simplegrid/__init__.py:28-33), which steps itself in ``SimpleGridEnv.step``
-    #: (simple_grid.py:82-114): a discrete grid state machine with no physics engine (the class documents itself as a
-    #: pure state-machine implementation, simple_grid.py:14, and a step sets the cell directly, :90-96).  F0:
-    #: positions and state transitions are modelled directly, so the level table claims no rigid-body dynamics or
-    #: contacts (MHS/spec/05-fidelity.md section 2.3).
-    #: determinism seeded: reset calls gymnasium.Env.reset(seed=seed) (simple_grid.py:68), which seeds
+    #: The sim backend's complete contract.  The bridge imports ``env_module`` and then
+    #: ``gymnasium.make("SimpleGrid-4x4-v0")`` builds the real ``SimpleGridEnv`` (gym_simplegrid/__init__.py:28-33),
+    #: which steps itself in ``SimpleGridEnv.step`` (simple_grid.py:82-114): a discrete grid state machine with no
+    #: physics engine (the class documents itself as a pure state-machine implementation, simple_grid.py:12-14, and
+    #: a step sets the cell directly, :90-96).  F0: positions and state transitions are modelled directly, so the
+    #: level table claims no rigid-body dynamics or contacts (MHS/spec/05-fidelity.md section 2.3).
+    #: determinism none/parameter: reset calls gymnasium.Env.reset(seed=seed) (simple_grid.py:68), which seeds
     #: self.np_random, and the start and goal are sampled from it (simple_grid.py:167-168, grid.py:160); the step has
-    #: no randomness.  cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.
+    #: no randomness.  The native trajectory therefore repeats for one seed, but the Gymnasium bridge includes an
+    #: incrementing episode counter in its state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,1862), so
+    #: successive resets of one endpoint do not produce the same state hash; no whole-path replay equality is
+    #: claimed.  cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter.  No upstream
+    #: trajectory was run or compared here.
     #: timestep_ms 0: upstream states no simulated timestep; a tick is one state transition and the only timing
-    #: constant is metadata render_fps 8 for the renderer (simple_grid.py:20).  realtime_factor 0 and clock lockstep:
-    #: only a step command advances the state (simple_grid.py:82-114); nothing sleeps.
+    #: constant is render_fps 8 (simple_grid.py:20, default at :33), used only by the human renderer's
+    #: ``plt.pause(1 / self.fps)`` (renderer.py:101-102), which does not define simulated time.  realtime_factor 0
+    #: and clock lockstep: the served step path does not render or sleep, and only a step command advances the state
+    #: (simple_grid.py:82-114).
     #: reset full: reset sets start, goal, agent, step_count, reward and last_action (simple_grid.py:68-80).
     #: snapshot_restore false: the clone defines reset (simple_grid.py:57), step (:82), render (:116) and close
     #: (:130), and no get_state/set_state.
     fidelity_by_backend = {
         "sim": {
-            "engine": "custom:gym_simplegrid.SimpleGridEnv (Python/NumPy discrete grid state machine; no physics "
-                      "engine)",
+            "engine": "custom:gym_simplegrid.envs.SimpleGridEnv (Python/NumPy discrete grid state machine; no "
+                      "physics engine)",
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset calls gymnasium.Env.reset(seed=seed) (simple_grid.py:68), which seeds "
                          "self.np_random; _parse_loc_option samples the start and goal from that generator with "
-                         "GridModel.sample_valid_xy (simple_grid.py:167-168, grid.py:160). The step has no "
-                         "randomness, so one seed and one action sequence repeat a trajectory; cap.world.seed.v1 "
-                         "stores the seed for the next reset, so seed_control is parameter",
+                         "GridModel.sample_valid_xy (simple_grid.py:167-168, grid.py:160), and the step has no "
+                         "randomness. The native start/goal and transitions therefore repeat for one seed, but the "
+                         "Gymnasium bridge includes an incrementing episode counter in its state hash "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,1862), so successive resets of one "
+                         "endpoint do not produce the same state hash; no whole-path replay equality is claimed. "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. No "
+                         "upstream trajectory was run or compared here.",
             },
             "timestep_ms": 0.0,
             "realtime_factor": 0,
@@ -169,22 +179,30 @@ class SimpleGrid(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "no physics: SimpleGridEnv.step is a discrete cell transition (simple_grid.py:82-114) and models "
-                "no forces, contacts, friction, gravity, actuators, sensors or noise; positions and state "
-                "transitions are set directly (simple_grid.py:14 and :90-96)",
+                "no forces, contacts, friction, gravity, actuators, sensor dynamics or noise; positions and state "
+                "transitions are set directly (simple_grid.py:90-96; the class calls itself a pure state machine at "
+                ":14)",
                 "no simulated timestep is stated: a tick is one state transition and timestep_ms is 0; the only "
-                "timing constant is metadata render_fps 8 for the renderer (simple_grid.py:20), which does not "
-                "define simulated time",
-                "no wall-clock pacing (realtime_factor 0): only cap.world.step.v1 advances the state "
-                "(simple_grid.py:82-114)",
+                "timing constant is render_fps 8 (simple_grid.py:20, default at :33), used only by the human "
+                "renderer's plt.pause(1 / self.fps) (renderer.py:101-102), which does not define simulated time",
+                "no wall-clock pacing (realtime_factor 0): the state advances only when cap.world.step.v1 is "
+                "applied; no clock or sleep advances it (simple_grid.py:82-114)",
                 "rendering (human, rgb_array or ansi, simple_grid.py:20 and :116-128) is not part of the served "
-                "step; cap.world.render.v1 is unbound and no camera or display is modelled",
+                "step: the bridge leaves cap.world.render.v1 unbound "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1450-1451), so the renderer's output and any camera or display "
+                "are not served",
                 "snapshot_restore is false: the clone defines reset (simple_grid.py:57), step (:82), render (:116) "
                 "and close (:130), and no get_state/set_state",
-                "the served environment is the 200-step TimeLimit wrapper gymnasium.make adds for "
+                "episodes truncate after 200 steps through the TimeLimit wrapper that gymnasium.make adds for "
                 "SimpleGrid-4x4-v0 (gym_simplegrid/__init__.py:28-33); the unwrapped SimpleGridEnv alone does not "
                 "truncate when max_steps is None (simple_grid.py:108-112)",
                 "no physical device is modelled or was compared: the simulator has no hardware counterpart, so F3 "
                 "is not claimed",
+                "no determinism claim: the reset seed seeds numpy's generator and controls the sampled start and "
+                "goal (simple_grid.py:68 and :167-168), but the Gymnasium bridge's state hash counts the episode and "
+                "tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,1862), so identical state hashes from the same "
+                "seed on successive resets of one endpoint are not established; no upstream trajectory was run or "
+                "compared",
             ],
         },
     }

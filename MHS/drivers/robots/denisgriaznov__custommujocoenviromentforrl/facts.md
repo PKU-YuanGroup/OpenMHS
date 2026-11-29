@@ -43,13 +43,14 @@ environment's reward, termination, noisy reset and 10-value observation selectio
 world-level driver.
 
 `fidelity_by_backend = {"sim": {...}}` is the real simulator's own contract: engine `mujoco:assets/ball_balance.xml`,
-level F1 (MuJoCo rigid-body dynamics with contacts from `model_viewer.py:31`; no actuator, sensor or noise model and
-no validation), determinism `exact` with `seed_control` `none` (the served reset is `mj_resetData`, and the upstream
-reset noise from `self.np_random` at `ball_balance_env.py:50-56` is not applied), timestep 2 ms from MuJoCo's library
-default because the model states no timestep (the upstream states none; `render_fps` 100 and `frame_skip` 5 are
-consistent with it), `realtime_factor` 0, clock `lockstep`, reset `full` and snapshot/restore by the bridge's MuJoCo
-integration-state checkpoint. Its gaps say that no physical device was compared and what the raw-world driver does
-not apply from `BallBalanceEnv`.
+level F1 (MuJoCo rigid-body dynamics with contacts from `model_viewer.py:31`; two direct-force actuators at
+`assets/ball_balance.xml:25-27` but no sensor or noise model, and no validation), determinism `none` with
+`seed_control` `none` (the clone states no determinism claim; the served reset is `mj_resetData` and ignores the
+seed, and the upstream reset noise from `self.np_random` at `ball_balance_env.py:50-56` is not applied), timestep
+`0` because the pinned source states no physics timestep (no `<option timestep>` in `assets/ball_balance.xml:1-29`;
+`render_fps` 100 and `frame_skip` 5 are a 10 ms control period, not the integrator step), `realtime_factor` 0,
+clock `lockstep`, reset `full` and snapshot/restore by the bridge's MuJoCo integration-state checkpoint. Its gaps
+say that no physical device was compared and what the raw-world driver does not apply from `BallBalanceEnv`.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the world

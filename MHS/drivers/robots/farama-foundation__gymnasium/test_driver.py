@@ -135,7 +135,10 @@ class CartPoleCases(unittest.TestCase):
         sim = driver.fidelity_for("sim")
         self.assertIn("CartPoleEnv", sim["engine"])
         self.assertEqual(sim["fidelity_level"], "F1")
-        self.assertEqual(sim["determinism"]["kind"], "seeded")
+        # The native trajectory is seeded, but the bridge's state hash includes the episode counter, so no
+        # seeded hash-equality claim is made.
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("none", "none"))
+        self.assertIn("episode counter", sim["determinism"]["notes"])
         self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (20.0, 0, "lockstep"))
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
         self.assertNotEqual(sim, fidelity)

@@ -16,9 +16,12 @@ The class-level ``fidelity`` is the FAKE backend's contract (spec 05-fidelity FI
 event-driven analytic tape and write head that never integrates the upstream step, so it is F0.
 ``fidelity_by_backend["sim"]`` is the REAL simulator's complete contract: the legacy gym
 ``gym.envs.algorithmic.copy_:CopyEnv`` (Copy-v0), also F0 because its step is a discrete analytic transition
-(``algorithmic_env.py:162-196``), seeded by ``gym.utils.seeding.np_random`` (``algorithmic_env.py:91-93``).  Every
-constant and rule cites a line of the clone at the pinned commit 43e5f8c17b534e180e2340ec2ef405950ad7f542.  This
-package is model-authored and unreviewed: it is checked on the fake backend only.
+(``algorithmic_env.py:162-196``).  Its tape draw is seeded by ``gym.utils.seeding.np_random``
+(``algorithmic_env.py:91-93``), but the deployed bridge's state hash also counts the episode and tick and reset
+does not reset the class-level curriculum, so the sim contract claims no whole-path determinism.  Every clone
+constant and rule cites a line of the clone at the pinned commit 43e5f8c17b534e180e2340ec2ef405950ad7f542; the
+bridge-owned determinism and snapshot notes cite the SDK.  This package is model-authored and unreviewed: it is
+checked on the fake backend only.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -116,10 +119,12 @@ class DartEnvCopy(GymnasiumDriver):
     #: step and gaps.  Every value cites the clone at the pinned commit.
     fidelity_by_backend = {
         "sim": {
-            # CopyEnv (copy_.py:8) inherits TapeAlgorithmicEnv and AlgorithmicEnv (algorithmic_env.py:242, :42);
-            # the served step is the Python analytic transition of algorithmic_env.py:162-196.  It steps no physics
-            # engine or physics library; numpy.RandomState is only the tape RNG (gym/utils/seeding.py:17-18,
-            # algorithmic_env.py:227-228 and :263-264).
+            # gym.make("Copy-v0") resolves the registration (gym/envs/__init__.py:6-11) to
+            # gym.envs.algorithmic.copy_:CopyEnv (copy_.py:8), a TapeAlgorithmicEnv/AlgorithmicEnv subclass
+            # (algorithmic_env.py:242, :42), and adds the registered TimeLimit(200) wrapper
+            # (gym/envs/registration.py:94-96).  The served step is the Python analytic transition of
+            # algorithmic_env.py:162-196.  It steps no physics engine or physics library; numpy.RandomState is only
+            # the tape RNG (gym/utils/seeding.py:11-19, algorithmic_env.py:227-228 and :263-264).
             "engine": "gym:gym.envs.algorithmic.copy_:CopyEnv (Copy-v0; pure Python analytic tape, no physics engine)",
             # F0 (spec 05-fidelity section 2.3): positions and state transitions are modelled directly.  step()
             # changes only the read head, write head, time and reward (algorithmic_env.py:162-196), and reset() only
@@ -127,21 +132,31 @@ class DartEnvCopy(GymnasiumDriver):
             # integration.
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                # AlgorithmicEnv.seed calls seeding.np_random(seed) and stores the returned RandomState
-                # (algorithmic_env.py:91-93); seeding.np_random builds numpy.random.RandomState and seeds it
-                # (gym/utils/seeding.py:11-19).  reset() draws the tape length with self.np_random.randint(3)
-                # (algorithmic_env.py:227), and generate_input_data draws each character with
-                # self.np_random.randint(base) (algorithmic_env.py:263-264).  cap.world.seed.v1 stores the seed for
-                # the next reset, so seed_control is parameter; one seed and the same actions replay the tape.
+                # The native RNG path is seeded: AlgorithmicEnv.seed calls seeding.np_random(seed) and stores the
+                # returned RandomState (algorithmic_env.py:91-93; gym/utils/seeding.py:11-19); reset draws the tape
+                # length with self.np_random.randint(3) (algorithmic_env.py:227) and each character with
+                # self.np_random.randint(base) (algorithmic_env.py:263-264); step has no random draw (:162-196).
+                # cap.world.seed.v1 stores the seed for the next reset
+                # (MHS/sdk/src/mhs/bridge/gymnasium.py:1435 and :1796-1797), so seed_control is parameter.
+                # No whole-path replay equality is claimed: the bridge's state hash includes the episode and tick
+                # counters (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397), the episode counter increments on every
+                # reset (:1861-1862), and reset does not reset the class-level curriculum (algorithmic_env.py:64,
+                # :73, :205-217) or the RNG stream unless a seed is supplied.  Successive resets of one endpoint
+                # therefore do not compare, and no upstream trajectory or replay test was run here.
                 "notes": "AlgorithmicEnv.seed calls gym.utils.seeding.np_random(seed) and stores the returned "
                          "numpy.random.RandomState (algorithmic_env.py:91-93; gym/utils/seeding.py:11-19). reset "
                          "draws the tape length with self.np_random.randint(3) (algorithmic_env.py:227) and each "
-                         "character with self.np_random.randint(base) (algorithmic_env.py:263-264). "
-                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter, and "
-                         "one seed with the same actions and the same starting curriculum state repeats the served "
-                         "trajectory.",
+                         "character with self.np_random.randint(base) (algorithmic_env.py:263-264); step has no "
+                         "random draw (:162-196). "
+                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. "
+                         "No whole-path replay equality is claimed: the deployed bridge's state_hash includes the "
+                         "episode and tick counters (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397), the episode "
+                         "counter increments on every reset (:1861-1862), and reset does not reset the class-level "
+                         "curriculum (algorithmic_env.py:64, :73, :205-217) or the RNG stream unless a seed is "
+                         "supplied. Successive resets of one endpoint therefore do not compare, and no upstream "
+                         "trajectory or replay test was run here.",
             },
             # The upstream states no physics timestep and no frame-skip constant: one step is one discrete
             # transition, and self.time increments by one per step (algorithmic_env.py:162-196, :168, :190).  0 is
@@ -154,33 +169,54 @@ class DartEnvCopy(GymnasiumDriver):
             # inside step (algorithmic_env.py:168); there is no background clock.
             "clock": "lockstep",
             # reset reinitializes the episode variables: last_action, last_reward, both heads, episode total reward,
-            # time, input_data and target (algorithmic_env.py:219-230).  The class-level curriculum counters persist
-            # (algorithmic_env.py:64, :73, :205-217), which is named in gaps.
-            "reset": "full",
+            # time, input_data and target (algorithmic_env.py:220-230).  It is partial, not full: the class-level
+            # curriculum counters AlgorithmicEnv.min_length and reward_shortfalls persist (algorithmic_env.py:64,
+            # :73, :205-217), and the np_random stream continues unless a seed is supplied.  Both are named in gaps.
+            "reset": "partial",
             # CopyEnv and its bases define reset (algorithmic_env.py:219), step (:162) and seed (:91) and no
-            # get_state/set_state, so the served backend offers no snapshot or restore.
+            # get_state/set_state; this driver also declares no checkpoint_by_backend, so the Gymnasium bridge's
+            # snapshot_supported is false (MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015).  The served backend offers
+            # no snapshot or restore.
             "snapshot_restore": False,
+            # The registered TimeLimit(200) wrapper is present (gym/envs/__init__.py:6-11,
+            # gym/envs/registration.py:94-96) but inert: the environment's own time limit is input_width +
+            # len(target) + 4 (algorithmic_env.py:198-203); CopyEnv's target is the input tape (copy_.py:12-13), so
+            # this is 2 * input_width + 4, at most 68 because min_length is capped at 30 (:205-217) and randint(3)
+            # is at most 2 (:227).  This is a fact about the served environment, not an omitted model, so it is not
+            # in gaps.
             "gaps": [
                 "the sim backend is the legacy gym Copy-v0 algorithmic tape and write head, not a physical device: "
                 "no rigid-body dynamics, contacts, actuators, sensors or noise are modelled "
                 "(algorithmic_env.py:162-196, :219-230)",
-                "no physical device was compared with this model and the upstream states no such validation: F3 "
-                "is not claimed",
+                "no physical device was compared with this model and the pinned source states no such validation "
+                "(searched gym/envs/algorithmic/algorithmic_env.py, gym/envs/algorithmic/copy_.py, "
+                "gym/envs/__init__.py and gym/wrappers/time_limit.py): F3 is not claimed",
                 "the upstream states no physics timestep or frame-skip constant: step is one discrete transition "
                 "that increments self.time by one (algorithmic_env.py:162-196, :168), reset sets self.time to 0 "
                 "(:226), and neither sleeps, so timestep_ms 0 (event-driven analytic) and realtime_factor 0 are "
                 "not upstream wall-clock constants",
                 "no wall-clock pacing: neither step nor reset sleeps (algorithmic_env.py:162-196, :219-230); "
                 "realtime_factor 0 and clock lockstep are what this driver serves",
-                "reset reinitializes the episode state (algorithmic_env.py:220-230) but the class-level curriculum "
-                "counters AlgorithmicEnv.min_length and reward_shortfalls persist across resets "
-                "(algorithmic_env.py:64, :73, :205-217), so a replay must start from the same curriculum state",
-                "the registered Copy-v0 TimeLimit wrapper (max_episode_steps=200, gym/envs/__init__.py:6-11) is "
-                "present on this backend but cannot fire before the environment's own time limit "
-                "(input_width + len(target) + 4, algorithmic_env.py:198-203), which is at most 68 with the "
-                "30-character cap (algorithmic_env.py:205-217)",
-                "snapshot and restore are not offered: CopyEnv defines reset (algorithmic_env.py:219), step (:162) "
-                "and seed (:91) and no get_state or set_state",
+                "the reset is partial: it reinitializes the episode variables (algorithmic_env.py:220-230) but the "
+                "class-level curriculum counters AlgorithmicEnv.min_length and reward_shortfalls persist "
+                "(algorithmic_env.py:64, :73, :205-217), and without a seed the np_random stream continues "
+                "(algorithmic_env.py:227); a replay must start from the same curriculum and RNG state",
+                "determinism is not claimed: the native tape draw is seeded (algorithmic_env.py:91-93, :227, "
+                ":263-264), but the deployed bridge's state_hash includes the episode and tick counters "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397), the episode counter increments on every reset "
+                "(:1861-1862), and reset does not reset the class-level curriculum or the RNG stream, so successive "
+                "resets of one endpoint do not compare and no upstream trajectory or replay test was run",
+                "the bridge derives the Tuple action schema with structure but no per-element limits "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1086-1089), so the three action elements are checked by the "
+                "environment's own assert (algorithmic_env.py:163), not by the runtime envelope; an invalid element "
+                "fails the step as a device fault rather than an envelope refusal",
+                "this driver sets autoreset = True: after terminated or truncated, the next step starts a new "
+                "episode, while the output still reports the terminal flags of the last tick "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1486-1489)",
+                "snapshot and restore are not offered: this driver declares no checkpoint_by_backend, so the "
+                "Gymnasium bridge's snapshot_supported is false (MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015), "
+                "and CopyEnv and its bases define reset (algorithmic_env.py:219), step (:162) and seed (:91) and no "
+                "get_state or set_state",
             ],
         },
     }

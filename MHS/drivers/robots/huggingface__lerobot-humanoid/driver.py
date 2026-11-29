@@ -125,63 +125,83 @@ class LerobotHumanoid(MujocoDriver):
     }
     #: The REAL simulator's complete contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  The ``sim`` backend is the real ``mujoco`` library loading the same scene (the bridge imports
-    #: ``mujoco`` when ``backends`` does not name the backend) and stepping it with ``mujoco.mj_step``.  The MJCF
-    #: root is scene.xml:1; the model helper loads robot.xml with ``mujoco.MjSpec.from_file``
-    #: (lerobot-humanoid-model/src/lerobot_humanoid_models/bipedal_plateform/constants.py:22-24), and the model
-    #: README says that helper requires ``mujoco`` (lerobot-humanoid-model/README.md:25).  Every value below cites
-    #: the submodule at its pinned commit ea23cbac9b79833eff974d9196a7edb8043effb6.
+    #: ``mujoco`` when ``backends`` does not name the backend) and stepping it with ``mujoco.mj_step``.  The bridge
+    #: loads the scene with ``mujoco.MjModel.from_xml_path`` (MHS/sdk/src/mhs/bridge/mujoco.py:164) and calls
+    #: ``mujoco.mj_step`` (line 568); scene.xml:1 and the included robot.xml:4 are the MJCF declarations.  The
+    #: model repository's helper is a separate consumer: it loads robot.xml with ``mujoco.MjSpec.from_file``
+    #: (lerobot-humanoid-model/src/lerobot_humanoid_models/bipedal_plateform/constants.py:22-24) and requires
+    #: ``mujoco`` and ``mjlab`` (lerobot-humanoid-model/README.md:25), so it is not the served path.  Every value
+    #: below cites the submodule at its pinned commit ea23cbac9b79833eff974d9196a7edb8043effb6, or the SDK bridge
+    #: for behavior the clone leaves to it; the gaps say where the clone states nothing.
     fidelity_by_backend = {
         "sim": {
-            #: MJCF stepped by MuJoCo: scene.xml:1 declares the model and robot.xml:4 the robot model; the real
-            #: library is the one the bridge imports and calls (mj_step).
+            #: The bridge loads the MJCF with ``mujoco.MjModel.from_xml_path`` and steps it with ``mj_step``
+            #: (MHS/sdk/src/mhs/bridge/mujoco.py:164, :568); scene.xml:1 and robot.xml:4 are the MJCF model
+            #: declarations, not the bridge itself.
             "engine": "mujoco",
             #: F1: rigid-body dynamics with contacts.  Gravity and the fixed step are scene.xml:3; the floor plane
             #: is scene.xml:25; the robot carries a free root joint (robot.xml:21), capsule collision geoms
-            #: (robot.xml:13-14 and the named collision geoms) and inertial parameters (robot.xml:22).  No sensor
-            #: or noise model is exposed (robot.xml:936-941), so F2 is not claimed.
+            #: (robot.xml:13-14 and the named collision geoms) and inertial parameters (robot.xml:22); the bridge
+            #: calls ``mj_step`` (MHS/sdk/src/mhs/bridge/mujoco.py:568).  The bridge's step observation is
+            #: time/qpos/qvel (line 478), not the model's sensors (robot.xml:936-941), and the model declares no
+            #: noise, so F2 is not claimed.
             "fidelity_level": "F1",
-            #: No seeding code anywhere in the served model: the upstream model states no RNG or seed control and
-            #: the bridge's reset takes no seed.  kind 'none' and seed_control 'none' are therefore the truthful
-            #: claim; cap.world.reset.v1 restores the model defaults.
+            #: scene.xml and robot.xml declare no RNG or seed control, and the bridge's reset does not use a seed:
+            #: it accepts ``seed`` for the class contract but calls only ``mj_resetData`` + ``mj_forward``
+            #: (MHS/sdk/src/mhs/bridge/mujoco.py:526-529).  kind 'none' and seed_control 'none' are therefore the
+            #: truthful claim; cap.world.reset.v1 restores the model defaults.
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the upstream model states no seeding code or RNG and cap.world.reset.v1 restores the "
-                         "model defaults with mj_resetData and does not use a seed; no seeded or exact replay is "
-                         "claimed",
+                "notes": "scene.xml and robot.xml declare no seeding code or RNG and cap.world.reset.v1 accepts a "
+                         "seed for the class contract but restores the model defaults with mj_resetData and does "
+                         "not use it; no seeded or exact replay is claimed",
             },
-            #: scene.xml:3 sets <option timestep="0.002">; the bridge reads model.opt.timestep and publishes 2 ms.
+            #: scene.xml:3 sets <option timestep="0.002">; the bridge reads model.opt.timestep
+            #: (MHS/sdk/src/mhs/bridge/mujoco.py:180-181) and publishes 2 ms (line 496).
             "timestep_ms": 2.0,
-            #: The upstream model states no wall-clock realtime factor and the served step is the synchronous
-            #: mj_step call; 0 is the served deployment, not an upstream constant.
+            #: The upstream model states no wall-clock realtime factor; the bridge's step loop calls mj_step
+            #: synchronously and does not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:564-569).  0 is the served
+            #: deployment, not an upstream constant.
             "realtime_factor": 0,
-            #: Only cap.world.step.v1 advances data.time through mj_step; reset sets it to 0 (lockstep).
+            #: Only cap.world.step.v1 advances data.time through mj_step
+            #: (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); reset restores data.time to 0 with mj_resetData
+            #: (lines 526-529), so the clock is lockstep.
             "clock": "lockstep",
-            #: The served reset restores the model defaults with mj_resetData + mj_forward (full).  The upstream
-            #: model file states no reset procedure.
+            #: The served reset restores the model defaults with mj_resetData + mj_forward
+            #: (MHS/sdk/src/mhs/bridge/mujoco.py:526-529), which is full.  The upstream model file states no reset
+            #: procedure.
             "reset": "full",
-            #: The MuJoCo bridge serves native snapshots/checkpoints on this backend; the upstream model states no
-            #: snapshot procedure.
+            #: The MuJoCo bridge serves world snapshots and restores them
+            #: (MHS/sdk/src/mhs/bridge/mujoco.py:608-617, :635-637, :785-812): the integration profile when the
+            #: installed MuJoCo exposes mj_getState/mj_setState (the real-simulator run pinned mujoco==3.17.0,
+            #: sim.lock.json:38), otherwise the documented basic profile.  The upstream model states no snapshot
+            #: procedure.
             "snapshot_restore": True,
             "gaps": [
                 "F1 rigid-body dynamics with contacts: the simulator is the mujoco library stepping the MJCF "
                 "(scene.xml:3 gravity and 2 ms timestep; scene.xml:25 floor plane; robot.xml:21 free root joint and "
-                "the collision geoms at robot.xml:13-14, :196, :392-397, :505, :725-730, :773, :788).  F2 is not "
-                "claimed: actuator kp/kv and joint frictionloss/armature are the model file's (scene.xml:10-21, "
-                "robot.xml:8-9) and were not compared with the physical robot",
+                "the collision geoms at robot.xml:13-14, :196, :392-397, :505, :725-730, :773, :788; "
+                "MHS/sdk/src/mhs/bridge/mujoco.py:568 calls mj_step).  The actuator gains and joint "
+                "frictionloss/armature are the model file's (scene.xml:10-21, robot.xml:8-9) and were not compared "
+                "with the physical robot",
                 "the model's sensors (gyro, velocimeter, accelerometer and subtreeangmom at robot.xml:936-941) are "
-                "not exposed by cap.world.step.v1, and the model states no sensor noise model, so F2 is not "
-                "claimed",
-                "no physical device was compared: F3 is not claimed.  The upstream identification repository tunes "
-                "simulator parameters from real logs (README.md:42), but those identified parameters are not "
-                "applied to this scene here",
-                "the upstream model states no seeding code or RNG and the served reset takes no seed, so "
-                "determinism is 'none' (not 'seeded' and not 'exact'); the bridge stores the configured seed but "
-                "mj_resetData does not use it",
+                "not exposed by cap.world.step.v1 (the bridge's observation is time/qpos/qvel, "
+                "MHS/sdk/src/mhs/bridge/mujoco.py:475-478), and the model states no sensor noise model, so F2 is "
+                "not claimed",
+                "no physical device was compared: F3 is not claimed.  The upstream identification repository "
+                "performs MJWarp replay and CMA-ES parameter identification (README.md:42) using real logs "
+                "(README.md:63), but those identified parameters are not applied to this scene here",
+                "scene.xml and robot.xml declare no seeding code or RNG and the bridge's reset does not use the "
+                "accepted seed, so determinism is 'none' (not 'seeded' and not 'exact'); the bridge stores the "
+                "configured seed but mj_resetData does not use it (MHS/sdk/src/mhs/bridge/mujoco.py:114, :526-529)",
                 "the upstream model states no wall-clock realtime factor or pacing; realtime_factor 0 and clock "
-                "lockstep describe the synchronous mj_step deployment, where only commands advance data.time",
+                "lockstep describe the synchronous mj_step deployment "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:564-569), where only commands advance data.time",
                 "the upstream model file states no reset or snapshot procedure; the served reset is the bridge's "
-                "mj_resetData + mj_forward and snapshot_restore is the bridge's native checkpoint",
+                "mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-529) and snapshot_restore is the "
+                "bridge's checkpoint (lines 608-617, :635-637, :785-812; integration profile when the state API is "
+                "present, else the basic profile)",
                 "only the first card model, the bipedal_plateform scene, is served; the no-arms and "
                 "lerobot_humanoide variants and the identification copies are other devices and are not part of "
                 "this driver",

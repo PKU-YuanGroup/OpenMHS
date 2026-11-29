@@ -44,12 +44,15 @@ classes, and derives the twelve actuator control ranges, the nineteen qpos and e
 option time step from the same text. Its integration is a placeholder joint motion, not the engine's dynamics, and
 it resolves no mesh, contact, equality or sensor constraint, so its level is F0 because it does not run MuJoCo's
 `mj_step`. `fidelity_by_backend["sim"]` describes the real simulator: MuJoCo (`mujoco_deploy/mujoco_env.py:1`,
-`:53`, `:93`), F1 rigid-body dynamics with contacts (`core/go2/scene.xml:19-21`, `core/go2/go2.xml:76-78`), no seed
-control or determinism claim in the upstream path (`mujoco_deploy/mujoco_env.py:71-74`, `:86-93`), a physics
-timestep that the upstream assigns from `env_cfg.sim.dt` but the clone does not state
-(`mujoco_deploy/mujoco_env.py:67`, `scripts/go2_deploy.py:15-17`, `core/go2/go2.xml:4`), and one `mj_step` per bridge
-tick rather than the wrapper's `decimation` loop (`mujoco_deploy/mujoco_wrapper.py:32`, `:272`). The gaps in both
-contracts say what each backend leaves out. No physical GO2 is modelled and no trajectory was compared with the real
-engine where the gate ran.
+`:53`, `:93`; the served MJCF is `core/go2/scene.xml:1`), F1 rigid-body dynamics with contacts
+(`core/go2/scene.xml:19-21`, `core/go2/go2.xml:76-78`), no seed control or determinism claim in the upstream path
+(`mujoco_deploy/mujoco_env.py:71-74`, `:86-93`; the model's sensor noise at `core/go2/go2.xml:266-277` is not exposed
+by the bridge), a physics timestep that the served scene does not state (`core/go2/go2.xml:4`), so it is MuJoCo's
+2 ms library default; the upstream would assign `env_cfg.sim.dt` from a config outside the clone
+(`mujoco_deploy/mujoco_env.py:67`, `scripts/go2_deploy.py:15-17`), and one `mj_step` per bridge tick rather than the
+wrapper's `decimation` loop (`mujoco_deploy/mujoco_wrapper.py:32`, `:272`), so a tick is not an upstream control
+step. The served reset is `mj_resetData`/`mj_forward`, not the model's home keyframe
+(`core/go2/go2.xml:288-289`). The gaps in both contracts say what each backend leaves out. No physical GO2 is
+modelled and no trajectory was compared with the real engine where the gate ran.
 
 Tags: unitree, go2, quadruped, parkour, mujoco, simulation, robot

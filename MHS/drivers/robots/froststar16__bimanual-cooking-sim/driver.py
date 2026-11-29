@@ -124,68 +124,93 @@ class BimanualKitchen(MujocoDriver):
     }
     #: The real simulator's contract (MHS-005 section 2, FID-002).  The `sim` backend is the MujocoDriver
     #: family's real `mujoco` import: it loads models/kitchen_scene.xml with mujoco.MjModel.from_xml_path
-    #: (sim/runner.py:117), creates mujoco.MjData (:118) and steps it with mujoco.mj_step (:414).
+    #: (sim/runner.py:117), creates mujoco.MjData (:118) and steps it with mujoco.mj_step (:414); the SDK bridge
+    #: loads the same model and steps it the same way (MHS/sdk/src/mhs/bridge/mujoco.py:163-172 and :564-569).
     fidelity_by_backend = {
         "sim": {
-            # The upstream steps the MuJoCo library: MjModel.from_xml_path (sim/runner.py:117), MjData (:118) and
-            # mujoco.mj_step (:414).
+            # MuJoCo is the engine: the scene root is <mujoco> (models/kitchen_scene.xml:1), the upstream loads it
+            # with mujoco.MjModel.from_xml_path and steps it with mujoco.mj_step (sim/runner.py:117-118, :414), and
+            # the `sim` backend opens the real mujoco module, not the fake
+            # (MHS/sdk/src/mhs/driver/families.py:2152-2157).
             "engine": "mujoco",
-            # MHS-005 section 2.3: rigid-body dynamics with contacts is F1.  The step is mujoco.mj_step
+            # MHS-005 section 2.3: rigid-body dynamics with contacts is F1.  The scene defines rigid bodies, geoms
+            # and contact groups (models/kitchen_scene.xml:17-31, :33-143) stepped by mujoco.mj_step
             # (sim/runner.py:414); the scene declares direct motor actuators (models/kitchen_scene.xml:145-159)
             # and no sensor or noise model, so F2 is not claimed; no physical device was compared, so F3 is not
             # claimed.
             "fidelity_level": "F1",
             "determinism": {
-                # The runner has no seed or RNG call and the served scene has no random element (sim/runner.py:414;
-                # models/kitchen_scene.xml:9).  The bridge reset calls mj_resetData + mj_forward and the reset seed
-                # is accepted for the class contract but not used
-                # (MHS/sdk/src/mhs/bridge/mujoco.py:526-529).
-                "kind": "exact",
+                # No determinism claim: the pinned source states no determinism or seeding guarantee and this
+                # package ran no repeat or replay comparison, so bit-identical state hashes are not established.
+                # The MuJoCo bridge publishes determinism "none" for its own step and reset
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:444-445).
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "the upstream runner has no seed or RNG call and the served scene has no random element, "
-                         "so the same reset state, ctrl sequence and tick count repeat mujoco.mj_step "
-                         "(sim/runner.py:414). The MuJoCo bridge's reset calls mj_resetData + mj_forward and the "
-                         "cap.world.reset.v1 seed is accepted for the class contract but does not control the "
-                         "reset, so seed_control is none. Exact repeatability is the served MuJoCo build's; the "
-                         "upstream states no determinism guarantee.",
+                "notes": "the pinned upstream states no determinism or seeding guarantee and this package ran "
+                         "no repeat or replay comparison, so bit-identical state hashes are not established and "
+                         "the kind is none.  The runner's third-party imports are numpy and mujoco only "
+                         "(sim/runner.py:12-13), and a search of the repository's Python source outside .venv "
+                         "found no random import or seed call; the scene has no random element "
+                         "(models/kitchen_scene.xml:1-161).  The MuJoCo bridge publishes determinism none for its "
+                         "step and reset (MHS/sdk/src/mhs/bridge/mujoco.py:444-445); its reset calls "
+                         "mj_resetData + mj_forward (mujoco.py:522-529), so the cap.world.reset.v1 seed is "
+                         "accepted for the class contract but does not control the reset.",
             },
-            # The scene sets <option timestep="0.002"> (models/kitchen_scene.xml:9); the runner steps that model
-            # directly (sim/runner.py:414).
+            # The scene sets <option timestep="0.002"> (models/kitchen_scene.xml:9); the bridge reads that value
+            # from model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:179-181) and mj_step integrates it
+            # (mujoco.py:564-569).  The runner steps the same model directly (sim/runner.py:414); no served call
+            # overrides the scene's step, so one tick is one 2 ms physics step.
             "timestep_ms": 2.0,
-            # The runner's loop calls mj_step and records, with no sleep or wall-clock pacing (sim/runner.py:414-419).
+            # The bridge's step loop calls mj_step without sleeping or pacing
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:564-569); the upstream headless loop does the same
+            # (sim/runner.py:410-418).  The upstream's interactive viewer path calls viewer.sync
+            # (sim/runner.py:421-428) but is not the environment this driver serves.
             "realtime_factor": 0,
-            # mjData.time advances only inside the mj_step the runner calls (sim/runner.py:414); there is no
-            # background loop.
+            # mjData.time advances only inside the mj_step of a served command
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-570); there is no background loop.
             "clock": "lockstep",
-            # The served bridge reset calls mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-529);
-            # the scene states no keyframe and the runner builds fresh model/data (sim/runner.py:117-118).
+            # The served bridge reset calls mj_resetData + mj_forward and zeroes the tick counter
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:522-529); the scene states no keyframe
+            # (models/kitchen_scene.xml:1-161), so a reset restores the model defaults.
             "reset": "full",
-            # The MuJoCo bridge restores with mj_getState/mj_setState
-            # (MHS/sdk/src/mhs/bridge/mujoco.py:608-812).  The upstream runner states no snapshot/restore method;
-            # this is the driver's served mechanism (see gaps).
+            # The MuJoCo bridge's snapshot/restore uses mj_getState/mj_setState for the full integration state
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:606-617 and :785-812).  The upstream source states no
+            # snapshot/restore method; this is the driver's served mechanism (see gaps).
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics with contacts, stepped by mujoco.mj_step (sim/runner.py:414); contact "
-                "parameters are the scene's MJCF and were not validated against a physical device, so F3 is not "
-                "claimed",
+                "rigid-body contacts are limited by the scene's contact groups: spoon-pot collisions are disabled "
+                "(models/kitchen_scene.xml:52-55); the spoon geoms carry contype/conaffinity 0 (lines 90-96) and "
+                "the pot contype/conaffinity 8 (lines 56-60), and the pot body has no joint and is fixed to the "
+                "world (lines 52-60).  Contacts between them are therefore absent, and the contact parameters are "
+                "the scene's MJCF, not validated against a physical device, so F3 is not claimed",
                 "actuator and sensor fidelity are not claimed: the scene declares fourteen direct motor actuators "
-                "(models/kitchen_scene.xml:145-159) and no motor dynamics, sensor or noise model, so F2 is not "
+                "(models/kitchen_scene.xml:145-159) and no actuator dynamics, sensor or noise model, so F2 is not "
                 "claimed",
-                "the upstream states no determinism or seeding guarantee; the served scene has no random element "
-                "and the runner has no seeding call, so exact repeatability is the engine build's, not a stated "
-                "upstream contract",
-                "the upstream states no wall-clock pacing or realtime factor; its loop calls mj_step without "
-                "sleeping (sim/runner.py:414-419), so realtime_factor is 0 and clock is lockstep",
-                "the upstream runner states no snapshot/restore method; snapshot_restore true is the MuJoCo "
-                "bridge's mj_getState/mj_setState codec for the served model, not an upstream feature",
+                "no determinism claim: the upstream states no determinism or seeding guarantee, the scene has no "
+                "random element and the runner has no seeding call (sim/runner.py:12-13; no random import or "
+                "seed call in the repository's Python source outside .venv), but no repeat or replay "
+                "comparison was run here, so bit-identical state hashes are not established (kind none)",
+                "no wall-clock pacing: realtime_factor is 0; the served bridge calls mj_step without sleeping "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:564-569), and the upstream headless loop also runs as fast as "
+                "possible (sim/runner.py:410-418).  The upstream's interactive viewer path calls viewer.sync "
+                "(sim/runner.py:421-428) but is not served, and the clone states no realtime factor",
+                "the upstream source states no snapshot or restore method: snapshot_restore true is the served "
+                "MuJoCo bridge's mj_getState/mj_setState checkpoint (MHS/sdk/src/mhs/bridge/mujoco.py:606-617 and "
+                ":785-812), and the bridge states that this codec is not a determinism guarantee and certifies "
+                "neither callbacks, plugins nor RNG (mujoco.py:608-609; "
+                "MHS/sdk/src/mhs/driver/families.py:2137-2140)",
                 "only models/kitchen_scene.xml is served: the clone's pan_flip, pan_pour, bottle, cook and "
                 "omelette_* scenes (and their free joints and generated props) are not exposed by this package",
-                "the scene has no keyframe; the served reset calls mj_resetData + mj_forward and starts from the "
-                "model defaults, not from a home pose, and cap.world.reset.v1's seed does not control it",
-                "no rendering, cameras or sensor publication: the scene has no sensor stream and the bridge "
-                "exposes only time, qpos, qvel and ctrl",
+                "the scene has no keyframe (models/kitchen_scene.xml:1-161): the served reset calls mj_resetData + "
+                "mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:522-529) and starts from the model defaults (zero "
+                "qpos and qvel), not from the stir task's IK home pose (sim/runner.py:124-135), and "
+                "cap.world.reset.v1's seed does not control it",
+                "no rendering, camera images or sensor publication: the scene has no <sensor> or <camera> element "
+                "(models/kitchen_scene.xml:1-161), and the bridge publishes the integration state (time, qpos, "
+                "qvel, ctrl, tick, timestep_ms, seed) without a camera or sensor stream "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:480-508)",
                 "the upstream states no duration for a step or a reset; the package declares no long_running bound "
-                "and the simulator's wall-clock time is not stated",
+                "and the simulator's wall-clock time is not stated, so no step duration is claimed",
                 "no physical robot or kitchen is modelled and no physical device was compared, so F3 is not "
                 "claimed",
             ],

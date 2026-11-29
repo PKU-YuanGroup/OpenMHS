@@ -147,86 +147,116 @@ class UnitreeG1(MujocoDriver):
     #: backend (``_SimDriver.fidelity_for`` shallow-merges the selected backend's entry last).
     fidelity_by_backend = {
         "sim": {
-            # The upstream imports mujoco and mujoco.viewer (deploy/deploy_mujoco53.py:6-7), loads the MJCF with
-            # mujoco.MjModel.from_xml_path (deploy/deploy_mujoco53.py:1937) and steps it with
-            # mujoco.mj_step (deploy/deploy_mujoco53.py:2044); MuJoCo is the engine by its real name.
+            # The served ``sim`` backend is the SDK's MujocoBridge, which imports the real ``mujoco`` module
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:137-152) and loads the card's scene with
+            # mujoco.MjModel.from_xml_path (MHS/sdk/src/mhs/bridge/mujoco.py:160-166).  The upstream uses the
+            # same engine on the same scene: it loads the MJCF at deploy/deploy_mujoco53.py:1937 and steps it
+            # with mujoco.mj_step at :2044.  MuJoCo is the engine by its real name.
             "engine": "mujoco",
-            # F1: mj_step integrates rigid-body dynamics with contacts on the scene whose worldbody declares a plane
-            # floor and collision geoms (resources/g1/scene53.xml:35-158; the upstream's mj_forward and mj_step are
-            # at deploy/deploy_mujoco53.py:1963 and :2044).  Actuator, sensor and noise models are not claimed (the
-            # 53 motors state no ctrlrange, resources/g1/g1_53dof.xml:812-887; the four IMU sensors with noise and
-            # cutoff at resources/g1/g1_53dof.xml:890-895 are not served), so F2 is not claimed.
+            # F1 (MHS/spec/05-fidelity.md:115): the served scene is a rigid-body MJCF whose worldbody declares a
+            # plane floor (resources/g1/scene53.xml:35-37) and collision geoms (resources/g1/scene53.xml:39-238),
+            # and the SDK bridge integrates it with mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:546-571).
+            # Not F2: no actuator, sensor or noise fidelity is claimed.  The 53 motors state no ctrlrange
+            # (resources/g1/g1_53dof.xml:812-887) and the four IMU sensors with noise and cutoff
+            # (resources/g1/g1_53dof.xml:890-895) are not exposed by the served state.  F3 would need a
+            # validation record against a physical device, which this package does not have.
             "fidelity_level": "F1",
             "determinism": {
-                # The upstream states no seed: deploy_mujoco53.py calls no seeding function, and the deployment's
-                # random draws are the unseeded np.random.normal IK perturbation at
+                # The pinned source states no seed and no determinism claim: deploy_mujoco53.py calls no numpy or
+                # random seeding function; its unseeded draws are np.random.normal at
                 # deploy/deploy_mujoco53.py:479 and Python's random in the RRT planner at
-                # deploy/rrt/RRT_star.py:78-82.  The served mj_step (deploy/deploy_mujoco53.py:2044) has no RNG, and
-                # the bridge's reset does not use the reset seed input; no seed control is stated, so none is claimed.
+                # deploy/rrt/RRT_star.py:78-82.  The served step runs neither.  The SDK bridge publishes
+                # determinism "none" (MHS/sdk/src/mhs/bridge/mujoco.py:439-462) and its reset is mj_resetData +
+                # mj_forward without the seed input (MHS/sdk/src/mhs/bridge/mujoco.py:521-529), so no seed selects
+                # or replays a trajectory.  No repeat-run state-hash comparison is stated.
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "The upstream states no seed: deploy_mujoco53.py calls no numpy or random seeding "
-                         "function, and the deployment's two random draws are unseeded: "
+                "notes": "The pinned source states no seed and no determinism claim: deploy_mujoco53.py calls no "
+                         "numpy or random seeding function, and the deployment's two random draws are unseeded: "
                          "np.random.normal(0, 0.001, dq.shape) in the arm IK (deploy/deploy_mujoco53.py:479) and "
                          "Python's random in the RRT planner (deploy/rrt/RRT_star.py:78-82).  The served step runs "
-                         "neither.  MuJoCo's mj_step (deploy/deploy_mujoco53.py:2044) itself has no RNG, and the "
-                         "bridge's reset restores the model defaults with mj_resetData and does not use the reset "
-                         "seed input.",
+                         "neither.  The MuJoCo bridge publishes determinism none; its reset restores the model "
+                         "defaults with mj_resetData and mj_forward and does not use the reset seed input, and no "
+                         "repeat-run state-hash comparison is stated.",
             },
-            # simulation_dt 0.002 s (deploy/config/g1_53.yaml:8) assigned to model.opt.timestep
-            # (deploy/deploy_mujoco53.py:1939); the MJCF declares no <option> element, so without that assignment
-            # MuJoCo's library default would apply (a value outside the clone, not stated by the upstream).
+            # The clone does not state the physics timestep of the served scene: resources/g1/scene53.xml:1-240
+            # and its include resources/g1/g1_53dof.xml:1-934 declare no <option> element (searched), and the
+            # 0.002 s simulation_dt at deploy/config/g1_53.yaml:8 is assigned to model.opt.timestep only by the
+            # upstream deploy script at deploy/deploy_mujoco53.py:1939, which this driver does not run.  The SDK
+            # bridge reads model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:178-181) from the pinned mujoco
+            # 3.17.0 (sim.lock.json:38), whose library default is 0.002 s; the gap says the clone does not state
+            # the number.  The fake's 2.0 ms is its own placeholder, not this engine value.
             "timestep_ms": 2.0,
-            # The bridge steps once per tick and never sleeps: realtime_factor 0.  The upstream's own loop sleeps
-            # for the rest of simulation_dt after each mj_step (deploy/deploy_mujoco53.py:2094-2098) and recomputes
-            # its learned 50 Hz policy every control_decimation steps (deploy/config/g1_53.yaml:10,
+            # The SDK bridge's step loop runs mj_step once per tick and never sleeps
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-571), so simulated seconds per wall-clock second are not
+            # modelled.  The upstream's own loop sleeps for the rest of simulation_dt after each mj_step
+            # (deploy/deploy_mujoco53.py:2094-2098) and recomputes its learned 50 Hz policy every
+            # control_decimation steps (deploy/config/g1_53.yaml:9-10,
             # deploy/deploy_mujoco53.py:1595-1596); this driver serves the raw model step, not that paced loop.
             "realtime_factor": 0,
-            # Clock is lockstep: mjData.time advances only inside mj_step (deploy/deploy_mujoco53.py:2044), as the
-            # bridge's time_ms does, and the serving bridge never sleeps.
+            # The SDK bridge advances data.time only inside mujoco.mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-571) and exposes it as time_ms
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:489-496); the bridge has no background clock and never sleeps, so
+            # simulated time moves only on commands.
             "clock": "lockstep",
-            # The bridge's reset calls mj_resetData and then mj_forward, restoring the MJCF model defaults; the
-            # upstream script has no reset and performs one initial mj_forward at
-            # deploy/deploy_mujoco53.py:1963.
+            # The SDK bridge's reset calls mujoco.mj_resetData and then mujoco.mj_forward
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:521-529) and returns the configured seed; it does not use the reset
+            # seed input, so the reset is full but not seed-controlled.  The upstream script has no reset and
+            # performs one initial mj_forward at deploy/deploy_mujoco53.py:1963.
             "reset": "full",
-            # MuJoCo's mj_getState/mj_setState/mj_stateSize back the bridge's integration checkpoint, so snapshots
-            # and restores are offered; the upstream script has no snapshot or restore call.
+            # The SDK bridge supports mhs.snapshot/mhs.restore through MuJoCo's
+            # mj_getState/mj_setState/mj_stateSize integration state
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:502, :608-618, :785-812); the pinned mujoco 3.17.0 provides that API
+            # (sim.lock.json:38).  The upstream script has no snapshot or restore call.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics with contacts: step assigns the caller's control vector to data.ctrl and "
-                "calls mujoco.mj_step (deploy/deploy_mujoco53.py:2044) on resources/g1/scene53.xml, whose worldbody "
-                "has a plane floor and collision geoms (resources/g1/scene53.xml:35-158, the floor at :35-37). "
-                "Actuator, sensor and noise fidelity are not claimed, so F2 is not claimed: the 53 motor actuators "
-                "state no ctrlrange (resources/g1/g1_53dof.xml:812-887) and the four IMU sensors with noise and "
-                "cutoff (resources/g1/g1_53dof.xml:890-895) are not exposed by the served state",
-                "timestep_ms 2.0 is the deployed simulation_dt 0.002 s (deploy/config/g1_53.yaml:8) assigned to "
-                "model.opt.timestep (deploy/deploy_mujoco53.py:1939); the MJCF declares no <option> element, so "
-                "without that assignment MuJoCo's library default would apply (a value outside the clone)",
-                "no wall-clock pacing in this driver: realtime_factor 0 and clock lockstep; step advances "
-                "mujoco.mj_step once per tick and never sleeps.  The upstream loop sleeps for the rest of "
-                "simulation_dt (deploy/deploy_mujoco53.py:2094-2098) and recomputes its learned 50 Hz policy every "
-                "control_decimation steps (deploy/config/g1_53.yaml:10, deploy/deploy_mujoco53.py:1595-1596); this "
-                "driver serves the raw model step, not that 1x-paced viewer loop",
-                "reset is full: the bridge calls mj_resetData and then mj_forward, restoring the MJCF model "
-                "defaults.  The upstream script never resets the data and has no reset API; its single initial "
-                "mj_forward is at deploy/deploy_mujoco53.py:1963.  The reset seed input is accepted for the class "
-                "contract but the bridge does not use it and returns its configured seed",
-                "snapshot_restore is true because the bridge uses MuJoCo's mj_getState/mj_setState integration-state "
-                "API; the upstream script has no snapshot or restore call, so the upstream states no such behaviour",
-                "the upstream states no seed: deploy_mujoco53.py calls no seeding function, and the deployment's "
-                "random draws are the unseeded np.random.normal(0, 0.001, dq.shape) IK perturbation "
+                "F1 rigid-body dynamics with contacts: the SDK bridge assigns the caller's control vector to "
+                "data.ctrl and calls mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:546-571) on "
+                "resources/g1/scene53.xml, whose worldbody has a plane floor and collision geoms "
+                "(resources/g1/scene53.xml:35-238, the floor at :35-37); the upstream deploys the same scene and "
+                "engine (deploy/deploy_mujoco53.py:1937, :2044).  Actuator, sensor and noise fidelity are not "
+                "claimed, so F2 is not claimed: the 53 motor actuators state no ctrlrange "
+                "(resources/g1/g1_53dof.xml:812-887) and the four IMU sensors with noise and cutoff "
+                "(resources/g1/g1_53dof.xml:890-895) are not exposed by the served state",
+                "the pinned source does not state the timestep of the scene the sim backend serves: "
+                "resources/g1/scene53.xml:1-240 and resources/g1/g1_53dof.xml:1-934 declare no <option> element "
+                "(searched), and the 0.002 s simulation_dt at deploy/config/g1_53.yaml:8 is assigned to "
+                "model.opt.timestep only by the upstream deploy script at deploy/deploy_mujoco53.py:1939, which "
+                "this driver does not run.  The declared 2.0 ms is the library default of the pinned mujoco 3.17.0 "
+                "(sim.lock.json:38) that the SDK bridge reads from model.opt.timestep "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:178-181), not a value the clone states",
+                "no wall-clock pacing in this driver: realtime_factor 0 and clock lockstep; the SDK bridge's step "
+                "loop calls mujoco.mj_step once per tick and never sleeps "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:546-571).  The upstream loop sleeps for the rest of simulation_dt "
+                "(deploy/deploy_mujoco53.py:2094-2098) and recomputes its learned 50 Hz policy every "
+                "control_decimation steps (deploy/config/g1_53.yaml:9-10, "
+                "deploy/deploy_mujoco53.py:1595-1596); this driver serves the raw model step, not that 1x-paced "
+                "viewer loop",
+                "reset is full: the SDK bridge calls mujoco.mj_resetData and then mujoco.mj_forward "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:521-529), restoring the MJCF model defaults.  The upstream script "
+                "never resets the data and has no reset API; its single initial mj_forward is at "
+                "deploy/deploy_mujoco53.py:1963.  The reset seed input is accepted for the class contract but the "
+                "bridge does not use it and returns its configured seed",
+                "snapshot_restore is true because the SDK bridge uses MuJoCo's mj_getState/mj_setState "
+                "integration-state API (MHS/sdk/src/mhs/bridge/mujoco.py:502, :608-618, :785-812); the pinned "
+                "mujoco 3.17.0 provides the API (sim.lock.json:38), and the upstream script has no snapshot or "
+                "restore call, so the upstream states no such behaviour",
+                "the pinned source states no seed: deploy_mujoco53.py calls no seeding function, and the "
+                "deployment's random draws are the unseeded np.random.normal(0, 0.001, dq.shape) IK perturbation "
                 "(deploy/deploy_mujoco53.py:479) and Python's random in the RRT planner "
                 "(deploy/rrt/RRT_star.py:78-82), neither of which the served step runs; no determinism or seed "
-                "control is claimed",
-                "the world state exposes time, qpos, qvel, ctrl and tick only; derived arrays (body poses, contact "
-                "forces, actuator forces) and the four IMU sensors (resources/g1/g1_53dof.xml:890-895) are not "
-                "served",
+                "control is claimed and no repeat-run state-hash comparison is stated",
+                "the world state exposes time_ms, qpos, qvel, ctrl, tick, timestep_ms, seed and a native checkpoint "
+                "only (MHS/sdk/src/mhs/bridge/mujoco.py:489-499); derived arrays (body poses, contact forces, "
+                "actuator forces) and the four IMU sensors (resources/g1/g1_53dof.xml:890-895) are not served",
                 "the upstream deployment loads a learned policy from pre_train/g1/policy.pt "
                 "(deploy/config/g1_53.yaml:2) and runs arm, finger and squat controllers plus an interactive command "
-                "queue; this driver serves the model's direct 53-element control input, not that controller stack",
+                "queue (deploy/deploy_mujoco53.py:1956-1960, :1977-1978, :2047); this driver serves the model's "
+                "direct 53-element control input, not that controller stack",
                 "the 53 motors declare no ctrlrange (resources/g1/g1_53dof.xml:812-887), so action.ctrl is "
-                "operator_required: the endpoint refuses a step that sets it until the site's site-limits.json "
-                "bounds it, and site-limits.example.json is operator example data, not a model bound",
+                "operator_required (MHS/sdk/src/mhs/bridge/mujoco.py:234-277): the endpoint refuses a step that "
+                "sets it until the site's site-limits.json bounds it, and site-limits.example.json is operator "
+                "example data, not a model bound",
                 "no physical Unitree G1 was compared; F3 validation against hardware is not claimed",
             ],
         },

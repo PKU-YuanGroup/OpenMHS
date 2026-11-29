@@ -60,15 +60,21 @@ Python `random.Random` seed, timestep 20 ms (the upstream control period copied 
 missing task/reward/success model, the unseeded upstream reset and the fact that no physical device was compared.
 
 The real simulator's complete contract is `fidelity_by_backend["sim"]`: engine MuJoCo (`mujoco.mj_step` at
-`ur5e_pick_gym_connector.py:460-466` over the model loaded at `mujoco_gym_env.py:30`), level F1 (rigid-body
-dynamics with contacts, no validated actuator/sensor/noise model), determinism `none` (reset accepts a seed at
-`ur5e_pick_gym_connector.py:257` but never uses it, and the easy variant's TCP start comes from numpy's global
-generator at `:337-338`), physics `timestep_ms` 2.0 (`physics_dt` 0.002 s at `config.py:14`, assigned to
-`model.opt.timestep` at `mujoco_gym_env.py:34`; one control step is `n_substeps` 10 physics steps, a 20 ms control
-period, `mujoco_gym_env.py:36`), `realtime_factor` 0, clock `lockstep`, reset full and snapshot/restore false (the
-class has `get_state` at `ur5e_pick_gym_connector.py:395` but no `set_state`). Its gaps say what the simulator does
-not model and that no physical UR5e or Robotiq Hand-e was compared. The observation is the 27-value flattened
-easy-variant array (six kept members of 6, 6, 3, 3, 3 and 6 values).
+`ur5e_pick_gym_connector.py:460-466`, also the reset settle loop at `:379-389`, over the model loaded at
+`mujoco_gym_env.py:30` and the easy registration at `mujoco_sim/__init__.py:11,44-54`), level F1 (the scene has
+rigid bodies and contact/friction settings at `mujoco_sim/envs/xmls/ur5e1.xml:25-36,189-200,216-219`, no
+separate actuator/sensor/noise model claimed beyond the custom controller and sensors), determinism `none`
+(reset accepts a seed at `ur5e_pick_gym_connector.py:257` but never uses it, and the easy variant's TCP start
+comes from numpy's global generator at `:337-338`), physics `timestep_ms` 2.0 (`physics_dt` 0.002 s at
+`config.py:14`, passed at `ur5e_pick_gym_connector.py:64` and assigned to `model.opt.timestep` at
+`mujoco_gym_env.py:34`; the scene also states `.002` at `mujoco_sim/envs/xmls/ur5e_demos.xml:6`; one control
+step is `n_substeps` 10 physics steps, a 20 ms control period, `mujoco_gym_env.py:36`), `realtime_factor` 0, clock
+`lockstep` (simulated time advances only inside command calls: the reset settle loop at `:379-389` and the step loop
+at `:460-466`), reset full and
+snapshot/restore false (the class has `get_state` at `ur5e_pick_gym_connector.py:395` but no `set_state`, and the
+driver configures no checkpoint profile). Its gaps say what the simulator does not model and that no physical UR5e
+or Robotiq Hand-e was compared. The observation is the 27-value flattened easy-variant array (six kept members of
+6, 6, 3, 3, 3 and 6 values).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no
 step or reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that),

@@ -56,8 +56,9 @@ class Aloha(MujocoDriver):
         Fact("The actuator section declares twelve motor actuators, one per joint; the control ranges are waist -5 "
              "to 5, shoulder -50 to 50, elbow -50 to 50, forearm_roll -5 to 5, wrist_angle -1 to 1 and wrist_rotate "
              "-1 to 1, repeated for the left arm", source="upstream_code", ref=f"{MODEL}:188-201"),
-        Fact("The model sets no option timestep: the compiler and option elements are inside an XML comment at "
-             "lines 2-4, so no <option timestep> element is active", source="upstream_code", ref=f"{MODEL}:2-4"),
+        Fact("The model has no active <option> element: lines 2-4 comment out the only <option> (which sets "
+             "cone/impratio, not a timestep), so no <option timestep> is active", source="upstream_code",
+             ref=f"{MODEL}:2-4"),
         Fact("The finger default classes, with a slide joint range and a position ctrlrange, are inside an XML "
              "comment at lines 34-43, so those finger defaults are not active in this model", source="upstream_code",
              ref=f"{MODEL}:34-43"),
@@ -110,22 +111,30 @@ class Aloha(MujocoDriver):
     }
     #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend that ``backends`` does not name (``sim``) leaves ``native`` None, so MujocoBridge
-    #: imports the pinned ``mujoco`` library (setup.py:17 requires mujoco>=3.2.0) and steps robot.xml:1 with
-    #: ``mujoco.mj_step``.  The clone is a model repository: aloha_robot.py:19-20 only loads that MJCF, and the
-    #: clone states no step loop, seed, timestep or frame-skip constant.  Values the clone does not state are called
+    #: imports the pinned ``mujoco`` library (setup.py:17 requires mujoco>=3.2.0; sim.lock.json resolves 3.17.0)
+    #: and steps robot.xml:1 with ``mujoco.mj_step``.  The clone is a model repository: aloha_robot.py:19-20 loads
+    #: that MJCF and :38-61 names a default controller and initial qpos, but the clone states no step loop, seed,
+    #: timestep or frame-skip constant for this model; the examples' control_freq=20 (README.md:44) belongs to a
+    #: composed robosuite environment this driver does not construct.  Values the clone does not state are called
     #: out in ``gaps`` rather than invented.
     fidelity_by_backend = {
         "sim": {
             # MJCF for MuJoCo: robot.xml:1 is <mujoco model="aloha"> and setup.py:17 makes mujoco>=3.2.0 the
-            # engine dependency. The clone has no controller or step loop; the SDK bridge supplies mujoco.mj_step.
+            # engine dependency. The clone implements no controller or step loop; the SDK bridge imports the pinned
+            # mujoco and calls mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:546-568; the sim backend leaves
+            # native None in MHS/sdk/src/mhs/driver/families.py:2152-2157).
             "engine": "mujoco:aloha (mujoco.mj_step on robosuite_models/assets/robots/aloha/robot.xml)",
             # F1: rigid bodies with inertial mass and diagonal inertia (robot.xml:81-119 and :134-168), collision
-            # geoms (robot.xml:89 and below) and two contact excludes (robot.xml:183-186), driven by twelve motor
-            # actuators (robot.xml:188-201). Not F2: the model declares no sensor or noise model.
+            # geoms (robot.xml:89-168) and two contact excludes (robot.xml:183-186), driven by twelve motor
+            # actuators (robot.xml:188-201) with joint damping/armature/frictionloss and force ranges (:10-33);
+            # the <position> defaults in the same classes (:12-32) are not selected by the <motor> elements.
+            # Not F2: the model declares no sensor or noise model.
             "fidelity_level": "F1",
             "determinism": {
                 # The clone states no seed control and no determinism claim. The bridge's reset is mj_resetData +
-                # mj_forward and takes no seed, so no seed selects or replays a trajectory.
+                # mj_forward and takes no seed (MHS/sdk/src/mhs/bridge/mujoco.py:526-529; the reset input schema
+                # documents the accepted-but-unused seed in MHS/sdk/src/mhs/driver/families.py:2100-2103), so no
+                # seed selects or replays a trajectory.
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no seed control or determinism claim for this model; "
@@ -134,46 +143,69 @@ class Aloha(MujocoDriver):
                          "MuJoCo repeats a run from one state only for a fixed build, model and options, which this "
                          "clone does not state",
             },
-            # The model sets no <option timestep>: robot.xml:2-4 comments out the only <option> element, so MuJoCo
-            # compiles its library default 0.002 s. The clone does not state the number (see gaps).
+            # The model sets no <option timestep>: robot.xml:2-4 comments out the only <option> element (which
+            # sets cone/impratio, not a timestep), so the bridge reads MuJoCo's library default from
+            # model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:180-181); sim.lock.json resolves mujoco
+            # 3.17.0, whose default is 0.002 s. The clone does not state the number (see gaps).
             "timestep_ms": 2.0,
             # The clone has no step loop or pacing; the SDK bridge calls mj_step as fast as the caller steps and does
-            # not sleep, so simulated seconds per wall-clock second are not modelled.
+            # not sleep (MHS/sdk/src/mhs/bridge/mujoco.py:546-568), so simulated seconds per wall-clock second are
+            # not modelled.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served step's mj_step; the model declares no clock.
+            # Simulated time advances only inside the served step's mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:546-568); the model declares no clock.
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward: the full model defaults (time, qpos, qvel, ctrl). The
-            # model declares no keyframe or home pose (robot.xml:1-204).
+            # The bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-527): the full
+            # model defaults (time, qpos, qvel, ctrl). The model declares no keyframe or home pose
+            # (robot.xml:1-204); the wrapper's init_qpos is not applied (see gaps).
             "reset": "full",
             # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState, so the
-            # bridge restores mjSTATE_INTEGRATION. The model file states nothing about snapshots.
+            # bridge's snapshot_exact path restores mjSTATE_INTEGRATION
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:608-618 and :785-812). The model file states nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: contacts and the motor ctrlranges are the MJCF's (robot.xml:183-186 "
-                "and :188-201), and no actuator, sensor or noise model beyond the direct motors is declared, so F2 "
-                "is not claimed",
-                "contact, friction, inertia and actuator parameters are those of the model file (robot.xml:81-119, "
-                ":134-168, :183-186, :188-201) and were not compared with a physical Aloha; no physical device was "
-                "measured and F3 is not claimed",
-                "the clone states no timestep: robot.xml:2-4 comments out the only <option> element, so the declared "
-                "2 ms is MuJoCo's compiled default (the engine dependency is setup.py:17) and not an upstream value",
-                "the clone states no seed control or determinism claim; the served reset restores the model defaults "
-                "with mj_resetData/mj_forward and takes no seed that changes a trajectory",
-                "the clone states no step loop, frame-skip/decimation constant or wall-clock pacing; it is a model "
-                "repository (README.md:3) whose Aloha wrapper only loads robot.xml (aloha_robot.py:19-20), so timing, "
-                "clock and determinism come from the SDK bridge and MuJoCo, not from an upstream environment",
+                "F1 rigid-body dynamics only: the collision geoms (robot.xml:89-168) and the two contact excludes "
+                "(:183-186) are the MJCF's, the motor ctrlranges are its (:188-201), and no sensor or noise model is "
+                "declared; the served actuators are direct motors with joint damping, armature, frictionloss and "
+                "force ranges (:10-33, :188-201), while the <position> defaults in the same classes (:12-32) are not "
+                "selected by the <motor> elements, so F2 is not claimed",
+                "the model sets the body inertias (robot.xml:81-168), joint damping, armature, frictionloss and force "
+                "ranges (:10-33), the two contact excludes (:183-186) and the motor ctrlranges (:188-201); the "
+                "contact friction, condim, solref and solimp of the active collision geoms are MuJoCo defaults (the "
+                "only geom friction values at :50-52 belong to the unused finger_collision class), and none of these "
+                "parameters was compared with a physical Aloha: no physical device was measured, so F3 is not "
+                "claimed",
+                "the clone states no timestep: robot.xml:2-4 comments out the only <option> element (it sets "
+                "cone/impratio, not a timestep), so the declared 2 ms is MuJoCo 3.17.0's library default read by the "
+                "bridge from model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:180-181; sim.lock.json resolves "
+                "3.17.0), not an upstream value",
+                "the pinned source does not state seed control or a determinism claim (searched robot.xml:1-204, "
+                "aloha_robot.py:1-92 and setup.py:1-28); the served reset restores the model defaults with "
+                "mj_resetData/mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-527) and takes no seed that changes a "
+                "trajectory",
+                "the pinned source states no step loop, frame-skip/decimation constant or wall-clock pacing for this "
+                "model: it is a model repository (README.md:3) whose Aloha wrapper loads robot.xml "
+                "(aloha_robot.py:19-20) and names a default controller and initial qpos (:38-61), but no step loop; "
+                "the examples pass control_freq=20 to a composed robosuite suite.make environment (README.md:44, "
+                "examples/load_compositional_robot_example.py:100) that this driver does not construct. The served "
+                "bridge steps mj_step without sleeping, so there is no wall-clock pacing (realtime_factor 0; "
+                "MHS/sdk/src/mhs/bridge/mujoco.py:546-568), and timing, clock and determinism come from the SDK "
+                "bridge and MuJoCo, not from an upstream environment",
                 "the model's intended contact options (<option cone=\"elliptic\" impratio=\"10\">) are inside the "
                 "XML comment at robot.xml:2-4, so MuJoCo runs with its compiled contact defaults, not those options",
                 "the served MJCF is the bare two-arm model with a fixed base (robot.xml:80) and no floor, table, "
                 "object or other environment body (the floor geom is commented out at robot.xml:78-79); the "
                 "AlohaGripper that the robosuite wrapper attaches to each arm (aloha_robot.py:26-35) is not part of "
-                "this MJCF, so no finger joint or gripper actuator is served",
+                "this MJCF (the finger defaults are commented out at robot.xml:34-43), so no finger joint or gripper "
+                "actuator is served; the wrapper's default controller config and init_qpos (aloha_robot.py:38-61) "
+                "are not applied, and reset goes to the MJCF defaults (all-zero qpos)",
                 "no rendering, camera or sensor publication: the two wrist cameras of the model (robot.xml:120 and "
-                ":168) are not served as images or artifacts, and only the bridge's time, qpos, qvel and ctrl world "
-                "state is published",
-                "snapshot/restore is the SDK bridge's MuJoCo integration-state codec, not a model feature; it does "
-                "not certify callbacks, plugins, RNG or hardware fidelity",
-                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",
+                ":168) are not served as images or artifacts, and only the bridge's integration world state "
+                "(time_ms, qpos, qvel, ctrl, tick, timestep_ms, seed and native_checkpoint; "
+                "MHS/sdk/src/mhs/bridge/mujoco.py:480-506) is published",
+                "snapshot/restore is the SDK bridge's MuJoCo integration-state codec "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:608-618 and :785-812), not a model feature; it does not certify "
+                "callbacks, plugins, RNG or hardware fidelity",
             ],
         },
     }

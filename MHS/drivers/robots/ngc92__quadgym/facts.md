@@ -53,9 +53,14 @@ The real simulator's contract is `fidelity_by_backend["sim"]`: F1, engine
 `custom:gym_quadrotor.dynamics.simulate_quadrotor`, called with `dt = 0.02` at `gym_quadrotor/envs/base.py:49`.
 `seed()` seeds a numpy `RandomState` through `gym.utils.seeding.np_random`
 (`gym_quadrotor/envs/base.py:39-41`) and the reset draws its state from it
-(`gym_quadrotor/envs/attitude_env.py:49-55`), so determinism is seeded with `seed_control` `parameter`. Step, clock,
-reset and snapshot follow `gym_quadrotor/envs/base.py:43-52`, `:66-71` and the class's lack of a `set_state`; no
-contacts, sensor/noise model or wall-clock pacing are claimed, and no physical device was compared.
+(`gym_quadrotor/envs/attitude_env.py:49-55`); the bridge calls `env.seed(seed)` before the legacy reset when the
+native reset takes no seed and `cap.world.seed.v1` stores the seed for the next reset, so `seed_control` is
+`parameter`. The bridge's state hash also counts the episode and tick and the episode increments on every reset, so
+the same seed and actions from a reset endpoint do not reproduce the earlier state hashes; determinism is `none`,
+not `seeded`. Step, clock, reset and snapshot follow `gym_quadrotor/envs/base.py:43-52`, `:66-71` and the class's
+lack of a `set_state`; the simulator's aerodynamics is limited to the rotor thrust/drag and body-drag terms of
+`gym_quadrotor/dynamics/dynamics.py:23-28`, `:36-40` and `:58-60`, no contacts, sensor/noise model or wall-clock
+pacing are claimed, and no physical device was compared.
 
 Sim path (`driver.py`): `env_module = "gym_quadrotor"` names the module whose import runs the module-level
 registration at `gym_quadrotor/__init__.py:5` and `:19-23`. The fake backend is still

@@ -45,23 +45,29 @@ implementation rather than this stand-in.
 the model (`myosuite/envs/gymnasium_env.py:510`), and the hand's 39 actuators are MuJoCo muscle actuators
 (`myosuite/envs/myo/assets/hand/assets/myohand_assets.xml:499-538`). The level is F1: the step integrates the hand and
 the two free-joint balls with rigid contacts, but no sensor or noise model is active, so F2 is not claimed.
-Determinism is `seeded` with `seed_control` `parameter`: `reset(seed)` calls `gymnasium.Env.reset` at
-`myosuite/envs/myo/tasks/challenge/baoding.py:502`, and `reset_task` draws the goal parameters from the seeded
-`np_random` at `:509` and in `reset_task` at `:348-415`; the bridge's `cap.world.seed.v1` stores the seed for the next
-reset.
+Determinism is `none` with `seed_control` `parameter`: `reset(seed)` calls `gymnasium.Env.reset` at
+`myosuite/envs/myo/tasks/challenge/baoding.py:502`, and `reset_task` draws from the seeded `np_random` at `:509` and
+`:348-415`, but the registered P1 passes fixed goal ranges and no object mass/size/friction range
+(`myosuite/envs/myo/tasks/challenge/__init__.py:504-510`; `baoding.py:99-101`), so those draws are constant and the
+seed does not change the native trajectory. The bridge's `cap.world.seed.v1` stores the seed for the next reset
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436` and `:1796-1802`). No seeded MHS determinism is claimed: the
+Gymnasium bridge state hash includes the episode counter
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`), which reset increments (`:1862`), so successive resets of one
+endpoint with the same seed do not produce identical state hashes.
 
-`timestep_ms` is 25.0, the control period: the model timestep 0.0025 s
-(`myosuite/envs/myo/assets/hand/myohand_baoding.xml:14`) times the default `frame_skip` 10
-(`myosuite/envs/myo/tasks/challenge/baoding.py:93`), computed at
-`myosuite/envs/myo/tasks/challenge/baoding.py:141`. One step advances 10 physics
-substeps (`myosuite/envs/gymnasium_env.py:509-510`), so the physics timestep is 2.5 ms; the driver declares no
-`timing_by_backend` physics-tick accounting, so a tick is one control step. `realtime_factor` is 0 because the step
-is synchronous and never sleeps; the upstream states no realtime factor or wall-clock step duration. `clock` is
-`lockstep` because only commands advance `data.time`, `reset` is `full` because `mj_resetData` is called and the
-initial qpos/qvel are restored (`baoding.py:505-507`), and `snapshot_restore` is false because the environment has no
-`get_state` (the `set_state` at `gymnasium_env.py:639` is not a checkpoint profile). The gaps state the rigid
-contacts, the unvalidated muscle model, the missing sensor/noise model, the absence of wall-clock pacing and the
-absence of a physical-device comparison.
+`timestep_ms` is 2.5, the MuJoCo physics integration step: `model.opt.timestep` is 0.0025 s
+(`myosuite/envs/myo/assets/hand/myohand_baoding.xml:14`) and the served registration passes no `frame_skip`
+(`myosuite/envs/myo/tasks/challenge/__init__.py:504-510`). The environment default `frame_skip` 10
+(`myosuite/envs/myo/tasks/challenge/baoding.py:93`) is the repeat: one environment step advances 10 physics substeps
+(`myosuite/envs/gymnasium_env.py:509-510`), so the control period is 25 ms (computed at `baoding.py:141`). The driver
+declares no `timing_by_backend` physics-tick accounting, so a `cap.world.step.v1` tick is one control step, not one
+2.5 ms physics step. `realtime_factor` is 0 because the step is synchronous and never sleeps; the upstream states no
+realtime factor or wall-clock step duration. `clock` is `lockstep` because only commands advance `data.time`, `reset`
+is `full` because `mj_resetData` is called and the initial qpos/qvel are restored (`baoding.py:505-507`), and
+`snapshot_restore` is false because the environment has no `get_state` (the `set_state` at `gymnasium_env.py:639` is
+not a checkpoint profile). The gaps state the rigid contacts, the unvalidated muscle model, the missing sensor/noise
+model, the physics/control timestep distinction, the absence of wall-clock pacing and the absence of a physical-device
+comparison.
 
 The `sim` backend does not list a factory. The bridge imports `env_module`
 (`myosuite.envs.myo.tasks.challenge`) and then calls `gymnasium.make("myoChallengeBaodingP1-v1")`. That import runs

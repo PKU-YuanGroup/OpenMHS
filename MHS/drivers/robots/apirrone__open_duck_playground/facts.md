@@ -67,8 +67,14 @@ module through the MuJoCo bridge.  The upstream imports `mujoco` and steps the l
 `model.opt.timestep` (`:17`).  The upstream inference loop sleeps the remaining timestep after each step
 (`mujoco_infer.py:235-239`), but the bridge is lockstep and not wall-clock paced (`realtime_factor` 0).  The
 upstream sets the home keyframe's `qpos` and `ctrl` before its loop (`mujoco_infer_base.py:118-128`), while
-`cap.world.reset.v1` restores the model defaults.  No seeding code exists in the served inference path, so the
-real-simulator contract claims no determinism or seed control (`determinism.kind` `none`, `seed_control` `none`).
+`cap.world.reset.v1` restores the model defaults.  The served bridge publishes the integration state but no sensor
+reading, and the served inference path adds no sensor noise model (the sensor block is at
+`playground/open_duck_mini_v2/xmls/open_duck_mini_v2_backlash.xml:26-42`).  Only the two foot collision geoms
+(`playground/open_duck_mini_v2/xmls/open_duck_mini_v2_backlash.xml:20-21`, `:209` and `:419`) meet the hfield
+floor; every other robot geom is visual-only, so body and arm collisions are not modelled and the two feet are
+the only robot collision pair.  No seeding code
+exists in the served inference path, so the real-simulator contract claims no determinism or seed control
+(`determinism.kind` `none`, `seed_control` `none`).
 The upstream separates the 2 ms physics step from the 20 ms policy period (`decimation` 10), and no physical Open
 Duck Mini V2 was compared, so F3 is not claimed.  See the `fidelity_by_backend["sim"]` gaps in `driver.py` for
 the full list; the class-level `fidelity` gaps are the stand-in's own.

@@ -62,20 +62,26 @@ motors, droplets and the simulation clock.
 
 The real simulator's complete contract is `fidelity_by_backend["sim"]` in `driver.py`: engine `pybullet` (imported at
 `src/ot2/sim_class.py:1`, stepped by `p.stepSimulation()` at `src/ot2/sim_class.py:232`), level F1 (PyBullet
-rigid-body dynamics with gravity at `src/ot2/sim_class.py:25`, URDF bodies at `src/ot2/sim_class.py:109-111`, contact
-bookkeeping at `src/ot2/sim_class.py:261-263,389-438` and joint motor control at `src/ot2/sim_class.py:284-289`; no
-actuator, sensor or noise model, so F2 is not claimed), determinism `seeded` with `seed_control` `parameter`
-(`reset(seed)` calls `np.random.seed(seed)` and draws the goal with `np.random.uniform` at
-`src/ot2/ot2_gym_wrapper.py:38-49`; PyBullet is stepped at a fixed timestep with no random forces), `timestep_ms`
-4.1667 because PyBullet's default fixed timestep is 1/240 s (the clone never calls `setTimeStep`) and the source says
-"~0.25 sec at 240Hz" at `src/ot2/sim_class.py:342`, with one `p.stepSimulation()` per served step and no frame skip
-(`src/ot2/sim_class.py:226-232`; `src/ot2/ot2_gym_wrapper.py:56`), `realtime_factor` 0 because the served
-`render=False` deployment does not pace to the wall clock (the only sleep is the `render=True` slowdown of 1/900 s
-per step at `src/ot2/sim_class.py:279-280`), clock `lockstep`, reset `full`
-(`src/ot2/sim_class.py:190-223`), no snapshot or restore (`src/ot2/ot2_gym_wrapper.py:38,55,83,86`), and gaps for
-the simplified contact and actuator model, the unused droplet path, the PyBullet-default timestep, the visual-only
-unseeded texture choice, the non-rewound PyBullet clock, the absent snapshot/restore and the fact that no physical
-device was compared.
+rigid-body dynamics with gravity at `src/ot2/sim_class.py:25`, URDF bodies at `src/ot2/sim_class.py:109-111`, URDF
+collision geometry at `assets/urdf/ot_2_simulation_v6.urdf:44,66,88` and joint motor control at
+`src/ot2/sim_class.py:284-289`; no motor, sensor or noise dynamics beyond the velocity motors, so F2 is not claimed),
+determinism `none` with `seed_control` `parameter` (`reset(seed)` calls `np.random.seed(seed)` and draws the goal
+with `np.random.uniform` at `src/ot2/ot2_gym_wrapper.py:38-49`, but that seed controls only the goal draw; PyBullet
+is not seeded, reset does not call `p.resetSimulation` at `src/ot2/sim_class.py:190-223`, the visual-only texture
+comes from unseeded Python random at `src/ot2/sim_class.py:47`, and the bridge state hash counts the episode and tick,
+so no whole-path replay equality is claimed), `timestep_ms` 0 because the pinned source does not state the physics
+timestep: the clone never calls `p.setTimeStep` (searched `src/ot2/sim_class.py` and
+`src/ot2/ot2_gym_wrapper.py`), and the only timing statement is the droplet-cooldown comment "~0.25 sec at 240Hz" at
+`src/ot2/sim_class.py:342`; one served step runs one `p.stepSimulation()` with no frame skip
+(`src/ot2/sim_class.py:226-232`; `src/ot2/ot2_gym_wrapper.py:56`), so no simulated duration is claimed,
+`realtime_factor` 0 because the served `render=False` deployment does not pace to the wall clock (the only sleep is
+the `render=True` slowdown of 1/900 s per step at `src/ot2/sim_class.py:279-280`), clock `lockstep`, reset `partial`
+(`src/ot2/sim_class.py:190-223` recreates the bodies but does not call `p.resetSimulation`, rewind the PyBullet clock
+or clear `droplet_no_collide_steps` at `src/ot2/sim_class.py:79,218-219,234-240`), no snapshot or restore
+(`src/ot2/ot2_gym_wrapper.py:38,55,83,86`), and gaps for the simplified contact and motor model and the droplet-only
+`getContactPoints` bookkeeping, the unused droplet path, the unstated physics timestep, the visual-only unseeded
+texture choice, the non-rewound PyBullet clock, the absent snapshot/restore and the fact that no physical device was
+compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

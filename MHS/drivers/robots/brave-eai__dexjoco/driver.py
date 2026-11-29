@@ -144,82 +144,104 @@ class DexJoCoAssembly(MujocoDriver):
         ],
     }
     #: The real simulator's contract (fidelity_by_backend, MHS-005 section 2).  The ``sim`` backend is the
-    #: MujocoDriver family's real ``mujoco`` import: it loads the same MJCF file with
-    #: ``mujoco.MjModel.from_xml_path`` (mujoco_gym_env.py:30), creates ``mujoco.MjData`` (:33) and steps it with
-    #: ``mujoco.mj_step`` (panda_bimanual_assembly_env.py:523).  The upstream task environment is not served.
+    #: MujocoDriver family's real ``mujoco`` import: ``MujocoBridge`` loads the same MJCF file with
+    #: ``mujoco.MjModel.from_xml_path`` (MHS/sdk/src/mhs/bridge/mujoco.py:164), creates ``mujoco.MjData`` (:170)
+    #: and steps it with ``mujoco.mj_step`` (:568).  The upstream task environment is not served.
     fidelity_by_backend = {
         "sim": {
-            # Upstream loads the model with mujoco.MjModel.from_xml_path (mujoco_gym_env.py:30), creates MjData
-            # (:33) and advances it with mujoco.mj_step (panda_bimanual_assembly_env.py:523).
+            # The sim backend is the family's real mujoco import: MujocoBridge imports it
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:142), loads the XML with MjModel.from_xml_path (:164), creates
+            # MjData (:170) and advances it with mj_step (:568).  The upstream wrapper uses the same library on
+            # the same file (mujoco_gym_env.py:30-33; panda_bimanual_assembly_env.py:523).
             "engine": "mujoco",
-            # MHS-005 section 2.3: rigid-body dynamics with contacts is F1.  The step is mj_step
-            # (panda_bimanual_assembly_env.py:523); the scene adds position actuators and framepos sensors
-            # (arena_arm_hand_bimanual_assembly.xml:134-136) but no noise model, so F2 is not claimed; no physical
-            # device was compared, so F3 is not claimed.
+            # MHS-005 section 2.3: the served scene is rigid-body dynamics with contacts, stepped by mj_step
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:568).  It includes the arms' position actuators
+            # (panda_allegro_right.xml:488-503, panda_allegro_left.xml:542-557) and framepos sensors
+            # (arena_arm_hand_bimanual_assembly.xml:134-136) but no actuator or sensor noise model, so F2 is not
+            # claimed; no physical device was compared, so F3 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                # Both upstream classes seed RNGs at construction: MujocoGymEnv creates RandomState(seed)
-                # (mujoco_gym_env.py:24 and :38), and the task environment calls random.seed(seed) and
-                # np.random.seed(seed) (panda_bimanual_assembly_env.py:62-63).  reset(seed=None)
-                # (panda_bimanual_assembly_env.py:359) leaves those generators alone and samples the task start
-                # state (:359-391).  The package serves the raw scene, whose bridge reset calls mj_resetData +
-                # mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-529) and draws no random number, so the served
-                # simulator is exact with no seed control.
-                "kind": "exact",
+                # No determinism claim.  The upstream classes seed RNGs at construction: MujocoGymEnv creates
+                # RandomState(seed) (mujoco_gym_env.py:24 and :38), and the task environment calls random.seed(seed)
+                # and np.random.seed(seed) (panda_bimanual_assembly_env.py:62-63).  Those generators drive the task
+                # reset's sampled peg, socket and table state (panda_bimanual_assembly_env.py:359-391), not the raw
+                # scene this package serves.  The served bridge reset calls mj_resetData + mj_forward
+                # (MHS/sdk/src/mhs/bridge/mujoco.py:526-527), accepts a seed but uses none (:529, and
+                # MHS/sdk/src/mhs/driver/families.py:2100-2103), and draws no random number; the step loop draws
+                # none either (:564-569).  That is not
+                # a repeat-run state-hash comparison, so the contract makes no determinism claim.
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "the upstream RNGs are seeded only at construction (mujoco_gym_env.py:24 and :38; "
+                "notes": "no determinism claim: the served bridge reset and step draw no random number, but the "
+                         "pinned source gives the reset seed no effect and no repeat-run state-hash comparison "
+                         "exists. The "
+                         "upstream RNGs are seeded only at construction (mujoco_gym_env.py:24 and :38; "
                          "panda_bimanual_assembly_env.py:62-63) and drive the task reset's sampled peg, socket and "
                          "table state (panda_bimanual_assembly_env.py:359-391). The package serves the raw scene: "
-                         "reset is mj_resetData + mj_forward, which draws no random number, and "
-                         "cap.world.reset.v1 accepts a seed but MuJoCo reset has no seed control. The same model "
-                         "and ctrl sequence therefore repeat mj_step (panda_bimanual_assembly_env.py:523); the task "
-                         "reset is not reproduced.",
+                         "reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-527), and "
+                         "cap.world.reset.v1 accepts a seed but MuJoCo reset has no seed control. The task reset is "
+                         "not reproduced.",
             },
-            # The scene sets timestep 0.002 s (arena_arm_hand_bimanual_assembly.xml:7), which is also the
-            # physics_dt default the upstream assigns to model.opt.timestep (mujoco_gym_env.py:26 and :34;
-            # panda_bimanual_assembly_env.py:37 and :56).
+            # The served model states timestep 0.002 s (arena_arm_hand_bimanual_assembly.xml:7); the bridge reads
+            # model.opt.timestep without overriding it (MHS/sdk/src/mhs/bridge/mujoco.py:180-181).  The upstream
+            # task wrapper would assign its physics_dt default 0.002 to the same option (mujoco_gym_env.py:26 and
+            # :34; panda_bimanual_assembly_env.py:37 and :56), but that wrapper is not served.
             "timestep_ms": 2.0,
             # The bridge's step loop runs one mj_step per tick and sleeps nowhere
             # (MHS/sdk/src/mhs/bridge/mujoco.py:564-569), so the served simulator is not paced.  The upstream task
             # wrapper takes _n_substeps = int(control_dt // physics_dt) = 10 steps per control
-            # step (mujoco_gym_env.py:25-26 and :36) and then sleeps to hz=30
-            # (panda_bimanual_assembly_env.py:47 and :541), but that wrapper is not served.
+            # step (mujoco_gym_env.py:25-26 and :36; the loop and mj_step are panda_bimanual_assembly_env.py:491
+            # and :523) and then sleeps to hz=30 (panda_bimanual_assembly_env.py:47 and :541), but that wrapper is
+            # not served.
             "realtime_factor": 0,
-            # mjData.time advances only inside mj_step (panda_bimanual_assembly_env.py:523), and the bridge's step
-            # loop (MHS/sdk/src/mhs/bridge/mujoco.py:564-569) is the only clock; there is no background loop.
+            # mjData.time advances only inside mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:568) and is published from
+            # data.time (:491); the bridge's step loop (:564-569) is the only clock and there is no background loop.
             "clock": "lockstep",
-            # The bridge calls mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-529); upstream reset
-            # starts with mj_resetData (panda_bimanual_assembly_env.py:361) and calls mj_forward (:392 and :421).
+            # The bridge calls mj_resetData + mj_forward and clears the tick
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:526-529); upstream reset starts with mj_resetData
+            # (panda_bimanual_assembly_env.py:361) and calls mj_forward (:392 and :421).
             "reset": "full",
-            # The MuJoCo bridge restores with mj_getState/mj_setState
-            # (MHS/sdk/src/mhs/bridge/mujoco.py:502-503 and :635-812).  The upstream task environment states no
-            # snapshot/restore method; this value is the driver's served mechanism, not an upstream feature (see
-            # gaps).
+            # The MuJoCo bridge captures with mj_getState and restores with mj_setState
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:502-503 and :785-812).  The upstream task environment states no
+            # snapshot/restore method (searched panda_bimanual_assembly_env.py:29-677 and mujoco_gym_env.py:18-80);
+            # this value is the driver's served mechanism, not an upstream feature (see gaps).
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics with contacts, stepped by mujoco.mj_step "
-                "(panda_bimanual_assembly_env.py:523); the scene adds position actuators and framepos sensors "
-                "(arena_arm_hand_bimanual_assembly.xml:134-136), but no actuator, sensor or noise fidelity beyond "
-                "the MJCF is claimed, so F2 is not claimed",
+                "F1 rigid-body dynamics with contacts is stepped by mujoco.mj_step "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:568); the scene includes the arms' position actuators "
+                "(panda_allegro_right.xml:488-503, panda_allegro_left.xml:542-557) and framepos sensors "
+                "(arena_arm_hand_bimanual_assembly.xml:134-136), but no actuator, sensor or noise model beyond "
+                "those ideal MJCF elements, so F2 is not claimed; the scene also excludes palm-finger contacts "
+                "(panda_allegro_right.xml:471-477, panda_allegro_left.xml:519-523)",
                 "the driver serves the MJCF scene directly; the upstream task environment's sampled reset "
-                "(panda_bimanual_assembly_env.py:359-391), its per-arm 7-value pose plus 16 hand commands and the "
-                "opspace conversion to actuator controls (:432-455), its success predicate and its camera "
-                "observations are not served",
+                "(panda_bimanual_assembly_env.py:359-391), its per-arm 7-value pose plus 16 hand commands "
+                "(:432-455), the opspace conversion to actuator controls (:490-521), its success predicate "
+                "(:550-578) and its camera observations (:215-233, :630-632) are not served",
                 "a reset restores the model defaults with mj_resetData + mj_forward "
-                "(panda_bimanual_assembly_env.py:361 and :392/:421) and takes no seed; it does not reproduce the "
-                "task environment's sampled start state or its domain randomization",
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:526-529) and ignores the reset seed; it does not reproduce the "
+                "task environment's sampled start state or domain randomization "
+                "(panda_bimanual_assembly_env.py:361, :363-412, :421)",
                 "the upstream task step takes 10 physics substeps of 0.002 s per 0.02 s control step "
-                "(mujoco_gym_env.py:25-26 and :36) and sleeps to hz=30 (panda_bimanual_assembly_env.py:47 and "
-                ":541); the served sim backend issues one mj_step per tick and does not pace to the wall clock, so "
+                "(mujoco_gym_env.py:25-26 and :36; panda_bimanual_assembly_env.py:491 and :523) and sleeps to "
+                "hz=30 (panda_bimanual_assembly_env.py:47 and :541); the served sim backend issues one mj_step per "
+                "tick (MHS/sdk/src/mhs/bridge/mujoco.py:564-569) and does not pace to the wall clock, so "
                 "realtime_factor is 0 and clock is lockstep",
-                "the upstream states no snapshot/restore method; snapshot_restore true is the MuJoCo bridge's "
-                "mj_getState/mj_setState codec, not an upstream task-layer feature",
+                "determinism is not established: the served bridge reset and step draw no random number "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:526-527 and :564-569), but the pinned source gives the reset "
+                "seed no effect and no repeat-run state-hash comparison exists (sim.lock.json records "
+                "evidence_state contract_checked), so the contract publishes none rather than exact",
+                "the upstream states no snapshot/restore method (searched "
+                "panda_bimanual_assembly_env.py:29-677 and mujoco_gym_env.py:18-80); snapshot_restore true is the "
+                "MuJoCo bridge's mj_getState/mj_setState codec "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:502-503 and :785-812), not an upstream task-layer feature",
                 "the upstream environment file pins mujoco=3.4.0 (environment-dexjoco.yaml:11); sim.lock.json "
                 "records mujoco==3.17.0 for the recorded container run, so the served engine version is not the "
                 "one the upstream environment file declares",
-                "no physical Panda or Allegro hardware is modelled and no physical device was compared, so F3 is "
-                "not claimed",
-                "no trajectory of this package was compared with a measured robot",
+                "the pinned clone states no validation against a physical Panda or Allegro (README.md:16-17 "
+                "describes a simulation benchmark; environment-dexjoco.yaml:11 pins the simulator only), no "
+                "physical device was compared, so F3 is not claimed",
+                "no trajectory of this package was compared with a measured robot; sim.lock.json records "
+                "contract_checked, not a measured-device comparison",
             ],
         },
     }

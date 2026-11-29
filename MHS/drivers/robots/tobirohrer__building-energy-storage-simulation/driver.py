@@ -159,11 +159,14 @@ class BuildingEnergyStorageSimulation(GymnasiumDriver):
     #: rows and calls Battery.use (building_simulation.py:86-97; battery.py:24-52); no physics engine is stepped.
     #: fidelity_level F0: the model is analytic energy accounting with one state of charge, not rigid-body or
     #: actuator/sensor dynamics (environment.py:104-110; building_simulation.py:86-97).
-    #: determinism exact/none: reset accepts seed but never reads it (environment.py:61-77) and the served
+    #: determinism none/none: reset accepts seed but never reads it (environment.py:61-77) and the served
     #: constructor leaves randomize_start_time_step and randomize_forecasts_in_observation at their False defaults
-    #: (environment.py:31-32), so the served path draws no random number.  The optional random start uses numpy's
-    #: global generator (environment.py:74-76) and the optional forecast noise uses np.random.normal
-    #: (environment.py:136-144); a seed does not control them.
+    #: (environment.py:31-32), so the served path draws no random number and its native state and actions repeat.
+    #: The optional random start uses numpy's global generator (environment.py:74-76) and the optional forecast noise
+    #: uses np.random.normal (environment.py:136-144); a seed does not control them.  The Gymnasium bridge includes
+    #: an incrementing episode counter in its state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862),
+    #: so successive resets of one endpoint do not produce identical state hashes; no whole-path replay equality is
+    #: claimed.
     #: timestep_ms 0: the source states no duration for one time step; a step consumes one row of the load, solar
     #: and price profiles and increments step_count (building_simulation.py:86-96).
     #: realtime_factor 0 and clock lockstep: step is a direct call with no sleep or wall-clock pacing
@@ -178,15 +181,18 @@ class BuildingEnergyStorageSimulation(GymnasiumDriver):
             "engine": "analytic:building_energy_storage_simulation.BuildingSimulation",
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "exact",
+                "kind": "none",
                 "seed_control": "none",
                 "notes": "reset accepts seed and options but never reads them (environment.py:61-77); the served "
                          "constructor leaves randomize_start_time_step and randomize_forecasts_in_observation False "
-                         "(environment.py:31-32), so the served path draws no random number and the same reset state "
-                         "and actions repeat. The optional random start uses numpy's global uniform generator "
+                         "(environment.py:31-32), so the native served path draws no random number and its state and "
+                         "actions repeat. The optional random start uses numpy's global uniform generator "
                          "(environment.py:74-76) and the optional forecast noise uses np.random.normal "
                          "(environment.py:136-144); a seed does not control either, so those configurations are not "
-                         "reproducible.",
+                         "reproducible. The Gymnasium bridge's state hash includes an incrementing episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so successive resets of one "
+                         "endpoint do not produce identical state hashes; no whole-path replay equality is claimed "
+                         "and no upstream trajectory was run or compared.",
             },
             "timestep_ms": 0.0,
             "realtime_factor": 0,
@@ -210,6 +216,10 @@ class BuildingEnergyStorageSimulation(GymnasiumDriver):
                 "(environment.py:31-32), so no random number is drawn on the served path. The optional random start "
                 "(environment.py:74-76) and forecast noise (environment.py:136-144) use numpy's global generator and "
                 "are not seeded",
+                "no exact determinism claim: the native served path draws no random number and repeats, but the "
+                "Gymnasium bridge's state hash includes an incrementing episode counter "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), so successive resets of one endpoint "
+                "return different hashes for the same native state; no whole-path replay equality is claimed",
                 "reset restores the battery state of charge and step_count (battery.py:54-58, "
                 "building_simulation.py:51-61) but does not reset start_index (building_simulation.py:49); the served "
                 "constructor never randomizes it, so it stays 0",

@@ -54,18 +54,21 @@ The real simulator's complete contract is `fidelity_by_backend["sim"]` in `drive
 `chemistrylab:GenWurtzExtract-v2 (numba layer-separation kernels)` (`chemistrylab/extract_algorithms/separate.py:20,175`,
 called from `chemistrylab/vessel.py:524,553`), level F0 (the bench applies discrete vessel state transitions and an
 analytic layer map, `chemistrylab/benches/general_bench.py:201-222` and
-`chemistrylab/benches/characterization_bench.py:150-154`; no rigid-body, contact, actuator or sensor dynamics),
-determinism `seeded` with `seed_control` `parameter` (`reset(seed)` calls `np.random.seed(seed)` and
-`action_space.seed(seed)` and draws the target with `np.random.choice` at
-`chemistrylab/benches/general_bench.py:235-240`; `separate.map_to_state` also draws `np.random.rand` at
-`chemistrylab/extract_algorithms/separate.py:126`), `timestep_ms` 0 because each Action carries dt 0.01 s or 0
-(`chemistrylab/benches/extract_bench.py:169-178`, passed at `chemistrylab/benches/general_bench.py:184,189`),
-`realtime_factor` 0 because `step` has no sleep or wall-clock pacing (`chemistrylab/benches/general_bench.py:201-222`;
-the metadata's `render_fps` 10 at `chemistrylab/benches/extract_bench.py:152-155` is rendering only, and the source
-states no wall-clock step duration), clock `lockstep`, reset `full` (`chemistrylab/benches/general_bench.py:224-240`),
-no snapshot or restore (`step` and `reset` at `chemistrylab/benches/general_bench.py:192,235`, no
-`get_state`/`set_state`), and gaps for the analytic chemistry model, the computed characterization instead of a sensor,
-the absent reaction ODE path in this bench and the fact that no physical device was compared.
+`chemistrylab/extract_algorithms/separate.py:20-22,175-177`; no rigid-body, contact, actuator or sensor dynamics),
+determinism `none` with `seed_control` `none` (`reset(seed)` calls `np.random.seed(seed)` and `action_space.seed(seed)`
+and draws the target with `np.random.choice` at `chemistrylab/benches/general_bench.py:235-240`, but
+`separate.map_to_state` draws `np.random.rand` at `chemistrylab/extract_algorithms/separate.py:126` inside a numba
+nopython kernel (`chemistrylab/extract_algorithms/separate.py:20`), whose RNG state `np.random.seed` does not seed, so
+the same seed does not repeat the layer placement; the Gymnasium bridge's state hash also includes an incrementing
+episode counter at `MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397,1862`), `timestep_ms` 0 because each Action carries
+dt 0.01 s or 0 (`chemistrylab/benches/extract_bench.py:169-178`, passed at
+`chemistrylab/benches/general_bench.py:184,189`), `realtime_factor` 0 because `step` has no sleep or wall-clock pacing
+(`chemistrylab/benches/general_bench.py:201-222`; the metadata's `render_fps` 10 at
+`chemistrylab/benches/extract_bench.py:152-155` is rendering only, and the source states no wall-clock step duration),
+clock `lockstep`, reset `full` (`chemistrylab/benches/general_bench.py:224-240`), no snapshot or restore (`step` and
+`reset` at `chemistrylab/benches/general_bench.py:192,235`, no `get_state`/`set_state`), and gaps for the analytic
+chemistry model, the computed characterization instead of a sensor, the absent reaction ODE path in this bench, the
+unseeded layer placement and the fact that no physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

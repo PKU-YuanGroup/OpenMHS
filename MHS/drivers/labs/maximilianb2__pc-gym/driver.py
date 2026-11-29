@@ -154,14 +154,21 @@ class PcGymCSTR(GymnasiumDriver):
     #: engine: integration_method defaults to casadi (pcgym.py:103); the casadi branch calls casadi_step
     #: (pcgym.py:436-438), which discretises the ODE over dt with integrator('discrete_model', 'cvodes', dae, 0,
     #: dt) (integrator.py:181-187).
-    #: fidelity_level F1: the deployed model integrates two dynamic ODE balances (model_classes.py:46-63), so it is
-    #: a dynamic model, not an F0 stand-in; it has no rigid-body contacts, actuator, sensor or noise model in the
-    #: served configuration, and the gaps say so.
-    #: determinism exact/none: reset(seed: int = 0, **kwargs) (pcgym.py:274) never reads seed and never calls
-    #: super().reset(seed=...); the served README quick start sets no noise, uncertainty or disturbances, so step
-    #: draws no random number (the np.random calls are the optional paths at pcgym.py:267-272, :294-327 and
-    #: :464-477).
-    #: timestep_ms: dt = tsim / N (pcgym.py:104) with tsim=25 and N=100 from README.md:23-24, i.e. 0.25 s.
+    #: fidelity_level F0: the deployed model is an analytic two-state lumped-parameter process model, the two ODE
+    #: balances of model_classes.py:46-63 with a jacket-temperature input; it is not rigid-body dynamics with
+    #: contacts, so F1 is not claimed (MHS/spec/05-fidelity.md section 2.3), and the gaps state the absent
+    #: rigid-body, contact, actuator, sensor and noise dynamics.
+    #: determinism none/none: reset(seed: int = 0, **kwargs) (pcgym.py:274) never reads seed and never calls
+    #: super().reset(seed=...); the served README quick start sets no constraints, noise, uncertainty or
+    #: disturbances, so step draws no random number (the np.random calls are the optional paths at
+    #: pcgym.py:267-272, :294-327 and :464-477, and constraint setup samples the action space only when
+    #: constraints are configured, pcgym.py:124).  The native CSTR trajectory is therefore deterministic, but the
+    #: Gymnasium bridge's step hash includes an incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:
+    #: 1388-1397 and :1862), so a reset on an existing endpoint changes the hash even with the same native state;
+    #: no replay hash-equality is claimed.
+    #: timestep_ms: the integration interval is dt = tsim / N (pcgym.py:104) with tsim=25 and N=100 from
+    #: README.md:23-24, i.e. 0.25 s; casadi_step passes that env.dt to the integrator as tf = delta_t
+    #: (integrator.py:102 and :180-187), and CVODES chooses its internal steps adaptively inside it.
     #: realtime_factor: step contains no sleep or wall-clock pacing (pcgym.py:361-508), and the source states no
     #: wall-clock step duration; 0 means not paced.
     #: clock lockstep: only step advances t and the state (pcgym.py:436-452); reset restores t = 0 (pcgym.py:290).
@@ -170,17 +177,19 @@ class PcGymCSTR(GymnasiumDriver):
     fidelity_by_backend = {
         "sim": {
             "engine": "casadi:cvodes",
-            "fidelity_level": "F1",
+            "fidelity_level": "F0",
             "determinism": {
-                "kind": "exact",
+                "kind": "none",
                 "seed_control": "none",
                 "notes": "reset(seed: int = 0, **kwargs) (pcgym.py:274) ignores seed and does not call "
-                         "super().reset(seed=seed); the module has no np.random.seed call. The served README quick "
-                         "start enables no noise, uncertainty or disturbances, and the only random-number calls in "
-                         "the module are the optional paths at pcgym.py:267-272, :294-327 and :464-477, so the same "
-                         "x0 and actions give the same state hashes. A seed therefore changes nothing; other "
-                         "configurations that turn those options on draw from numpy's global generator without the "
-                         "reset seed.",
+                         "super().reset(seed=seed); the served README quick start enables no constraints, noise, "
+                         "uncertainty or disturbances, so step draws no random number (the np.random calls are the "
+                         "optional paths at pcgym.py:267-272, :294-327 and :464-477, and constraint setup samples "
+                         "the action space only when constraints are configured, pcgym.py:124). The native CSTR "
+                         "trajectory is deterministic, but the Gymnasium bridge's step hash includes an "
+                         "incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397 and :1862), "
+                         "so a reset on an existing endpoint changes the hash even with the same native state; no "
+                         "replay hash-equality claim is made.",
             },
             "timestep_ms": 250.0,
             "realtime_factor": 0,
@@ -188,21 +197,23 @@ class PcGymCSTR(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "F1 dynamic process model, not a rigid-body or contact model: the served CSTR is two lumped ODE "
-                "balances (model_classes.py:46-63) with an idealised cooling jacket; there are no contacts, "
-                "collisions, actuator dynamics, sensor model or noise model",
+                "F0 analytic process model, not a rigid-body or contact model: the served CSTR is two lumped ODE "
+                "balances (model_classes.py:46-63) with a jacket-temperature input; there are no rigid-body or "
+                "contact dynamics, collisions, actuator dynamics, sensor model or noise model",
                 "the served configuration is only the README quick start (README.md:23-45): N=100 steps over "
                 "tsim=25 s, the 295-302 K jacket range and the README observation bounds; another model, plant or "
                 "step count is a different configuration",
-                "timestep_ms 250 ms is the integration interval dt = tsim / N (pcgym.py:104 with README.md:23-24); "
-                "the source states no wall-clock duration for a step, and realtime_factor 0 with clock lockstep "
-                "means there is no wall-clock pacing",
+                "timestep_ms 250 ms is the integration interval dt = tsim / N (pcgym.py:104 with README.md:23-24), "
+                "passed to the integrator as tf = delta_t (integrator.py:102 and :180-187); CVODES chooses its "
+                "internal integration steps adaptively inside that interval, and the source states no fixed "
+                "internal physics step. The source also states no wall-clock duration for a step, and "
+                "realtime_factor 0 with clock lockstep means there is no wall-clock pacing",
                 "reset accepts a seed and ignores it (pcgym.py:274-359), and the optional noise and uncertainty "
                 "paths draw from numpy's global generator (pcgym.py:267-272, :294-327, :464-477), so a "
                 "configuration that enables them is not made reproducible by that seed",
                 "snapshot and restore are not offered: make_env defines reset and step (pcgym.py:274, :361) and the "
                 "source states no get_state or set_state",
-                "no physical CSTR or jacket was modelled, compared or validated; F3 is not claimed",
+                "no specific physical CSTR or jacket was modelled, compared or validated; F3 is not claimed",
             ],
         },
     }

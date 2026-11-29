@@ -164,17 +164,22 @@ class SafetyPointGoal1(GymnasiumDriver):
     #:   ``mujoco.mj_step(self.model, self.data)`` (underlying.py:355).
     #: * ``fidelity_level`` F1: the point MJCF is a rigid-body model with contacts (point.xml:17-29; the default
     #:   geom is ``condim="6"`` at :22 and the floor is a plane at :29) stepped by ``mj_step``.  It is not F2: the
-    #:   clone adds no actuator, sensor or noise model beyond the MJCF (underlying.py:226-228, base_agent.py:302-319).
-    #: * ``determinism``: ``Builder.set_seed`` stores the seed and calls ``RandomGenerator.set_random_seed``
-    #:   (builder.py:156-159), which builds ``np.random.RandomState(seed)`` (utils/random_generator.py:78-80);
-    #:   ``Builder.reset(seed)`` calls it (builder.py:170-175), and the layout, rotations, action noise and binomial
-    #:   frameskip draw from that generator (underlying.py:301-311 and :337-349; base_task.py:303-306 and :321;
-    #:   utils/random_generator.py:124-127 and :179-189).  ``cap.world.seed.v1`` stores a seed for the next reset,
+    #:   MJCF's actuators and sensors are ideal and the clone adds no further actuator, sensor or noise model
+    #:   (point.xml:42-57; underlying.py:226-228, base_agent.py:302-319).
+    #: * ``determinism`` none with ``seed_control`` parameter: ``Builder.set_seed`` stores the seed and calls
+    #:   ``RandomGenerator.set_random_seed`` (builder.py:156-159), which builds ``np.random.RandomState(seed)``
+    #:   (utils/random_generator.py:78-80); ``Builder.reset(seed)`` calls it (builder.py:170-175), and the layout,
+    #:   rotations, action noise and binomial frameskip draw from that generator (underlying.py:301-311 and
+    #:   :337-349; base_task.py:303-306 and :321; utils/random_generator.py:124-127 and :179-189).  The native
+    #:   trajectory therefore repeats for one seed, but no seeded MHS claim is made: the Gymnasium bridge's state
+    #:   hash includes an incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397) and reset
+    #:   increments it (:1862), so successive seeded resets of one endpoint do not produce identical state hashes;
+    #:   no upstream trajectory was run or compared here.  ``cap.world.seed.v1`` stores a seed for the next reset,
     #:   so seed control is ``parameter``.
-    #: * ``timestep_ms`` 20.0: one ``Builder.step`` holds the action for a binomial frameskip of 10 trials at
-    #:   probability 1.0 (underlying.py:95-96) and calls ``mj_step`` once per draw (underlying.py:345-355); the
-    #:   point model's physics timestep is 0.002 s (point.xml:19).  20 ms is the control period of one bridge tick
-    #:   (one environment step); the 2 ms physics timestep is stated in the gaps.
+    #: * ``timestep_ms`` 2.0: the point model's physics timestep is 0.002 s (point.xml:19).  One ``Builder.step``
+    #:   holds the action for a binomial frameskip of 10 trials at probability 1.0 (underlying.py:95-96) and calls
+    #:   ``mj_step`` once per draw (underlying.py:345-355), a 20 ms control period; FID-015 requires
+    #:   ``timestep_ms`` to name the physics timestep, so the control period is stated in the gaps.
     #: * ``realtime_factor`` 0 and ``clock`` lockstep: the step loop calls ``mj_step`` without sleeping
     #:   (underlying.py:326-365, builder.py:193-251), so simulated time advances only inside the served step.  The
     #:   clone states no realtime factor; ``render_fps`` 30 is rendering metadata only (builder.py:85-92).
@@ -188,20 +193,23 @@ class SafetyPointGoal1(GymnasiumDriver):
             "engine": "mujoco:mujoco.mj_step (Safety-Gymnasium Point Goal1)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "Builder.set_seed(seed) stores the seed and calls RandomGenerator.set_random_seed "
                          "(builder.py:156-159), which constructs np.random.RandomState(seed) "
                          "(utils/random_generator.py:78-80); Builder.reset(seed) calls it (builder.py:170-175). "
                          "The layout, rotations, action noise and binomial frameskip draw from that generator "
                          "(underlying.py:301-311 and :337-349; base_task.py:303-306 and :321; "
-                         "utils/random_generator.py:124-127 and :179-189), so the same seed and action sequence "
-                         "repeats the served trajectory. Builder.__init__ calls set_seed() without a seed first "
-                         "(builder.py:141-144) and cap.world.seed.v1 stores a seed for the next reset, so a seed "
-                         "must be supplied through reset or cap.world.seed.v1. MuJoCo exact replay was not tested "
-                         "here, so this is a seeded claim, not exact.",
+                         "utils/random_generator.py:124-127 and :179-189), so the native trajectory repeats for "
+                         "one seed. No MHS hash-equality claim is made: the Gymnasium bridge's state hash includes "
+                         "an incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397) and "
+                         "reset increments it (:1862), so successive seeded resets of one endpoint do not produce "
+                         "identical state hashes, and no upstream trajectory was run or compared here. "
+                         "Builder.__init__ calls set_seed() without a seed first (builder.py:141-144) and "
+                         "cap.world.seed.v1 stores a seed for the next reset, so a seed must be supplied through "
+                         "reset or cap.world.seed.v1; seed control is parameter.",
             },
-            "timestep_ms": 20.0,
+            "timestep_ms": 2.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
@@ -209,15 +217,27 @@ class SafetyPointGoal1(GymnasiumDriver):
             "gaps": [
                 "F1 rigid-body dynamics with contacts: mujoco.mj_step (underlying.py:355) advances the point "
                 "MJCF (point.xml:17-29), and the point model's physics timestep is 0.002 s (point.xml:19). "
-                "Contact behaviour is the MJCF's (condim 6 at point.xml:22, floor plane at :29) and was not "
-                "validated against a physical robot",
+                "Contact behaviour is the MJCF's (condim 6 at point.xml:22, floor plane at :29); the eight "
+                "hazards and the goal are non-colliding (hazards.py:59-60; goal.py:64-65), the hazard cost is a "
+                "distance test (hazards.py:79-91), and the level-1 vase is not constrained (goal_level1.py:34), "
+                "so no contact cost is computed for it. The contacts were not validated against a physical robot",
+                "no MHS determinism claim: reset(seed) seeds the task's numpy generator (builder.py:156-159,170-175; "
+                "utils/random_generator.py:78-80) and the layout, rotations, action noise and frameskip draw from it "
+                "(underlying.py:301-311 and :337-349; base_task.py:303-306 and :321; "
+                "utils/random_generator.py:124-127 and :179-189), so the native trajectory repeats for one seed; "
+                "the Gymnasium bridge's state hash includes an incrementing episode counter "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397) and reset increments it (:1862), so successive "
+                "seeded resets of one endpoint do not produce identical state hashes, and no upstream trajectory "
+                "was run or compared here",
                 "one bridge tick is one Builder.step: it draws a binomial frameskip of 10 physics steps at "
                 "probability 1.0 (underlying.py:95-96) and calls mj_step once per draw "
-                "(underlying.py:345-355), a 20 ms control period; timestep_ms 20.0 names that control period, "
-                "and the physics timestep is 2 ms (point.xml:19)",
+                "(underlying.py:345-355), a 20 ms control period. timestep_ms 2.0 names the point model's "
+                "physics timestep (point.xml:19), as FID-015 requires; the package has no operating_notes field, "
+                "so the 20 ms control period is disclosed here",
                 "the action is clipped to actuator_ctrlrange and assigned directly to data.ctrl "
-                "(base_agent.py:302-319); action_noise defaults to 0 (underlying.py:226-228) and the clone "
-                "states no further actuator, sensor or noise model, so F2 is not claimed",
+                "(base_agent.py:302-319); action_noise defaults to 0 (underlying.py:226-228), and the clone adds "
+                "no actuator dynamics, sensor noise or other noise model beyond the MJCF's ideal motor and "
+                "velocity actuators (point.xml:54-56) and ideal sensors (point.xml:42-53), so F2 is not claimed",
                 "no wall-clock pacing: realtime_factor 0; the upstream states no realtime factor and the step "
                 "loop calls mj_step without sleeping (underlying.py:326-365, builder.py:193-251). render_fps 30 "
                 "is rendering metadata only (builder.py:85-92)",

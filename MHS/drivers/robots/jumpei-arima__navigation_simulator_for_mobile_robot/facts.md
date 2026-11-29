@@ -53,9 +53,9 @@ states no realtime factor; `step` never sleeps), clock `lockstep`, reset `partia
 parameters and episode flags at `nsmr/envs/NsmrGymEnv.py:53-60` but not `NSMR.pre_action`, initialized at
 `nsmr/envs/nsmr.py:35` and updated at `:77`, nor numpy's random stream), and no snapshot or restore (the class has
 reset, step, render, close and seed at `nsmr/envs/NsmrGymEnv.py:53-115` and no get_state/set_state). Its gaps state
-the kinematic/2D limits, the raycast sensor and stochastic noise model, the unvalidated actuator model, the absent
-wall-clock timing, the partial reset, the bundled default robot and simple_map deployment, and that no physical
-device was compared.
+the kinematic/2D limits, the raycast sensor and stochastic noise model, the simplified unvalidated actuator model,
+the absent simulation wall-clock pacing (the 50 fps video metadata and 20-ray render skip are render-only), the
+partial reset, the bundled default robot and simple_map deployment, and that no physical device was compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

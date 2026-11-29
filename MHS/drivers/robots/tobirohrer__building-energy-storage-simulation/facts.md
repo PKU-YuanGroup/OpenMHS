@@ -53,11 +53,14 @@ arrays, and that it was never compared with the upstream environment.
   physics engine is stepped.
 - fidelity level F0: analytic energy accounting with one state of charge, no forces, contacts, actuator or sensor
   dynamics (`environment.py:104-110`, `building_simulation.py:86-97`).
-- determinism `exact` with `seed_control` `none`: `reset` accepts `seed` and `options` but never reads them
+- determinism `none` with `seed_control` `none`: `reset` accepts `seed` and `options` but never reads them
   (`environment.py:61-77`), and the served constructor leaves `randomize_start_time_step` and
-  `randomize_forecasts_in_observation` at their False defaults (`environment.py:31-32`), so the served path draws no
-  random number. The optional random start (`environment.py:74-76`) and forecast noise (`environment.py:136-144`) use
-  numpy's global generator and are not seed-controlled.
+  `randomize_forecasts_in_observation` at their False defaults (`environment.py:31-32`), so the native served path
+  draws no random number and its state and actions repeat. The optional random start (`environment.py:74-76`) and
+  forecast noise (`environment.py:136-144`) use numpy's global generator and are not seed-controlled. The Gymnasium
+  bridge's state hash includes an incrementing episode counter (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397` and
+  `:1862`), so successive resets of one endpoint do not produce identical state hashes; no whole-path replay equality
+  is claimed and no upstream trajectory was run or compared.
 - `timestep_ms` 0: the source states no duration for one time step; a step consumes one row of the load, solar and
   price profiles and increments `step_count` (`building_simulation.py:86-96`).
 - `realtime_factor` 0 and clock `lockstep`: a step is a direct call with no sleep or wall-clock pacing
@@ -68,8 +71,9 @@ arrays, and that it was never compared with the upstream environment.
 - `snapshot_restore` false: `Environment` exposes `reset` (`environment.py:61`) and `step` (`environment.py:79`) and no
   `get_state`/`set_state`.
 
-The sim gaps say the model is analytic energy accounting only, that the source states no step duration, that render is
-a no-op, that snapshot and restore are not offered, and that no physical device was modelled or compared.
+The sim gaps say the model is analytic energy accounting only, that the source states no step duration and no
+whole-path replay hash equality (the Gymnasium bridge's state hash counts an incrementing episode), that render is a
+no-op, that snapshot and restore are not offered, and that no physical device was modelled or compared.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

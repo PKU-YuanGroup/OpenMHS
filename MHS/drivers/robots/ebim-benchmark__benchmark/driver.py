@@ -131,26 +131,31 @@ class CableRoutingWorld(MujocoDriver):
     #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend paragraph).
     #: A backend that ``backends`` does not name (``sim``) leaves ``native`` None, so the MujocoBridge imports the real
     #: ``mujoco`` library and advances the same file with ``mujoco.mj_step`` (session.py:153).  Each value cites the
-    #: upstream line that states it at the pinned commit; where the clone states nothing, the gaps say so rather than
-    #: inventing a value.  The fake backend's separate F0 contract is the class-level ``fidelity`` above.
+    #: upstream line at the pinned commit where the upstream states it, or the SDK bridge line where the bridge owns
+    #: the behaviour; where neither source states a value, the gaps say so rather than inventing one.  The fake
+    #: backend's separate F0 contract is the class-level ``fidelity`` above.
     fidelity_by_backend = {
         "sim": {
             # Engine: mujoco is the library the upstream imports (session.py:13) and steps (session.py:153); the model
             # is <mujoco model="full_robot_board_cable_routing"> (duo_full_scene_grasp.xml:2), loaded with
-            # mujoco.MjModel.from_xml_path (scene.py:29), and the task environment pins mujoco==3.9.0
-            # (environment.yml:20).
+            # mujoco.MjModel.from_xml_path (scene.py:29).  The upstream environment pins mujoco==3.9.0
+            # (environment.yml:20); the served sim environment resolves mujoco==3.17.0 (sim.lock.json:38).  The
+            # bridge loads the model with MjModel.from_xml_path (MHS/sdk/src/mhs/bridge/mujoco.py:164) and steps it
+            # with mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:568).
             "engine": "mujoco:full_robot_board_cable_routing (mujoco.mj_step on duo_full_scene_grasp.xml)",
-            # F1: mj_step integrates the model's rigid bodies and contacts.  The model declares contact and equality
-            # sections (duo_full_scene_grasp.xml:1010-1028) and the elasticity cable plugin (:3-4, :949-957).  Not F2:
-            # the model declares no <sensor> block and no noise model, and the bridge serves only time/qpos/qvel/ctrl.
+            # F1: mj_step integrates the model's rigid bodies and contacts.  The model declares contact-enabled
+            # geoms (duo_full_scene_grasp.xml:956) and its contact and equality sections (:1010-1028), and uses the
+            # elasticity cable plugin (:3-4, :949-957).  Not F2: the model declares no <sensor> block and no noise
+            # model, and the bridge publishes state, not sensor modalities.
             "fidelity_level": "F1",
             "determinism": {
                 # The only seeding code in the clone is the optional board randomization: make_random_tier2_config
                 # draws from np.random.default_rng(seed) (mnet_board.py:96) and --randomize-seed defaults to None,
                 # "different every run" (cli.py:194), applied only when --randomize-board is set (session.py:94-97).
                 # The served bridge does not run that randomization, and its reset ignores cap.world.reset.v1's seed
-                # (it calls mj_resetData + mj_forward).  The clone states no determinism claim for the MJCF physics,
-                # so the contract makes none.
+                # (it calls mj_resetData + mj_forward, MHS/sdk/src/mhs/bridge/mujoco.py:526-527).  The bridge's world
+                # capabilities declare determinism "none" (MHS/sdk/src/mhs/bridge/mujoco.py:445), and the clone
+                # states no determinism claim for the MJCF physics, so the contract makes none.
                 "kind": "none",
                 "seed_control": "none",
                 "notes": "the clone states no determinism claim or seed control for the MJCF physics. Its only random "
@@ -159,38 +164,44 @@ class CableRoutingWorld(MujocoDriver):
                          "(cli.py:194), and is applied only when --randomize-board is set (session.py:94-97). The "
                          "served bridge does not run that randomization, and its reset restores the model defaults "
                          "with mj_resetData and ignores cap.world.reset.v1's seed, so no seed selects or replays a "
-                         "trajectory. MuJoCo repeats a fixed run, but the clone does not state it",
+                         "trajectory. The bridge's world capabilities declare determinism 'none', so no determinism "
+                         "or replay claim is made",
             },
-            # The served bridge reads the model's <option timestep="0.0005"> (duo_full_scene_grasp.xml:7), so one
-            # tick is 0.5 ms.  The upstream TeleopSession overrides that value from the CLI (desktop 0.001 s,
-            # cli.py:228; VR 0.002 s, cli.py:249); the served raw model does not apply that override (see gaps).
+            # The served bridge reads the model's <option timestep="0.0005"> (duo_full_scene_grasp.xml:7) into
+            # model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:179-181), so one tick is 0.5 ms.  The upstream
+            # TeleopSession overrides that value from the CLI (0.001 s for desktop/gello/ros_teleop, cli.py:228, :268,
+            # :304; 0.002 s for VR, cli.py:249); the served raw model does not apply that override (see gaps).
             "timestep_ms": 0.5,
-            # The served bridge calls mj_step as fast as the caller steps and does not sleep; realtime_factor 0 is
-            # FID-013's "not wall-clock paced".  The upstream run loop paces itself at LOOP_HZ = 500 (config.py:76)
-            # and sleeps to the loop period (run_desktop.py:473-475); this raw-world driver does not serve that loop.
+            # The served bridge calls mj_step in a plain loop with no sleep (MHS/sdk/src/mhs/bridge/mujoco.py:564-569),
+            # so realtime_factor 0 is FID-013's "not wall-clock paced".  The upstream run loop paces itself at
+            # LOOP_HZ = 500 (config.py:76) and sleeps to the loop period (run_desktop.py:473-475); this raw-world
+            # driver does not serve that loop.
             "realtime_factor": 0,
-            # Simulated time advances only inside the served mj_step (session.py:153); the model declares no clock.
+            # Simulated time advances only inside the bridge's mj_step loop (MHS/sdk/src/mhs/bridge/mujoco.py:564-569),
+            # which is the upstream step call (session.py:153); the model declares no clock.
             "clock": "lockstep",
-            # The served bridge's reset is mj_resetData + mj_forward, restoring the full model defaults.  The
-            # upstream TeleopSession instead resets to the "home" keyframe (session.py:53-56) and re-lays the cable
-            # and arm poses (session.py:57 and later); see gaps.
+            # The served bridge's reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-528),
+            # restoring the full model defaults.  The upstream TeleopSession instead resets to the "home" keyframe
+            # (session.py:53-56) and re-lays the cable and arm poses (session.py:57 and later); see gaps.
             "reset": "full",
-            # The real mujoco module provides mj_getState/mj_setState/mj_stateSize (sim.lock.json resolves
-            # mujoco==3.17.0), so the bridge restores mjSTATE_INTEGRATION.  The clone states nothing about
-            # snapshot/restore; see gaps.
+            # The real mujoco module provides mj_getState/mj_setState/mj_stateSize (sim.lock.json:38 resolves
+            # mujoco==3.17.0), so the bridge restores mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:608-617,
+            # :785-796).  The clone states nothing about snapshot/restore; see gaps.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics with contacts only: mj_step integrates the model's bodies and the contact and "
-                "equality sections (duo_full_scene_grasp.xml:1010-1028) with its position and velocity actuators "
+                "F1 rigid-body dynamics with contacts only: mj_step integrates the model's bodies and contact-enabled "
+                "geoms (duo_full_scene_grasp.xml:956) and its contact and equality sections "
+                "(duo_full_scene_grasp.xml:1010-1028) with its position and velocity actuators "
                 "(duo_full_scene_grasp.xml:1030-1060). The model declares no <sensor> block and no noise model, and "
-                "the bridge publishes only time/qpos/qvel/ctrl, so F2 is not claimed; contact, friction, inertia and "
-                "actuator parameters are the model's and were not compared with a physical robot",
+                "the bridge publishes state, not sensor modalities, so F2 is not claimed; contact, friction, inertia "
+                "and actuator parameters are the model's and were not compared with a physical robot",
                 "no physical device was compared: the upstream simulates a mobile dual-arm Franka FR3 platform with "
                 "Robotiq 2F-85 grippers and a deformable cable (README.md:38-42), and F3 is not claimed for any of "
                 "them; no hardware was attached or run",
                 "the served reset is the SDK bridge's mj_resetData + mj_forward (full model defaults), not the upstream "
                 "TeleopSession reset: the clone resets to the \"home\" keyframe (session.py:53-56) and then lays out "
-                "the cable (session.py:57), arm ready poses and spawn placement (session.py:100-115); those task-level "
+                "the cable (session.py:57), sets the arm ready poses (session.py:87-89), places the base at the board "
+                "(session.py:99-111) and seeds the arms and opens the grippers (session.py:113-115); those task-level "
                 "initial states are not applied",
                 "the served step is only the bridge's data.ctrl write and mj_step: the upstream step_once applies the "
                 "grasp servo and clip guide before mj_step and the cable linear-speed cap and pose refresh after it "
@@ -199,6 +210,10 @@ class CableRoutingWorld(MujocoDriver):
                 "timestep_ms 0.5; the upstream TeleopSession overrides it from its CLI, default 0.001 s for "
                 "desktop/gello/ros_teleop (cli.py:228, :268, :304) and 0.002 s for VR (cli.py:249), and this "
                 "raw-world driver does not apply that override",
+                "the served bridge loads the raw MJCF with MjModel.from_xml_path and does not apply the upstream "
+                "scene.load_model model-level overrides: the upstream default actuator base control disables "
+                "wheel-ground collision for the caster and drive geoms (scene.py:30-33, 43-59), so those contacts are "
+                "present in the served model; the CLI timestep override is not applied (see the timing gap)",
                 "no wall-clock pacing: realtime_factor 0 (FID-013). The served bridge calls mj_step as fast as the "
                 "caller steps and never sleeps. The upstream run loop instead paces itself at LOOP_HZ = 500 "
                 "(config.py:76) and sleeps to its loop period (run_desktop.py:473-475); this driver does not serve "
@@ -207,15 +222,15 @@ class CableRoutingWorld(MujocoDriver):
                 "the clone states no determinism claim or seed control for the MJCF physics: its only seeding code is "
                 "the optional --randomize-board draw from np.random.default_rng(seed) (mnet_board.py:96) whose "
                 "--randomize-seed defaults to None, a different draw every run (cli.py:194), applied only when "
-                "--randomize-board is set (session.py:94-97); the served bridge does not run that randomization, and "
-                "its reset ignores cap.world.reset.v1's seed. MuJoCo repeats a fixed run, but the clone does not "
-                "state it",
+                "--randomize-board is set (session.py:94-97); the served bridge does not run that randomization, "
+                "its reset ignores cap.world.reset.v1's seed, and the bridge's world capabilities declare determinism "
+                "'none'; no seed selects or replays the served trajectory",
                 "snapshot/restore is the SDK bridge's MuJoCo integration-state codec (mj_getState/mj_setState, "
-                "mujoco==3.17.0 in sim.lock.json), not an upstream feature: the clone states nothing about snapshots, "
+                "mujoco==3.17.0 in sim.lock.json:38), not an upstream feature: the clone states nothing about snapshots, "
                 "and the codec does not certify callbacks, plugins, RNG or hardware fidelity",
-                "no rendering, camera or image stream is exposed, and the keyboard, gamepad, VR, GELLO and ROS 2 "
-                "teleoperation layers, the mnet board randomization and scoring, and the 3DMax room are not served",
-                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",
+                "no rendering, camera or image stream is exposed, so the model's visual-only 3DMax room "
+                "(duo_full_scene_grasp.xml:959-960) is not visible; the keyboard, gamepad, VR, GELLO and ROS 2 "
+                "teleoperation layers, and the mnet board randomization and scoring, are not served",
             ],
         },
     }

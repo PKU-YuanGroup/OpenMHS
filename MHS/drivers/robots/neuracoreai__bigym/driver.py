@@ -173,8 +173,9 @@ class DrawerTopOpen(GymnasiumDriver):
     #: The real simulator's own contract (G5, MHS/spec/05-fidelity.md).  The sim backend opens the installed
     #: ``bigym.envs.cupboards:DrawerTopOpen`` with ``JointPositionActionMode(floating_base=True, absolute=False)``
     #: (``_build_sim_env`` above; ``action_mode`` is required at ``bigym/bigym_env.py:53-55`` and the two flags are
-    #: the defaults at ``bigym/action_modes.py:188-194``).  Every value below is cited to the pinned commit
-    #: (14beb30318ad14c5d6723175c2ee2281129792af); where the upstream states no constant, the gap says so.
+    #: the defaults at ``bigym/action_modes.py:188-194``).  Every upstream value below is cited to the pinned
+    #: commit (14beb30318ad14c5d6723175c2ee2281129792af); bridge-owned behavior is cited to the SDK, and where the
+    #: upstream states no constant, the gap says so.
     #:
     #: engine: MuJoCo.  ``bigym/bigym_env.py:8`` imports ``mujoco``; ``:100`` constructs ``Mojo(...,
     #: timestep=PHYSICS_DT)``; ``bigym/action_modes.py:90`` says the action mode step is responsible for calling
@@ -182,16 +183,23 @@ class DrawerTopOpen(GymnasiumDriver):
     #: ``bigym/action_modes.py:250`` and the remaining substeps call it at ``bigym/bigym_env.py:471``, with
     #: ``mujoco.mj_rnePostConstraint`` at ``:472``.
     #: fidelity_level: F1.  The upstream steps the loaded MuJoCo model (same lines) and simulates rigid bodies with
-    #: contacts; it defines no separate actuator, sensor or noise model, so F2 is not claimed.
-    #: determinism: seeded, seed_control parameter.  ``reset(seed)`` calls ``_update_seed``
+    #: contacts; the MJCF declares the actuators and the upstream defines no sensor or noise model, and no actuator
+    #: parameter was validated, so F2 is not claimed.
+    #: determinism: none, seed_control parameter.  ``reset(seed)`` calls ``_update_seed``
     #: (``bigym/bigym_env.py:392-406``), which records the seed and calls ``np.random.seed``
-    #: (``bigym/bigym_env.py:371-390``); ``cap.world.seed.v1`` stores the seed of the next reset.  A reset without a
-    #: seed uses the constructor's ``start_seed``, drawn from numpy when it is None (``bigym/bigym_env.py:84-88``),
-    #: so only a seeded reset gives a reproducible episode.  The upstream makes no bit-identical cross-platform
-    #: claim.
+    #: (``bigym/bigym_env.py:371-390``); ``cap.world.seed.v1`` stores the seed of the next reset.  The constructor
+    #: draws ``start_seed`` from numpy when it is None (``:84-88``) and ``_update_seed`` draws the next seed before
+    #: reseeding (``:387-390``), so only a seeded reset is reproducible from that seed.  ``DrawerTopOpen`` adds no
+    #: reset randomness (``bigym/envs/cupboards.py:34-38``) and the step path draws no random number, so the native
+    #: trajectory repeats for one seed; no seeded MHS determinism is claimed because the Gymnasium bridge's state
+    #: hash includes an incrementing episode counter (``MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397``) and
+    #: ``reset`` increments it (``:1862``), so successive seeded resets of one endpoint do not produce identical
+    #: state hashes.  The upstream makes no bit-identical cross-platform claim, and no upstream trajectory was run
+    #: or compared here.
     #: timestep_ms: 2.0.  ``PHYSICS_DT = 0.002`` s (``bigym/bigym_env.py:28``) is the Mojo timestep
-    #: (``bigym/bigym_env.py:100``).  ``CONTROL_FREQUENCY_MAX`` is 500 Hz (``:25``), the constructor default is
-    #: ``CONTROL_FREQUENCY_MAX`` (``:59``) and one control call takes
+    #: (``bigym/bigym_env.py:100``); the wrapper writes that argument into the MJCF ``option.timestep`` before
+    #: compiling (mojo-mujoco-wrapper 0.1.1, the version resolved in ``sim.lock.json``).  ``CONTROL_FREQUENCY_MAX``
+    #: is 500 Hz (``:25``), the constructor default is ``CONTROL_FREQUENCY_MAX`` (``:59``) and one control call takes
     #: ``int(np.round(CONTROL_FREQUENCY_MAX / control_frequency))`` substeps (``:96-98``): the default control
     #: period is one 2 ms physics step.  timestep_ms names the physics timestep (FID-015), not a measured duration.
     #: realtime_factor: 0 and clock lockstep.  ``step`` runs its substeps synchronously when it is called
@@ -208,14 +216,20 @@ class DrawerTopOpen(GymnasiumDriver):
             "engine": "mujoco:bigym.envs.cupboards.DrawerTopOpen",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset(seed) records the seed and calls np.random.seed (bigym/bigym_env.py:371-390, "
                          ":392-406), and cap.world.seed.v1 stores the seed of the next reset, so seed_control is "
-                         "parameter. A reset without a seed uses the constructor's start_seed, drawn from numpy when "
-                         "it is None (bigym/bigym_env.py:84-88), so only a seeded reset gives a reproducible "
-                         "episode. DrawerTopOpen adds no reset randomness (bigym/envs/cupboards.py:34-38); the "
-                         "upstream makes no bit-identical cross-platform claim.",
+                         "parameter. The constructor draws start_seed from numpy when none is supplied (:84-88) "
+                         "and _update_seed draws the next seed before reseeding (:387-390), so only a seeded reset "
+                         "is reproducible from that seed. DrawerTopOpen adds no reset randomness "
+                         "(bigym/envs/cupboards.py:34-38) and the served step path draws no random number, so the "
+                         "native trajectory repeats for one seed; no seeded MHS determinism is claimed because "
+                         "the Gymnasium bridge's state hash includes an incrementing episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397) and reset increments it (:1862), so "
+                         "successive seeded resets of one endpoint do not produce identical state hashes. The "
+                         "upstream makes no bit-identical cross-platform claim, and no upstream trajectory was "
+                         "run or compared here.",
             },
             "timestep_ms": 2.0,
             "realtime_factor": 0,
@@ -223,16 +237,26 @@ class DrawerTopOpen(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "contact and actuator fidelity are MuJoCo's and are not claimed beyond the engine: the step runs "
-                "the loaded MuJoCo model through self._mojo.step (bigym/action_modes.py:250, "
-                "bigym/bigym_env.py:471-472), and the upstream defines no separate actuator, sensor or noise "
-                "model, so F2 is not claimed",
-                "no physical device was compared: DrawerTopOpen is a simulated benchmark task (README.md:82), and "
-                "this contract was not validated against a real H1, cabinet, gripper or measured trajectory, so "
-                "F3 is not claimed",
-                "no wall-clock pacing: realtime_factor 0; the upstream states no pacing constant and step runs "
-                "round(500/control_frequency) physics substeps synchronously when called "
-                "(bigym/bigym_env.py:25-28, :95-98, :420-447, :466-472)",
+                "contact and actuator fidelity are the loaded MJCF's and are not validated: the step runs the "
+                "loaded MuJoCo model through self._mojo.step (bigym/action_modes.py:250, "
+                "bigym/bigym_env.py:471-472); the H1 model declares direct motor actuators "
+                "(bigym/envs/xmls/h1/h1.xml:204-223), the floating base inserts MuJoCo position actuators "
+                "(bigym/robots/floating_base.py:62-79) and the gripper uses a general actuator "
+                "(bigym/envs/xmls/robotiq_2f85/2f85.xml:163-165), but no actuator gain, limit or contact "
+                "parameter was validated and the upstream defines no sensor or noise model, so F2 is not claimed",
+                "no MHS determinism claim: reset(seed) seeds numpy's global generator "
+                "(bigym/bigym_env.py:371-390) and DrawerTopOpen adds no reset randomness "
+                "(bigym/envs/cupboards.py:34-38), so the native trajectory repeats for one seed, but the "
+                "Gymnasium bridge's state hash includes an incrementing episode counter "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397) and reset increments it (:1862), so successive "
+                "seeded resets of one endpoint do not produce identical state hashes; no whole-path replay "
+                "equality is claimed and no upstream trajectory was run or compared here",
+                "no physical device was compared: the served task is the upstream BiGym benchmark environment "
+                "(README.md:14-17), and this contract was not validated against a real H1, cabinet, gripper or "
+                "measured trajectory, so F3 is not claimed",
+                "no wall-clock pacing: realtime_factor 0; step runs round(500/control_frequency) physics "
+                "substeps synchronously when called and contains no sleep (bigym/bigym_env.py:25, :95-98, "
+                ":420-447, :466-472)",
                 "snapshot and restore are not offered: the environment lifecycle is reset, step and close "
                 "(bigym/bigym_env.py:392, :420, :498) and it defines no get_state/set_state; BaseCabinet's "
                 "get_state/set_state (bigym/envs/props/cabintets.py:21-28) cover one prop, not the world",

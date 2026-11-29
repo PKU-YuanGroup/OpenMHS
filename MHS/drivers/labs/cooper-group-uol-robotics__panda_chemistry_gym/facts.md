@@ -50,7 +50,8 @@ out and that it was not compared with the upstream environment.
 from Python's global random at `Capping_Task.py:11,172-173` and the constructor calls `reset()` without a seed at
 `core.py:232`), physics timestep 2 ms with 50 substeps and a 100 ms control interval (`pybullet.py:38-40,46-54`),
 `realtime_factor` 0 (step does not sleep, `pybullet.py:51-54`; only human rendering sleeps, `pybullet.py:117-119`),
-clock `lockstep`, reset `full` (`core.py:269-274`, `panda.py:95-99`, `Capping_Task.py:169-188`) and no
+clock `lockstep`, reset `full` (`core.py:269-274`, `panda.py:95-99`, `Capping_Task.py:169-188`; the reset
+repositions the robot and task but does not call `resetSimulation` or rewind the PyBullet clock) and no
 snapshot/restore (the upstream's `save_state`/`restore_state` are PyBullet state ids, `core.py:276-287` and
 `pybullet.py:60-75`, not the bridge's JSON checkpoint). Its gaps say the real simulator does not model actuator or
 sensor dynamics, is not wall-clock paced, does not expose rendering through the `cap.world.*` classes, and was not

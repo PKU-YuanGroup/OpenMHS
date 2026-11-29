@@ -150,12 +150,14 @@ class Go2ParkourScene(MujocoDriver):
     #: The REAL simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the fidelity_by_backend
     #: paragraph).  A backend that ``backends`` does not name (``sim``) leaves ``native`` None, so MujocoBridge
     #: imports the pinned ``mujoco`` library (sim.lock.json resolves mujoco==3.17.0) and steps the served
-    #: go2_parkour_scene.xml with ``mujoco.mj_step``.  Every value cites the upstream line that states it; where the
-    #: clone states nothing, the gaps say so instead of inventing a value.
+    #: go2_parkour_scene.xml with ``mujoco.mj_step``.  Every value cites the upstream line or the SDK bridge line
+    #: that states it; where neither states it, the gaps say so instead of inventing a value.
     fidelity_by_backend = {
         "sim": {
-            # Engine: the upstream loads the MJCF with mujoco.MjModel.from_xml_path and builds MjData
-            # (go2_mujoco_env.py:215-216), then advances it with mujoco.mj_step (:873).
+            # Engine: the served file is an MJCF model (go2_parkour_scene.xml:1); MujocoDriver hands it to the SDK's
+            # MujocoBridge, which loads it with mujoco.MjModel.from_xml_path and MjData and advances it with
+            # mujoco.mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:164-172 and :568); the upstream environment does the
+            # same (go2_mujoco_env.py:215-216 and :873).
             "engine": "mujoco:go2_parkour_scene (mujoco.mj_step on training/envs/go2_parkour_scene.xml)",
             # F1: MuJoCo integrates the articulated rigid-body Go2 and its contacts.  The scene has inertial bodies
             # and joints (go2_parkour_scene.xml:23-161), a floor and obstacle geoms with contact parameters
@@ -164,66 +166,87 @@ class Go2ParkourScene(MujocoDriver):
             # is claimed, so F2 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
-                # Go2MujocoEnv.reset(seed=...) calls gymnasium.Env.reset(seed), which seeds self.np_random
-                # (go2_mujoco_env.py:799-800), and every random draw of the environment uses that generator: the
-                # command (:816, :591-593), domain randomisation (:705-712), reset leg-joint noise (:833), the push
-                # (:725-726) and the reach target (:657-663).  The upstream reset accepts a seed on every call, so
-                # seed_control is parameter.
-                "kind": "seeded",
-                "seed_control": "parameter",
-                "notes": "Go2MujocoEnv.reset(seed=...) seeds self.np_random through gymnasium.Env.reset "
-                         "(go2_mujoco_env.py:799-800); the environment draws its command (:816, :591-593), domain "
-                         "randomisation (:705-712), reset leg-joint noise (:833), push (:725-726) and reach target "
-                         "(:657-663) from it, so one seed and one action sequence repeat the upstream trajectory. "
-                         "This driver's sim backend steps the model directly and its reset is the bridge's "
-                         "mj_resetData + mj_forward, which does not call Go2MujocoEnv.reset and does not apply those "
-                         "draws; the seeded contract is the upstream environment's (see gaps). The family serves "
-                         "step and reset only, not cap.world.seed.v1",
+                # The served sim backend is the SDK's MujocoBridge, not Go2MujocoEnv: reset is mj_resetData +
+                # mj_forward (:526-527) and step is mj_step (:568), neither of which draws a random number.  The
+                # bridge stores a configured seed as state metadata and its reset input is accepted only for the
+                # class contract; the reset does not use it (:529, and the "MuJoCo reset has no seed control" check
+                # at :690-691).  The upstream Go2MujocoEnv.reset(seed=...) path (:799-800) and its command,
+                # domain-randomisation, push and reach draws (:591-593, :705-712, :725-726, :833, :657-663) are not
+                # served, so a seed does not select a different trajectory here.  No replay/determinism test
+                # established bit-identical MHS state hashes, and the bridge advertises determinism "none" for step
+                # and reset (:444-460), so no exact or seeded claim is made.
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the served sim backend is the SDK's MujocoBridge, not Go2MujocoEnv: its reset is "
+                         "mj_resetData + mj_forward and its step is mj_step, and neither draws a random number "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:526-529, :568). The bridge publishes a configured seed "
+                         "as state metadata, and its reset accepts a seed only for the class contract without using "
+                         "it (the SDK records that a MuJoCo reset has no seed control). The upstream "
+                         "Go2MujocoEnv.reset(seed=...) path that seeds self.np_random (go2_mujoco_env.py:799-800) "
+                         "and its command, domain-randomisation, push and reach draws (go2_mujoco_env.py:591-593, "
+                         ":705-712, :725-726, :833, :657-663) are not served, so a seed does not select a different "
+                         "trajectory here. No replay or determinism test established bit-identical MHS state hashes, "
+                         "and the bridge advertises determinism 'none' for step and reset, so no exact or seeded "
+                         "claim is made.",
             },
-            # SIM_DT is 0.005 s (go2_mujoco_env.py:78) and is assigned to model.opt.timestep (:217); the served scene
-            # states the same <option timestep=0.005> (go2_parkour_scene.xml:4).  CTRL_DECIMATION is 4 (:79) and
-            # CTRL_DT is SIM_DT * CTRL_DECIMATION (:80), so the upstream control period is 20 ms while the physics
-            # timestep named here is 5 ms (FID-015).
+            # The served bridge reads model.opt.timestep from the scene's <option timestep="0.005">
+            # (go2_parkour_scene.xml:4) and publishes 5 ms (MHS/sdk/src/mhs/bridge/mujoco.py:180-181, :496).  The
+            # upstream environment independently sets the same value from SIM_DT=0.005 s (go2_mujoco_env.py:78,
+            # :217); CTRL_DECIMATION is 4 (:79) and CTRL_DT is SIM_DT * CTRL_DECIMATION (:80), so the upstream
+            # control period is 20 ms while the physics timestep named here is 5 ms (FID-015).
             "timestep_ms": 5.0,
             # The upstream step calls mj_step synchronously and never sleeps; only render_mode human blocks
-            # (go2_mujoco_env.py:871-873 and :892-893).  The SDK bridge does not pace either, so 0.
+            # (go2_mujoco_env.py:871-873 and :892-893).  The SDK bridge does not pace either (mujoco.py:564-570),
+            # so 0.
             "realtime_factor": 0,
             # Simulated time advances only inside the served step's mj_step; there is no background clock
-            # (go2_mujoco_env.py:871-873).
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:564-570; go2_mujoco_env.py:871-873).
             "clock": "lockstep",
-            # The bridge's reset is mj_resetData + mj_forward, restoring the full model defaults.  The upstream
-            # environment reset also calls mj_resetData (:824) and mj_forward (:836) before its randomisation.
+            # The bridge's reset is mj_resetData + mj_forward, restoring the full model defaults
+            # (MHS/sdk/src/mhs/bridge/mujoco.py:524-529).  The upstream environment reset also calls mj_resetData
+            # (:824) and mj_forward (:836) before its randomisation.
             "reset": "full",
             # The pinned mujoco (sim.lock.json resolves mujoco==3.17.0) provides mj_getState/mj_setState/mj_stateSize,
-            # so the bridge restores mjSTATE_INTEGRATION.  The clone states nothing about snapshots.
+            # so the bridge restores mjSTATE_INTEGRATION (MHS/sdk/src/mhs/bridge/mujoco.py:608-615, :785-810).  The
+            # clone states nothing about snapshots.
             "snapshot_restore": True,
             "gaps": [
-                "F1 rigid-body dynamics only: MuJoCo integrates the MJCF and its contacts (go2_mujoco_env.py:871-873; "
-                "go2_parkour_scene.xml:8, :13, :17-20). The upstream Go2MujocoEnv observation (76 values, "
-                "go2_mujoco_env.py:70), reward, curriculum, domain randomisation (:705-712), push (:717-727) and "
-                "rendering (:908-917) are not part of the cap.world.* contract served here, which exposes only the "
-                "raw ctrl and the bridge's time/qpos/qvel state; no observation noise model is served, so F2 is not "
-                "claimed",
+                "F1 rigid-body dynamics only: the served bridge integrates the MJCF and its contacts with mj_step "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:568; go2_parkour_scene.xml:8, :13, :17-20). The upstream "
+                "Go2MujocoEnv observation (76 values, go2_mujoco_env.py:70), reward, curriculum, domain randomisation "
+                "(:705-712), push (:717-727) and rendering (:908-917) are not part of the cap.world.* contract served "
+                "here, which exposes only the raw ctrl and the bridge's time/qpos/qvel state (mujoco.py:446-462, "
+                ":475-478); no observation noise model is served, so F2 is not claimed",
                 "the served model is the card's models[0], training/envs/go2_parkour_scene.xml, while the upstream "
                 "entry class loads training/envs/go2_scene.xml (go2_mujoco_env.py:11); both carry the same robot, arm "
                 "and actuator block, but the flat training scene is not served",
                 "the parkour hurdles and platforms are parked at z -5 in the file (go2_parkour_scene.xml:15-20) and "
-                "the parkour environment rewrites their position and size at reset; this driver serves the file as "
-                "written and does not run that environment reset, so the terrain is not rewritten",
+                "Go2MujocoParkourEnv rewrites their position and size at reset (go2_mujoco_parkour_env.py:25, "
+                ":66-71, :85-134); this driver serves the file as written and does not run that environment reset, "
+                "so the terrain is not rewritten",
                 "the served reset is the bridge's mj_resetData + mj_forward on the model, not Go2MujocoEnv.reset "
                 "(go2_mujoco_env.py:799-860): the upstream curriculum update (:802-823), command/gait/reach sampling "
                 "(:816-840), domain randomisation (:825, :705-712), leg-joint noise (:833), ctrl defaults (:835) and "
-                "initial pose (:827-834) are not applied.  The seeded determinism cited above is that environment's; "
-                "this driver's reset does not apply the seed draws",
-                "timestep_ms 5.0 is the physics step from SIM_DT=0.005 s (go2_mujoco_env.py:78) assigned to "
-                "model.opt.timestep (:217) and stated by the scene (go2_parkour_scene.xml:4).  Upstream applies one "
-                "action for CTRL_DECIMATION=4 physics steps, a 20 ms control period (go2_mujoco_env.py:79-80 and "
-                ":871-873); this driver's step takes an explicit ticks count and runs one mj_step per tick, so the "
-                "caller chooses the control period",
+                "initial pose (:827-834) are not applied. The served reset also ignores its seed input (the bridge "
+                "has no seed control), so the upstream seeded draws are absent and the served determinism is 'none', "
+                "not the upstream environment's seeded trajectory",
+                "timestep_ms 5.0 is the served scene's <option timestep=\"0.005\"> (go2_parkour_scene.xml:4), which "
+                "the bridge reads from model.opt.timestep (MHS/sdk/src/mhs/bridge/mujoco.py:180-181, :496); the "
+                "upstream environment independently sets the same value from SIM_DT=0.005 s (go2_mujoco_env.py:78, "
+                ":217). Upstream applies one action for CTRL_DECIMATION=4 physics steps, a 20 ms control period "
+                "(go2_mujoco_env.py:79-80 and :871-873); this driver's step takes an explicit ticks count and runs one "
+                "mj_step per tick, so the caller chooses the control period",
                 "no wall-clock pacing: realtime_factor 0; the served step runs mj_step synchronously "
-                "(go2_mujoco_env.py:871-873) and only the human renderer blocks (:892-893)",
-                "snapshot/restore is the SDK bridge's MuJoCo integration-state codec, not a model feature; it does "
-                "not certify callbacks, plugins, RNG or hardware fidelity",
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:564-570) and upstream only the human renderer blocks "
+                "(go2_mujoco_env.py:892-893)",
+                "snapshot/restore is the SDK bridge's MuJoCo integration-state codec "
+                "(MHS/sdk/src/mhs/bridge/mujoco.py:608-615, :785-810), not a model feature; it does not certify "
+                "callbacks, plugins, RNG or hardware fidelity",
+                "actuator and contact fidelity are the model file's, not a calibrated model: the nineteen position "
+                "actuators are ideal PD targets with the kp/kv values and ctrlrange written in "
+                "go2_parkour_scene.xml:164-189, with no torque limit, actuator delay, backlash or noise, and the "
+                "contact model uses the file's condim/friction values (go2_parkour_scene.xml:8, :13, :17-20, :44, "
+                ":66, :88, :110) without contact-parameter calibration; neither was validated against a physical Go2",
                 "no physical Go2 is modelled or was compared with this simulation, and no validation metric exists, "
                 "so F3 is not claimed",
                 "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",

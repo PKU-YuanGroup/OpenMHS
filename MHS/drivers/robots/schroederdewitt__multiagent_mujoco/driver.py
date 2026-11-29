@@ -135,41 +135,50 @@ class MultiAgentMujocoCheetah(MujocoDriver):
     #: The real simulator's contract (MHS-005 section 2.3 F1; driver-authoring.md, the ``fidelity_by_backend``
     #: paragraph).  A backend the ``backends`` mapping does not name (``sim``) leaves ``native`` None, so the
     #: MujocoBridge imports the real ``mujoco`` module and steps the same model with ``mujoco.mj_step``.  Each value
-    #: cites the upstream line that states it; where the clone states nothing, the gaps say so.
+    #: cites the upstream line that states it, or the SDK bridge for bridge-owned behavior; where neither states it,
+    #: the gaps say so.
     #: The upstream steps MuJoCo through gym's ``mujoco_env.MujocoEnv`` (coupled_half_cheetah.py:3 and :7), pinned to
-    #: MuJoCo 2.1 and mujoco-py (README.md:15, setup.py:44); the recorded sim backend in sim.lock.json imports the
-    #: ``mujoco`` module (mujoco 3.17.0) and loads the same MJCF file.
+    #: MuJoCo 2.1 (README.md:15) and mujoco-py >= 2.1.2.14 (setup.py:44); the sim backend uses the ``mujoco`` module
+    #: (sim.lock.json resolves mujoco 3.17.0) and loads the same MJCF file.
     #: F1: ``mujoco.mj_step`` integrates the model's rigid bodies and contacts (coupled_half_cheetah.xml:47-118) with
     #: its motors and tendon (coupled_half_cheetah.xml:120-139); the served MJCF has no <sensor> block or noise model,
     #: so F2 is not claimed.
-    #: Determinism: ``MujocoMulti.seed`` is a no-op (mujoco_multi.py:200-201); ``MultiAgentEnv.__init__`` builds a
-    #: RandomState from ``env_args.seed`` (multiagentenv.py:17-19) but no code in the clone reads ``self.rs``; the
-    #: scenario reset draws ``self.np_random`` noise (coupled_half_cheetah.py:35-36) that the entry class never seeds.
-    #: The served reset is mj_resetData defaults and the bridge's seed input does not select a state.
+    #: Determinism: the bridge declares ``none`` (MHS/sdk/src/mhs/bridge/mujoco.py:444-445); its reset is
+    #: mj_resetData + mj_forward and its step is mj_step, and no replay comparison was run. The clone states no
+    #: determinism claim or seed control either: ``MujocoMulti.seed`` is a no-op (mujoco_multi.py:200-201);
+    #: ``MultiAgentEnv.__init__`` builds a RandomState from ``env_args.seed`` (multiagentenv.py:17-19) but no code in
+    #: the clone reads ``self.rs``; the scenario reset draws ``self.np_random`` noise (coupled_half_cheetah.py:35-36)
+    #: that the entry class never seeds. The served reset is mj_resetData defaults and the bridge's seed input does
+    #: not select a state.
     #: timestep_ms 10.0 is the model option timestep 0.01 s (coupled_half_cheetah.xml:39); the upstream scenario
     #: advances five of those per step (frame_skip 5, coupled_half_cheetah.py:9), a 50 ms control period that the
     #: bridge does not reproduce because it steps one physics tick per tick.
-    #: realtime_factor 0: step calls do_simulation and the wrapped step (coupled_half_cheetah.py:15,
-    #: mujoco_multi.py:121) and the clone contains no sleep or wall-clock pacing.
-    #: clock lockstep: simulated time advances only inside the served step (mujoco_multi.py:121).
-    #: reset full: the bridge reset is mj_resetData + mj_forward; upstream reset resets the wrapped environment
-    #: (mujoco_multi.py:188-192) and adds the noise of coupled_half_cheetah.py:34-38, which this backend does not.
+    #: realtime_factor 0: the environment code contains no sleep or wall-clock pacing (step calls do_simulation and
+    #: the wrapped step, coupled_half_cheetah.py:15 and mujoco_multi.py:121); the README example loop sleeps 0.1 s
+    #: between steps (README.md:64), and the bridge's step loop is unpaced (MHS/sdk/src/mhs/bridge/mujoco.py:564-568).
+    #: clock lockstep: simulated time advances only inside the served step (MHS/sdk/src/mhs/bridge/mujoco.py:564-568).
+    #: reset full: the bridge reset is mj_resetData + mj_forward (MHS/sdk/src/mhs/bridge/mujoco.py:526-529); upstream
+    #: reset resets the wrapped environment (mujoco_multi.py:188-192) and adds the noise of
+    #: coupled_half_cheetah.py:34-38, which this backend does not.
     #: snapshot_restore true: the bridge serves its MuJoCo checkpoint codec (mjSTATE_INTEGRATION when the installed
-    #: mujoco provides it, else the basic time/qpos/qvel/ctrl profile); the clone states nothing about snapshots.
+    #: mujoco provides it, else the basic time/qpos/qvel/act/ctrl profile; MHS/sdk/src/mhs/bridge/mujoco.py:608-635,
+    #: :700-743); the clone states nothing about snapshots.
     fidelity_by_backend = {
         "sim": {
-            "engine": "mujoco:coupled_half_cheetah.xml (MuJoCo engine; upstream through mujoco-py 2.1, the sim "
-                      "backend through the mujoco module)",
+            "engine": "mujoco:coupled_half_cheetah.xml (MuJoCo engine; upstream through mujoco-py >= 2.1.2.14 "
+                      "and MuJoCo 2.1, the sim backend through the mujoco module)",
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "the clone states no determinism claim or seed control: MujocoMulti.seed is pass "
+                "notes": "the served backend makes no determinism claim: the bridge declares none "
+                         "(MHS/sdk/src/mhs/bridge/mujoco.py:444-445), its reset is mj_resetData + mj_forward and its "
+                         "step is mj_step, and cap.world.reset.v1's seed does not select a state. The clone states no "
+                         "determinism claim or seed control either: MujocoMulti.seed is pass "
                          "(mujoco_multi.py:200-201), MultiAgentEnv.__init__ builds a RandomState from env_args.seed "
-                         "(multiagentenv.py:17-19) that no code reads, and the scenario reset draws self.np_random "
-                         "noise (coupled_half_cheetah.py:35-36) that the entry class never seeds. The served reset "
-                         "restores the mj_resetData defaults and cap.world.reset.v1's seed does not select a state, "
-                         "so no seed or determinism claim is invented",
+                         "(multiagentenv.py:17-19) that no code reads, and the upstream scenario reset draws "
+                         "self.np_random noise (coupled_half_cheetah.py:35-36) that the entry class never seeds. No "
+                         "replay comparison was run",
             },
             "timestep_ms": 10.0,
             "realtime_factor": 0,
@@ -182,9 +191,9 @@ class MultiAgentMujocoCheetah(MujocoDriver):
                 ":188-192) are absent, and cap.world.step.v1 carries no reward, terminated or truncated; only the "
                 "selected MJCF model is stepped",
                 "the upstream scenario wraps this model in gym's mujoco_env.MujocoEnv (coupled_half_cheetah.py:3 and "
-                ":7) under mujoco-py 2.1 (README.md:15, setup.py:44); the recorded sim backend in sim.lock.json "
-                "imports the mujoco module (mujoco 3.17.0) and loads the same file, so the binding and engine version "
-                "differ and the clone states no equivalence between them",
+                ":7) under mujoco-py >= 2.1.2.14 (setup.py:44) with MuJoCo 2.1 (README.md:15); the sim backend uses "
+                "the mujoco module and loads the same file, and sim.lock.json resolves mujoco 3.17.0, so the binding "
+                "and engine version differ and the clone states no equivalence between them",
                 "the upstream scenario advances frame_skip 5 model ticks per step (coupled_half_cheetah.py:9) at the "
                 "model's 0.01 s timestep (coupled_half_cheetah.xml:39), a 50 ms control period; the bridge advances "
                 "one physics tick per tick, so a served tick is 10 ms and five served ticks are not the upstream "
@@ -196,17 +205,21 @@ class MultiAgentMujocoCheetah(MujocoDriver):
                 "(mujoco_multi.py:200-201), the RandomState of multiagentenv.py:17-19 is never read, and the reset "
                 "noise uses self.np_random (coupled_half_cheetah.py:35-36), which the entry class never seeds; the "
                 "served reset's seed input does not select a state",
-                "F1 rigid-body dynamics only: mj_step integrates the model's bodies, contacts, joints, tendon and "
-                "motors (coupled_half_cheetah.xml:34-39, :47-139); the served MJCF has no sensor block and no noise "
-                "model, so F2 is not claimed",
+                "F1 rigid-body dynamics only, with the model's idealized contact and actuator model: mj_step "
+                "integrates the model's bodies, contacts, joints, tendon and motors (coupled_half_cheetah.xml:34-39, "
+                ":47-139), but contacts use the file's default condim, friction, solimp and solref (line 35) and are "
+                "not calibrated, deformable or adhesive contact, and the motors are ideal gear x ctrl torque sources "
+                "(line 36, :126-139) with no motor dynamics, delay, backlash or noise; the served MJCF has no sensor "
+                "block and no noise model, so F2 is not claimed",
                 "only the card's first model, coupled_half_cheetah.xml, is served; the manyagent_ant and "
                 "manyagent_swimmer models, and the manyagent assets generated at construction, are other models and "
                 "are not part of this driver",
-                "the clone states no wall-clock duration or pacing for a step and contains no sleep; realtime_factor "
-                "0 and clock lockstep are the bridge's deployment, not a measured rate, and sim.lock.json records one "
-                "container run, not a throughput bound",
+                "the environment code states no wall-clock duration or pacing for a step and contains no sleep; the "
+                "README example loop sleeps 0.1 s between steps (README.md:64), which is not part of the environment. "
+                "realtime_factor 0 and clock lockstep are the bridge's deployment, not a measured rate, and "
+                "sim.lock.json records one container run, not a throughput bound",
                 "the clone states nothing about snapshot/restore; the bridge serves its MuJoCo checkpoint codec "
-                "(mjSTATE_INTEGRATION when available, else the basic time/qpos/qvel/ctrl profile), which is not a "
+                "(mjSTATE_INTEGRATION when available, else the basic time/qpos/qvel/act/ctrl profile), which is not a "
                 "certificate of physical state",
                 "no viewer, rendering, camera stream, reward or multi-agent observation is exposed: the package serves "
                 "only the cap.world.* integration state and control vector",

@@ -13,8 +13,9 @@ The gate cannot import highway_env (the environment needs gymnasium, numpy, pand
 truncation, but it is kinematic (fidelity F0) and does not model the road network or the other vehicles' dynamics.
 The class-level ``fidelity`` is that stand-in's contract; ``fidelity_by_backend["sim"]`` publishes the real
 environment's contract instead: ``highway_env``'s own modified bicycle and IDM/MOBIL models (not an external physics
-engine), the 1/15 s simulation substep inside a 1 s policy step, seeded ``np_random``, full reset and no
-snapshot/restore.  A backend name that ``backends`` does not list (``sim``) is served by importing
+engine), the 1/15 s simulation substep inside a 1 s policy step, a scene ``np_random`` seeded by reset (no
+determinism claim), full reset and no snapshot/restore.  A backend name that ``backends`` does not list (``sim``) is
+served by importing
 ``env_module = "highway_env"``, whose module body runs ``_register_highway_envs()`` (highway_env/__init__.py:193)
 and so registers ``highway-v0`` (:46-49), and then ``gymnasium.make(env_id)`` (GymnasiumDriver.open_native).  The
 package's FAQ explains that a ``NameNotFound`` means HighwayEnv was not imported, and that importing it registers
@@ -171,9 +172,12 @@ class HighwayEnv(GymnasiumDriver):
     #: (highway_env/road/road.py:474-491).
     #: ``fidelity_level`` F0: kinematic/analytic motion with geometric collision checks, no rigid-body dynamics or
     #: contact forces (objects.py:95-123), so F1 is not claimed; no actuator, sensor or noise model, so F2 is not.
-    #: ``determinism`` seeded/parameter: reset(seed) forwards the seed to gym.Env.reset (abstract.py:234), the road is
-    #: built with that np_random (highway_env.py:61-65) and the vehicles draw from road.np_random
-    #: (highway_env.py:81-98; behavior.py:66-69).
+    #: ``determinism`` none/parameter: reset(seed) forwards the seed to gym.Env.reset (abstract.py:234), the road is
+    #: built with that np_random (highway_env.py:61-65) and the scene draws from road.np_random
+    #: (highway_env/vehicle/kinematics.py:76-104; behavior.py:66-69).  The reset also samples info["action"] from
+    #: the action space's separate, unseeded generator (abstract.py:248; action.py:252-253), and the served bridge's
+    #: state hash counts an episode that increments on every reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397,
+    #: :1862), so no whole-path hash equality is claimed: kind none, seed control parameter.
     #: ``timestep_ms``: the 1/15 s simulation substep (abstract.py:114, :289-309); one cap.world.step.v1 tick is one
     #: policy step of 1 s = 15 substeps (abstract.py:276, :291-309), named in ``gaps``.
     #: ``realtime_factor`` 0 and ``clock`` lockstep: step/_simulate never sleep (abstract.py:276-309), and
@@ -188,13 +192,20 @@ class HighwayEnv(GymnasiumDriver):
                        "no external physics engine)"),
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset(seed) calls gym.Env.reset through super().reset (abstract.py:234), which seeds "
                          "gymnasium's np_random; the road is built with that generator (highway_env.py:61-65) and "
-                         "the vehicles draw from road.np_random (highway_env.py:81-98; behavior.py:66-69). "
-                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. The "
-                         "clone states no stronger determinism guarantee and no replay claim.",
+                         "the scene draws from road.np_random (kinematics.py:76-104; behavior.py:66-69), so a "
+                         "seeded native scene repeats. reset also samples info['action'] from the action space's "
+                         "separate, unseeded generator (abstract.py:248; action.py:252-253), and the served bridge's "
+                         "state hash includes an episode counter that increments on every reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so successive resets of one "
+                         "endpoint with the same seed do not produce identical state hashes. No whole-path replay "
+                         "comparison was run, and the clone states no determinism guarantee. "
+                         "cap.world.seed.v1 stores the seed for the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436), so seed_control is parameter, but "
+                         "determinism kind is none, not seeded.",
             },
             "timestep_ms": 1000.0 / 15.0,
             "realtime_factor": 0,
@@ -217,9 +228,13 @@ class HighwayEnv(GymnasiumDriver):
                 "so realtime_factor is 0 and the clock is lockstep",
                 "snapshot_restore is false: the clone defines no get_state/set_state and the lifecycle is reset "
                 "(abstract.py:234), step (:261) and close (:348); the clone states no snapshot or restore API",
-                "the clone states no determinism guarantee and no real-time pacing factor; determinism kind seeded "
-                "is read from reset(seed) -> gym.Env.reset (abstract.py:234) and the scene's use of the seeded "
-                "np_random (highway_env.py:61-65, :81-98; behavior.py:66-69)",
+                "no determinism claim: the clone states no determinism guarantee; reset(seed) seeds the "
+                "environment's np_random and the scene draws from it "
+                "(abstract.py:234; highway_env.py:61-65; kinematics.py:76-104; behavior.py:66-69), but the reset "
+                "also samples info['action'] from the action space's unseeded generator (abstract.py:248; "
+                "action.py:252-253) and the bridge state hash includes an episode counter that increments on every "
+                "reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397, :1862), so successive resets of one endpoint "
+                "with the same seed do not produce identical state hashes; no replay comparison was run",
                 "no physical vehicle is modelled and no measured vehicle was compared: F3 is not claimed",
             ],
         },

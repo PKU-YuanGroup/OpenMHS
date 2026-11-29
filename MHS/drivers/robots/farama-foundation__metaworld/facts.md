@@ -59,13 +59,18 @@ out and that it was not compared with the upstream environment or a physical dev
 
 `fidelity_by_backend["sim"]` is the REAL simulator's contract: engine `mujoco:gymnasium.envs.mujoco.MujocoEnv`
 (the upstream imports `mujoco` at `sawyer_xyz_env.py:10`, `SawyerMocapBase` extends Gymnasium's `MujocoEnv` at
-`:13` and `:25`, and `step` calls its `do_simulation` at `:595`), level F1 (rigid-body MuJoCo scene with contacts,
-no validated actuator, sensor or noise model), determinism `seeded` with `seed_control` `none` because the
-environment is seeded at construction (`metaworld/env_dict.py:184-199`) and `SawyerXYZEnv.reset` ignores its seed
-argument (`sawyer_xyz_env.py:664-682`), timestep 2.5 ms (the scene physics timestep, `basic_scene.xml:2`) with a
-12.5 ms control period (`frame_skip=5`, `sawyer_xyz_env.py:175-183` and `:595`), `realtime_factor` 0, clock
-`lockstep`, reset `full`, no snapshot and restore. The sim gaps say what the real simulator does not model, that no
-physical device was compared, and that the upstream states no realtime factor.
+`:13` and `:25`, and `step` calls its `do_simulation` at `:595`), level F1 (a rigid-body MuJoCo scene with contacts;
+the model declares only the gripper's two position servos
+(`metaworld/assets/sawyer_xyz/sawyer_assembly_peg.xml:22-25`) and no sensor or noise model, so F2 is not claimed),
+determinism `none` with `seed_control` `none`: the construction seed controls the first random start
+(`metaworld/env_dict.py:184-199`, `sawyer_xyz_env.py:711-719`), the wrapper then freezes the random vector
+(`env_dict.py:196`), `SawyerXYZEnv.reset` ignores its seed argument (`sawyer_xyz_env.py:664-682`), and the MHS
+Gymnasium bridge's state hash includes the tick and an incrementing episode counter, so no whole-path replay
+equality is claimed and no determinism test was run. The timestep is 2.5 ms (the scene physics timestep,
+`basic_scene.xml:2`) with a 12.5 ms control period (`frame_skip=5`, `sawyer_xyz_env.py:175-183` and `:595`),
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The sim gaps say what the real
+simulator does not model, that no specific physical Sawyer arm or assembly task was compared, that the upstream
+states no realtime factor, and that the exact integrator call is outside the pin.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. The package declares no

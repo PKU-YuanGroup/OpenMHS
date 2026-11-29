@@ -43,14 +43,20 @@ and it resolves no mesh, contact, equality, tendon or sensor constraint; it expo
 `fidelity_by_backend["sim"]` is the real simulator's F1 contract. The `sim` backend imports the real `mujoco` module,
 loads `models/scene_g1.xml` with `MjModel.from_xml_path` and steps it with `mujoco.mj_step`, as the G1 example does at
 `examples/unitree_g1.py:126` and `:171`. Its `timestep_ms` is the model's 0.002 s
-(`models/unitree_g1/g1_mjx_feetonly.xml:4`); the G1 example overrides it
+(`models/unitree_g1/g1_mjx_feetonly.xml:4`, included by `models/scene_g1.xml:2`); the G1 example overrides it
 to 0.004 (`examples/unitree_g1.py:133`) and runs a 0.02 s controller loop with five substeps (`:131`, `:140`), but
-that loop is not the served backend and is listed as a gap. The clone calls no seed for the MJCF physics, so the sim
-contract makes no determinism claim (`kind: none`); the served reset is `mj_resetData` plus `mj_forward`, not the
+that loop is not the served backend and is listed as a gap. F1 rests on the rigid-body G1 and its explicit contact
+pairs (foot/ground, hand/thigh and foot/foot) (`models/unitree_g1/g1_mjx_feetonly.xml:377-382`); the G1 default sets
+`contype=0` and `conaffinity=0` (`:10`), so the scene's wall boxes (`models/scene.xml:19-23`) do not contact the
+robot, and the contact and actuator parameters are the model file's, not validated against a physical G1. The
+clone's `np.random.seed` calls are in example tests that sample ray indices (`examples/test/test_hfield.py:35`,
+`examples/test/test_speed.py:28`), and `terrain_generator`'s seed is commented out
+(`examples/terrain_generator.py:127`) with unseeded numpy draws at `:132`; none runs in this bridge, so the sim
+contract makes no determinism claim (`kind: none`). The served reset is `mj_resetData` plus `mj_forward`, not the
 example's home keyframe reset (`examples/unitree_g1.py:129`), and the served backend does not pace to wall time (the
 example's sleep loop at `:201-203` is not run). `snapshot_restore` is true because the bridge's MuJoCo checkpoint codec
-serves `mhs.snapshot`/`mhs.restore`; the clone states nothing about it. No physical G1 or LiDAR was compared, so F3 is
-not claimed, and the LiDAR range image remains NOT COVERED.
+serves `mhs.snapshot`/`mhs.restore` (`sim.lock.json:44` pins `mujoco==3.17.0`); the clone states nothing about it. No
+physical G1 or LiDAR was compared, so F3 is not claimed, and the LiDAR range image remains NOT COVERED.
 
 NOT COVERED: the LiDAR range image (one distance per ray, the same shape as the theta and phi arrays) and the point
 cloud that `MjLidarWrapper.trace_rays` produces. `cap.world.step.v1` and `cap.world.reset.v1` carry the world state

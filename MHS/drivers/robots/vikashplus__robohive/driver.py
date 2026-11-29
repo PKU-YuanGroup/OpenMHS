@@ -160,17 +160,19 @@ class FrankaReachFixed(GymnasiumDriver):
     #: loaded with SimScene.get_sim (robohive/envs/env_base.py:58-62); the model is a MuJoCo rigid-body scene of a
     #: Franka arm, a table and a target site (robohive/envs/arms/franka/assets/franka_reach_v0.xml:20-40).
     #: fidelity_level F1: Physics.step integrates the rigid-body model and its contacts
-    #: (robohive/physics/mj_sim_scene.py:50-54).  F2 is not claimed: no actuator, sensor or noise model is declared
-    #: and no physical arm was compared.
+    #: (robohive/physics/mj_sim_scene.py:50-54).  F2 is not claimed: the contract describes no identified actuator
+    #: model, sensor model or noise model, and no physical arm was compared.
     #: determinism none: MujocoEnv.__init__ calls self.seed(seed) (robohive/envs/env_base.py:56), which sets
     #: np_random with gym.utils.seeding.np_random (robohive/envs/env_base.py:483-489), but the registration passes
     #: no seed (robohive/envs/arms/__init__.py:25-31) and reset(seed) forwards the seed to robot.reset
-    #: (robohive/envs/env_base.py:512-513), which never reseeds np_random (robohive/robot/robot.py:713-780).
+    #: (robohive/envs/env_base.py:496-504), which never reseeds np_random (robohive/robot/robot.py:713-780).
     #: ReachBaseV0.reset draws the target from self.np_random before the base reset
     #: (robohive/envs/arms/reach_base_v0.py:100-103); this fixed variant's draw is constant because low == high
     #: (robohive/envs/arms/__init__.py:30), but no seed controls the generator, so no seeded replay is claimed.
-    #: timestep_ms 80: frame_skip 40 (robohive/envs/arms/reach_base_v0.py:53) times the registration comment's
-    #: 2 ms (robohive/envs/arms/__init__.py:24), and dt = model timestep * frame_skip
+    #: timestep_ms 2: the included model sets <option timestep="0.002"/>
+    #: (robohive/simhive/franka_sim/assets/assets.xml:12, included by
+    #: robohive/envs/arms/franka/assets/franka_reach_v0.xml:14); one environment step is frame_skip 40 of those
+    #: physics steps (robohive/envs/arms/reach_base_v0.py:53), i.e. dt = model timestep * frame_skip = 80 ms
     #: (robohive/envs/env_base.py:520-522).
     #: realtime_factor 0 and clock lockstep: step advances only through sim.advance
     #: (robohive/robot/robot.py:682-685), and the sleep path runs only for hardware or realTimeSim
@@ -191,13 +193,13 @@ class FrankaReachFixed(GymnasiumDriver):
                          "np_random with gym.utils.seeding.np_random (robohive/envs/env_base.py:483-489), but the "
                          "FrankaReachFixed-v0 registration passes no seed (robohive/envs/arms/__init__.py:25-31) "
                          "and this driver passes none. reset(seed) forwards the seed to robot.reset "
-                         "(robohive/envs/env_base.py:512-513), which never reseeds np_random "
+                         "(robohive/envs/env_base.py:496-504), which never reseeds np_random "
                          "(robohive/robot/robot.py:713-780), so cap.world.reset.v1's seed does not control the "
                          "generator. ReachBaseV0.reset draws the target from self.np_random before the base reset "
                          "(robohive/envs/arms/reach_base_v0.py:100-103); this fixed variant's draw is constant "
                          "because low == high (robohive/envs/arms/__init__.py:30). No seeded replay claim is made.",
             },
-            "timestep_ms": 80.0,
+            "timestep_ms": 2.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
@@ -205,20 +207,24 @@ class FrankaReachFixed(GymnasiumDriver):
             "gaps": [
                 "F1 rigid-body dynamics with contacts: MuJoCo steps the Franka scene, whose includes name the "
                 "robot chain, the table and the actuator XML (robohive/envs/arms/franka/assets/"
-                "franka_reach_v0.xml:13-18 and :20-40), but contact and actuator fidelity are the model defaults "
-                "and were not validated against a physical arm; this contract declares no actuator, sensor or noise "
-                "model, so F2 is not claimed",
+                "franka_reach_v0.xml:13-18 and :20-40); the position-servo gains, force ranges and control ranges "
+                "are explicit model values (robohive/simhive/franka_sim/assets/actuator0.xml:11-17) and the "
+                "collision classes set contype, conaffinity and the finger friction/solref/condim "
+                "(robohive/simhive/franka_sim/assets/assets.xml:52-63), but neither was identified or validated "
+                "against a physical arm; the contract describes no identified actuator model, sensor model or "
+                "noise model, so F2 is not claimed",
                 "the observation is qpos, qvel and reach_err (robohive/envs/arms/reach_base_v0.py:17-19 and :74-80); "
                 "camera images, contact forces and sensor noise are not returned by FrankaReachFixed-v0",
                 "the served variant is the fixed target [0.2, 0.3, 1.2] (robohive/envs/arms/__init__.py:30); the "
                 "random-target variant is not served",
                 "determinism is not claimed: the registration passes no seed and reset(seed) is not applied to "
-                "np_random (robohive/envs/arms/__init__.py:25-31; robohive/envs/env_base.py:512-513; "
+                "np_random (robohive/envs/arms/__init__.py:25-31; robohive/envs/env_base.py:496-504; "
                 "robohive/robot/robot.py:713-780; robohive/envs/arms/reach_base_v0.py:100-103)",
-                "timestep_ms 80 is one environment step, not the physics step: frame_skip 40 "
-                "(robohive/envs/arms/reach_base_v0.py:53) times the registration comment's 2 ms "
-                "(robohive/envs/arms/__init__.py:24), and dt is model timestep * frame_skip "
-                "(robohive/envs/env_base.py:520-522); the MuJoCo physics step inside it is 2 ms",
+                "one environment step advances 40 physics steps: frame_skip 40 "
+                "(robohive/envs/arms/reach_base_v0.py:53) times the model's 2 ms physics step "
+                "(robohive/simhive/franka_sim/assets/assets.xml:12) gives dt = 80 ms "
+                "(robohive/envs/env_base.py:520-522); timestep_ms names the 2 ms physics step, not the 80 ms "
+                "control period, and cap.world.step.v1 advances whole environment steps",
                 "no wall-clock pacing: realtime_factor 0; the sleep path runs only for hardware or realTimeSim "
                 "(robohive/robot/robot.py:695-700), which is off by default (robohive/envs/env_base.py:84)",
                 "snapshot and restore are not served: this package declares no checkpoint_by_backend; upstream "

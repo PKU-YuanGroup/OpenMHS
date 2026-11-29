@@ -32,22 +32,29 @@ stand-in's contract: engine `analytic:fake_mujoco`, F0, exact determinism with `
 absence of dynamics, the mesh/geometry omission and that it was not compared with MuJoCo or a physical fly.
 
 Real simulator: the `sim` backend loads the clone's unmodified `flybody/fruitfly/assets/fruitfly.xml` and steps it
-with MuJoCo. `fidelity_by_backend["sim"]` is that contract: engine `mujoco` (the MJCF document at
-`flybody/fruitfly/assets/fruitfly.xml:1`, loaded by `mjcf.from_path` at `flybody/fruitfly/fruitfly.py:181`; the
-upstream environment drives it through dm_control's MuJoCo wrapper at `flybody/fruitfly/fruitfly.py:7-14` and sets
-controls at `flybody/fruitfly/fruitfly.py:544`), F1, exact determinism with `seed_control` none (the raw model has no
-random element; `apply_action` discards `random_state` at `flybody/fruitfly/fruitfly.py:534`, and the task reset only
-zeroes its step counter at `flybody/fruitfly/tasks/base.py:193-195`), timestep 0.1 ms from
-`flybody/fruitfly/assets/fruitfly.xml:4`, `realtime_factor` 0, lockstep, full reset and native snapshot/restore. Its
-`gaps` state the differences: the raw XML's free joint (`flybody/fruitfly/assets/fruitfly.xml:309`) is removed by the
-upstream build (`flybody/fruitfly/fruitfly.py:186-187`) and the walker attached to an arena
-(`flybody/fruitfly/tasks/base.py:129-134`); the task builds override the physics/control timestep to 5e-5/2e-4 s
-(flight) and 2e-4/2e-3 s (walking) (`flybody/fruitfly/tasks/constants.py:9-17`,
-`flybody/fruitfly/tasks/base.py:158-160`); the task build's body-part removal, filters, wing gains and ellipsoid fluid
-coefficients (`flybody/fruitfly/fruitfly.py:204-340`, `flybody/fruitfly/tasks/base.py:300-365`) are not applied; the
-dm_control observables, rewards and termination (`flybody/fruitfly/fly_envs.py:94-97`) are not served; the upstream
-states no seed control, wall-clock step duration or snapshot interface; and no physical fly was compared, so F3 is
-not claimed. `sim.lock.json` records the run of this backend in its container.
+with the real `mujoco` module (`MHS/sdk/src/mhs/bridge/mujoco.py:163-164,564-569`). `fidelity_by_backend["sim"]` is
+that contract: engine `mujoco` (the MJCF document at `flybody/fruitfly/assets/fruitfly.xml:1`; the upstream loads it
+with `mjcf.from_path` at `flybody/fruitfly/fruitfly.py:181` and sets controls at
+`flybody/fruitfly/fruitfly.py:544`), F1 (rigid bodies, joints and contacts only; F2 is not claimed), determinism
+none with `seed_control` none (the raw model has no random element, but the pinned source states no determinism
+guarantee and no repeat or replay comparison was run; the bridge's reset restores the model defaults with
+`mj_resetData` + `mj_forward` and ignores the seed, which it records only,
+`MHS/sdk/src/mhs/bridge/mujoco.py:526-529`; upstream `apply_action` discards `random_state` at
+`flybody/fruitfly/fruitfly.py:534`, and the task reset only zeroes its step counter at
+`flybody/tasks/base.py:193-195`), timestep 0.1 ms from `flybody/fruitfly/assets/fruitfly.xml:4` (the bridge reads
+`model.opt.timestep` at `MHS/sdk/src/mhs/bridge/mujoco.py:179-181` and runs one `mj_step` per tick), `realtime_factor`
+0, lockstep, full reset (`mj_resetData` + `mj_forward`, `mujoco.py:526-529`) and native snapshot/restore
+(`mj_getState`/`mj_setState`, `mujoco.py:606-617,785-812`). Its `gaps` state the differences: the raw XML's free
+joint (`flybody/fruitfly/assets/fruitfly.xml:309`) is removed by the upstream build
+(`flybody/fruitfly/fruitfly.py:186-187`) and the walker attached to an arena (`flybody/tasks/base.py:129-134`); the
+task builds override the physics/control timestep to 5e-5/2e-4 s (flight) and 2e-4/2e-3 s (walking)
+(`flybody/tasks/constants.py:9-17`, `flybody/tasks/base.py:158-160`); the task build's body-part removal, filters,
+wing gains and ellipsoid fluid coefficients (`flybody/fruitfly/fruitfly.py:204-340`,
+`flybody/tasks/base.py:300-365`) are not applied, so the raw wing-fluid geoms get no `fluidshape`/`fluidcoef`
+(`flybody/fruitfly/assets/fruitfly.xml:74-75,388,399`); the dm_control observables, rewards and termination
+(`flybody/fly_envs.py:94-97`) are not served; the upstream states no seed control, wall-clock step duration or snapshot
+interface; and no physical fly was compared, so F3 is not claimed. `sim.lock.json` records the run of this backend in
+its container.
 
 Limits: the step limits are the model's per-actuator `ctrlrange`, which the bridge derives from the stand-in's
 reading of `model.xml` (`upstream_code`, ref `model.xml:actuator_ctrlrange`): the main default makes every actuator

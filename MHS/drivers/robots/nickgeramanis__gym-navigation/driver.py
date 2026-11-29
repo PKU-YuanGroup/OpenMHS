@@ -131,9 +131,12 @@ class NavigationTrack(GymnasiumDriver):
     #:   (navigation_track.py:62-77).  There is no physics engine in the clone; numpy is the numerical library.
     #: * fidelity_level F0: positions and transitions are modelled directly and no dynamics is integrated
     #:   (navigation_track.py:53-77; MHS/spec/05-fidelity.md section 2.3).
-    #: * determinism seeded/parameter: ``reset`` passes the seed to gymnasium's Env.reset (navigation.py:89-93),
-    #:   which seeds ``self.np_random``; the spawn (navigation_track.py:126-130), action noise (:55-58) and sensor
-    #:   noise (:75-77) draw from it.  ``cap.world.seed.v1`` stores the seed for the next reset.
+    #: * determinism none/parameter: every draw in ``reset``/``step`` uses ``self.np_random``, which gymnasium's
+    #:   Env.reset seeds from the reset seed (navigation.py:89-93): the spawn (navigation_track.py:126-130), action
+    #:   noise (:55-58) and sensor noise (:75-77) all draw from it.  The native trajectory repeats for one seed and
+    #:   action sequence, but the bridge's state hash also counts the episode (mhs/bridge/gymnasium.py:1388-1397)
+    #:   and a reset increments it (:1862), so successive resets of one endpoint do not compare; no whole-path
+    #:   hash equality is claimed.  ``cap.world.seed.v1`` stores the seed for the next reset.
     #: * timestep_ms 0: the upstream states no step interval.  ``step`` performs one transition
     #:   (navigation.py:53-67); ``render_fps`` 30 is a rendering constant only (navigation.py:36, :123).
     #: * realtime_factor 0: ``step`` does not sleep; only the human renderer calls Clock.tick (navigation.py:64-65,
@@ -148,14 +151,19 @@ class NavigationTrack(GymnasiumDriver):
                       "kinematics; no physics engine)",
             "fidelity_level": "F0",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "reset passes the seed to gymnasium's Env.reset (navigation.py:89-93), which seeds "
-                         "self.np_random; the spawn (navigation_track.py:126-130), action noise "
-                         "(navigation_track.py:55-58) and sensor noise (navigation_track.py:75-77) all draw from "
-                         "that generator, so one seed and one action sequence repeat a trajectory. "
-                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. "
-                         "The fake backend uses Python's random.Random and is a different contract.",
+                "notes": "every draw in the served reset and step uses self.np_random, which gymnasium's "
+                         "Env.reset seeds from the reset seed (navigation.py:89-93); the spawn "
+                         "(navigation_track.py:126-130), action noise (navigation_track.py:55-58) and sensor "
+                         "noise (navigation_track.py:75-77) all draw from that generator, so the native "
+                         "trajectory repeats for one seed and action sequence. No whole-path state-hash "
+                         "equality is claimed: the MHS Gymnasium bridge's state hash also counts the episode "
+                         "(mhs/bridge/gymnasium.py:1388-1397), and a reset increments it "
+                         "(mhs/bridge/gymnasium.py:1862), so successive resets of one endpoint with the same "
+                         "seed do not produce identical hashes. cap.world.seed.v1 stores the seed for the next "
+                         "reset, so seed_control is parameter. The fake backend uses Python's random.Random and "
+                         "is a different contract.",
             },
             "timestep_ms": 0,
             "realtime_factor": 0,
@@ -171,9 +179,14 @@ class NavigationTrack(GymnasiumDriver):
                 "the upstream states no realtime factor and no wall-clock pacing: realtime_factor 0 because "
                 "step does not sleep; Clock.tick(render_fps) runs only in the human renderer "
                 "(navigation.py:64-65, :123) and the served render_mode is None (navigation_track.py:39-42)",
-                "five ideal ray-cast ranges with additive Gaussian sensor noise: no beam width, occlusion or "
-                "reflectance model, and the scan is not clamped to the declared observation bounds "
-                "(navigation_track.py:62-77 versus :48-51)",
+                "no determinism claim at the MHS state-hash level: every draw in reset and step uses the "
+                "generator seeded by reset(seed) (navigation_track.py:55-58, :75-77, :126-130), but the bridge's "
+                "state hash counts the episode (mhs/bridge/gymnasium.py:1388-1397) and a reset increments it "
+                "(:1862), so successive resets of one endpoint with the same seed do not produce identical "
+                "hashes; no whole-path replay equality is claimed",
+                "five ideal point-ray scans with additive Gaussian sensor noise: no beam width or reflectance "
+                "model, no occluders other than the track walls, and the scan is not clamped to the declared "
+                "observation bounds (navigation_track.py:62-77 versus :48-51)",
                 "only track 1 is served: track_id defaults to 1 (navigation_track.py:39-42) and no env_kwargs "
                 "change it; TRACK2 and the sibling NavigationGoal-v0 are not served (gym_navigation/__init__.py:7-9)",
                 "no rendering is opened: the served render_mode is None (navigation_track.py:39-42), and the "

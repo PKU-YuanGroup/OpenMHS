@@ -53,17 +53,25 @@ test data, returns Python lists instead of float32 arrays, has no renderer and w
 
 `fidelity_by_backend["sim"]` is the REAL simulator's own complete contract: engine `pybullet`
 (`panda_gym/pybullet.py:6-8` and `:49`, gravity `:58`, `stepSimulation` `:66-69`), fidelity level F1 (rigid-body
-dynamics with contacts, `panda_gym/envs/core.py:41-53`, `panda_gym/envs/tasks/reach.py:27-37`), determinism `seeded`
-with `seed_control` `parameter` (`RobotTaskEnv.reset` calls gymnasium `Env.reset` and gives the task that generator,
-`panda_gym/envs/core.py:276-280`; `Reach._sample_goal` draws the goal from it, `panda_gym/envs/tasks/reach.py:50-53`),
-timestep 40 ms (`1/500` s times the default `n_substeps` 20, `panda_gym/pybullet.py:28`, `:54` and `:61-64`; one
-environment step runs 20 physics steps, `:66-69`), `realtime_factor` 0 (no sleep), clock `lockstep` (time advances
-only inside `step`, `panda_gym/envs/core.py:316-318`), reset `full` (`panda_gym/envs/core.py:276-286`,
-`panda_gym/envs/robots/panda.py:121-126`, `panda_gym/envs/tasks/reach.py:46-53`), and no snapshot/restore (the
-upstream `save_state`/`restore_state`/`remove_state` use PyBullet state ids, `panda_gym/envs/core.py:288-314` and
-`panda_gym/pybullet.py:76-99`, not the JSON `get_state`/`set_state` the bridge needs). Its gaps say that contact and
-actuator fidelity are not validated, that no physical Panda was compared (so F3 is not claimed), that the upstream
-states no bit-exact replay guarantee or wall-clock duration, and that rendering is not served.
+dynamics with contacts, `panda_gym/envs/core.py:41-53`, `panda_gym/envs/tasks/reach.py:27-37`,
+`panda_gym/pybullet.py:596-641`; the target sphere is a ghost with no collision shape,
+`panda_gym/envs/tasks/reach.py:30-37`, `panda_gym/pybullet.py:580-586`), determinism
+`none` with `seed_control` `parameter` (`RobotTaskEnv.reset` calls gymnasium `Env.reset` and gives the task that
+generator, `panda_gym/envs/core.py:276-280`; `Reach._sample_goal` draws the goal from it,
+`panda_gym/envs/tasks/reach.py:50-53`; the pinned source states no bit-exact replay guarantee and sets no
+deterministic-overlap or single-thread option (searched the clone; the PyBullet client is configured at
+`panda_gym/pybullet.py:49-58`), and the bridge state hash counts its episode and tick), timestep 2 ms
+(the physics step set by `setTimeStep(1/500)`, `panda_gym/pybullet.py:54-55`; one environment step runs the default
+`n_substeps` 20 such steps, `:28` and `:66-70`, so the 40 ms control period `dt` at `:61-64` is not the timestep),
+`realtime_factor` 0 (no sleep), clock `lockstep` (time advances only inside `step`, `panda_gym/envs/core.py:316-318`),
+reset `partial` (`panda_gym/envs/core.py:276-286`, `panda_gym/envs/robots/panda.py:121-126`,
+`panda_gym/envs/tasks/reach.py:46-53`; reset never calls `resetSimulation`, so the PyBullet clock and caches persist),
+and no snapshot/restore (the upstream `save_state`/`restore_state`/`remove_state` use PyBullet state ids,
+`panda_gym/envs/core.py:288-314` and `panda_gym/pybullet.py:76-99`, not the JSON `get_state`/`set_state` the bridge
+needs). Its gaps say that no actuator, sensor or noise model beyond fixed-force position control is declared (so F2 is
+not claimed), that the target sphere has no collision shape, that no physical Panda was compared (so F3 is not
+claimed), that the upstream states no bit-exact replay guarantee or wall-clock duration, and that rendering is not
+served.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

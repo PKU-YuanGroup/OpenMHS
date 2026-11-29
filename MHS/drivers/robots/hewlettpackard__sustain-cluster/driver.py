@@ -254,28 +254,38 @@ class SustainClusterTaskSchedulingEnv(GymnasiumDriver):
             # contact, actuator or sensor dynamics.
             "fidelity_level": "F0",
             "determinism": {
-                # reset(seed) seeds gymnasium's env.np_random and Python's random
+                # The native path is seeded: reset(seed) seeds gymnasium's env.np_random and Python's random
                 # (envs/task_scheduling_env.py:239-240), passes the seed to DatacenterClusterManager.reset
                 # (envs/task_scheduling_env.py:242), which seeds numpy's global generator and draws the episode
                 # start from default_rng(seed) (simulation/cluster_manager.py:103-113) and seeds each SustainDC
                 # (simulation/cluster_manager.py:122); SustainDC.reset seeds numpy, Python and torch
                 # (envs/sustaindc/sustaindc_env.py:246-256, :277) and passes the seed to its managers and
-                # sub-environments (envs/sustaindc/sustaindc_env.py:307-316).
-                "kind": "seeded",
+                # sub-environments (envs/sustaindc/sustaindc_env.py:307-316).  No seeded MHS determinism is
+                # claimed: the Gymnasium bridge's state hash includes the incrementing episode counter and the
+                # tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397), and reset increments the episode
+                # (:1862), so successive seeded resets of one endpoint do not compare.  cap.world.seed.v1
+                # stores the seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436), so
+                # seed_control is parameter.
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "reset(seed) seeds gymnasium's env.np_random and Python's random "
-                         "(envs/task_scheduling_env.py:239-240) and passes the seed to "
+                "notes": "the native trajectory is seeded: reset(seed) seeds gymnasium's env.np_random and "
+                         "Python's random (envs/task_scheduling_env.py:239-240) and passes the seed to "
                          "DatacenterClusterManager.reset (envs/task_scheduling_env.py:242), which seeds numpy and "
                          "draws the episode start from default_rng(seed) (simulation/cluster_manager.py:103-113) "
                          "and seeds each SustainDC (simulation/cluster_manager.py:122).  SustainDC.reset seeds "
                          "numpy, Python and torch (envs/sustaindc/sustaindc_env.py:246-256, :277) and passes the "
                          "seed to its managers and sub-environments (envs/sustaindc/sustaindc_env.py:307-316).  "
-                         "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter; "
-                         "with the recorded seed and actions one build repeats a trajectory.",
+                         "No seeded MHS determinism is claimed: the Gymnasium bridge's state hash includes the "
+                         "incrementing episode counter and the tick (MHS/sdk/src/mhs/bridge/gymnasium.py:"
+                         "1388-1397), and reset increments the episode (:1862), so successive resets of one "
+                         "endpoint with the same seed do not produce identical state hashes.  cap.world.seed.v1 "
+                         "stores the seed for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1427-1436), so "
+                         "seed_control is parameter.",
             },
             # One step advances the environment clock by pd.Timedelta(minutes=15)
             # (envs/task_scheduling_env.py:37, :372); the shipped simulation config also states timestep_minutes
-            # 15 (configs/env/sim_config.yaml:7).
+            # 15 (configs/env/sim_config.yaml:7).  This is the model's step interval: no physics integrator runs
+            # inside it, so there is no smaller physics step to report (MHS/spec/05-fidelity.md FID-015).
             "timestep_ms": 900000.0,
             # Step never sleeps (envs/task_scheduling_env.py:255-386); simulated time advances only at line 372.
             # The source states no wall-clock duration for reset or step.
@@ -289,29 +299,43 @@ class SustainClusterTaskSchedulingEnv(GymnasiumDriver):
             # SustainDC (simulation/cluster_manager.py:122; envs/sustaindc/sustaindc_env.py:265-320).
             "reset": "full",
             # The served lifecycle is reset and step (envs/task_scheduling_env.py:226 and :255); the clone has no
-            # get_state/set_state, so the driver serves no snapshot or restore.
+            # get_state/set_state, and the driver configures no checkpoint_by_backend, whose default is empty
+            # (MHS/sdk/src/mhs/driver/families.py:1794), so the driver serves no snapshot or restore.
             "snapshot_restore": False,
             "gaps": [
                 "absence of dynamics: step is an analytic scheduler and state transition, not rigid-body "
                 "physics: TaskSchedulingEnv.step assigns tasks and calls DatacenterClusterManager.step "
                 "(envs/task_scheduling_env.py:255-386; simulation/cluster_manager.py:186-346), which steps "
                 "analytic SustainDC datacenter, energy, battery and carbon models "
-                "(envs/sustaindc/sustaindc_env.py:362); there are no contacts, forces, actuators, sensors or "
-                "noise dynamics",
+                "(envs/sustaindc/sustaindc_env.py:362); there are no contacts, forces, actuators or sensor "
+                "models.  The randomness is a seeded task-origin draw and coherent noise added to the weather "
+                "trace at reset (utils/workload_utils.py:41; utils/managers.py:424-435); that noise enters the "
+                "plant as an exogenous ambient temperature, and there is no measurement or process-noise model",
                 "the datacenter plant, battery, HVAC, weather, carbon-intensity and price models are the "
-                "repository's analytic tables and models (envs/sustaindc/sustaindc_env.py:362-497; "
-                "utils/managers.py:118-180, :267-287, :411-450, :547-565); they are not a physical facility, and "
-                "no thermal or electrical fidelity is claimed",
-                "the workload is replayed from the pinned Alibaba 2020 pandas pickle "
-                "(configs/env/sim_config.yaml:9; simulation/cluster_manager.py:358-362), and task origins and "
-                "sizes are drawn from numpy's global generator after reset seeds it "
-                "(utils/workload_utils.py:41, :91-94); it is not a live cluster trace",
+                "repository's analytic models and data tables: the power and outlet-temperature formulas "
+                "(envs/sustaindc/datacenter_model.py:507-566; envs/sustaindc/dc_gym.py:184-244), the battery "
+                "model (envs/sustaindc/battery_model.py:12-103; envs/sustaindc/battery_env.py:183-244), the "
+                "15-minute managers (utils/managers.py:161-193, :283-299, :463-484, :565-567) and the weather, "
+                "carbon and price tables (utils/managers.py:232-299, :355-435, :500-567); they are not a "
+                "physical facility, and no thermal or electrical fidelity is claimed",
+                "the workload is the pinned Alibaba 2020 pandas pickle inside the shipped zip "
+                "(README.md:846-848; simulation/cluster_manager.py:358-362; the sim factory overrides "
+                "workload_path to that zip); task origins are drawn from numpy's global generator after reset "
+                "seeds it (utils/workload_utils.py:41), while task CPU/GPU/memory requests come from the pickle "
+                "row scaled by the fixed task_scale=5 (utils/workload_utils.py:77-82) and the size draws at "
+                "utils/workload_utils.py:91-94 do not run because the served call uses scale=1 "
+                "(simulation/cluster_manager.py:156-164); it is not a live cluster trace",
+                "MHS state hashes are not repeatable across successive seeded resets of one endpoint: the "
+                "Gymnasium bridge includes the incrementing episode counter and the tick in its state hash "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397), and reset increments the episode (:1862), so "
+                "no seeded determinism is claimed even though the native trajectory is seeded",
                 "no wall-clock pacing: realtime_factor 0.  step advances 15 minutes of simulated time "
                 "(envs/task_scheduling_env.py:37, :372) and never sleeps (envs/task_scheduling_env.py:255-386); "
                 "the source states no wall-clock duration for reset or a step, so none is claimed",
-                "snapshot_restore is false: TaskSchedulingEnv exposes reset (envs/task_scheduling_env.py:226) "
-                "and step (envs/task_scheduling_env.py:255) only, with no get_state or set_state, so the driver "
-                "serves no snapshot or restore",
+                "snapshot_restore is false: the served lifecycle is reset (envs/task_scheduling_env.py:226) and "
+                "step (envs/task_scheduling_env.py:255), the clone defines no get_state or set_state, and the "
+                "driver configures no checkpoint_by_backend, whose default is empty "
+                "(MHS/sdk/src/mhs/driver/families.py:1794), so no snapshot or restore is served",
                 "no physical device is modelled or compared, and no rendering is exposed: F3 is not claimed",
             ],
         },

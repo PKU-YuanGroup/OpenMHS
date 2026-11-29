@@ -216,18 +216,21 @@ class GymFx(GymnasiumDriver):
             # actuator or sensor model, so F1 (rigid-body dynamics with contacts) is not claimed.
             "fidelity_level": "F0",
             "determinism": {
-                # reset calls super().reset(seed=seed) and reseeds _np_random when a seed is given
-                # (app/env.py:311-314); cap.world.seed.v1 stores that seed for the next reset.
-                "kind": "seeded",
+                # reset accepts and stores a seed, but no served reset/step code path reads the RNG it creates
+                # (app/env.py:311-314); the only RNG is the strategy plugin's decide_action path, which the
+                # environment never calls (strategy_plugins/default_strategy.py:44-49).  The bridge's state hash
+                # counts the episode and tick, so no cross-reset hash equality is claimed.
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset(seed) calls super().reset(seed=seed) and, for a non-None seed, reassigns "
                          "_np_random to numpy.random.default_rng(seed) (app/env.py:311-314); cap.world.seed.v1 "
-                         "stores the seed for the next reset, so seed_control is parameter.  No code path in the "
-                         "clone reads _np_random, and the served flat driver and CSV feed draw no random numbers "
-                         "(strategy_plugins/default_strategy.py:48-49); the optional random driver uses its own "
-                         "random.Random seeded from the config's seed key, not from reset(seed) "
-                         "(strategy_plugins/default_strategy.py:29 and :35-47).  The same data and actions therefore "
-                         "repeat the served trajectory, and the seed does not change it",
+                         "stores that seed for the next reset, so seed_control is parameter.  No code path in the "
+                         "clone reads _np_random, and the served path draws no random number: the CSV feed is "
+                         "fixed (data_feed_plugins/default_data_feed.py:36-45), and the strategy plugin's "
+                         "random.Random is used only by decide_action in random mode "
+                         "(strategy_plugins/default_strategy.py:29 and :35-49), which the environment does not "
+                         "call.  No determinism claim is made: the bridge state hash counts the episode and tick, "
+                         "so successive resets of one endpoint are not compared, and no replay run was made here",
             },
             # The clone states no fixed wall-clock duration for a bar.  DEFAULT_VALUES sets timeframe M1
             # (app/config.py:20), but _infer_timeframe_hours accepts a trailing unit (1m/1h/1d) and returns 0.0
@@ -264,13 +267,13 @@ class GymFx(GymnasiumDriver):
                 "timeout is the 30 s observation wait (app/env.py:608-610)",
                 "snapshot and restore are not offered: the served lifecycle is reset (app/env.py:311), step (:342) "
                 "and close (:418), and the class declares no get_state/set_state",
-                "the reset seed has no observable effect on the served trajectory: reset(seed) reseeds _np_random "
-                "(app/env.py:311-314), but no code path in the clone reads it; only the optional random driver "
-                "uses an RNG, its own random.Random seeded from the config's seed "
-                "(strategy_plugins/default_strategy.py:29 and :35-47), and the served driver_mode is flat "
-                "(driver.py make_sim_env; tools/smoke_test.py:40-55)",
-                "the reward is the configured pnl_reward plugin (reward_plugins/pnl_reward.py:26), a trading "
-                "objective, not a physical reward, and it is not calibrated against a market or a device",
+                "the reset seed does not select or replay the served trajectory: reset(seed) reseeds _np_random "
+                "(app/env.py:311-314), but no code path in the clone reads it; the only RNG is the strategy "
+                "plugin's random.Random, used only by decide_action in random mode "
+                "(strategy_plugins/default_strategy.py:29 and :35-49), which the environment does not call",
+                "the reward is the configured pnl_reward plugin's equity delta normalized by initial_cash "
+                "(app/config.py:12; reward_plugins/pnl_reward.py:4 and :36), a trading objective rather than a "
+                "calibrated market or device objective; no calibration or validation is stated",
                 "no physical device is modelled and no physical device was compared: F3 is not claimed",
             ],
         },

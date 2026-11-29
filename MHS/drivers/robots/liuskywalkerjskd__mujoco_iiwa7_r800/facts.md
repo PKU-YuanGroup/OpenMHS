@@ -50,13 +50,18 @@ Fidelity: the class-level `fidelity` is the fake backend's contract. The fake is
 (fake.py), not MuJoCo: it reads the model file for the joint count, the actuator count and the control ranges, but its
 integration is a placeholder first-order motion, and it resolves no mesh, contact, equality or tendon constraint, no
 inertia, damping, armature, PD gain or forcerange. Its level is F0, and its gaps are listed in the `fidelity`
-attribute of `driver.py`. `fidelity_by_backend["sim"]` is the real simulator's separate contract: MuJoCo
-(`iiwa7_controller/controller.py:29`, with `mj_step` at `iiwa7_controller/controller.py:21-22` and
-`iiwa7_controller/controller.py:186-190`), F1 rigid-body dynamics with
-contacts, the model's 0.002 s timestep (`iiwa7_mjcf/iiwa7_tuned.xml:25`), no upstream seed control or determinism
-claim, lockstep timing, a full reset of the model defaults, the bridge's integration-state snapshot, and its own gaps
-(including no physical device was compared). MuJoCo was not importable where the gate ran, so no trajectory was
-compared with the real engine. `cap.world.reset.v1` restores the model defaults (`mj_resetData`); the model's home
-keyframe is all zeros, so the reset pose is the home pose under the model's J4/J6 `ref` convention.
+attribute of `driver.py`. `fidelity_by_backend["sim"]` is the real simulator's separate contract: MuJoCo (the
+clone's demo loop executes `mujoco.mj_step` at `examples/demo_record.py:98`; the served bridge loads
+`iiwa7_mjcf/iiwa7_tuned.xml:1` with `mujoco.MjModel.from_xml_path` and calls `mujoco.mj_step` at
+`MHS/sdk/src/mhs/bridge/mujoco.py:568`), F1 rigid-body dynamics with contacts (the model's inertials, collision
+geoms, contact excludes and seven general actuators), the model's 0.002 s timestep (`iiwa7_mjcf/iiwa7_tuned.xml:25`;
+one `mj_step` per tick, and the command's `ticks` input repeats that engine step with the same `ctrl` while the bridge
+adds no separate control period or frame skip), no upstream seed control or determinism claim (the bridge reports
+`determinism: none` and returns its configured seed without using it), lockstep timing, a full reset of the model
+defaults (`mj_resetData + mj_forward`; `qpos=qpos0`, so J4=+1.5708 and J6=-1.5708 from `ref`, not the all-zero home
+keyframe), the bridge's integration-state snapshot, and its own gaps (including contact and actuator parameters not
+validated, no control period or frame skip, and no physical device compared). MuJoCo was not importable where the
+gate ran, so no trajectory was compared with the real engine. The served reset is not the home keyframe:
+`cap.world.reset.v1` calls `mj_resetData` and restores `qpos0`, while the home keyframe is the all-zero qpos.
 
 Tags: arm, iiwa7, kuka, manipulator, mujoco, robot, simulation

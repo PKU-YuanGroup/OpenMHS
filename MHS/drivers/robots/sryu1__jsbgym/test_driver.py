@@ -141,13 +141,14 @@ class JsbGymCases(unittest.TestCase):
         self.assertEqual(sim["engine"], "jsbsim:FGFDMExec (JSBSim flight dynamics model)")
         self.assertEqual(sim["fidelity_level"], "F1")
         self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]),
-                         ("seeded", "parameter"))
+                         ("none", "parameter"))
         self.assertAlmostEqual(sim["timestep_ms"], 1000.0 / 60.0, places=9)
         self.assertEqual((sim["realtime_factor"], sim["clock"], sim["reset"], sim["snapshot_restore"]),
                          (0, "lockstep", "full", False))
         joined = " ".join(sim["gaps"])
         self.assertIn("simulation.py:194-195", joined)
         self.assertIn("no ground contact", joined)
+        self.assertIn("determinism is not claimed", joined)
         self.assertIn("no physical device was compared", joined)
 
     def test_the_estop_latches_the_simulation(self) -> None:

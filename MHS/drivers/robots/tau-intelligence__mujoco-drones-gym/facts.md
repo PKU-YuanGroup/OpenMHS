@@ -50,16 +50,30 @@ what the stand-in leaves out: no rigid-body contacts, thrust/torque actuator, gr
 obstacles or sensors; placeholder gains; and no comparison with the upstream simulator.
 
 `fidelity_by_backend["sim"]` is the **real simulator's** complete contract (F1). Engine `mujoco:HoverAviary
-(Physics.MJC, mujoco.mj_step)` (`hover_aviary.py:21`, `base_aviary.py:550-551` and `:579`), determinism `seeded` with
-`seed_control` `parameter` (`reset(seed)` delegates to Gymnasium at `base_aviary.py:490-492`; the start pose is fixed
-at `hover_aviary.py:33-34` and neither reset nor step draws a random number), `timestep_ms` 4.1667 ms (physics step
-1/240 s, `base_aviary.py:354`, `hover_aviary.py:22`; one `cap.world.step.v1` tick is one control step of 5 physics
-sub-steps, 1/48 s, `base_aviary.py:352-353`, `:540`, `:585`), `realtime_factor` 0 (no wall-clock pacing; step never
-sleeps, and the upstream states no realtime factor), clock `lockstep` (`base_aviary.py:579`), reset `full`
-(`base_aviary.py:490-524`), no snapshot and restore (no `get_state`/`set_state`; `base_aviary.py:490`, `:528`,
-`:1139`). Its gaps say what the real simulator does not model: the served `Physics.MJC`/no-obstacles defaults leave out
-ground effect, drag, downwash and wind; the observation is kinematic with no camera, lidar or IMU; the start pose is
-fixed; and no physical device was compared, so F3 is not claimed.
+(Physics.MJC, mujoco.mj_step)` (`hover_aviary.py:21`, `base_aviary.py:550-551` and `:579`); the generated XML gives
+the drone a freejoint, inertial and collision cylinder (`base_aviary.py:177-179`) over a floor plane (`:255`), so F1's
+rigid-body contacts are present, while the actuator map is fixed and no sensor or noise model is read, so F2 is not
+claimed. Determinism `none` with
+`seed_control` `parameter`: `reset(seed)` delegates to Gymnasium at `base_aviary.py:490-492` and `cap.world.seed.v1`
+stores the seed for the next reset (`MHS/sdk/src/mhs/bridge/gymnasium.py:1435`, `:1796-1799`), the start pose is fixed
+at `hover_aviary.py:33-34` and the step makes no random draw (`base_aviary.py:528-598`), but the pinned source states no
+determinism or seed guarantee and the Gymnasium bridge's state hash counts an incrementing episode and the tick
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`, `:1862`), so successive seeded resets of one endpoint do not produce
+identical state hashes; no repeat or replay comparison was run. `timestep_ms` 4.1667 ms is the physics step
+`model.opt.timestep` from the `<option timestep>` at `base_aviary.py:220`, set from `SIM_TIMESTEP = 1/sim_freq` at
+`base_aviary.py:354` with the default 240 at `hover_aviary.py:22`, passed at `base_aviary.py:427` and compiled at
+`:429`; one `cap.world.step.v1` tick is one control step of 5 physics sub-steps, 1/48 s (`base_aviary.py:352-353`,
+`:540`, `:585`). `realtime_factor` 0 (no wall-clock pacing; step never sleeps, `base_aviary.py:528-598`, and the pinned
+source states no realtime factor), clock `lockstep` (`base_aviary.py:579`), reset `full` (`base_aviary.py:490-524`), no
+snapshot and restore (no `get_state`/`set_state`; `base_aviary.py:490`, `:528`, `:1139`; the driver declares no
+`checkpoint_by_backend`). Its gaps say what the real simulator does not model: simplified actuator and sensor
+fidelity (fixed rotor coefficients at `base_aviary.py:34-55`, force application at `:604-648`, MuJoCo contacts, no
+actuator dynamics beyond the fixed thrust/torque map, no actuator or sensor noise, and the ideal XML sensors at
+`:198-203` are not read); the served `Physics.MJC`/no-obstacles defaults leave out ground effect, drag, downwash and
+wind; no camera image, lidar or IMU observation is served (`hover_aviary.py:68-73`, `base_aviary.py:297`); the start
+pose is fixed and no start-state distribution or domain randomisation is part of the served deployment;
+there is no wall-clock pacing; one `cap.world.step.v1` tick is a 1/48 s control step of five 1/240 s physics steps; no
+snapshot/restore is offered; no determinism is established; and no physical device was compared, so F3 is not claimed.
 
 The envs package re-exports the environment classes (`multi_drone_mujoco/envs/__init__.py:1-7`) and the upstream
 README constructs `HoverAviary` directly (`README.md:67`). Nothing in the clone calls `register`, so `env_id` stays

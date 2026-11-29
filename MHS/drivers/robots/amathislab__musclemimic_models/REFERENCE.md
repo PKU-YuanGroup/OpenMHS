@@ -80,7 +80,7 @@ Outputs:
 
 - The card's main model is the MJCF scene myoarm_bimanual.xml, whose root element is '<mujoco model="MuscleMimic MyoBiamanualArm">' (upstream_code: musclemimic_models/model/arm/myoarm_bimanual.xml:2)
 - The repository registry maps the name bimanual to arm/myoarm_bimanual.xml and myofullbody to body/myofullbody.xml (upstream_code: musclemimic_models/__init__.py:10-13)
-- The upstream imports mujoco and load() builds the model with mujoco.MjModel.from_xml_path and returns it with mujoco.MjData(model); the module defines no controller, step loop or seed input (upstream_code: musclemimic_models/__init__.py:1-27)
+- The upstream imports mujoco and load() builds the model with mujoco.MjModel.from_xml_path and returns it with mujoco.MjData(model); the module defines no controller, step loop or seed input (upstream_code: musclemimic_models/__init__.py:1-36)
 - The scene includes the shared scene file ../scene/musclemimic_scene.xml (upstream_code: musclemimic_models/model/arm/myoarm_bimanual.xml:19)
 - The scene includes the arm's asset and default-class definitions from ./assets/myoarm_bimanual_assets.xml (upstream_code: musclemimic_models/model/arm/myoarm_bimanual.xml:20)
 - The arm is the fixed-base body named Bimanual, attached directly under worldbody at pos -.025 0.1 1 (upstream_code: musclemimic_models/model/arm/myoarm_bimanual.xml:23-24)
@@ -92,7 +92,7 @@ Outputs:
 - The MyoBimanualArm row of the model table lists 76 joints (36 with finger muscles disabled) and 126 muscles (64 with finger muscles disabled) (vendor_doc: README.md:127)
 - The README states that the minimum required MuJoCo version for both models is mujoco==3.2.1 (vendor_doc: README.md:154)
 - The arm model declares explicit contact pairs (each arm to the thorax and between the arms), joint equalities and frame velocity/angular sensors (upstream_code: musclemimic_models/model/arm/assets/myoarm_bimanual_assets.xml:149-335)
-- The README states both musculoskeletal models combine MyoArm, MyoLegs and MyoTorso with Hill-type muscle actuators in MuJoCo (vendor_doc: README.md:120)
+- The README states both musculoskeletal models combine MyoArm, MyoLegs and MyoTorso with Hill-type muscle actuators in MuJoCo (vendor_doc: README.md:121)
 
 Tags: biomechanics, bimanual, mujoco, muscle, musculoskeletal, simulation.
 

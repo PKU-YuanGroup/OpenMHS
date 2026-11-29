@@ -55,10 +55,13 @@ from numpy's global generator (hover.py:203-228, base.py:251-294), and observati
 (sensors.py:84-134, utils.py:104-107); nominal `timestep_ms` is 10 ms (hover.py:263, base.py:98,
 aggregate_phy_steps=1 at hover.py:255), but the default 10% domain randomization redraws `self.time_step` by +-10%
 at each reset (base.py:259-265), so the deployed step is not fixed; `realtime_factor` 0 because step contains no
-sleep (base.py:433-475); clock `lockstep`, reset `full`, no snapshot and restore (base.py:382-431). Its gaps state
-the absent contacts, drag, ground effect, actuator dynamics, the unseeded sensor/noise model, the randomized
-timestep, no wall-clock pacing, no physical-device comparison and that the fake is a separate F0 stand-in that was
-not compared with this simulator.
+sleep (base.py:433-475); clock `lockstep`, reset `partial` because the reset restores the PyBullet state and calls
+the drone and task resets (base.py:397-431) but leaves the OU thrust-noise state (agents.py:206; utils.py:98-107)
+and the sensor gyro bias (sensors.py:68,130-134) intact; no snapshot and restore (base.py:382, 433, 400-405). Its
+gaps state the absent contacts, drag, ground effect, actuator dynamics, the unseeded sensor/noise model, the
+randomized timestep, the persistent noise state across reset, no wall-clock pacing, no quantitative validation
+record in the pinned source (the README cites sim-to-real experiments and a publication, but no metrics or evidence
+are in the clone) and that the fake is a separate F0 stand-in that was not compared with this simulator.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the state

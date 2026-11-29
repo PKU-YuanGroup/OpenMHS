@@ -39,8 +39,9 @@ Tags (short lowercase keywords): `pybullet`, `manipulation`, `pick-and-place`, `
 The shared adapter calls the selected raw environment once per requested tick, preserves seven arm joint targets
 (radians), and forwards numeric default-Panda gripper displacement (metres). `panda_gripper.py:56` identifies finger
 distance; line 58 contains stale phase4 angle text. `panda_robot.py:36-40` falls back from the unsupported phase4 name
-to default Panda. The sim factory selects default explicitly and uses DIRECT rendering with non-realtime stepping,
-as `template_env.py:59-61` configures. Numeric gripper open/close strings remain outside this published scope because
+to default Panda. The sim factory selects default explicitly and passes `render_mode="DIRECT"` (`sim.py:31`);
+`template_env.py:59-61` builds `BulletWorld` with that mode, `real_time_sim=False` and the configured time step.
+Numeric gripper open/close strings remain outside this published scope because
 `panda_gripper.py:84-88` performs additional physics steps for them. The pinned clone states no numeric range for `joint_position_cmd` or a numeric `gripper_cmd` (`template_env.py:167-168` and `:208-209`, `bullet_robot.py:896-906`, `panda_gripper.py:60-65`). Both inputs are `operator_required`. `site-limits.example.json` fills them with example operator bounds only; those numbers are not Franka or Grip limits.
 
 The sim observation's camera arrays are the upstream 512x512 rgb, depth and seg arrays (`camera.py:18-19,153-218`;
@@ -54,9 +55,12 @@ is changed.
 A software safe-state action fences new calls and fails while a native call is active. It only acknowledges idle once
 that call returns; safety reset cannot clear the fence while active. This is not a physical native emergency stop.
 The lazy sim factory is tested with a controlled constructor only. No real PyBullet environment ran. Constructor
-seed/substeps/timestep are copied into instance metadata; reset does not reseed. Owned idle-world cleanup calls
-`BulletWorld.disconnect` (`grip/robot/world.py:174-189`) because inherited `Env.close` is a no-op. No L14 physics-tick
-receipt extension is used: an MHS tick remains one environment transition, with nominal duration from configuration.
+seed/substeps/timestep are copied into instance metadata; reset does not reseed. The sim contract makes no
+determinism claim: the constructor seeds Python and NumPy once, reset does not reseed, the driver serves no
+`cap.world.seed.v1`, and the pinned source states no pybullet determinism guarantee. Owned idle-world cleanup calls
+`BulletWorld.disconnect` (`grip/robot/world.py:174-189`) because inherited `Env.close` is a no-op. No physics-tick
+receipt extension is used: an MHS tick remains one environment transition, with nominal duration from configuration,
+and the step receipt reports only the absolute environment tick, not a per-command duration.
 
 ## Model review lifecycle correction
 

@@ -198,7 +198,8 @@ class KukaBlockStack(GymnasiumDriver):
     #: The REAL simulator's complete contract (MHS-005 section 2.3 F1).  The sim backend is ``_build_sim_env``: it calls
     #: the upstream make_env(task='block_stack') (__init__.py:33-35, :107-131, :178), which registers and builds
     #: KukaBlockStackEnv with an in-process PyBullet BulletClient.  Every value below cites the upstream line that
-    #: states it; where the clone states nothing, the gaps say so instead of inventing a value.
+    #: states it; a value that follows from PyBullet's own semantics of that call is derived in the gap that names the
+    #: call, and where the clone states nothing the gap says so instead of inventing a value.
     fidelity_by_backend = {
         "sim": {
             # Engine: the environment owns an in-process PyBullet BulletClient (base_env.py:203-220), and a step
@@ -206,17 +207,19 @@ class KukaBlockStack(GymnasiumDriver):
             "engine": "pybullet:KukaBlockStackParallelGripSparseReward-v0 (bullet_client.BulletClient, "
                       "p.stepSimulation)",
             # F1: PyBullet integrates the URDF-loaded Kuka and the five block bodies with gravity and contacts
-            # (base_env.py:203-220; robot_bases.py:62-84; kuka.py:222-225).  No actuator, sensor or noise model is
-            # declared (the arm and gripper are position-controlled with fixed gains, kuka.py:282-301), so F2 is not
-            # claimed.
+            # (base_env.py:203-220; robot_bases.py:62-84; kuka_multi_step_base_env.py:195-200; kuka.py:222-225).
+            # The arm and gripper use PyBullet POSITION_CONTROL with fixed gains (kuka.py:282-301), and no actuator
+            # dynamics beyond that, sensor model or noise model is declared, so F2 is not claimed.
             "fidelity_level": "F1",
             "determinism": {
                 # The constructor seeds the environment's np_random with seed 0 (base_env.py:15-24) through self.seed
                 # (base_env.py:120-122), and the reset draws the block positions, block order and targets from it
                 # (kuka_multi_step_base_env.py:223-240; kuka_multi_step_envs.py:34-46).  reset(test=False) takes no
                 # seed (base_env.py:124-128), so the bridge calls the legacy env.seed(seed) before env.reset(), and
-                # cap.world.seed.v1 stores the seed for the next reset.
-                "kind": "seeded",
+                # cap.world.seed.v1 stores the seed for the next reset.  That seed controls the reset draws only:
+                # the pinned source sets no deterministic-overlap or single-thread PyBullet option, the bridge's
+                # state hash counts the episode and tick, and no upstream trajectory was compared.
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "the constructor seeds the environment's np_random with seed 0 (base_env.py:15-24) through "
                          "self.seed (base_env.py:120-122); reset draws the block positions "
@@ -224,32 +227,49 @@ class KukaBlockStack(GymnasiumDriver):
                          "(kuka_multi_step_envs.py:34-46) from it. reset(test=False) takes no seed "
                          "(base_env.py:124-128), so the bridge calls the legacy env.seed(seed) before env.reset(), "
                          "and cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. "
-                         "The upstream states no bit-identical replay guarantee and no trajectory was compared here",
+                         "That seed controls the reset draws only: the pinned source sets no deterministic-overlap "
+                         "or single-thread PyBullet option (the only setPhysicsEngineParameter call is "
+                         "base_env.py:217-219), and the bridge's state hash counts the episode and tick, so "
+                         "identical state hashes from the same seed are not established. No upstream trajectory "
+                         "was run or compared here",
             },
-            # dt = timestep * frame_skip = 0.002 * 20 = 0.04 s (base_env.py:112-118); the same product is PyBullet's
-            # fixedTimeStep with numSubSteps 20 (base_env.py:217-219).  One bridge tick is one env.step.
-            "timestep_ms": 40.0,
+            # PyBullet integrates each stepSimulation in numSubSteps substeps of fixedTimeStep / numSubSteps:
+            # 0.04 s / 20 = 0.002 s (base_env.py:217-219).  The 0.04 s dt at base_env.py:112-118 is the
+            # per-stepSimulation total, not the integration step.  One bridge tick is one env.step, whose default
+            # non-joint-control action calls stepSimulation five times (kuka.py:222-225), a 200 ms control period.
+            "timestep_ms": 2.0,
             # Real-time simulation is off (base_env.py:38 and :220), and step runs p.stepSimulation without sleeping
             # (kuka.py:222-225), so the simulator is not paced to the wall clock.
             "realtime_factor": 0,
-            # Only step and reset advance the environment (base_env.py:124-138); there is no background clock.
+            # Only stepSimulation calls advance simulated time (kuka.py:222-225), and setRealTimeSimulation is
+            # False (base_env.py:38, :220), so there is no background clock.
             "clock": "lockstep",
             # reset resets the robot and the task and returns a fresh observation (base_env.py:124-128;
-            # kuka_multi_step_base_env.py:183-246).
-            "reset": "full",
-            # The served methods are reset (base_env.py:124), step (:130) and close (:197); there is no
-            # get_state/set_state pair.
+            # kuka_multi_step_base_env.py:183-246), but it reuses the loaded bodies: the blocks are only
+            # repositioned through resetBasePositionAndOrientation (kuka_multi_step_base_env.py:237-240, :381-384),
+            # their velocities are not zeroed and resetSimulation is never called, so the world persists.
+            "reset": "partial",
+            # No JSON checkpoint profile is configured, and the served methods are reset (base_env.py:124),
+            # step (:130) and close (:197); there is no get_state/set_state pair.
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body dynamics with contacts: PyBullet integrates the URDF-loaded Kuka and the five block "
-                "bodies with gravity and contacts (base_env.py:203-220; kuka.py:222-225). The arm and gripper are "
-                "position-controlled with fixed gains (kuka.py:282-301) and no actuator, sensor or noise model is "
-                "declared, so F2 is not claimed",
-                "timestep_ms 40.0 is the upstream dt = timestep * frame_skip = 0.002 * 20 = 0.04 s "
-                "(base_env.py:112-118), which is also the PyBullet fixedTimeStep set with numSubSteps 20 "
-                "(base_env.py:217-219). The default non-joint-control action calls p.stepSimulation five times "
-                "(kuka.py:222-225), and the clone states no single per-action simulated duration, so this value is "
-                "the upstream dt rather than a measured step duration",
+                "F1 rigid-body dynamics with contacts, not F2: PyBullet integrates the URDF-loaded Kuka and the "
+                "five block bodies with gravity and contacts (base_env.py:203-220; robot_bases.py:62-84; "
+                "kuka_multi_step_base_env.py:195-200; kuka.py:222-225). The arm and gripper use PyBullet "
+                "POSITION_CONTROL with fixed gains (kuka.py:282-301); no actuator dynamics beyond that, sensor "
+                "model or noise model is declared, so F2 is not claimed",
+                "timestep_ms 2.0 is the physics integration step, not the 40 ms dt: the clone sets "
+                "setPhysicsEngineParameter(fixedTimeStep=0.002 * 20 = 0.04, numSubSteps=20) (base_env.py:217-219), "
+                "and PyBullet runs each stepSimulation as numSubSteps internal substeps of "
+                "fixedTimeStep / numSubSteps = 0.002 s. The default non-joint-control action calls stepSimulation "
+                "five times (kuka.py:222-225), so one env.step advances 20 * 5 * 2 ms = 200 ms of simulated time; "
+                "the 40 ms value at base_env.py:112-118 is the per-stepSimulation total and 200 ms is the control "
+                "period, neither is the integration step",
+                "reset is partial: reset() repositions the robot and the blocks and draws new goals "
+                "(base_env.py:124-128; kuka_multi_step_base_env.py:183-246), but it only calls "
+                "resetBasePositionAndOrientation for the blocks (kuka_multi_step_base_env.py:237-240, :381-384), "
+                "does not zero their velocities (no resetBaseVelocity call), and never calls PyBullet's "
+                "resetSimulation, so previous-episode block velocities and the world persist",
                 "no wall-clock pacing: realtime_factor 0; the simulation advances only when step calls "
                 "p.stepSimulation (kuka.py:222-225), and setRealTimeSimulation is False (base_env.py:38, :220)",
                 "the upstream states no wall-clock duration for a step or reset, so no wall-clock timing is claimed",
@@ -258,8 +278,9 @@ class KukaBlockStack(GymnasiumDriver):
                 "only the deployed non-image, non-joint-control BlockStack configuration is served: image, depth and "
                 "point-cloud observations, joint control, task decomposition, curriculum and grip-informed goals are "
                 "not served (__init__.py:4-11, :107-131; kuka_multi_step_envs.py:7-11)",
-                "snapshot and restore are not offered: the environment exposes reset (base_env.py:124), step (:130) "
-                "and close (:197) and no get_state/set_state pair",
+                "snapshot and restore are not offered: the driver configures no JSON checkpoint profile, and the "
+                "environment exposes reset (base_env.py:124), step (:130) and close (:197) with no get_state/set_state "
+                "pair",
                 "no physical Kuka iiwa14 or gripper was compared with this simulator, so F3 is not claimed",
                 "the fake backend is a separate F0 stand-in and was not compared with this simulator",
             ],

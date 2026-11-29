@@ -13,8 +13,10 @@ backend; the sim factory runs only when that backend is opened.
 
 The class-level ``fidelity`` attribute is the FAKE backend's contract (spec 05-fidelity FID-002): a pure Python
 stand-in, not the emulator.  ``fidelity_by_backend["sim"]`` is the real simulator's complete contract, served by
-``make_sim_env``: the clone's C++ emulator core.  Every fact and every contract value cites a line of the clone at
-the pinned commit (8d27b099f24a57afaac7339fab7ec0f1f96a59c8).  This package is model-authored and unreviewed.
+``make_sim_env``: the clone's C++ emulator core.  Every fact cites a line of the clone at the pinned commit
+(8d27b099f24a57afaac7339fab7ec0f1f96a59c8); contract values cite the clone where it states them or the SDK bridge
+where the bridge owns the behavior, and the gaps say what the source does not state.  This package is model-authored
+and unreviewed.
 """
 
 from pathlib import Path
@@ -152,61 +154,85 @@ class NESPy(GymnasiumDriver):
         ],
     }
     #: The REAL simulator's complete contract, served by ``make_sim_env`` (the upstream ``NESEnv``).  It replaces
-    #: the fake contract for that backend (shallow merge).  Every value cites the clone at the pinned commit.
+    #: the fake contract for that backend (shallow merge).  Values cite the clone at the pinned commit where it
+    #: states them and the SDK bridge where the served bridge owns the behavior; the gaps say what is not stated.
     fidelity_by_backend = {
         "sim": {
             # NESEnv.step calls NativeEmulator.frame_advance (nes_env.py:317), which calls NES::Emulator::step
-            # (nes_py/_native.pyx:440-445; nes_emu/src/nes_emu/emulator.cpp:115-122); the class is Emulator in
+            # (nes_py/_native.pyx:440-445; nes_emu/src/nes_emu/emulator.cpp:115-120); the class is Emulator in
             # namespace NES (nes_emu/include/nes_emu/emulator.hpp:23-26).
             "engine": "nes_emu:NES::Emulator",
-            # F0: step advances digital CPU and PPU cycles (nes_emu/src/nes_emu/emulator.cpp:80-90 and :115-122);
+            # F0: step advances digital CPU and PPU cycles (nes_emu/src/nes_emu/emulator.cpp:80-90 and :115-120);
             # no forces, contacts, actuators or sensors are modelled.
             "fidelity_level": "F0",
             "determinism": {
-                # reset accepts a seed at any time (nes_env.py:264 and :278); seed() also seeds Gymnasium's
-                # generator (nes_env.py:243-262).  The emulator itself has no random source.
-                "kind": "seeded",
+                # reset accepts a seed at any time (nes_env.py:264 and :278), and cap.world.seed.v1 stores it
+                # for the next reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1425-1436); seed() also seeds Gymnasium's
+                # generator (nes_env.py:243-262).  The emulator itself has no random source, but the served reset
+                # is not a full state reset and the bridge hash counts the episode, so no replay equality is
+                # established (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 and :1862).
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "cap.world.seed.v1 stores the seed for the next reset, so seed_control is parameter. "
-                         "reset(seed=...) seeds Gymnasium's generator through super().reset (nes_env.py:278); the "
-                         "native emulator reset (nes_env.py:285; emulator.hpp:132) does not read that seed and has "
-                         "no random source, so a reset re-enters the ROM's reset vector rather than selecting a "
-                         "different start state. A wrapper's use of self.np_random is outside this base class.",
+                "notes": "cap.world.seed.v1 stores a seed for the next reset, so seed_control is parameter, but "
+                         "the seed does not select or repeat a native trajectory: reset(seed=...) seeds "
+                         "Gymnasium's generator through super().reset (nes_env.py:278), the native reset at "
+                         "nes_env.py:285 (emulator.hpp:132) does not read it, and the emulator has no random "
+                         "source. The native reset resets only the CPU and PPU and leaves bus RAM and mapper "
+                         "state, and the bridge's state hash counts the episode and tick "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 and :1862), so no seeded replay equality is "
+                         "claimed.",
             },
-            # step calls frame_advance once (nes_env.py:313-317), which runs one emulator frame
-            # (nes_py/_native.pyx:440-445; emulator.cpp:115-122); the core fixes 29781 CPU cycles per frame
-            # (nes_emu/include/nes_emu/emulator.hpp:30-31), and metadata.render_fps is 60 (nes_env.py:52-54), so
-            # one step is 1000/60 ms.  NESEnv.step applies no frame skip.
-            "timestep_ms": 1000.0 / 60.0,
+            # step calls frame_advance once (nes_env.py:313-317; nes_py/_native.pyx:440-445), which runs one
+            # emulator frame of 29781 CPU cycles (nes_emu/include/nes_emu/emulator.hpp:30-31 and :134-135).
+            # The pinned source states no CPU clock frequency, so it states no wall-clock step duration.
+            # metadata.render_fps 60 (nes_env.py:54) paces the play loop (nes_py/play.py:87), not the emulator
+            # step; timestep_ms is 0 and the gaps say why.  NESEnv.step applies no frame skip.
+            "timestep_ms": 0.0,
             # Nothing in step or the emulator sleeps or paces to the wall clock (nes_env.py:313-334;
-            # emulator.cpp:115-122).
+            # emulator.cpp:115-120).
             "realtime_factor": 0,
             # Only reset (nes_env.py:264-291) and step (nes_env.py:297-317) advance the emulator; there is no
             # background thread.
             "clock": "lockstep",
             # A fresh served NESEnv initializes _has_backup to false (nes_env.py:117), so reset calls the native
-            # reset (nes_env.py:282-285), which resets the CPU and PPU (nes_emu/include/nes_emu/emulator.hpp:131-132).
-            "reset": "full",
-            # The gymnasium bridge serves snapshots only with an explicit checkpoint profile; the served NESEnv
-            # exposes dump_state/load_state (nes_env.py:214-225), not the bridge's get_state/set_state.
+            # reset (nes_env.py:282-285).  That reset only resets the CPU and PPU
+            # (nes_emu/include/nes_emu/emulator.hpp:131-132) and leaves the main-bus RAM
+            # (nes_emu/include/nes_emu/main_bus.hpp:85-90 and :143-146) and mapper state, so reset is partial.
+            "reset": "partial",
+            # The gymnasium bridge serves snapshots only for an explicit checkpoint_by_backend profile
+            # (MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015), and this driver declares none.  NESEnv's
+            # dump_state/load_state (nes_env.py:214-225) are not configured as the bridge checkpoint getter/setter.
             "snapshot_restore": False,
             "gaps": [
-                "absence of dynamics (F0): the emulator advances the 6502 CPU and PPU cycle by cycle "
-                "(nes_emu/src/nes_emu/emulator.cpp:80-90 and :115-122); it models digital console state, not "
+                "absence of dynamics (F0): the emulator advances the 6502 CPU and PPU by CPU cycles, either cycle "
+                "by cycle or with instruction batching when the mapper permits "
+                "(nes_emu/src/nes_emu/emulator.cpp:80-90 and :115-120); it models digital console state, not "
                 "forces, contacts, actuators, sensors or noise",
                 "the base NESEnv is not a game: _get_reward returns 0 and _get_terminated/_get_truncated return "
                 "False unless a subclass overrides them (nes_env.py:336-351), so a step carries no game reward or "
                 "terminal signal",
-                "no wall-clock pacing: step calls frame_advance once and returns (nes_env.py:313-334); "
-                "realtime_factor 0 and clock lockstep describe this deployment, and one step is one frame at the "
-                "declared 60 fps (nes_env.py:54; emulator.hpp:30-31). The source states no wall-clock duration for "
-                "a step",
+                "the pinned source does not state the wall-clock step duration: one step is one frame of 29781 "
+                "CPU cycles (nes_emu/include/nes_emu/emulator.hpp:30-31 and :134-135; nes_env.py:317; "
+                "nes_py/_native.pyx:440-445), but no CPU clock frequency is stated (searched nes_py/ and nes_emu/ "
+                "for Hz, MHz and clock), and metadata render_fps 60 (nes_env.py:54) is the playback/render rate "
+                "used by nes_py/play.py:87, not the emulator step. timestep_ms is 0 rather than inferring "
+                "1000/60 ms",
+                "no wall-clock pacing: step calls frame_advance once and returns (nes_env.py:313-334; "
+                "nes_py/_native.pyx:440-445); realtime_factor 0 and clock lockstep describe this deployment. The "
+                "source states no wall-clock duration for a step",
                 "the seed does not reset the emulator: reset(seed=...) seeds Gymnasium's generator "
                 "(nes_env.py:278) while the native reset at nes_env.py:285 ignores it; the emulator has no random "
-                "source, so a seed repeats the same reset frame rather than selecting a different start state",
-                "snapshot and restore are not served: the bridge publishes a snapshot only for an explicit "
-                "checkpoint profile or get_state/set_state, while NESEnv exposes dump_state/load_state "
-                "(nes_env.py:214-225)",
+                "source, but the native reset only resets the CPU and PPU (emulator.hpp:132) and leaves bus RAM "
+                "and mapper state, and the bridge's state hash counts the episode and tick "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 and :1862), so a seeded trajectory is not established",
+                "reset is partial: NESEnv.reset calls the native reset when no backup is armed (nes_env.py:117 and "
+                ":282-285), and that reset only resets the CPU and PPU (nes_emu/include/nes_emu/emulator.hpp:132); "
+                "it does not clear the main-bus RAM (nes_emu/include/nes_emu/main_bus.hpp:85-90 and :143-146) or "
+                "mapper state, so after a step a reset does not return the emulator to its constructor state",
+                "snapshot and restore are not served: the gymnasium bridge publishes a snapshot only for an "
+                "explicit checkpoint_by_backend profile (MHS/sdk/src/mhs/bridge/gymnasium.py:1013-1015), and this "
+                "driver declares none; NESEnv exposes dump_state/load_state (nes_env.py:214-225) but they are not "
+                "configured as the bridge checkpoint getter/setter",
                 "no physical NES console, cartridge or other device is modelled or compared, and F3 validation "
                 "against a physical device was not performed",
             ],

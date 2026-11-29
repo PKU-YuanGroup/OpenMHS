@@ -44,15 +44,19 @@ time, `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and resto
 dynamics and was never compared with the upstream environment. `fidelity_by_backend["sim"]` is the REAL simulator's
 own complete contract: the clone constructs panda-gym's PyBullet simulation (`skill_aware_panda_gym/envs/__init__.py:16`,
 `:107`) and advances it once per step (`:157`), so engine `pybullet` and level F1 (rigid-body dynamics with contacts;
-the arm is position-controlled with fixed joint forces, and no actuator, sensor or noise model is declared, so F2 is
-not claimed). Determinism is `seeded`/`parameter`: `reset(seed)` reseeds the task's numpy generator (panda-gym 3.0.7
-`panda_gym/envs/core.py:276-280`) and the clone's object and goal draws use it
-(`skill_aware_panda_gym/envs/__init__.py:59`, `:66`). `timestep_ms` is 40 ms, the control period of 20 substeps of
-1/500 s (panda-gym 3.0.7 `panda_gym/pybullet.py:28`, `:54`, `:61-69`); the physics timestep itself is 2 ms.
-`realtime_factor` 0 (the step loop does not sleep), clock `lockstep`, reset `full` (the robot and task reset, not a
-PyBullet `resetSimulation`), and no snapshot/restore (the clone's `get_state` returns a skill label, and panda-gym's
-save/restore use PyBullet state ids). The sim gaps say the source states no wall-clock duration or exact replay
-guarantee, no physical Panda was compared (so F3 is not claimed), and the fake is a separate F0 stand-in.
+the arm is position-controlled with fixed joint forces, and no actuator dynamics, sensor or noise model is declared
+beyond those forces, so F2 is not claimed). Determinism is `none` with `seed_control` `parameter`: `reset(seed)` reseeds
+the task's numpy generator (panda-gym 3.0.7 `panda_gym/envs/core.py:276-280`) and the clone's object and goal draws use
+it (`skill_aware_panda_gym/envs/__init__.py:59`, `:66`), but the Gymnasium bridge's state hash counts the episode and
+tick (`MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1397`, `:1862`), so successive seeded resets of one endpoint do not
+produce identical state hashes and no replay equality is claimed. `timestep_ms` is 2 ms, the physics step set by
+`setTimeStep(1/500)` (panda-gym 3.0.7 `panda_gym/pybullet.py:54-55`); one bridge tick is one `PandaPushEnv.step`, which
+runs 20 substeps (`panda_gym/pybullet.py:28`, `:66-69`), so the control period is 40 ms (`panda_gym/pybullet.py:61-64`)
+and the gaps state it. `realtime_factor` 0 (the step loop does not sleep), clock `lockstep`, reset `full` (the robot
+and task reset, not a PyBullet `resetSimulation`), and no snapshot/restore (the clone's `get_state` returns a skill
+label, and panda-gym's save/restore use PyBullet state ids). The sim gaps say the source states no wall-clock duration
+or replay equality, no physical Panda was compared (so F3 is not claimed), and the fake is a separate F0
+stand-in.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (the upstream environment exposes no native
 stop); after it no step or reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no

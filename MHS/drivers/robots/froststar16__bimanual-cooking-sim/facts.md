@@ -45,15 +45,25 @@ and restore through the stand-in integration state.  Its gaps say that the fake 
 contacts, friction loss, armature, gravity or actuator dynamics, loads no mesh, texture, camera or sensor, serves only
 `models/kitchen_scene.xml`, and was not compared with the engine or a physical device.
 
-`fidelity_by_backend["sim"]` is the real simulator's: engine `mujoco`, level F1 (rigid-body dynamics with contacts
-stepped by `mujoco.mj_step`, `sim/runner.py:414`; the scene's direct motors at `models/kitchen_scene.xml:145-159` and
-no sensor or noise model mean F2 is not claimed), determinism `exact` with seed control `none` (the runner has no
-seeding call and the scene has no random element; the bridge reset calls `mj_resetData` + `mj_forward` and the reset
-seed is accepted but not used), timestep 2 ms (`models/kitchen_scene.xml:9`), `realtime_factor` 0 and clock `lockstep`
-(the runner's loop calls `mj_step` without sleeping, `sim/runner.py:414-419`), reset `full`, snapshot and restore
-`true` through the MuJoCo bridge's integration-state codec.  Its gaps say that the upstream states no determinism,
-wall-clock pacing or snapshot guarantee, that only the kitchen scene is served, that the scene has no keyframe, that
-no rendering, cameras or sensor streams are published, and that no physical device was compared (F3 is not claimed).
+`fidelity_by_backend["sim"]` is the real simulator's: engine `mujoco` (the scene root is `<mujoco>`,
+`models/kitchen_scene.xml:1`; the upstream loads it with `mujoco.MjModel.from_xml_path` at `sim/runner.py:117` and
+steps it with `mujoco.mj_step` at `:414`), level F1 (rigid bodies, geoms and contact groups at
+`models/kitchen_scene.xml:17-31` and `:33-143` stepped by `mujoco.mj_step`; the scene's direct motors at
+`models/kitchen_scene.xml:145-159` and no sensor or noise model mean F2 is not claimed), determinism `none` with seed
+control `none` (the runner has no seed or RNG call and the scene has no random element, but this package ran no repeat
+or replay comparison, so bit-identical state hashes are not established; the MuJoCo bridge publishes determinism
+`none`, and its reset calls `mj_resetData` + `mj_forward` so the reset seed is accepted but not used), timestep 2 ms
+(`models/kitchen_scene.xml:9`, read from `model.opt.timestep` and integrated by `mj_step`), `realtime_factor` 0 and
+clock `lockstep` (the bridge steps only inside a command, without sleeping; the upstream headless loop also does not
+sleep, while its interactive viewer path calls `viewer.sync` and is not served), reset `full` (`mj_resetData` +
+`mj_forward`, no keyframe), snapshot and restore `true` through the MuJoCo bridge's `mj_getState`/`mj_setState`
+codec.  Its gaps say that spoon–pot contact is disabled by the scene's contact groups and the pot is fixed to the
+world, that the motors have no actuator dynamics and there is no sensor or noise model, that no determinism or
+seeding guarantee is stated and no replay was compared, that there is no wall-clock pacing, that the upstream states
+no snapshot or restore method, that only the kitchen scene is served, that the scene has no keyframe so reset starts
+from the model defaults rather than the stir task's home pose, that no rendering, camera or sensor stream is
+published, that the source states no step or reset duration, and that no physical device was compared (F3 is not
+claimed).
 
 ## Safety
 

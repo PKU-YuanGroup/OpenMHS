@@ -112,7 +112,7 @@ Outputs:
 - The constructor defaults are start [-0.5, 0.75], end [0.7, -0.8] and random_starts True (upstream_code: hw4/cs285/envs/obstacles/obstacles_env.py:6)
 - The five obstacles are axis-aligned rectangles [x of top left, y of top left, width x, height y] (upstream_code: hw4/cs285/envs/obstacles/obstacles_env.py:32-38)
 - seed(seed) seeds numpy's global random generator (upstream_code: hw4/cs285/envs/obstacles/obstacles_env.py:43-44)
-- With random_starts, reset draws x uniformly between boundary_min and boundary_min+1.25 and y between boundary_max-0.4 and boundary_max, and re-draws while the point is invalid (upstream_code: hw4/cs285/envs/obstacles/obstacles_env.py:48-55)
+- With random_starts, reset draws x uniformly between boundary_min and boundary_max-0.4 and y between boundary_min+1.25 and boundary_max, and re-draws while the point is invalid (upstream_code: hw4/cs285/envs/obstacles/obstacles_env.py:48-55)
 - reset sets current to the drawn start and end to the configured end, clears the counter and returns the observation (upstream_code: hw4/cs285/envs/obstacles/obstacles_env.py:59-78)
 - The observation is [current x, current y, end x, end y] (upstream_code: hw4/cs285/envs/obstacles/obstacles_env.py:82-83)
 - The score is the negation of the absolute current-to-end difference per axis (upstream_code: hw4/cs285/envs/obstacles/obstacles_env.py:85-89)

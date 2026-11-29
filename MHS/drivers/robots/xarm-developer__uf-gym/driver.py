@@ -10,16 +10,17 @@ The device is simulated (R0): it has no hardware backend and no operator-require
 gymnasium, pybullet or panda-gym (the clone declares pybullet and panda-gym as external prerequisites,
 README.md:11-12, and its scripts add a sibling panda-gym checkout to sys.path, test_xarm6_reach.py:3), so the
 ``fake`` backend is the package's own pure Python kinematic stand-in (fake.py).  A backend name that ``backends``
-does not list (``sim``) is served by ``gymnasium.make(env_id)`` (GymnasiumDriver.open_native) after the bridge
-imports ``env_module``.  Importing ``uf_gym`` runs the module-level ``register(...)`` calls
+does not list (``sim``) is served by ``gymnasium.make(env_id, **env_kwargs)`` (GymnasiumDriver.open_native) after
+the bridge imports ``env_module``.  Importing ``uf_gym`` runs the module-level ``register(...)`` calls
 (uf_gym/__init__.py:3, :15-20).  The upstream package was not run here.
 
 The class-level ``fidelity`` is the FAKE backend's contract (spec 05-fidelity FID-002): ``fake.py`` is a pure
 Python kinematic stand-in that never calls PyBullet and is F0.  ``fidelity_by_backend["sim"]`` is the REAL
 simulator's complete contract: the clone builds panda-gym's PyBullet simulation (xarm6_tasks.py:201) and one
 environment step advances it once, so it is F1.  panda-gym 3.0.7 (the version installed by ``sim.lock.json``) sets
-a 1/500 s physics step and 20 substeps per ``sim.step``, a 40 ms control period
-(panda_gym/pybullet.py:28, :54 and :61-69).  Every Fact cites a line of the clone at the pinned commit; values
+a 1/500 s (2 ms) physics step and 20 substeps per ``sim.step``, so one environment step is a 40 ms control period
+(panda_gym/pybullet.py:28, :54 and :61-69); the sim contract declares the 2 ms physics step as ``timestep_ms``.
+Every Fact cites a line of the clone at the pinned commit; values
 that come from the external dependency cite its pinned version.  This package is model-authored and unreviewed:
 it is checked on the fake backend only, and the sim contract is source-derived rather than run here.  The other
 entry symbols of the card (XArm6ReachEnv's siblings in ``xarm6_tasks.py`` and ``xarm7_tasks.py`` and the
@@ -142,32 +143,42 @@ class XArm6Reach(GymnasiumDriver):
         ],
     }
     #: The REAL simulator's complete contract (MHS-005 section 2.3 F1).  The ``sim`` backend is the Gymnasium family
-    #: default: ``gymnasium.make("XArm6Reach-v3")`` after ``env_module`` imports uf_gym
-    #: (uf_gym/__init__.py:15-20).  Every value below cites the source that states it: the pinned clone states the
-    #: engine and the step, and panda-gym 3.0.7 (the version installed by sim.lock.json:29) states the timestep,
-    #: frame-skip and seeding constants.  Where neither states a value, the gaps say so instead of inventing one.
+    #: default: ``gymnasium.make("XArm6Reach-v3", **env_kwargs)`` after ``env_module`` imports uf_gym
+    #: (uf_gym/__init__.py:15-20).  The clone states the engine, the URDF and the control path; panda-gym 3.0.7
+    #: (the version installed by sim.lock.json:29) states the physics timestep, n_substeps, seeding and state ids.
+    #: Where neither states a value, the gaps say so instead of inventing one.
     #: ``engine``: the clone imports PyBullet from panda-gym (uf_gym/envs/uf_tasks/xarm6_tasks.py:13), constructs it
     #: at :201 and advances it once per step through panda-gym's RobotTaskEnv/PyBulletRobot (panda-gym 3.0.7
     #: panda_gym/pybullet.py:6-8 and :49; stepSimulation at :66-69).
-    #: ``fidelity_level`` F1: PyBullet integrates the URDF-loaded xArm6, the table and the target with gravity and
-    #: contacts (xarm6_tasks.py:201-203; xarm6.py:37-43; panda-gym 3.0.7 panda_gym/pybullet.py:49-58 and :66-69).
-    #: The arm is position-controlled with fixed joint forces (xarm6.py:41-42 and :74; :92-94); no actuator, sensor
-    #: or noise model is declared, so F2 is not claimed.
-    #: ``determinism``: panda-gym 3.0.7 RobotTaskEnv.reset calls gymnasium Env.reset(seed) and then seeds the task's
-    #: numpy generator from that seed (panda_gym/envs/core.py:276-280); Reach.reset draws the goal from it
-    #: (panda_gym/envs/tasks/reach.py:46-53); cap.world.seed.v1 stores the seed for the next reset.  The upstream
-    #: states no bit-exact replay guarantee for the PyBullet solver.
-    #: ``timestep_ms`` 40.0: physics timestep 1/500 s (panda-gym 3.0.7 panda_gym/pybullet.py:54) times n_substeps 20
-    #: (panda_gym/pybullet.py:28), exposed as dt (panda_gym/pybullet.py:61-64); one RobotTaskEnv.step is one
-    #: PyBullet.step of 20 substeps (panda_gym/envs/core.py:316-318; panda_gym/pybullet.py:66-69).  The uf-gym clone
-    #: states neither constant, so the gap below names the pinned dependency the value comes from.
+    #: ``fidelity_level`` F1: PyBullet integrates the URDF-loaded xArm6 with gravity and contacts against the fixed
+    #: table and plane (uf_gym/envs/uf_tasks/xarm6_tasks.py:201-203; uf_gym/envs/uf_robots/xarm6.py:37-43;
+    #: urdf/xarm/xarm6_robot_white.urdf:55-65; panda-gym 3.0.7 panda_gym/envs/tasks/reach.py:27-29 and
+    #: panda_gym/pybullet.py:49-58 and :66-69); the target
+    #: sphere is a ghost with no collision shape or mass (panda_gym/envs/tasks/reach.py:27-37;
+    #: panda_gym/pybullet.py:580-586).  The arm is position-controlled with fixed joint forces (xarm6.py:41-42 and
+    #: :74; panda_gym/pybullet.py:333-348); no separate actuator gain/response, sensor or noise model is declared,
+    #: so F2 is not claimed.
+    #: ``determinism`` none: reset(seed) calls gymnasium Env.reset and then seeds the Reach task's numpy generator
+    #: from that seed (panda-gym 3.0.7 panda_gym/envs/core.py:276-280); Reach.reset draws the goal from it
+    #: (panda_gym/envs/tasks/reach.py:46-53) and cap.world.seed.v1 stores the seed for the next reset
+    #: (MHS/sdk/src/mhs/bridge/gymnasium.py:1425-1436 and :1796-1800).  But the pinned source states no bit-exact
+    #: replay guarantee and sets no deterministic-overlap or single-thread PyBullet option (searched panda_gym/ and
+    #: the uf-gym clone; the client is configured at panda-gym 3.0.7 panda_gym/pybullet.py:49-58), and the bridge
+    #: state hash includes its episode and tick counters (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 and
+    #: :1860-1863); identical state hashes from the same seed are not established, so the kind is none.
+    #: ``timestep_ms`` 2.0: the physics integration step is 1/500 s, set by setTimeStep (panda-gym 3.0.7
+    #: panda_gym/pybullet.py:54-55).  One RobotTaskEnv.step is one PyBullet.step of n_substeps=20 such steps
+    #: (panda_gym/pybullet.py:28 and :66-69; panda_gym/envs/core.py:316-318), a 40 ms control period exposed as dt
+    #: (panda_gym/pybullet.py:61-64), not the timestep.  The uf-gym clone states neither constant, so the gap below
+    #: names the pinned dependency the values come from.
     #: ``realtime_factor`` 0: PyBullet.step loops stepSimulation without sleeping (panda_gym/pybullet.py:66-69), and
     #: the clone adds no pacing (test_xarm6_reach.py:34 sleeps in the test loop, not in the environment).
     #: ``clock`` lockstep: only a step or a reset advances the environment (panda-gym 3.0.7 panda_gym/envs/core.py:
     #: 276-286 and :316-325); neither the clone nor panda-gym starts a background clock.
-    #: ``reset`` full: RobotTaskEnv.reset resets the robot to its neutral joint values and resets the task
-    #: (panda_gym/envs/core.py:276-286; xarm6.py:125-127; panda_gym/envs/tasks/reach.py:46-53), but the PyBullet
-    #: client itself is not rebuilt.
+    #: ``reset`` partial: RobotTaskEnv.reset resets the robot to its neutral joint values and resets the task
+    #: (panda_gym/envs/core.py:276-286; xarm6.py:125-127; panda_gym/envs/tasks/reach.py:46-53), but it never calls
+    #: resetSimulation, whose only call is PyBullet.__init__ (panda-gym/pybullet.py:56), so the PyBullet client,
+    #: its clock and caches persist.
     #: ``snapshot_restore`` false: the driver serves no checkpoint profile, and panda-gym's save_state,
     #: restore_state and remove_state use PyBullet state ids (panda_gym/envs/core.py:288-314;
     #: panda_gym/pybullet.py:76-99), not the get_state/set_state JSON checkpoint the bridge needs.
@@ -176,47 +187,66 @@ class XArm6Reach(GymnasiumDriver):
             "engine": "pybullet",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
                 "notes": "reset(seed) calls gymnasium Env.reset and then seeds the Reach task's numpy generator from "
                          "that seed (panda-gym 3.0.7 panda_gym/envs/core.py:276-280); Reach.reset draws the goal from "
                          "it (panda_gym/envs/tasks/reach.py:46-53), and cap.world.seed.v1 stores the seed for the next "
-                         "reset, so seed_control is parameter. The upstream states no bit-exact replay guarantee for "
-                         "the PyBullet solver, and no trajectory was repeated here",
+                         "reset (MHS/sdk/src/mhs/bridge/gymnasium.py:1425-1436 and :1796-1800), so seed_control is "
+                         "parameter. But the pinned source states no bit-exact replay guarantee and sets no "
+                         "deterministic-overlap or single-thread PyBullet option (searched panda_gym/ and the uf-gym "
+                         "clone; the client is configured at panda-gym 3.0.7 panda_gym/pybullet.py:49-58), and the "
+                         "bridge state "
+                         "hash includes its episode and tick counters (MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 "
+                         "and :1860-1863); identical state hashes from the same seed are not established, so the kind "
+                         "is none. No trajectory was repeated here",
             },
-            "timestep_ms": 40.0,
+            "timestep_ms": 2.0,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "F1 rigid-body dynamics with contacts: PyBullet integrates the URDF-loaded xArm6, the table and the "
-                "target with gravity and contacts (uf_gym/envs/uf_tasks/xarm6_tasks.py:201-203; "
-                "uf_gym/envs/uf_robots/xarm6.py:37-43; panda-gym 3.0.7 panda_gym/pybullet.py:49-58 and :66-69). The "
-                "arm is position-controlled with fixed joint forces (uf_gym/envs/uf_robots/xarm6.py:41-42 and :74; "
-                "panda-gym 3.0.7 panda_gym/pybullet.py:333-348); no actuator, sensor or noise model is declared, so "
-                "F2 is not claimed",
-                "timestep_ms 40.0 is the control period dt = (1/500 s) * 20 substeps (panda-gym 3.0.7 "
-                "panda_gym/pybullet.py:28 and :53-64): one bridge tick is one RobotTaskEnv.step "
-                "(panda-gym 3.0.7 panda_gym/envs/core.py:316-318), which calls PyBullet.step and runs 20 physics "
-                "steps of 1/500 s each (panda_gym/pybullet.py:66-69). The physics timestep itself is 1/500 s (2 ms). "
-                "The uf-gym clone states neither the PyBullet timestep nor n_substeps; both values come from the "
-                "panda-gym 3.0.7 dependency installed by sim.lock.json:29",
+                "no separate actuator gain/response, sensor or noise model: PyBullet integrates the URDF-loaded "
+                "xArm6 with gravity and contacts against the fixed table and plane "
+                "(uf_gym/envs/uf_tasks/xarm6_tasks.py:201-203; uf_gym/envs/uf_robots/xarm6.py:37-43; "
+                "urdf/xarm/xarm6_robot_white.urdf:55-65; panda-gym 3.0.7 panda_gym/envs/tasks/reach.py:27-29 and "
+                "panda_gym/pybullet.py:49-58 and :66-69), "
+                "and the URDF carries joint damping/friction and effort limits (urdf/xarm/xarm6_robot_white.urdf:"
+                "92-93, :120-121, :148-149, :176-177, :204-205 and :232-233), but the arm is position-controlled "
+                "with fixed joint forces (uf_gym/envs/uf_robots/xarm6.py:41-42 and :74; panda-gym 3.0.7 "
+                "panda_gym/pybullet.py:333-348) and the target sphere is a ghost with no collision shape or mass "
+                "(panda-gym 3.0.7 panda_gym/envs/tasks/reach.py:27-37; panda_gym/pybullet.py:580-586), so F2 is not "
+                "claimed",
+                "timestep_ms 2.0 is the physics integration step: PyBullet sets 1/500 s (panda-gym 3.0.7 "
+                "panda_gym/pybullet.py:54-55) and one bridge tick is one environment step (panda-gym 3.0.7 "
+                "panda_gym/envs/core.py:316-318) that calls PyBullet.step and runs n_substeps=20 physics steps of "
+                "1/500 s each (panda_gym/pybullet.py:28 and :66-69). The 40 ms control period dt = timestep * "
+                "n_substeps (panda_gym/pybullet.py:61-64) is not the timestep. The uf-gym clone states neither the "
+                "PyBullet timestep nor n_substeps; both values come from the panda-gym 3.0.7 dependency installed by "
+                "sim.lock.json:29",
                 "no wall-clock pacing: realtime_factor 0; PyBullet.step runs stepSimulation without sleeping "
                 "(panda-gym 3.0.7 panda_gym/pybullet.py:66-69), and neither reset nor step paces to the wall clock. "
                 "test_xarm6_reach.py:34 sleeps in the test loop, not in the environment",
-                "reset is the upstream robot-and-task reset, not a PyBullet resetSimulation: XArm6.reset sets the "
-                "neutral joint values (uf_gym/envs/uf_robots/xarm6.py:125-127) and Reach.reset re-samples and places "
-                "the goal (panda-gym 3.0.7 panda_gym/envs/tasks/reach.py:46-53), but the PyBullet client itself is "
-                "not rebuilt (panda-gym 3.0.7 panda_gym/envs/core.py:276-286)",
+                "reset is partial: it is the upstream robot-and-task reset, not a PyBullet resetSimulation. "
+                "XArm6.reset sets the neutral joint values (uf_gym/envs/uf_robots/xarm6.py:125-127) and Reach.reset "
+                "re-samples and places the goal (panda-gym 3.0.7 panda_gym/envs/tasks/reach.py:46-53), but the "
+                "PyBullet client itself is not rebuilt and resetSimulation is never called after construction "
+                "(panda-gym 3.0.7 panda_gym/envs/core.py:276-286; the only call is panda_gym/pybullet.py:56), so the "
+                "engine clock and caches persist",
                 "snapshot and restore are not offered: the served lifecycle has no checkpoint profile, and "
                 "panda-gym's save_state, restore_state and remove_state use PyBullet state ids "
                 "(panda-gym 3.0.7 panda_gym/envs/core.py:288-314; panda_gym/pybullet.py:76-99), not the "
                 "get_state/set_state JSON checkpoint the bridge serves",
-                "the upstream states no bit-exact replay guarantee for the PyBullet solver; determinism is seeded "
-                "for the goal draw only (panda-gym 3.0.7 panda_gym/envs/core.py:276-280; "
-                "panda_gym/envs/tasks/reach.py:46-53), and no trajectory was compared with another build",
-                "the source states no wall-clock duration for a step or reset, so no wall-clock timing is claimed",
+                "no determinism claim: the reset seed controls only the goal draw (panda-gym 3.0.7 "
+                "panda_gym/envs/core.py:276-280; panda_gym/envs/tasks/reach.py:46-53); the pinned source states no "
+                "bit-exact replay guarantee and sets no deterministic-overlap or single-thread PyBullet option "
+                "(searched panda_gym/ and the uf-gym clone; the client is configured at "
+                "panda_gym/pybullet.py:49-58), and the bridge state hash includes its episode and tick counters "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1388-1396 and :1860-1863), so identical state hashes from the "
+                "same seed are not established. No trajectory was repeated here",
+                "the source states no wall-clock duration or pacing for a step or reset (it states only the "
+                "simulated 2 ms timestep and 40 ms control period), so no wall-clock timing is claimed",
                 "no physical xArm6 or workspace was compared with this simulator: F3 is not claimed",
                 "the fake backend is a separate F0 stand-in and was not compared with this simulator",
             ],

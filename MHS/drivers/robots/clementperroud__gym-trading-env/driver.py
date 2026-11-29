@@ -160,17 +160,20 @@ class TradingEnvDriver(GymnasiumDriver):
             # there is no force, contact, actuator or sensor dynamics (environments.py:233-272).
             "fidelity_level": "F0",
             "determinism": {
-                # reset(seed) calls gymnasium Env.reset (environments.py:164), but the initial position is drawn
-                # with np.random.choice (environments.py:167) and a random start with np.random.randint
-                # (environments.py:174-177), both from numpy's global RNG.  The clone never calls np.random.seed,
-                # so the seed passed to reset does not control those draws and no replay is claimed.
+                # reset(seed) forwards the seed to gymnasium Env.reset (environments.py:164), but the served
+                # constructor call supplies only df: initial_position keeps its 'random' default (:88) and the
+                # initial position is drawn with np.random.choice (:167) from numpy's global RNG.  The clone never
+                # calls np.random.seed, so the seed does not control that draw and no replay is claimed.  The
+                # max_episode_duration random-start branch (:174-177) is not executed because that option keeps its
+                # 'max' default (:89).
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "reset(seed) calls gymnasium Env.reset (environments.py:164), but the environment draws "
-                         "the initial position with np.random.choice (environments.py:167) and a random start "
-                         "with np.random.randint (environments.py:174-177) from numpy's global RNG; the clone "
-                         "calls no np.random.seed, so the seed does not control reset and the same seed does not "
-                         "repeat a trajectory",
+                "notes": "reset(seed) forwards the seed to gymnasium Env.reset (environments.py:164), but the "
+                         "served constructor call supplies only df, so initial_position keeps its 'random' default "
+                         "(:88) and the initial position is drawn with np.random.choice (:167) from numpy's global "
+                         "RNG; the clone calls no np.random.seed, so the seed does not control reset and the same "
+                         "seed does not guarantee a repeated trajectory. The max_episode_duration random-start "
+                         "branch (:174-177) is not executed because that option keeps its 'max' default (:89)",
             },
             # Step advances exactly one row (environments.py:235) and never sleeps or paces (environments.py:233-272).
             # The clone states no interval between rows; the DatetimeIndex value is recorded only as history
@@ -187,10 +190,12 @@ class TradingEnvDriver(GymnasiumDriver):
             "gaps": [
                 "absence of dynamics: step trades to a position and advances one row of the supplied DataFrame "
                 "(environments.py:233-272); there is no physics, contact, actuator, sensor or noise model",
-                "the market data and features are those of the caller's DataFrame, and fees, borrow interest and "
-                "reward come from the caller's constructor arguments and functions (environments.py:17-18, "
-                ":79-100 and :128-143; utils/portfolio.py:18-46): no order book, slippage, latency or market "
-                "impact is modelled",
+                "the market data and features are those of the caller's DataFrame; the served call passes only df, "
+                "so trading_fees and borrow_interest_rate keep their 0 defaults (environments.py:85-86) and the "
+                "reward is the default log-return function (:17-18, :83), while trade arithmetic is "
+                "utils/portfolio.py:18-46: no order book, slippage, latency or market impact is modelled (the "
+                "optional limit-order dict at environments.py:217-231 is never populated because the bridge exposes "
+                "no add_limit_order command)",
                 "the served market is a deterministic 120-row OHLC frame supplied by this driver (driver.py "
                 "_market_frame; the constructor requires df at environments.py:37 and :79-80): it is test data, "
                 "not market data",
@@ -198,13 +203,16 @@ class TradingEnvDriver(GymnasiumDriver):
                 "(environments.py:235), the DatetimeIndex value is only recorded as history (environments.py:189 "
                 "and :256), and step never sleeps (environments.py:233-272); timestep_ms is 0 and "
                 "realtime_factor is 0",
-                "seed does not control replay: reset(seed) seeds gymnasium's env.np_random (environments.py:164) "
-                "but the initial position and random start come from numpy's global RNG (environments.py:167 and "
-                ":174-177) and the clone calls no np.random.seed; determinism is none",
-                "snapshot_restore is false: TradingEnv exposes reset (environments.py:163) and step "
-                "(environments.py:233), no get_state or set_state",
+                "seed does not control replay: reset(seed) forwards the seed to gymnasium's Env.reset "
+                "(environments.py:164), but the served call leaves initial_position at its 'random' default (:88), "
+                "so the initial position is drawn with np.random.choice (:167) from numpy's global RNG; the "
+                "max_episode_duration random-start branch (:174-177) does not run (default 'max', :89), the clone "
+                "calls no np.random.seed, and determinism is none",
+                "snapshot_restore is false: no checkpoint_by_backend profile is configured, and TradingEnv exposes "
+                "reset (environments.py:163) and step (environments.py:233) but no get_state or set_state",
                 "no physical device and no market were compared: F3 is not claimed",
-                "the fake backend is the separate F0 stand-in (fake.py) and was not compared with this simulator",
+                "the fake backend is a separate F0 stand-in (fake.py), not this simulator; it was not compared with "
+                "the upstream TradingEnv, so its canned trajectories are not evidence about this environment",
             ],
         },
     }

@@ -133,10 +133,14 @@ class CartpoleTinyDiffSim(GymnasiumDriver):
     #: fidelity_level F1: one rigid-body multibody integrated from gravity
     #: (examples/environments/cartpole_environment2.h:37) and the applied force (:81-82); contact, actuator and
     #: sensor fidelity are gaps below, so F2 is not claimed.
-    #: determinism seeded: ``seed(s)`` calls ``std::srand(s)`` (examples/environments/cartpole_environment2.h:216-219)
-    #: and ``reset`` draws every state value with ``std::rand`` (:182-192); the wrapper masks the seed to 32 bits
-    #: (python/tds_environments/cartpole_tds_env.py:49-55) and the legacy Gym bridge calls that ``seed`` for a
-    #: seeded reset.  ``step`` itself draws no random numbers (:80-93, :285-308).
+    #: determinism none: the native path is seeded -- ``seed(s)`` calls ``std::srand(s)``
+    #: (examples/environments/cartpole_environment2.h:216-219), ``reset`` draws every state value with
+    #: ``std::rand`` (:182-192), the wrapper masks the seed to 32 bits
+    #: (python/tds_environments/cartpole_tds_env.py:49-55) and the legacy Gym bridge calls that ``seed``,
+    #: while ``step`` draws no random numbers (:80-93, :285-308).  No MHS determinism claim is made: the
+    #: Gymnasium bridge's state hash includes the incrementing episode counter
+    #: (MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397, :1862), so successive resets of one endpoint can
+    #: return different hashes for an identical native trajectory.
     #: timestep_ms: ``dt`` is 1/60 s (:27) and ``num_timesteps`` is 1 (:26), so one served tick integrates one
     #: 1/60 s physics step.
     #: realtime_factor 0: the step loop (:80-93) has no sleep and the source states no wall-clock pacing; the only
@@ -153,15 +157,18 @@ class CartpoleTinyDiffSim(GymnasiumDriver):
             "engine": "tds:Tiny Differentiable Simulator (tds::forward_dynamics + tds::integrate_euler)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
+                "kind": "none",
                 "seed_control": "parameter",
-                "notes": "seed(s) calls std::srand(s) on the wrapped CartpoleEnv "
+                "notes": "the native path is seeded: seed(s) calls std::srand(s) on the wrapped CartpoleEnv "
                          "(examples/environments/cartpole_environment2.h:216-219) and reset draws every state value "
                          "with std::rand (examples/environments/cartpole_environment2.h:182-192); the wrapper masks "
                          "the seed to 32 bits (python/tds_environments/cartpole_tds_env.py:49-55), and the legacy Gym "
-                         "bridge passes reset(seed) through that seed method. step draws no random numbers "
-                         "(examples/environments/cartpole_environment2.h:80-93 and :285-308), so one seed plus one "
-                         "action sequence repeats the C++ trajectory on the same build",
+                         "bridge passes the reset seed through that seed method. step draws no random numbers "
+                         "(examples/environments/cartpole_environment2.h:80-93 and :285-308), so the C++ trajectory "
+                         "repeats from one seed on the same build. No MHS determinism claim is made: the Gymnasium "
+                         "bridge's state hash includes the incrementing episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397, :1862), so successive resets of one "
+                         "endpoint can return different hashes for the same native trajectory",
             },
             "timestep_ms": 1000.0 / 60.0,
             "realtime_factor": 0,
@@ -194,6 +201,12 @@ class CartpoleTinyDiffSim(GymnasiumDriver):
                 "(examples/environments/cartpole_environment2.h:80-93) and the only frame-rate constant is render "
                 "metadata (python/tds_environments/cartpole_tds_env.py:10), not a wall-clock factor, so a served "
                 "tick advances simulated time by 1/60 s only",
+                "identical MHS state hashes across successive seeded resets are not established: the native reset "
+                "is seeded (std::srand/std::rand, examples/environments/cartpole_environment2.h:216-219 and "
+                ":182-192) and step draws no random numbers (:80-93, :285-308), but the Gymnasium bridge's state "
+                "hash includes the incrementing episode counter (MHS/sdk/src/mhs/bridge/gymnasium.py:1391-1397, "
+                ":1862), so successive seeded resets of one endpoint can return different state hashes for an "
+                "identical native trajectory",
                 "no physical device is modelled and the simulator was never compared with one: F3 is not claimed",
             ],
         },

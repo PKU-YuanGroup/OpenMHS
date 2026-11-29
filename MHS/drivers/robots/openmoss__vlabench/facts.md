@@ -41,20 +41,26 @@ is a placeholder first-order motion of each actuated joint toward its control ta
 contact, tendon or equality constraint and has no actuator or sensor dynamics. The model sets no
 `<option timestep>` (`xarm7.xml:4`), so the stand-in uses 0.002 s as a placeholder for the MuJoCo library default and
 its `timestep_ms` (2 ms) is that stand-in value, not a measurement. `fidelity_by_backend["sim"]` is the real
-simulator's contract: MuJoCo (`setup.py:7-13`, `dm_env.py:7`) steps the same raw xarm7 scene with `mujoco.mj_step`
-after the bridge loads it, at F1 because the MJCF declares rigid bodies, contacts, joints and actuators
-(`xarm7.xml:1-2`, `:30-33`, `:64-136`, `:171-180`; `scene.xml:19-22`). The clone has no seed control for that physics:
-its only seeding code is the evaluation loop's `np.random.seed(seed)` and `random.seed(seed)` with seed default 42
-(`VLABench/evaluation/evaluator/base.py:111,122-124`), while the environment reset takes no seed
-(`VLABench/envs/dm_env.py:19-30`) and the served reset is `mj_resetData`; the sim contract therefore declares
-determinism `none`/`none`. The model states no timestep, so 2 ms is MuJoCo's library default; the upstream task's
-control period is `physics_timestep * NUM_SUBSTEPS` with `NUM_SUBSTEPS = 100` (`VLABench/tasks/dm_task.py:25,62`), a
-200 ms control period the served 2 ms tick does not match, and it is listed as a gap. `realtime_factor` is 0 and the
-clock is lockstep because the served `mj_step` never sleeps; the reset is full (`mj_resetData` + `mj_forward`) and
-snapshot/restore is the bridge's MuJoCo integration-state checkpoint. The sim gaps also state that the dm_control
-environment, its rgb/depth/segmentation/point-cloud observations, the task scene and random layout, the environment's
-seed and reset-wait behaviour, and a physical xArm were not served or compared. MuJoCo was not importable where the
-fake gate ran (no network, no pip), so no fake trajectory was compared with the real engine.
+simulator's contract: the clone requires `mujoco` (`setup.py:7-13`, line 10)
+and its xarm7 scene is MJCF (`scene.xml:1-2`, `xarm7.xml:1`); the SDK MuJoCo bridge loads that scene and steps it
+with `mujoco.mj_step` (`MHS/sdk/src/mhs/bridge/mujoco.py:160-181,546-568`), at F1 because the MJCF declares rigid
+bodies, contacts, joints and actuators (`xarm7.xml:1-2`, `:30-33`, `:64-136`, `:171-180`; `scene.xml:19-22`). The clone
+has no seed control for that physics: its only seeding code is the evaluation loop's `np.random.seed(seed)` and
+`random.seed(seed)` with seed default 42 (`VLABench/evaluation/evaluator/base.py:111,122-124`), while the served
+bridge reset is `mj_resetData` + `mj_forward` and does not use the reset input's seed
+(`MHS/sdk/src/mhs/bridge/mujoco.py:522-529`; the upstream environment reset also takes no seed,
+`VLABench/envs/dm_env.py:19-30`); the sim contract therefore declares determinism `none`/`none`. The pinned source
+states no physics timestep: `xarm7.xml:4` sets only `integrator="implicitfast"` and no `<option timestep>`, and
+`scene.xml:1-24` has none either; the sim contract therefore publishes `timestep_ms` 0 (not stated) and the bridge
+reports the effective `model.opt.timestep` (`MHS/sdk/src/mhs/bridge/mujoco.py:179-181,496`). The upstream task's
+control period is `physics_timestep * NUM_SUBSTEPS` with `NUM_SUBSTEPS = 100`
+(`VLABench/tasks/dm_task.py:25,62`), a 100-substep control period, not the integration step, and it is listed as a
+gap. `realtime_factor` is 0 and the clock is lockstep because the served `mj_step` never sleeps
+(`MHS/sdk/src/mhs/bridge/mujoco.py:546-568`); the reset is full (`mj_resetData` + `mj_forward`, `:522-529`) and
+snapshot/restore is the bridge's MuJoCo integration-state checkpoint (`:608-617,785-812`). The sim gaps also state
+that the dm_control environment, its rgb/depth/segmentation/point-cloud observations, the task scene and random
+layout, the environment's seed and reset-wait behaviour, and a physical xArm were not served or compared. MuJoCo was
+not importable where the fake gate ran (no network, no pip), so no fake trajectory was compared with the real engine.
 
 NOT COVERED: the dm_control environment's `rgb`, `depth`, `segmentation` and point-cloud observation arrays
 (`VLABench/envs/dm_env.py:118-160`), the task scene, the reset wait steps and the random layout of
