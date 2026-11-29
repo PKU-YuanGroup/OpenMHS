@@ -291,7 +291,7 @@ class ConfirmationRaceTests(unittest.TestCase):
         self.assertTrue(server._estop_state[device.device_id]["supervisor"].is_alive())
         # The older attempt really did succeed: its receipt confirms e-stop 1 only.
         self.assertTrue(wait_until(lambda: len(_confirmations_of(server, first["command_id"])) == 1,
-                                   timeout=seconds()))
+                                   timeout=2.0))
         self.assertEqual(_confirmations_of(server, second["command_id"]), [])
 
     def test_the_confirmation_receipt_read_is_bounded(self) -> None:

@@ -226,7 +226,7 @@ class HttpBridgeTests(unittest.TestCase):
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
 
     def test_borrowed_or_failed_blocking_close_stays_local_and_bounded(self):
-        bridge,peer=self.make(owned_transport=False);bridge.close();self.assertTrue(bridge._close_done.wait(seconds()));self.assertEqual(peer.close_calls,0)
+        bridge,peer=self.make(owned_transport=False);bridge.close();self.assertTrue(bridge._close_done.wait(1));self.assertEqual(peer.close_calls,0)
         peer=FakeOT2();peer.close_error=True;peer.close_release=threading.Event();self.addCleanup(peer.close_release.set)
         bridge,_=self.make(peer);start=time.monotonic();bridge.close();self.assertLess(time.monotonic()-start,.1)
         self.assertTrue(peer.close_entered.wait(1));self.assertFalse(bridge._close_done.is_set())
