@@ -84,7 +84,9 @@ false for a failed request). The reply is true for any request the simulator que
 is confirmed by a fresh-sample topic read-back (E2): after the request returned, a new subscription to `/world/default/stats`
 discards its first sample and needs two samples in a row, each arriving at least 40 ms after the one before it, whose
 `paused` is true, within 600 ms (`PublishStats` copies `currentInfo.paused` into `WorldStatistics`, and the statistics
-are throttled to 10 per second). A request that is not answered, a reply `success` false, a world that keeps running
+are throttled to 10 per second). The 40 ms minimum interval and the 600 ms window are client execution bounds in
+`driver.py`, chosen against that 10 per second rate; the upstream source states the rate and the paused flag, not
+the bounds. A request that is not answered, a reply `success` false, a world that keeps running
 (another client), no statistics (no bridge) or a burst of samples (a history replayed on subscribe) leaves the e-stop
 `MHS.SAFETY.SAFE_STATE_UNREACHED` with the latch held and a background retry. While paused the simulator does not
 advance its simulation time or step the physics, and DiffDrive returns early from its updates.
@@ -145,8 +147,8 @@ as fresh observations, and the velocity receipt reports the values the command s
 
 ## Simulation deployment
 
-`sim.deployment.json` records the live contract (level F1: Ignition physics, sensor rendering, no calibration against
-the real robot) and `sim.lock.draft.json` records the environment: `ros:humble-ros-base`, the two ament_cmake packages
+`sim.deployment.json` records the live contract (level F1: Ignition Gazebo 6 with its default DART physics, sensor
+rendering, no calibration against the real robot) and `sim.lock.draft.json` records the environment: `ros:humble-ros-base`, the two ament_cmake packages
 `tortoisebot_gazebo` and `tortoisebot_description`, and five processes: the upstream `ign gazebo -r -s` headless
 server with Fortress's `--headless-rendering` option (`companion:gz_sim/src/cmd/cmdgazebo.rb.in:114`) because the gate container has no
 display; `robot_state_publisher` with the xacro output; `ros_gz_sim create`; a ros_gz bridge for `/cmd_vel`, `/odom`,

@@ -3,7 +3,7 @@
   "openmhs": "0.9",
   "deployment_id": "camera-simulator",
   "fidelity": {
-    "engine": "OpenCV VideoCapture decode of a generated 300 s 64x48 MJPEG AVI in camera_simulator; no physics engine and no display",
+    "engine": "OpenCV VideoCapture video decode in camera_simulator; no physics engine",
     "fidelity_level": "F0",
     "determinism": {
       "kind": "none",
@@ -20,20 +20,21 @@
       "Only video mode with --loop streams repeatedly: image-folder mode publishes every image once inside the constructor before rclpy.spin (camera_simulator.py:36-98, 191-196), and video without --loop cancels its timer and calls exit() at the end of the file (camera_simulator.py:100-110).",
       "No calibration file is supplied, so CameraInfo is not published (camera_simulator.py:56-76, 120-124, 181); the driver binds only the Image stream. get_compressed_msg has no caller and the node creates no CompressedImage publisher (camera_simulator.py:166-175).",
       "The image size is the generated file's 64x48, not a camera or upstream default; the node publishes the decoded frame's own dimensions, and its header stamp is the node's free-running clock (camera_simulator.py:147-163). The driver's 8 MiB / 4,194,304-pixel bounds and 16 MiB rosbridge budget are client policies, not camera limits.",
-      "The node has no reset, snapshot or world-control service (camera_simulator.py:36-98, 191-196). A capture reads the next frame, and the e-stop is only the stock software latch because this R0 profile has no stop endpoint; the generated file and the node's timer keep running while the latch is engaged.",
+      "The node has no reset, snapshot or world-control service (camera_simulator.py:36-98, 191-196). A capture receives the next frame published after its subscription, and the e-stop is only the stock software latch because this R0 profile has no stop endpoint; the generated file and the node's timer keep running while the latch is engaged.",
       "A capture waits for a fresh frame only up to the binding's default 2 s. The generated stream is 10 fps, but a stalled decoder or a video slower than 0.5 fps fails MHS.DEVICE.NOT_READY; the action's 10 s max_duration_ms does not extend that wait.",
-      "The process runs on loopback with no network; no physics, display, GUI, camera or hardware is involved. The wrapper and rosbridge are operator infrastructure, not upstream nodes."
+      "The stream is a decoded synthetic test pattern: it has no camera sensor model, so lens distortion, sensor noise, exposure, white balance, motion blur and lighting are not simulated (camera_simulator.py:84-93, 100-110, 147-163).",
+      "The process runs on loopback only, with no external network; no physics or dynamics, display, GUI, camera or hardware is involved. The wrapper and rosbridge are operator infrastructure, not upstream nodes."
     ]
   },
   "provenance": {
     "fidelity": {
       "engine": {
         "source": "upstream_code",
-        "ref": "camera_simulator/camera_simulator.py:80-93"
+        "ref": "camera_simulator/camera_simulator.py:80-110"
       },
       "fidelity_level": {
         "source": "operator_required",
-        "reason": "the clone names no fidelity level and this deployment decodes a video with no physics engine; F0 records the absence"
+        "reason": "the clone names no fidelity level and this deployment decodes a video with no physics engine or dynamics; F0 records the absence"
       },
       "determinism": {
         "source": "operator_required",
@@ -41,7 +42,7 @@
       },
       "timestep_ms": {
         "source": "operator_required",
-        "reason": "the generated input file is 10 fps and the node schedules at 1.0/video_fps (camera_simulator.py:90-93); 100 ms is the operator's file rate, not an upstream constant"
+        "reason": "the started node has no physics or kinematics integrator; its only fixed step is the video-mode update timer at 1.0/video_fps (camera_simulator.py:90-93). The record's ffmpeg input is 10 fps, so the timer period is 100 ms; the clone states no 100 ms constant and another input file changes it"
       },
       "realtime_factor": {
         "source": "operator_required",
@@ -52,16 +53,16 @@
         "ref": "camera_simulator/camera_simulator.py:147-153"
       },
       "reset": {
-        "source": "upstream_code",
-        "ref": "camera_simulator/camera_simulator.py:36-98"
+        "source": "operator_required",
+        "reason": "the pinned node creates only Image and CameraInfo publishers and a video timer; it declares no reset, snapshot or world-control service (camera_simulator/camera_simulator.py:36-196), and the deployment starts no external state service"
       },
       "snapshot_restore": {
-        "source": "upstream_code",
-        "ref": "camera_simulator/camera_simulator.py:36-98"
+        "source": "operator_required",
+        "reason": "the pinned node declares no snapshot or restore service (camera_simulator/camera_simulator.py:36-196), and the deployment starts no state save"
       },
       "gaps": {
         "source": "operator_required",
-        "reason": "the gaps restate the generated input, the one-shot image mode, the absent calibration, the wall timer and the software-only stop; each gap text cites the pinned source lines it describes"
+        "reason": "the gaps restate the generated test input, the absent camera sensor model and calibration, the one-shot image mode, the wall timer, the client wait bound and the software-only stop; the gap texts cite the pinned source lines where a behavior is stated or absent"
       }
     }
   }

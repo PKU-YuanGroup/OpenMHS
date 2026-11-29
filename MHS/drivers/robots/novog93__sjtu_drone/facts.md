@@ -118,13 +118,17 @@ The sim deployment (`sim.deployment.json`) describes the real upstream graph: th
 starts robot_state_publisher, joint_state_publisher, the upstream `spawn_drone` node and a static transform.
 It starts no gzclient, RViz, teleop or joystick node. The deployment passes the launch's `world` argument
 gazebo_ros's `empty.world` instead of the upstream `playground.world`; the empty world has the sun and ground
-plane and leaves Gazebo's default ODE step and real-time factor, while the upstream playground world explicitly
-sets 0.001 s, real-time factor 1 and 1000 Hz. The deployment is F1, free-running, with a partial
-`/reset_world` reset and no snapshot. It is recorded on `linux/amd64`, because Gazebo Classic 11 and
-gazebo_ros have no arm64 binaries; the orchestrator runs that image under emulation, so the 250 ms stall
-interval and the read timeouts are not native timing. Its gaps record that the deployment does not prove the
-apt Gazebo/gazebo_ros versions are the pinned companion releases, that the playground's model-database scenery
-is absent from the pinned tree and is not fetched, and that the paused world silences `state` and `gt_pose`.
+plane and declares no `<physics>` block, so it leaves Gazebo's default physics settings: the pinned tree does
+not state the loaded world's default ODE engine, the 1 ms maximum step or the real-time factor 1, and the record
+does not measure them. The upstream playground world explicitly sets 0.001 s, real-time factor 1 and 1000 Hz. The
+deployment is F1, free-running, with a partial `/reset_world` reset and no snapshot; its contact and actuator
+fidelity is not validated against a real quadrotor. It is recorded on `linux/amd64`, because Gazebo Classic 11
+and gazebo_ros have no arm64 binaries; the orchestrator runs that image under emulation, so the 250 ms stall
+interval and the SDK's 2 s read timeout are client execution bounds, and the 300 s ready timeout is a record
+setting; none is native timing. Its gaps record that the deployment does not prove the apt Gazebo/gazebo_ros
+versions are the pinned companion
+releases, that the playground's model-database scenery is absent from the pinned tree and is not fetched, that
+the loaded world leaves undeclared default physics, and that the paused world silences `state` and `gt_pose`.
 
 ## Safety
 
@@ -144,7 +148,9 @@ update only while the world is not paused, a step increment is pending or a rese
 a hung but unpaused server shows (nothing advances then either), and a GUI step or a WorldControl multi_step between
 the samples fails the check (fails closed). The worst case (pause 400 ms, two read-backs of 300 ms, 250 ms apart)
 exceeds the default 1000 ms e-stop budget, so the package declares `estop_latency_ms = 1500` (gate G3 checks the
-arithmetic). It is a frozen simulation time, not a measured standstill: any ROS 2 client of `/unpause_physics`, the
+arithmetic). The 400 ms pause timeout, the 300 ms read-back timeout and the 250 ms interval are client execution
+bounds chosen for the emulated server, not rates the clone states. It is a frozen simulation time, not a measured
+standstill: any ROS 2 client of `/unpause_physics`, the
 Gazebo GUI or a WorldControl message can advance or unpause the world, and MHS does not watch it after the e-stop.
 While paused, the topics published from world updates (and `/clock`) are silent, so their reads fail `NOT_READY`
 after their timeouts; the device resource reads no topic. The companion citations name gazebo_ros 3.9.0 and Gazebo
@@ -155,14 +161,15 @@ not prove those versions, and rosbridge cannot read them. The pause also stops t
 No unpause is offered (the orchestrator's SAFE-042 condition). The plugin keeps its flight state and stored command:
 in position control the `cmd_vel` linear fields are position targets (`plugin_drone_private.cpp:492-520`), so a zero
 Twist is a flight to the world origin; a take-off in progress continues with 1.5 times the force
-(`plugin_drone_private.cpp:573-585`, `UpdateState` 395-416); `CmdCallback` adds drift and small noise to every stored
-command (`plugin_drone_private.cpp:227-254`); and the bringup's teleop publishes on the same topics
-(`sjtu_drone_bringup.launch.py:27-48`). After `mhs.safety.reset` the world stays paused and the commands still
-publish (stored for the next unpause); the operator lands or re-commands the drone and unpauses outside MHS (the
-Gazebo GUI play button or `ros2 service call /unpause_physics std_srvs/srv/Empty`). `cmd_vel` is not a read
-capability (it carries only client publications); the cmd_vel receipt reports the six values it sent, not a measured
-motion. `cmd_mode` is likewise not exposed because the plugin publishes it only from `SwitchModeCallback`. The clone
-exposes no hardware stop path.
+(`plugin_drone_private.cpp:573-585`, `UpdateState` 395-416); `CmdCallback` adds the configured drift and
+small-noise terms, which the shipped `drone.yaml` sets to 0.00 (`drone.yaml:54-57`), so the stored command is
+what the client sent; and the separate bringup launch's teleop would publish on the same topics if it were
+started (`sjtu_drone_bringup.launch.py:27-48`), but the record does not start it. After `mhs.safety.reset` the
+world stays paused and the commands still publish (stored for the next unpause); the operator lands or
+re-commands the drone and unpauses outside MHS (the Gazebo GUI play button or `ros2 service call
+/unpause_physics std_srvs/srv/Empty`). `cmd_vel` is not a read capability (it carries only client publications);
+the cmd_vel receipt reports the six values it sent, not a measured motion. `cmd_mode` is likewise not exposed
+because the plugin publishes it only from `SwitchModeCallback`. The clone exposes no hardware stop path.
 
 ## Tags
 

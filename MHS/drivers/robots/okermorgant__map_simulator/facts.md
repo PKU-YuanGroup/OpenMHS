@@ -126,10 +126,11 @@ and scan values are placeholders, not facts. An odom subscription is a short
 stamped burst: the first sample is the stored twist and later samples snap to
 the last cmd_vel. A non-zero cmd_vel steps the stored pose by a placeholder
 and does not replace the stored twist; a zero command stores a still pose and
-a zero twist. The real simulator's default scan is
-100 samples with `angle_max=49*M_PI/50` and range 0.1..5, all configurable by the
-URDF. The fake is a canned stand-in, not a recording, and not the upstream
-simulator.
+a zero twist. The real simulator's default scan
+starts from 100 samples with `angle_max=49*M_PI/50` and range 0.1..5, then
+subtracts one `angle_increment` from `angle_max` (`0.9604*pi` at 100 samples); the
+URDF can override the sample count, angles and range. The fake is a canned stand-in,
+not a recording, and not the upstream simulator.
 
 ## Tags
 

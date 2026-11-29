@@ -96,9 +96,11 @@ a WorldControl request with `pause` true on `/world/turtlebot3_world/control` (g
 loop), bridged by ros_gz 1.0.25 (Jazzy) as `ros_gz_interfaces/srv/ControlWorld` (its `success` is the Boolean reply, and
 false for a failed request). The reply is true for any request the simulator queued, so it confirms nothing. The stop
 is confirmed by a fresh-sample topic read-back (E2): after the request returned, a new subscription to `/world/turtlebot3_world/stats`
-discards its first sample and needs two samples in a row, each arriving at least 40 ms after the one before it, whose
-`paused` is true, within 600 ms (`PublishStats` copies `currentInfo.paused` into `WorldStatistics`, and the statistics
-are throttled to 10 per second). A request that is not answered, a reply `success` false, a world that keeps running
+discards its first sample and needs two samples in a row whose `paused` is true, each arriving at least 40 ms after the
+one before it, within 600 ms. The 40 ms minimum and the 600 ms window are this package's client bounds, not upstream
+values: `PublishStats` copies `currentInfo.paused` into `WorldStatistics` (`SimulationRunner.cc:534`), and the statistics
+publisher is throttled to 10 messages per second (`SimulationRunner.cc:806-808`), so 40 ms is below the 100 ms producer
+period. A request that is not answered, a reply `success` false, a world that keeps running
 (another client), no statistics (no bridge) or a burst of samples (a history replayed on subscribe) leaves the e-stop
 `MHS.SAFETY.SAFE_STATE_UNREACHED` with the latch held and a background retry. While paused the simulator does not
 advance its simulation time or step the physics, and DiffDrive (and MecanumDrive) returns early from its updates.
@@ -115,8 +117,8 @@ any client of the control service can unpause or step the world, and MHS does no
 Neither endpoint exists unless the operator runs ros_gz's `parameter_bridge` with the two arguments of
 `operator_bridges` (`REFERENCE.md`, "Operator must run"); the clone's own bridge carries topics only. Without them the
 control call is not answered and the read-back sees no sample, so the e-stop fails closed. The control call (400 ms)
-and the read-back bound (600 ms) add up to the default 1000 ms budget and leave no margin for the bridge, so the
-package declares `estop_latency_ms = 1500` (gate G3 checks the arithmetic). The deployment's simulator and ros_gz must be the pinned
+and the read-back bound (600 ms) are both client bounds; they add up to the default 1000 ms budget and leave no margin
+for the bridge, so the package declares `estop_latency_ms = 1500` (gate G3 checks the arithmetic). The deployment's simulator and ros_gz must be the pinned
 releases; rosbridge cannot read their versions.
 
 The declared re-enable `x-cap.linorobot.resume.v1` (CORE-086) publishes a zero Twist on `/cmd_vel` and then sends a
@@ -148,8 +150,8 @@ EKF or sensor. It keeps a paused flag that the world control request sets after 
 the world statistics every 100 ms (placeholder) while subscribed, and silences the odometry, IMU and scan while
 paused. The real LaserScan has 360 rays; the fake returns a reduced placeholder array.
 
-`sim.deployment.json` describes the real deployment instead: Gazebo Sim 8 (Harmonic) with the `turtlebot3_world` world
-and the gz-sim DiffDrive, IMU and sensor systems, and level F2. The world SDF declares an ODE physics profile
+`sim.deployment.json` describes the real deployment instead: Gazebo Sim 8 (Harmonic) with the `turtlebot3_world` world,
+the gz-sim DiffDrive and IMU systems and the Sensors system for the `gpu_lidar` and `rgbd_camera`, and level F1. The world SDF declares an ODE physics profile
 (`linorobot2_gazebo/worlds/turtlebot3_world.sdf:14-18`: `type="ode"`, 0.01 s step, real-time factor 1), but gz-sim's
 Physics system does not read that type: the plugin names no `<engine>`, so the system loads the default
 `gz-physics-dartsim-plugin` (companion `gz_sim/src/systems/physics/Physics.cc:909-929`); the deployed engine is DART,
@@ -168,6 +170,18 @@ companion `ros_gz_sim/src/create.cpp:47` defines `-name`), starts `gz sim` with 
 the one bridge process carries them with the five driver topics. The EKF and `command_timeout` nodes of the upstream
 launch are not started, and `/joint_states` and the camera topics are not bridged: the driver reads
 `/odom/unfiltered`, not the EKF's `/odom`, and exposes no joint-state or image capability.
+
+The 2wd description instantiates the `generic_laser` and `depth_sensor` macros (`2wd.urdf.xacro:66-76`), which define
+a `gpu_lidar` (`laser.urdf.xacro:48`) and an `rgbd_camera` (`depth_sensor.urdf.xacro:57`); `plugins.urdf.xacro:3-7`
+loads the `gz-sim-sensors-system` with `render_engine` ogre2. The model is rigid-body DART with contacts but has no
+actuator torque, saturation or wheel-slip model and no sensor-noise model (`diff_drive.urdf.xacro:4-17`,
+`wheel.urdf.xacro:19-32`, `imu.urdf.xacro:16-22`, `laser.urdf.xacro:47-75`, `depth_sensor.urdf.xacro:56-76`), which is
+why the level is F1, not F2. No reset or snapshot is offered: gz-sim's control service can rewind the world
+(`SimulationRunner.cc:1354-1361`, `370-386`, `891-894`; `WorldControl.msg:4`), but the robot is spawned by
+`ros_gz_sim create` after the server captured its initial entity state (`SimulationRunner.cc:1776`), so a reset returns
+to the world without the robot; the deployment also bridges neither the state getter (`SceneBroadcaster.cc:669-675`)
+nor the `control/state` setter (`SimulationRunner.cc:326`). `mhs.safety.reset` only releases the latch and leaves the
+world paused.
 
 The record's image build failed at the first attempt because `python3-trimesh` is not an Ubuntu Noble/Jazzy apt
 package. The upstream `package.xml` names the pip-only rosdep key `python3-trimesh-pip`

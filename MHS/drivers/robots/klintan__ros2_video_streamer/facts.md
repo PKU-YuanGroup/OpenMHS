@@ -125,12 +125,14 @@ safety.
 
 ## Fidelity of the live deployment
 
-`sim.deployment.json` records the real graph: OpenCV `VideoCapture` decodes the generated MJPEG file
-at its 10 fps rate, the node's timer is `1.0/video_fps`, its header stamp is the node's
-free-running clock, and there is no physics, reset, snapshot, display, camera or hardware. Its
-gaps say that the 64x48 content is operator test data, that only `--loop` video mode streams
-repeatedly, that the calibration stream is absent, and that the e-stop is only the stock
-software latch because the clone has no stop endpoint.
+`sim.deployment.json` records the real graph: OpenCV `VideoCapture` decodes the generated MJPEG file,
+the node's timer is `1.0/video_fps`, so the generated 10 fps input gives a 100 ms update-timer
+period (not an upstream constant), its header stamp is the node's free-running clock, and there is no
+physics or dynamics, reset, snapshot, display, camera or hardware. Its gaps say that the 64x48
+content is operator test data, that the stream has no camera sensor model (lens distortion, noise,
+exposure, motion blur or lighting), that only `--loop` video mode streams repeatedly, that the
+calibration stream is absent, and that the e-stop is only the stock software latch because the clone
+has no stop endpoint.
 
 ## Tags
 

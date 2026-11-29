@@ -3,11 +3,11 @@
   "openmhs": "0.9",
   "deployment_id": "fastswarmsim-time",
   "fidelity": {
-    "engine": "fss_time ZeroMQ conservative lock-step time coordinator (no physics engine; shared ROS clock and status only)",
+    "engine": "fss_time ZeroMQ conservative lock-step time coordinator",
     "fidelity_level": "F0",
     "determinism": {
       "kind": "none",
-      "notes": "No seed, participant graph or replay is started. The coordinator advances only on participant safe-time requests and wall-clock regulator ticks; this deployment starts no participant, so the clock stays at its initial value and no replay equality is claimed."
+      "notes": "No seed, participant graph or replay is started. The coordinator advances only on participant safe-time requests and wall-clock regulator/real-time ticks; this deployment starts no participant, so the clock stays at its initial value and no replay equality is claimed."
     },
     "timestep_ms": 10,
     "realtime_factor": 0,
@@ -15,21 +15,21 @@
     "reset": "none",
     "snapshot_restore": false,
     "gaps": [
-      "The deployment starts only the fss_time time coordinator. It contains no PX4 dynamics, MAVROS vehicle interface, LiDAR renderer, RViz display or physics engine, so vehicle motion, sensor data and contacts are not simulated or claimed (src/fss_time/src/time_coordinator.cpp:180-196; src/fss_time/README.md:27).",
+      "The deployment starts only the fss_time time coordinator. It contains no PX4 dynamics, MAVROS vehicle interface, LiDAR renderer, RViz display or physics engine, so vehicle motion, sensor data and contacts are not simulated or claimed (sim.lock.json environment.ros.processes; src/fss_time/src/time_coordinator.cpp:180-207; src/fss_time/README.md:3).",
       "No time participant is started: should_advance returns false on the empty participant map (src/fss_time/src/time_coordinator.cpp:702-704), so sim_time stays at its initial zero and the 200 ms status timer republishes that constant clock (341-344, 609-617). This is clock/status/pause/resume plumbing, not a moving clock or a lock-step determinism demonstration.",
       "The coordinator publishes /clock with rclcpp::ClockQoS (best effort, volatile, src/fss_time/src/time_coordinator.cpp:180-183). The rosbridge helper sends no subscription QoS selection, and a reliable subscriber does not match a best-effort publisher, so the driver reads the same simulated time from the reliable transient-local SimClockStatus.sim_time (185-186, 376-380) instead of binding /clock; /clock is a process behavior, not a bound endpoint.",
       "The default upstream launch starts time_coordinator_ui.py (src/fss_time/launch/time_coordinator.launch.py:32-37, 115-124). This deployment starts the node directly, so no Qt window, display or GUI client is involved; the UI is not available to an operator.",
       "Any client of fss/clock_control can resume the clock while the MHS latch is held; pause is a shared-clock control, not a physical stop and not an exclusive lock. The callback always applies max_real_time_factor and running (src/fss_time/src/time_coordinator.cpp:187-196), so a pause also sets the factor to 0.0.",
       "The status publisher is KeepLast(10) transient-local (src/fss_time/src/time_coordinator.cpp:185-186), so a new subscription may first receive a stored sample from before the latest pause or resume; the driver's status and clock reads are single samples, not a trajectory.",
-      "The coordinator has no reset service, snapshot or seed: reset is none and no deterministic replay is claimed. The 10 ms regulator default (src/fss_time/launch/time_coordinator.launch.py:73-77) and the 200 ms status timer are wall-clock driven.",
+      "The coordinator has no reset service, snapshot or seed: reset is none and no deterministic replay is claimed. No wall-clock pacing: with no participant the simulated clock does not advance; the 10 ms regulator step (the launch default, passed explicitly by this record; src/fss_time/launch/time_coordinator.launch.py:73-77) and the 200 ms status timer (src/fss_time/src/time_coordinator.cpp:341-344) are wall-clock driven (regulator timer at src/fss_time/src/time_coordinator.cpp:937-947).",
       "The pause holds only a root coordinator. A child coordinator (fss_time_parent_coordinator_endpoint set) advances its clock on every parent grant without checking running (src/fss_time/src/time_coordinator.cpp:502-525); this deployment starts a root coordinator and sets no parent endpoint."
     ]
   },
   "provenance": {
     "fidelity": {
       "engine": {
-        "source": "upstream_code",
-        "ref": "src/fss_time/src/time_coordinator.cpp:180-196"
+        "source": "vendor_doc",
+        "ref": "src/fss_time/README.md:3"
       },
       "fidelity_level": {
         "source": "operator_required",
@@ -48,8 +48,8 @@
         "reason": "no time participant is started, so should_advance returns false on the empty participant map (src/fss_time/src/time_coordinator.cpp:702-704); simulated time does not advance and is not paced, so 0 records that absence"
       },
       "clock": {
-        "source": "upstream_code",
-        "ref": "src/fss_time/src/time_coordinator.cpp:695-704"
+        "source": "vendor_doc",
+        "ref": "src/fss_time/README.md:3"
       },
       "reset": {
         "source": "operator_required",
@@ -61,7 +61,7 @@
       },
       "gaps": {
         "source": "operator_required",
-        "reason": "the gaps restate the graph: only the coordinator is started (time_coordinator.cpp:180-196), no participant advances the clock (702-704), status sim_time replaces /clock because it is best-effort (180-183, 185-186, 376-380), the GUI launch is omitted (src/fss_time/launch/time_coordinator.launch.py:32-37, 115-124), any client can resume (187-196), status is transient-local (185-186), there is no reset or seed, and a child ignores running_ (502-525)"
+        "reason": "the gaps restate the graph: only the coordinator is started (sim.lock.json environment.ros.processes; time_coordinator.cpp:180-207), no participant advances the clock (702-704), status sim_time replaces /clock because it is best-effort (180-183, 185-186, 376-380), the GUI launch is omitted (src/fss_time/launch/time_coordinator.launch.py:32-37, 115-124), any client can resume (187-196), status is transient-local (185-186), there is no reset or seed, and a child ignores running_ (502-525)"
       }
     }
   }
