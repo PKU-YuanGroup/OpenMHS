@@ -148,6 +148,8 @@ class Turtlebot3SimulationCases(unittest.TestCase):
         result = driver.call(CMD_VEL, {"linear_velocity": 0.2, "angular_velocity": 1.0})
         self.assertTrue(result["published"])
         self.assertFalse(result["confirmed"])
+        self.assertEqual(result["sent_linear_velocity"], 0.2)
+        self.assertEqual(result["sent_angular_velocity"], 1.0)
         self.assertEqual(fake.last_cmd_vel["linear"]["x"], 0.2)
         self.assertEqual(fake.last_cmd_vel["angular"]["z"], 1.0)
         self.assertIn({"op": "publish", "topic": "/cmd_vel"},

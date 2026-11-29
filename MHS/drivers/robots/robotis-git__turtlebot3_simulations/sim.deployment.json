@@ -1,0 +1,91 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "turtlebot3-fake",
+  "fidelity": {
+    "engine": "kinematic integrator of wheel travel in turtlebot3_fake_node; the node names no physics engine",
+    "fidelity_level": "F0",
+    "determinism": {
+      "kind": "none",
+      "notes": "10 ms wall timer; the node exposes no seed"
+    },
+    "timestep_ms": 10,
+    "realtime_factor": 0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The node advances on a 10 ms wall timer and integrates wheel travel; it names no physics engine (turtlebot3_fake_node/src/turtlebot3_fake_node.cpp:59 and :215-221).",
+      "The package launch file starts rviz and robot_state_publisher and needs gazebo paths (turtlebot3_fake_node/launch/turtlebot3_fake_node.launch.py:60-75), so this deployment starts the node with ros2 run and the burger parameter file.",
+      "Pose confirmation does not check wheel geometry. A zero wheel radius (turtlebot3_fake_node/src/turtlebot3_fake_node.cpp:88-89) makes the pose non-finite; burger.yaml sets radius 0.033 and separation 0.160 (turtlebot3_fake_node/param/burger.yaml:3-5).",
+      "Another publisher on /cmd_vel can move the pose during confirmation. /cmd_vel is also a physical TurtleBot3 topic, so the endpoint stays on loopback.",
+      "Five raw 10 ms samples span 40 ms and cannot meet min_span_ms 200. The driver throttles /odom to 50 ms so five samples span 200 ms; a live rosbridge is what shows whether that throttle is honoured."
+    ]
+  },
+  "estop_confirmation": {
+    "thresholds": {
+      "rest_x": 0.01,
+      "rest_y": 0.01,
+      "rest_qz": 0.001,
+      "rest_qw": 0.001
+    }
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "upstream_code",
+        "ref": "turtlebot3_fake_node/src/turtlebot3_fake_node.cpp:215-221"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the node integrates wheel travel into a pose and names no physics engine; F0 is the kinematic level"
+      },
+      "determinism": {
+        "source": "upstream_code",
+        "ref": "turtlebot3_fake_node/src/turtlebot3_fake_node.cpp:59"
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "turtlebot3_fake_node/src/turtlebot3_fake_node.cpp:59"
+      },
+      "realtime_factor": {
+        "source": "operator_required",
+        "reason": "the clone states no realtime factor; 0 records that absence"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "the node advances on a 10 ms wall timer (cpp:59) and names no lockstep clock; free_running is that clock"
+      },
+      "reset": {
+        "source": "upstream_code",
+        "ref": "turtlebot3_fake_node/src/turtlebot3_fake_node.cpp:40-59"
+      },
+      "snapshot_restore": {
+        "source": "upstream_code",
+        "ref": "turtlebot3_fake_node/src/turtlebot3_fake_node.cpp:40-59"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the clone: a 10 ms wall timer (cpp:59), the launch file needs gazebo so the node is started directly (launch.py:60-75), pose confirmation does not check wheel geometry (cpp:88-89, burger.yaml:3-5), another publisher can write /cmd_vel, and /cmd_vel is also a physical topic so the endpoint stays on loopback"
+      }
+    },
+    "thresholds": {
+      "rest_x": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry pose; the operator supplies the largest change over the confirmation window that counts as stopped"
+      },
+      "rest_y": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry pose; the operator supplies the largest change over the confirmation window that counts as stopped"
+      },
+      "rest_qz": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry pose; the operator supplies the largest change over the confirmation window that counts as stopped"
+      },
+      "rest_qw": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the odometry pose; the operator supplies the largest change over the confirmation window that counts as stopped"
+      }
+    }
+  }
+}

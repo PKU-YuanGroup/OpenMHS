@@ -363,6 +363,7 @@ class Validator:
             return
 
         self._validate_type(instance, schema, path, errors)
+        self._validate_strict_integer(instance, schema, path, errors)
         self._validate_enum(instance, schema, path, errors)
         self._validate_numbers(instance, schema, path, errors)
         self._validate_strings(instance, schema, path, errors)
@@ -395,6 +396,24 @@ class Validator:
             expected = " or ".join(names)
             errors.append(
                 f"{path}: expected {expected}, got {_type_of(instance)}"
+            )
+
+    def _validate_strict_integer(
+        self, instance: Any, schema: Mapping[str, Any], path: str, errors: list[str]
+    ) -> None:
+        """``x-mhs-strict-integer`` rejects a fractional number and a boolean.
+
+        JSON Schema treats an integral float as an integer. A rosbridge port and a ready timeout are counts, so
+        ``9090.0`` and ``true`` are not the same value as ``9090``. The keyword does not change ``type: integer``
+        anywhere else. A value that already failed ``type`` is not reported twice.
+        """
+        if schema.get("x-mhs-strict-integer") is not True:
+            return
+        if any(item.startswith(f"{path}: expected ") for item in errors):
+            return
+        if type(instance) is not int:
+            errors.append(
+                f"{path}: expected a JSON integer without a fraction, got {_type_of(instance)}"
             )
 
     def _validate_enum(

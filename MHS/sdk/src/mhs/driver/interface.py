@@ -129,14 +129,17 @@ def interface_text() -> str:
               "source+ref; "
               "a hardware driver's fake is not the upstream native class; package code never exits, patches or "
               "reaches into the interpreter, the runtime or the gate",
-        "G4": "every Limit/Fact ref path:LINE exists in the clone at the pinned commit",
+        "G4": "every Limit/Fact ref path:LINE exists in the clone at the pinned commit, and so does every "
+              "sim.deployment.json citation",
         "G5": "reference.json and REFERENCE.md equal a fresh `reference` output; on --backend sim, a simulated "
               "package whose distinct fake and sim backends publish the same fidelity contract warns "
               "G5.FIDELITY_SHARED",
         "G6": "on fresh in-process endpoints: reads, in-range writes and actions reach the fake, every "
               "bound/element/leaf is refused ENVELOPE_VIOLATION with zero native calls, e-stop cancels a running "
               "action and calls the native stop, latched refusals, agent reset refused on hardware, native failure "
-              "gives failed, operator_required gives LIMITS_UNSET, outputs validate",
+              "gives failed, operator_required gives LIMITS_UNSET, outputs validate; a live deployment warns "
+              "VOLATILE_UNDECLARED when an undeclared field drifts between reads and LIVE_UNRECORDED when the "
+              "transport log is missing",
         "G7": "attributes the fake defines or the driver touches exist on the native class (AST of "
               "the pinned clone, never imported); serial/SCPI: command mnemonics occur in the clone; "
               "ROS: pinned endpoint/type evidence, generated action wire types and exact cancellation scope",

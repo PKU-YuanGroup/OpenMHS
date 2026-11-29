@@ -747,7 +747,8 @@
       "properties": {
         "engine": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": ".*\\S.*"
         },
         "fidelity_level": {
           "type": "string",
@@ -842,9 +843,27 @@
         "gaps": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": ".*\\S.*"
           },
           "description": "Known fidelity gaps. MUST be disclosed to the agent."
+        }
+      },
+      "if": {
+        "properties": { "fidelity_level": { "const": "F3" } },
+        "required": ["fidelity_level"]
+      },
+      "then": {
+        "required": ["validation"],
+        "properties": {
+          "validation": {
+            "required": ["against_device", "metrics", "evidence_ref", "validated_at"],
+            "properties": {
+              "against_device": { "type": "string", "pattern": ".*\\S.*" },
+              "metrics": { "type": "object", "minProperties": 1 },
+              "evidence_ref": { "type": "string", "pattern": ".*\\S.*" }
+            }
+          }
         }
       }
     },
