@@ -2791,6 +2791,91 @@ class RoundTwentyFiveReviewTests(unittest.TestCase):
         self.assertEqual(published["cam"]["top"]["frame"]["digest"], digest_of(top.tobytes()))
 
 
+class RoundTwentySevenReviewTests(unittest.TestCase):
+    """Readers never classify; a decision belongs to one environment; plain keys are recognised by identity."""
+
+    def test_a_key_type_that_claims_to_be_str_does_not_hide_an_ambiguous_spelling(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import mhs.bridge.gymnasium as module
+
+        calls = {"hash": 0, "eq": 0}
+
+        class Claims(type):
+            """A metaclass whose classes hash and compare like ``str`` itself."""
+
+            def __hash__(cls) -> int:
+                calls["hash"] += 1
+                return hash(str)
+
+            def __eq__(cls, other: Any) -> bool:
+                calls["eq"] += 1
+                return other is cls or other is str
+
+        class Odd(str, metaclass=Claims):
+            def __hash__(self) -> int:
+                return id(self) >> 4
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+        class _Key:
+            def __hash__(self) -> int:
+                return 7
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+            def __str__(self) -> str:
+                return Odd("cam")
+
+        def factory() -> FrameEnv:
+            space = Dict({"cam": Box(0, 255, (1, 1), "uint8")})
+            return FrameEnv(space, [{"cam": numpy.full((1, 1), 11, "uint8"), _Key(): numpy.full((1, 1), 22, "uint8")}])
+
+        parent = _parent_bridge_class()(env=factory())
+        self.addCleanup(parent.close)
+        expected = parent.call(RESET, {})["observation"]
+        self.assertEqual([value for value in expected.values()], [{"values": [[11]]}, {"values": [[22]]}])
+        bridge = bridge_for(self, factory(), frame_min_samples=1)
+        bridge.call(RESET, {})
+        self.assertTrue(bridge.serves_frames())
+        calls["hash"] = calls["eq"] = 0
+        published = bridge.observation_json()
+        # Two keys spelled "cam": neither is the camera, and both stay as main published them.
+        self.assertEqual([value for value in published.values()], [{"values": [[11]]}, {"values": [[22]]}])
+        self.assertEqual(calls, {"hash": 0, "eq": 0})       # no key's type was hashed or compared
+
+    def test_a_reader_takes_the_decision_as_it_finds_it(self) -> None:
+        space = Dict({"cam": frame_box((4, 4))})
+        bridge = bridge_for(self, FrameEnv(space, [{"cam": Screen((4, 4), fill=1)}]), frame_min_samples=1)
+        decided = bridge._frames
+        self.assertIsNotNone(decided)
+        self.assertIs(decided.env, bridge._env)
+        self.assertTrue(bridge._frame_world)
+        # Another environment object appears, as in the middle of a second opening: the stored
+        # decision is about the first one, so readers see "not classified" and classify nothing.
+        other = FrameEnv(Dict({"cam": frame_box((2, 8))}), [{"cam": Screen((2, 8), fill=2)}])
+        first, bridge._env = bridge._env, other
+        try:
+            self.assertIsNone(bridge._frame_world)
+            self.assertIsNone(bridge._plan())
+            self.assertEqual(bridge._frozen_fields(), ())
+            self.assertFalse(bridge.snapshot_supported)
+            self.assertIs(bridge._frames, decided)          # no reader made a decision
+            # What opens the environment decides, for the environment it holds.
+            self.assertTrue(bridge._decide_frame_world())
+            self.assertIs(bridge._frames.env, other)
+            self.assertEqual([field.shape for field in bridge._frozen_fields()], [(2, 8)])
+        finally:
+            bridge._env = first
+        self.assertIsNone(bridge._frame_world)              # ... and that decision is not the first one's
+        self.assertTrue(bridge._decide_frame_world())
+        self.assertEqual([field.shape for field in bridge._frozen_fields()], [(4, 4)])
+
+
 class MultiBinary:
     """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
 

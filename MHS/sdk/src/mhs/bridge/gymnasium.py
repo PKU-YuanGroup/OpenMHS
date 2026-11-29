@@ -676,7 +676,6 @@ def _rows(raw: bytes, shape: tuple[int, ...]) -> Any:
 # not a string, so no served name can be it, and it is found by identity.
 _CARRIED = object()
 _ENDED = object()       # what reading past the last pair of a Tuple returns
-_PLAIN_KEYS = {str}     # the types of a mapping's keys when every key is a plain string
 
 
 class _Kind:
@@ -776,6 +775,22 @@ class _Plan:
         self.fields = fields
         self.kind = _kind_tree([(field.path, tuple(field.shape)) for field in fields], {})
         self.named = _name_tree([(field.path, field) for field in fields]) if fields else None
+
+
+class _Frames:
+    """The frame decision for one environment object, stored by one assignment.
+
+    ``plan`` is None when that environment is not a frame world. A reader
+    uses the decision only while ``env`` is the environment the bridge holds,
+    so the fields, their plan and the environment they were read from can
+    never be those of different openings.
+    """
+
+    __slots__ = ("env", "plan")
+
+    def __init__(self, env: Any, plan: "_Plan | None") -> None:
+        self.env = env
+        self.plan = plan
 
 
 class _Direct:
@@ -915,11 +930,10 @@ def _settle(encoded: Any, plan: _Plan, direct: _Direct) -> Any:
             # spellings are counted first; a spelling that occurs twice is no field's position.
             # Nothing is kept per matching name: each child is followed as it is met.
             counts: dict[str, int] | None = None
-            if set(map(type, node)) != _PLAIN_KEYS:
-                counts = {}
-                for key in node:
-                    if type(key) is not str and isinstance(key, str):
-                        counts[_exact_str(key)] = 0
+            odd = [key for key in node if type(key) is not str]      # by identity: no type is hashed or compared
+            if odd:
+                counts = {_exact_str(key): 0 for key in odd if isinstance(key, str)}
+                del odd
                 if counts:
                     for key in node:
                         if type(key) is str:
@@ -1445,11 +1459,9 @@ class GymnasiumBridge(Bridge):
         self._last_reward: float | None = None
         self._last_observation: Any = None
         self._restored_observation: dict[str, Any] | None = None
-        #: Frame classification, frozen by :meth:`_decide_frame_world`.
-        self._frame_world: bool | None = None
-        # The frozen frame fields and what they mean for publishing (``_Plan``) are one object, stored by
-        # one assignment, so a reader never sees the fields of one discovery with the plan of another.
-        self._frame_plan: _Plan | None = None
+        #: The frame decision (``_Frames``), made by :meth:`_decide_frame_world` for the environment it
+        #: names. None until an environment has been classified.
+        self._frames: _Frames | None = None
         self._checkpoint = None
         self._checkpoint_fault: str | None = None
         self._restore_admission_epoch: int | None = None
@@ -1550,8 +1562,7 @@ class GymnasiumBridge(Bridge):
         # drops its checkpoint profile before ``_checkpoint_access``. A lazy
         # environment is classified at the end of ``_ensure_env``.
         if self._process is not None:
-            self._frame_world = False
-            self._frame_plan = None
+            self._frames = _Frames(None, None)
         elif self._env is not None:
             self._decide_frame_world()
         self._gym: Any = None
@@ -2182,8 +2193,6 @@ class GymnasiumBridge(Bridge):
         is false for a frame world.
         """
 
-        if self._frame_world is None and (self._env is not None or self._process is not None):
-            self._decide_frame_world()
         return self._checkpoint is not None
 
     # -- spaces ------------------------------------------------------------
@@ -2486,23 +2495,44 @@ class GymnasiumBridge(Bridge):
 
         return _classify_frames(space, self._frame_min_samples, bounds_of)
 
-    def _decide_frame_world(self) -> bool:
-        """Freeze the frame decision. A second call does not reclassify.
+    @property
+    def _frame_world(self) -> bool | None:
+        """Whether the environment the bridge holds is a frame world; None while it has not been classified."""
 
-        A process host is never a frame world. A recognised frame drops the
-        checkpoint profile, so publication matches a driver that declared none.
-        The space is read from the environment directly: the
-        ``observation_space`` property admits native work.
+        frames = self._frames
+        if frames is None or frames.env is not self._env:
+            return None
+        return frames.plan is not None
+
+    @property
+    def _frame_plan(self) -> _Plan | None:
+        """The frozen frame fields with their plan for the environment the bridge holds, else None."""
+
+        frames = self._frames
+        if frames is None or frames.env is not self._env:
+            return None
+        return frames.plan
+
+    def _decide_frame_world(self) -> bool:
+        """Freeze the frame decision for the environment the bridge holds. A second call does not reclassify it.
+
+        Only what opens the environment calls this (the constructor for a
+        pre-built one, ``_ensure_env``, ``serves_frames``): a reader takes the
+        decision as it finds it and never makes one. A process host is never a
+        frame world. A recognised frame drops the checkpoint profile, so
+        publication matches a driver that declared none. The space is read
+        from the environment directly: the ``observation_space`` property
+        admits native work. The decision, the fields and their plan are stored
+        together with the environment they belong to, by one assignment.
         """
 
-        if self._frame_world is not None:
-            return self._frame_world
-        if self._process is not None:
-            self._frame_world = False
-            self._frame_plan = None
-            return False
         env = self._env
-        if env is None:
+        frames = self._frames
+        if frames is not None and frames.env is env:
+            return frames.plan is not None
+        if self._process is not None or env is None:
+            if self._process is not None:
+                self._frames = _Frames(env, None)
             return False
         try:
             fields = self._classify_space(getattr(env, "observation_space", None))
@@ -2511,12 +2541,12 @@ class GymnasiumBridge(Bridge):
             # builds it on its first reset): this is not a frame world, and
             # everything it publishes is the main branch's.
             fields = []
-        self._frame_plan = _Plan(fields) if fields else None
-        self._frame_world = bool(fields)
-        if self._frame_world:
+        plan = _Plan(fields) if fields else None
+        self._frames = _Frames(env, plan)
+        if plan is not None:
             self._checkpoint = None
             self._checkpoint_opt_out = None
-        return self._frame_world
+        return plan is not None
 
     def serves_frames(self) -> bool:
         """True when this bridge publishes frame descriptors. Decided once."""
@@ -2531,8 +2561,9 @@ class GymnasiumBridge(Bridge):
     def _frame_fields(self) -> list[_FrameField]:
         """Frames frozen for this bridge. Empty when this is not a frame world.
 
-        A world read before the environment exists does not open it. Step and
-        reset classify at the end of ``_ensure_env``, before they encode.
+        A world read does not open the environment and does not classify it:
+        that is done by what opens it. Step and reset classify at the end of
+        ``_ensure_env``, before they encode.
         """
 
         return list(self._frozen_fields())
@@ -2540,12 +2571,8 @@ class GymnasiumBridge(Bridge):
     def _frozen_fields(self) -> Sequence[_FrameField]:
         """The frozen list itself, for this module's own read-only use: a publication does not copy it."""
 
-        if self._frame_world is None and (self._env is not None or self._process is not None):
-            self._decide_frame_world()
         plan = self._frame_plan
-        if not self._frame_world or plan is None:
-            return ()
-        return plan.fields
+        return plan.fields if plan is not None else ()
 
     def _plan(self) -> _Plan | None:
         """The frozen frame fields with their plan, or None when this is not a frame world.
@@ -2553,9 +2580,7 @@ class GymnasiumBridge(Bridge):
         Discovery makes it, once, when it freezes the fields. A publication only reads it.
         """
 
-        if self._frame_world is None and (self._env is not None or self._process is not None):
-            self._decide_frame_world()
-        return self._frame_plan if self._frame_world else None
+        return self._frame_plan
 
     def _tuple_runs(self, pairs: Any, where: _Kind, direct: _Direct) -> Any:
         """The encodings of a Tuple's items, as a few iterables for one comprehension to collect.
