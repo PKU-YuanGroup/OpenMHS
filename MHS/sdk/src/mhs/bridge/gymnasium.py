@@ -793,6 +793,11 @@ class _Frames:
         self.plan = plan
 
 
+# The decision of a bridge whose environment was replaced by an overlapping opening: it names no
+# environment, so it never matches the one the bridge holds and it keeps none alive.
+_REPLACED = _Frames(None, None)
+
+
 class _Direct:
     """What one encoding keeps for the array shortcut.
 
@@ -1462,7 +1467,7 @@ class GymnasiumBridge(Bridge):
         #: The frame decision (``_Frames``), made by :meth:`_decide_frame_world` for the environment it
         #: names. None until an environment has been classified, and again once it is closed.
         self._frames: _Frames | None = None
-        #: The last decision's answer, for :meth:`serves_frames` after the environment is gone.
+        #: What :meth:`serves_frames` answers after close: the decision in force when the bridge closed.
         self._served_frames = False
         self._checkpoint = None
         self._checkpoint_fault: str | None = None
@@ -1644,6 +1649,7 @@ class GymnasiumBridge(Bridge):
             finally:
                 if self._close_outcome != "settled":
                     self._commit_stop_attempt(generation, (self._close_outcome or "host close unsettled")[:300])
+                self._served_frames = bool(self._frame_world)
                 self._env = None
                 self._frames = None
                 super().close()
@@ -1658,6 +1664,7 @@ class GymnasiumBridge(Bridge):
         except Exception:  # noqa: BLE001 - close never claims native success
             pass
         finally:
+            self._served_frames = bool(self._frame_world)
             self._env = None
             self._frames = None
             super().close()
@@ -1679,6 +1686,7 @@ class GymnasiumBridge(Bridge):
                 return
         self._close_outcome = outcome
         if outcome == "settled":
+            self._served_frames = bool(self._frame_world)
             self._env = None
             self._frames = None
             Bridge.close(self)
@@ -2544,8 +2552,7 @@ class GymnasiumBridge(Bridge):
             if frames.env is env:
                 return frames.plan is not None
             if self._process is None and env is not None:
-                self._frames = _Frames(env, None)       # the environment was replaced: main's documents
-                self._served_frames = False
+                self._frames = _REPLACED                # the environment was replaced: main's documents
             return False
         if self._process is not None or env is None:
             if self._process is not None:
@@ -2564,7 +2571,12 @@ class GymnasiumBridge(Bridge):
             # about the held environment; otherwise the held environment gets main's documents.
             return plan is not None
         self._frames = _Frames(env, plan)
-        self._served_frames = plan is not None
+        if self._env is not env:
+            # The bridge was closed, or its environment replaced, while this was stored: nothing of
+            # this environment is kept. (Closing clears the decision after the environment, so
+            # whichever of the two writes comes last leaves none.)
+            self._frames = None if self._env is None else _REPLACED
+            return plan is not None
         if plan is not None:
             self._checkpoint = None
             self._checkpoint_opt_out = None
@@ -2707,13 +2719,16 @@ class GymnasiumBridge(Bridge):
         return out
 
     def _frame_moment(self) -> tuple[_Plan, Any, Any] | None:
-        """``(plan, environment, observation)`` as the bridge holds them at one moment, or None.
+        """``(plan, space, observation)`` as the bridge holds them at one moment, or None.
 
         None when there is no frame decision for the environment the bridge
-        holds, or no observation. The three are read and then the decision and
-        the environment are read again: an observation that a later opening
-        or its reset stored cannot be paired with an earlier environment's
-        plan, because that opening replaces the environment first.
+        holds, or no observation. The observation and the bridge's effective
+        space (``observation_space``, as the main branch's publication reads
+        it, so that a subclass's own space is honoured) are read between two
+        readings of the decision and the environment: an observation or a
+        space of a later opening cannot be paired with an earlier
+        environment's plan, because that opening replaces the environment
+        first.
         """
 
         frames = self._frames
@@ -2721,9 +2736,12 @@ class GymnasiumBridge(Bridge):
         if frames is None or frames.env is not env or frames.plan is None:
             return None
         observation = self._last_observation
-        if observation is None or self._env is not env or self._frames is not frames:
+        if observation is None:
             return None
-        return frames.plan, env, observation
+        space = self.observation_space
+        if self._env is not env or self._frames is not frames:
+            return None
+        return frames.plan, space, observation
 
     @_owns_native
     def observation_json(self) -> dict[str, Any]:
@@ -2734,13 +2752,12 @@ class GymnasiumBridge(Bridge):
         moment = self._frame_moment()
         if moment is None:
             return self._observation_json(self._last_observation, self.observation_space)
-        # One pass over what the bridge held at that moment, with that environment's own space. The
-        # encoding is this call's own document: settling changes it in place into what descriptorize
-        # of the main branch's document is.
-        plan, env, observation = moment
+        # One pass over what the bridge held at that moment. The encoding is this call's own
+        # document: settling changes it in place into what descriptorize of the main branch's
+        # document is.
+        plan, space, observation = moment
         direct = _Direct()
-        encoded = self._observation_json(observation, getattr(env, "observation_space", None), direct, plan.kind)
-        return _settle(encoded, plan, direct)
+        return _settle(self._observation_json(observation, space, direct, plan.kind), plan, direct)
 
     def _main_native_field(self, value: Any, space: Any) -> Any:
         """Convert one field the way an undescribed Tuple action is converted."""
@@ -3005,13 +3022,12 @@ class GymnasiumBridge(Bridge):
                 # camera's shape, or the bytes of main's own {"values": ...}
                 # node. Nothing is sampled twice.
                 # The frame is that of the observation the bridge held at one moment, encoded with
-                # that environment's own space and plan; a camera of another decision is refused.
+                # the bridge's space and that environment's plan; a camera of another decision is refused.
                 moment = self._frame_moment()
                 if moment is None or not any(item is field for item in moment[0].fields):
                     raise unavailable
-                plan, held, observation = moment
-                node = _node_at(self._observation_json(
-                    observation, getattr(held, "observation_space", None), _Direct(), plan.kind), field.path)
+                plan, space, observation = moment
+                node = _node_at(self._observation_json(observation, space, _Direct(), plan.kind), field.path)
                 carried = _carried(node)
                 if carried is not None:
                     # An array of another shape is not this camera's frame: main's rows

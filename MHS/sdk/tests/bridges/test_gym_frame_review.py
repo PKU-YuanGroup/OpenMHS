@@ -2867,9 +2867,10 @@ class RoundTwentySevenReviewTests(unittest.TestCase):
             self.assertIs(bridge._frames, decided)          # no reader made a decision
             # What opens the environment finds a decision for another object: the environment was
             # replaced, and from then on this bridge publishes the main branch's documents.
+            import mhs.bridge.gymnasium as module
             self.assertFalse(bridge._decide_frame_world())
-            self.assertIs(bridge._frames.env, other)
-            self.assertIsNone(bridge._frames.plan)
+            self.assertIs(bridge._frames, module._REPLACED)         # a mark that names no environment
+            self.assertIsNone(bridge._frames.env)
             self.assertFalse(bridge.serves_frames())
             self.assertEqual(bridge._frozen_fields(), ())
         finally:
@@ -2958,6 +2959,83 @@ class RoundTwentyEightReviewTests(unittest.TestCase):
         gc.collect()
         self.assertIsNone(alive())                          # the closed bridge holds no environment
         self.assertTrue(bridge.serves_frames())             # the answer it gave stays the answer
+
+
+class RoundThirtyReviewTests(unittest.TestCase):
+    def test_a_subclass_s_own_observation_space_is_what_a_publication_and_a_render_use(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        pixels = numpy.full((4, 4), 2, "uint8")
+
+        def overridden(base: type) -> type:
+            class Overridden(base):                 # type: ignore[misc, valid-type]
+                @property
+                def observation_space(self) -> Any:
+                    # The bridge's effective space is not the native one: a kind the encoder does not
+                    # recognise, so the whole mapping is handed to jsonable and has no {"values": ...} node.
+                    return SimpleNamespace(spaces={})
+
+            return Overridden
+
+        def factory() -> FrameEnv:
+            return FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": pixels}], render_mode="rgb_array")
+
+        parent = overridden(_parent_bridge_class())(env=factory())
+        self.addCleanup(parent.close)
+        parent.call(RESET, {})
+        expected = parent.observation_json()
+        self.assertEqual(expected, {"cam": pixels.tolist()})        # main: rows, without a {"values": ...} node
+        bridge = overridden(GymnasiumBridge)(env=factory(), frame_min_samples=1)
+        self.addCleanup(bridge.close)
+        bridge.call(RESET, {})
+        self.assertTrue(bridge.serves_frames())                     # the native space has a camera
+        self.assertEqual(bridge.observation_json(), expected)       # ... but nothing there is a frame node
+        store = LocalArtifactStore()
+        self.addCleanup(store.close)
+        store.bind("mhs://localhost/frames")
+        with self.assertRaises(MHSError) as caught:
+            bridge.call(RENDER, {"width": 4, "height": 4, "camera": "observation.cam"},
+                        publisher_context(store, "overridden"))
+        self.assertEqual(code(caught.exception), "MHS.DEVICE.PRECONDITION_UNMET")
+
+    def test_a_decision_stored_while_the_bridge_closes_keeps_no_environment(self) -> None:
+        import gc
+        import weakref
+
+        env = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        alive = weakref.ref(env)
+        bridge = GymnasiumBridge(env=env, frame_min_samples=1)
+        bridge._frames = None                               # as while the first opening still classifies
+        original = bridge._classify_space
+
+        def closing(space: Any) -> Any:
+            fields = original(space)
+            bridge._classify_space = original
+            bridge.close()                                  # the bridge closes before the decision is stored
+            return fields
+
+        bridge._classify_space = closing
+        bridge._decide_frame_world()
+        self.assertIsNone(bridge._frames)                   # the late store kept nothing
+        del env
+        gc.collect()
+        self.assertIsNone(alive())
+
+    def test_after_close_serves_frames_answers_the_decision_that_was_in_force(self) -> None:
+        import mhs.bridge.gymnasium as module
+
+        first = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        bridge = GymnasiumBridge(env=first, frame_min_samples=1)
+        self.assertTrue(bridge.serves_frames())
+        # An overlapping opening replaced the environment: main's documents from then on.
+        bridge._env = FrameEnv(Dict({"cam": frame_box((2, 8))}), [{"cam": Screen((2, 8), fill=2)}])
+        self.assertFalse(bridge.serves_frames())
+        self.assertIs(bridge._frames, module._REPLACED)
+        bridge._served_frames = True                        # a stale writer's late answer changes nothing
+        bridge.close()
+        self.assertFalse(bridge.serves_frames())            # the answer in force when the bridge closed
 
 
 class MultiBinary:
