@@ -150,8 +150,11 @@ for name,fields in {'configure_channel':['channel'],'get_measurement':['item','c
 TOOLS['get_waveform']['prerequisite']={'when':{'argument':'mode','equals':'memory'},
     'observe':'get_status','path':'trigger_status','equals':'STOP','source_ref':SOURCE+':518-525'}
 # The stock G6 gate instruments both the stop and its fresh read-back and still
-# enforces its independent two-second end-to-end bound. Allow those two worker
-# exchanges 1.5 seconds here; adversarial timeout tests set their own budgets.
+# enforces its independent two-second end-to-end bound. Those two exchanges share
+# this 1500 ms stop. The ordinary request cap is longer, so a command that returns
+# before the stop ends leaves the rest for the observation. The model publishes
+# estop_latency_ms at least this long; that is what the server waits. Adversarial
+# timeout tests set their own budgets.
 CONFIG = {'tools':TOOLS,'source':{'path':SOURCE,'sha256':SHA,'commit':PIN,'receiver':'mcp'},
     'safety':{'command':'run_control','arguments':{'action':'stop'},'observe':'get_status','path':'trigger_status','equals':'STOP'},
     'request_timeout_ms':3000,'stop_timeout_ms':1500,'max_message_bytes':4*1024*1024,'owned_transport':True}
