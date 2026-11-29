@@ -2350,6 +2350,95 @@ class RoundTwentyReviewTests(unittest.TestCase):
         self.assertEqual(module._place((("key", "a"), ("key", "x"))), module._place((("key", "b"), ("key", "y"))))
 
 
+class RoundTwentyOneReviewTests(unittest.TestCase):
+    def test_what_cannot_lead_to_a_frame_field_is_encoded_by_main_s_own_calls(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import mhs.bridge.gymnasium as module
+
+        camera = numpy.full((4, 4), 9, "uint8")
+        wide = 40
+        worlds = {
+            # a wide Tuple at item 0; the only camera is item 0 of the Tuple at item 1
+            "the camera is beside the wide Tuple": (
+                Tuple((Tuple(tuple(Discrete(2) for _ in range(wide))), Tuple((frame_box((4, 4)),)))),
+                (tuple(0 for _ in range(wide)), (camera,)),
+                3),             # the root, the Tuple at item 1, the camera
+            # the camera is the last item of the wide Tuple itself: the run before it is main's
+            "the camera is the last item of the wide Tuple": (
+                Tuple(tuple(Discrete(2) for _ in range(wide)) + (frame_box((4, 4)),)),
+                tuple(0 for _ in range(wide)) + (camera,),
+                2),             # the root and the camera
+        }
+        for label, (space, value, expected) in worlds.items():
+            with self.subTest(world=label):
+                calls = {"with": 0, "without": 0}
+
+                class Counting(GymnasiumBridge):
+                    def _observation_json(self, value: Any, space: Any, direct: Any = None, place: Any = ()) -> Any:
+                        calls["with" if direct is not None else "without"] += 1
+                        return super()._observation_json(value, space, direct, place)
+
+                bridge = Counting(env=FrameEnv(space, [value]), frame_min_samples=1)
+                self.addCleanup(bridge.close)
+                bridge.call(RESET, {})
+                calls["with"] = calls["without"] = 0
+                published = bridge.observation_json()
+                self.assertEqual(calls["with"], expected)
+                self.assertEqual(calls["without"], wide + (1 if expected == 3 else 0))
+                parent = _parent_bridge_class()(env=FrameEnv(space, [value]))
+                self.addCleanup(parent.close)
+                plain = parent.call(RESET, {})["observation"]
+                fields = bridge._frame_fields()
+                self.assertEqual(published, module.descriptorize(plain, fields))
+
+    def test_describing_a_frame_given_as_rows_calls_no_method_of_its_key_s_name(self) -> None:
+        hashes = {"n": 0}
+
+        class CountedName(str):
+            def __hash__(self) -> int:
+                hashes["n"] += 1
+                return str.__hash__(self)
+
+        class _Key:
+            def __hash__(self) -> int:
+                return 1
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+            def __str__(self) -> str:
+                return CountedName("cam")
+
+        def factory() -> FrameEnv:
+            key = _Key()
+            space = Dict({"placeholder": Discrete(2)})
+            space.spaces.clear()
+            space.spaces[key] = frame_box((4, 4))
+            return FrameEnv(space, [{key: grid((4, 4), fill=3)}])
+
+        parent = _parent_bridge_class()(env=factory())
+        self.addCleanup(parent.close)
+        parent.call(RESET, {})
+        hashes["n"] = 0
+        expected = parent.observation_json()
+        on_main = hashes["n"]
+        self.assertEqual(on_main, 1)                # main hashes the name once, to store the entry
+        bridge = bridge_for(self, factory(), frame_min_samples=1)
+        bridge.call(RESET, {})
+        self.assertTrue(bridge.serves_frames())
+        hashes["n"] = 0
+        published = bridge.observation_json()
+        self.assertEqual(hashes["n"], on_main)      # ... and so does this branch: the node is changed in place
+        (node,) = published.values()
+        (rows,) = expected.values()
+        self.assertEqual(rows, {"values": grid((4, 4), fill=3)})
+        self.assertEqual(node["frame"]["digest"],
+                         digest_of(bytes(value for row in rows["values"] for value in row)))
+
+
 class MultiBinary:
     """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
 
