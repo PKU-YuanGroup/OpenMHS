@@ -18,6 +18,7 @@ stand-in (grid extent, reduced observation size, start cells, yaw choices) are m
 """
 
 import math
+import numpy
 import random
 
 # House3D/roomnav.py:50-54: the 13 entries of discrete_actions, in order.
@@ -64,7 +65,7 @@ MAX_STEPS_DEFAULT = -1
 
 
 class _Frame:
-    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+    """Compact uint8 image.  ``tolist`` is the nested ints the bridge encoder publishes."""
 
     def __init__(self, shape):
         self.shape = tuple(int(item) for item in shape)
@@ -72,12 +73,20 @@ class _Frame:
         count = 1
         for item in self.shape:
             count *= item
-        self._data = bytearray(count)
+        self._data = numpy.zeros(count, dtype=numpy.uint8)
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
 
     def tobytes(self, order="C"):
         if order != "C":
             raise ValueError("only C order is available")
-        return bytes(self._data)
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
 
 
 class Discrete:
@@ -232,4 +241,4 @@ class FakeRoomNavTask:
                 for value in (depth, near_target, x_level, y_level):   # placeholder
                     frame._data[index] = value
                     index += 1
-        return frame
+        return frame.array()

@@ -13,6 +13,8 @@ CPU, PPU, mappers, RAM, controllers or audio, and its reward/termination behavio
 behaviour (nes_env.py:336-351), not a game.  It was never compared with the upstream environment.
 """
 
+import numpy
+
 # The frame shape and the uint8 bounds are the upstream screen (nes_env.py:31-36, :61-66).
 # Colours written into that frame are placeholder test data.
 FRAME_HEIGHT = 240                       # nes_env.py:31-36 SCREEN_SHAPE_24_BIT
@@ -49,24 +51,32 @@ class Box:
 
 
 class _Screen:
-    """A compact uint8 frame.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+    """A compact uint8 frame.  ``tolist`` is the nested ints the bridge encoder publishes."""
 
     def __init__(self):
         self.shape = (FRAME_HEIGHT, FRAME_WIDTH, CHANNELS)
         self.dtype = "uint8"
-        self._data = bytearray(FRAME_HEIGHT * FRAME_WIDTH * CHANNELS)
+        self._data = numpy.zeros(FRAME_HEIGHT * FRAME_WIDTH * CHANNELS, dtype=numpy.uint8)
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
 
     def tobytes(self, order="C"):
         if order != "C":
             raise ValueError("only C order is available")
-        return bytes(self._data)
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
 
     def clear(self):
-        self._data = bytearray(len(self._data))
+        self._data.fill(0)
 
     def put(self, row, column, channels):
         offset = (row * FRAME_WIDTH + column) * CHANNELS
-        self._data[offset:offset + CHANNELS] = bytes(channels)
+        self._data[offset:offset + CHANNELS] = [int(item) % 256 for item in channels]
 
 
 class FakeNESEnv:
@@ -100,7 +110,7 @@ class FakeNESEnv:
         self._frame = 0
         self.done = False
         self.screen.clear()
-        return self.screen, {}
+        return self.screen.array(), {}
 
     def step(self, action):
         """Advance one frame and return the base-class result (nes_env.py:297-334, :336-351)."""
@@ -116,7 +126,7 @@ class FakeNESEnv:
             self._frame % STEP_TICK_MODULUS,
             (action * 3) % STEP_TICK_MODULUS,
         ))                                                  # placeholder pixel
-        return self.screen, 0.0, False, False, {}
+        return self.screen.array(), 0.0, False, False, {}
 
     def close(self):
         """Close the fake emulator; idempotent so a repeated server close is harmless."""

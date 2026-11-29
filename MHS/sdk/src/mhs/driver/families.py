@@ -1796,23 +1796,26 @@ class GymnasiumDriver(_SimDriver):
     ``{index}``, ``Box`` -> ``{values}`` with per-element limits).
 
     A uint8 image ``Box`` (low 0, high 255, shape ``(H, W)`` or ``(H, W, C)``
-    with ``C`` in 1, 3, 4) of at least ``frame_min_samples`` elements is served
-    as a frame descriptor when it sits near the top of the observation: the
-    space itself, a field of a top-level ``Dict``, an item of a top-level
-    ``Tuple``, or one container below those.  A deeper uint8 image stays inline.
+    with ``C`` in 1, 3, 4) of at least ``frame_min_samples`` elements is a
+    recognised frame when it sits within two containers of the observation
+    root.  ``descriptorize`` replaces main's encoding of a well-formed frame
+    with ``{"frame": {"shape", "dtype", "digest"}}``.  A frame descriptor is a
+    size reduction for a well-formed frame; a malformed value stays the JSON
+    the main branch published.  A deeper uint8 image stays ``{"values": [...]}``.
     ``frame_min_samples`` defaults to 16384 and must be a positive integer not
-    above 16384.  ``cap.world.render.v1`` is bound only when a publishable frame
-    is in the observation.  It serves that retained frame as a lossless PNG.
-    ``env.render()`` is not a camera: a renderer may advance or mutate native
-    state, and the bridge cannot prove that it does neither.  A frame the schema
-    cannot name (camera longer than 64 characters, or a side outside 1..8192)
-    is omitted, not inlined.  An observation that contains a recognised frame
-    does not use a checkpoint profile, even when ``checkpoint_by_backend``
-    declares one: the gate warns ``G3.FRAME_CHECKPOINT``, the world document
-    has no ``native_checkpoint``, and ``fidelity.snapshot_restore`` is false.
-    That is the same publication as a driver with no checkpoint profile, and
-    the conformance ceiling is CL3.  An environment served by
-    ``isolated_process_v1`` does not get frame descriptors and does not bind
+    above 16384.  When two recognised fields share a served name, the space
+    has no recognised frame.  ``cap.world.render.v1`` is bound when a
+    publishable frame is recognised.  The camera input is a plain string with
+    no enum.  The call reads the observation the bridge holds and publishes
+    a lossless PNG.  ``env.render()`` is not called.  A camera name longer than
+    64 characters, or a side outside 1..8192, is still a descriptor and is not
+    a render camera.  An observation that contains a recognised frame drops
+    its checkpoint profile, including when ``checkpoint_by_backend`` declares
+    one: the gate warns ``G3.FRAME_CHECKPOINT``, the world document has no
+    ``native_checkpoint``, and ``fidelity.snapshot_restore`` is false.  That
+    is the same publication as a driver with no checkpoint profile, and the
+    conformance ceiling is CL3.  An environment served by
+    ``isolated_process_v1`` is not a frame world and does not bind
     ``cap.world.render.v1``.
 
     The limits derived from the space of a ``backends`` environment (the

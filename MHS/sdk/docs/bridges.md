@@ -290,46 +290,44 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
 - A frame space is a `uint8` `Box` with `low` 0 and `high` 255 and shape `(H, W)` or `(H, W, C)` for `C` in
   1, 3, 4. The bridge recognises it when it is the observation itself, a field of a top-level `Dict`, an item
   of a top-level `Tuple` (`observation.items.<n>`), or one container below those (a `Dict` inside a `Dict`, as
-  `{"pixels": {"top": frame}}`, and the same nesting with the containers swapped). At or above
-  `frame_min_samples` elements (default 16384, a positive integer not above 16384; a `GymnasiumBridge`
-  argument and a `GymnasiumDriver` class attribute) that box is
+  `{"pixels": {"top": frame}}`, and the same nesting with the containers swapped). Served names are the
+  observation JSON keys (`str` of each native key). When two recognised fields share a served name, the space
+  has no recognised frame and every document is the main branch's. At or above `frame_min_samples` elements
+  (default 16384, a positive integer not above 16384; a `GymnasiumBridge` argument and a `GymnasiumDriver`
+  class attribute), `descriptorize` replaces main's encoding of a well-formed frame with
   `{"frame": {"shape", "dtype": "uint8", "digest"}}`. `digest` is `sha256:` plus the SHA-256 of the C-order
-  bytes. A recognised frame is that descriptor in a reset or step receipt, in the world resource and in an
-  `info` copy of the observation. A smaller frame, including a symbolic grid such as MiniGrid's 7×7×3, stays
-  `{"values": [...]}`. A uint8 image `Box` deeper than two containers stays `{"values": [...]}`, and the space
-  is accepted. A cycle is left in place and the bridge still opens. The only `info` values the bridge
-  re-encodes are copies of the observation under `final_observation`, `final_obs` and `terminal_observation`,
-  and the same keys inside `final_info`. A copy uses the same depth rule, and every other leaf stays the JSON
-  the parent bridge published. What an environment puts into `info` under its own keys is published as it
-  always was, and the size limits of receipts still apply. A camera name longer than 64 characters, or a side
-  outside 1..8192, is `{"unavailable": {reason, shape, dtype, digest, caller}}` and is not a camera. The
-  digest is the SHA-256 of the C-order bytes, so the state hash still commits to a picture the endpoint cannot
-  publish. Two fields that would share a camera name keep the first spelling; each later field gains `#2`,
-  `#3`. When the observation contains a recognised frame, a container that does not match its space is
-  `MHS.DEVICE.FAULTED` before anything is published. An environment with no recognised frame encodes its
-  observation as the parent bridge does: the main branch's encoding, `info` handling, world read, state hash
-  and caching, which re-read the live buffer. That choice is made once, when the bridge is built. An
-  environment served through the isolated process host does not get frame descriptors. Its observations are
-  published as on the main branch, and `cap.world.render.v1` is not bound for it.
-- `cap.world.render.v1` is bound only when a publishable frame is in the observation. It reads the frame the
-  bridge already retained for the last observation. A render does not call `env.render()`; the endpoint reads
-  state around every invocation as for any other capability. A renderer may advance or mutate native state,
-  and the bridge cannot prove that a particular `env.render` does neither, so an
-  environment with no descriptor-sized observation frame does not bind the capability. Cameras are
-  `observation`, `observation.<field>` (the served alias) and `observation.items.<n>`. The published input
-  defaults to the first camera. One camera keeps an enum. When the enum, measured with the driver's real
-  fidelity gaps, would push the driver-owned MCP tool past 2048 bytes, the schema has no enum and the call
-  checks the name. The call encodes the retained frame as a lossless PNG through the endpoint artifact store
-  (`image_ref`, `width`, `height`, `media_type: image/png`) and does not resample. The store is required
-  before any pixels are encoded. `width` and `height` must be the frame's own size; another `format` is
-  `MHS.CAPABILITY.INPUT_INVALID`. The call does not advance the tick, the revision or the state hash. The
-  binding effect is `measurement.capture` and its determinism is `exact`. The MCP projection treats the render
-  tool like every other tool of the device. With no store the
-  capability stays advertised and the call is refused `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an
-  endpoint artifact store`), the same outcome as a ROS image capture. Before the first reset an observation
-  camera is a rejected `MHS.DEVICE.PRECONDITION_UNMET`. The bridge e-stop latch does not cover a render (it is
-  not in the effectful calls).
-  The endpoint still refuses the call while its latch is engaged, because the catalogue verb is `invoke`.
+  bytes. A NumPy `uint8` array of the declared shape may be read with `tobytes(order="C")` when that digest
+  equals `descriptorize` of the JSON the main branch's encoder would publish for the same value. A frame
+  descriptor is a size reduction for a well-formed frame; a malformed value stays the JSON the main branch
+  published. The function runs inside `observation_json`, so a reset receipt, a step receipt, the
+  world resource and the state hash all see it through the main branch's own code. The same function runs on
+  Gymnasium observation copies inside `info` (`final_observation`, `final_obs`, `terminal_observation`, and
+  those keys inside `final_info`). In `info` the well-formed node is the nested list `jsonable` produced. A
+  smaller frame, including a symbolic grid such as MiniGrid's 7×7×3, stays `{"values": [...]}`. A uint8 image
+  `Box` deeper than two containers stays `{"values": [...]}`, and the space is accepted. A cycle is left in
+  place and the bridge still opens. A camera name longer than 64 characters, or a side outside 1..8192, is
+  still that descriptor and is not a render camera. Step, reset, reward and flag conversion, the order of
+  assignments, tick and episode accounting, the world document and the state hash are the main branch's
+  functions for every world. Whether a space has a recognised frame is decided once, when the environment
+  first exists. An environment served through the isolated process host is not a frame world. Its observations
+  stay the main branch's, and `cap.world.render.v1` is not bound for it.
+- `cap.world.render.v1` is bound when a publishable frame is recognised. At call time the bridge reads the
+  observation it holds and publishes a lossless PNG of a well-formed frame. The call does not call
+  `env.render()`, and it keeps no copy of the pixels. The endpoint reads state around every invocation as for
+  any other capability. Cameras are `observation`, `observation.<field>` and `observation.items.<n>`. The
+  published camera input is a plain string with no enum. It defaults to the first camera, and the call checks
+  the name against the field names. A name that is not a field is `MHS.CAPABILITY.INPUT_INVALID`. The PNG goes
+  through the endpoint artifact store (`image_ref`, `width`, `height`, `media_type: image/png`) and the call
+  does not resample. The store is required before any pixels are encoded. `width` and `height` must be the
+  frame's own size; another `format` is `MHS.CAPABILITY.INPUT_INVALID`. The call does not advance the tick,
+  the revision or the state hash. The binding effect is `measurement.capture` and its determinism is `exact`.
+  The MCP projection treats the render tool like every other tool of the device. With no store the capability
+  stays advertised and the call is refused `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an endpoint
+  artifact store`), the same outcome as a ROS image capture. Before the first observation a camera is a
+  rejected `MHS.DEVICE.PRECONDITION_UNMET` (`no observation yet; reset the environment first`). A current
+  value that is not a well-formed frame is the same rejected code with the message `no frame available`. The
+  bridge e-stop latch does not cover a render (it is not in the effectful calls). The endpoint still refuses
+  the call while its latch is engaged, because the catalogue verb is `invoke`.
 - The derived limits say where the space came from. They are `upstream_code` (`ref` `<env_id>:action_space`) when
   the bridge built the environment itself (`gym.make(env_id)`, `env_spec`). A pre-built `env=` (a driver's fake
   backend) gives them no source, only a `ref` that names `env_origin`. `action_space_ref="path:LINE"` (the
@@ -371,7 +369,7 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   `MHS.PROTOCOL.UNSUPPORTED_FEATURE` (`device declares fidelity.snapshot_restore=false`). A list submitted to
   `mhs.restore` is `MHS.RESOURCE.STATE_INVALID` (`snapshot must be an object`). The conformance ceiling is
   CL3: CL4 requires deterministic replay to pass, and a sim gym with `snapshot_restore` false fails `FID-016`
-  and `FID-025` rather than skipping them. An environment with no recognised frame keeps the parent's
+  and `FID-025`. An environment with no recognised frame keeps the main branch's
   snapshot and restore.
 - Per-backend profiles: physics timing ([simulation-timing.md](simulation-timing.md), including resets that
   integrate physics), JSON checkpoints and their explicit opt-out ([gym-checkpoints.md](gym-checkpoints.md)),

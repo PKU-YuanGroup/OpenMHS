@@ -24,6 +24,7 @@ receipts small, as disclosed in the driver's fidelity ``gaps`` and in RESULT.jso
 test data, not a Fact, a Limit or a reference.
 """
 
+import numpy
 import random
 
 #: The upstream camera names (constants.py:8-15), copied here so the fake observation dict has the same keys.
@@ -64,7 +65,7 @@ class Dict:
 
 
 class _Frame:
-    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+    """Compact uint8 image.  ``tolist`` is the nested ints the bridge encoder publishes."""
 
     def __init__(self, shape):
         self.shape = tuple(int(item) for item in shape)
@@ -72,12 +73,20 @@ class _Frame:
         count = 1
         for item in self.shape:
             count *= item
-        self._data = bytearray(count)
+        self._data = numpy.zeros(count, dtype=numpy.uint8)
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
 
     def tobytes(self, order="C"):
         if order != "C":
             raise ValueError("only C order is available")
-        return bytes(self._data)
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
 
 
 class FakeInsertPegEnv:
@@ -121,7 +130,7 @@ class FakeInsertPegEnv:
     def get_obs(self):
         """Return the same observation keys as ``GuidedVisionEnv.get_obs`` (env.py:168-190)."""
         # env.py:66-85: each camera is uint8 (480, 640, 3).  The bytes stay zero (placeholder).
-        image = _Frame((self.observation_height, self.observation_width, FAKE_PIXEL_CHANNELS))
+        image = _Frame((self.observation_height, self.observation_width, FAKE_PIXEL_CHANNELS)).array()
         return {
             "pixels": {camera: image for camera in self.cameras},
             "agent_pos": list(self._qpos),

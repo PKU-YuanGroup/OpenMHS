@@ -26,6 +26,7 @@ Differences from the upstream simulator, all repeated in the fidelity gaps of th
 """
 
 import math
+import numpy
 import random
 
 # environments/omnirobot_gym/omnirobot_env.py:29-30
@@ -83,7 +84,7 @@ class Box:
 
 
 class _Frame:
-    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+    """Compact uint8 image.  ``tolist`` is the nested ints the bridge encoder publishes."""
 
     def __init__(self, shape):
         self.shape = tuple(int(item) for item in shape)
@@ -91,17 +92,25 @@ class _Frame:
         count = 1
         for item in self.shape:
             count *= item
-        self._data = bytearray(count)
+        self._data = numpy.zeros(count, dtype=numpy.uint8)
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
 
     def tobytes(self, order="C"):
         if order != "C":
             raise ValueError("only C order is available")
-        return bytes(self._data)
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
 
     def put(self, row, column, pixel):
         channels = self.shape[2]
         offset = (row * self.shape[1] + column) * channels
-        self._data[offset:offset + channels] = bytes(int(item) % 256 for item in pixel)
+        self._data[offset:offset + channels] = [int(item) % 256 for item in pixel]
 
 
 class FakeOmniRobotEnv:
@@ -267,7 +276,7 @@ class FakeOmniRobotEnv:
         else:
             image.put(target_y, target_x, TARGET_PIXEL)
             image.put(robot_y, robot_x, ROBOT_PIXEL)
-        return image
+        return image.array()
 
     @staticmethod
     def _pixel(position):

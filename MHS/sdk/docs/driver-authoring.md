@@ -390,23 +390,28 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
   into a `Fact`, a `Limit` or the reference. The one exception is the action space of a Gymnasium fake: the reference shows
   the bounds derived from it, marked as the fake's (section 5); when they are placeholders, say so in `RESULT.json` notes and
   the fidelity `gaps`. A uint8 image `Box` (low 0, high 255, shape `(H, W)` or `(H, W, C)` with `C` in 1, 3, 4)
-  of at least `frame_min_samples` elements (default 16384; a positive integer not above 16384) is a frame
-  descriptor when it sits near the top of the observation: the space itself, a field of a top-level `Dict`, an
-  item of a top-level `Tuple`, or one container below those. The fake uses the upstream shape, dtype and bounds;
-  shrinking it changes the served contract. A smaller symbolic grid, and a uint8 image deeper than two containers,
-  stay inline. A frame whose camera name is longer than 64 characters, or whose width or height is outside
-  1..8192, is omitted (`unavailable`) and is not a camera. Tuple item cameras are `observation.items.<n>`.
-  `cap.world.render.v1` is bound only when that observation has a publishable frame, and not for an environment
-  served through the isolated process host: that host publishes observations as on the main branch and does not
-  bind the capability. The call reads the frame the bridge already retained from the last observation. A render
-  does not call `env.render()`; the endpoint reads state around every invocation as for any other capability.
-  The MCP projection treats the render tool like every other tool of the device. A world whose observation
-  contains a recognised frame does not use a checkpoint profile. The gate warns `G3.FRAME_CHECKPOINT` when
+  of at least `frame_min_samples` elements (default 16384; a positive integer not above 16384) is a recognised
+  frame when it sits within two containers of the observation root: the space itself, a field of a top-level
+  `Dict`, an item of a top-level `Tuple`, or one container below those. `descriptorize` replaces the main
+  branch's encoding of a well-formed frame with `{"frame": {"shape", "dtype", "digest"}}`. A frame descriptor
+  is a size reduction for a well-formed frame; a malformed value stays the JSON the main branch published. The
+  fake uses the upstream shape, dtype and bounds; shrinking it changes the served contract. Return that frame
+  as a NumPy `uint8` array of the declared shape: `tolist` is the nested ints main's encoder would publish,
+  and `tobytes(order="C")` is the digest input. A smaller symbolic
+  grid, and a uint8 image deeper than two containers, stay `{"values": [...]}`. When two recognised fields share
+  a served name, the space has no recognised frame. A frame whose camera name is longer than 64 characters, or
+  whose width or height is outside 1..8192, is still a descriptor and is not a camera. Tuple item cameras are
+  `observation.items.<n>`. The published camera input is a plain string with no enum. `cap.world.render.v1` is
+  bound when that observation has a publishable frame. An environment served through the isolated process host
+  is not a frame world: that host publishes observations as the main branch does, and the capability is not
+  bound. At call time the bridge reads the observation it holds and publishes a lossless PNG. The call does
+  not call `env.render()`. The endpoint reads state around every invocation as for any other capability. The
+  MCP projection treats the render tool like every other tool of the device. A world whose observation contains
+  a recognised frame does not use a checkpoint profile. The gate warns `G3.FRAME_CHECKPOINT` when
   `checkpoint_by_backend` declares `json_state_v1` and the observation is a recognised frame; the profile is
   not published, the world document has no `native_checkpoint`, and `fidelity.snapshot_restore` is false. That
   is the same publication as a driver with no checkpoint profile, and the conformance ceiling is CL3, because
-  CL4 requires deterministic replay to pass. An environment with no descriptor-sized observation frame does not
-  bind the capability.
+  CL4 requires deterministic replay to pass.
   A fake may still return a smaller array for data that is not a frame space (a scan, a float depth image) to keep
   receipts small and the gate under its time bound (a 480 x 640 x 3 number array cost 3.4 MB and 3.7 s per step); the real size
   goes into `RESULT.json` notes and, for a simulator, into the fidelity `gaps`. If the large data is what the device is for,

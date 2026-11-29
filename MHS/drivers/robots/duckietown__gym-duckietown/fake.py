@@ -23,6 +23,7 @@ representation.  Nothing here talks to a device.
 """
 
 import math
+import numpy
 import random
 
 # The deployed action space: MultiMapEnv copies the space of the DuckietownEnv it builds (multimap_env.py:22), and
@@ -48,7 +49,7 @@ CAMERA_SHAPE = (480, 640, 3)  # simulator.py:318-320
 
 
 class _Frame:
-    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+    """Compact uint8 image.  ``tolist`` is the nested ints the bridge encoder publishes."""
 
     def __init__(self, shape):
         self.shape = tuple(int(item) for item in shape)
@@ -56,17 +57,25 @@ class _Frame:
         count = 1
         for item in self.shape:
             count *= item
-        self._data = bytearray(count)
+        self._data = numpy.zeros(count, dtype=numpy.uint8)
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
 
     def tobytes(self, order="C"):
         if order != "C":
             raise ValueError("only C order is available")
-        return bytes(self._data)
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
 
     def put(self, row, column, pixel):
         channels = self.shape[2]
         offset = (row * self.shape[1] + column) * channels
-        self._data[offset:offset + channels] = bytes(int(item) % 256 for item in pixel)
+        self._data[offset:offset + channels] = [int(item) % 256 for item in pixel]
 # placeholder: a bounded straight lane for the fake's pose update.
 LANE_HALF_WIDTH = 0.40
 TRACK_LENGTH = 8.0
@@ -220,4 +229,4 @@ class FakeMultiMapEnv:
             max(0, min(255, green)),
             max(0, min(255, blue)),
         ))                                                  # placeholder pixel
-        return frame
+        return frame.array()

@@ -52,66 +52,24 @@ class SharedBoxAndSnapshotTests(unittest.TestCase):
         self.assertEqual(observation["items"][1]["frame"]["digest"], digest_of(second.data))
         self.assertNotEqual(observation["items"][0]["frame"]["digest"], observation["items"][1]["frame"]["digest"])
 
-    def test_a_world_read_does_not_mix_one_tick_with_another_frames_digest(self) -> None:
-        shape = (4, 4, 3)
-        first = _BlockingScreen(shape, fill=1)
-        second = Screen(shape, fill=9)
-        bridge = bridge_for(self, FrameEnv(frame_box(shape), [first, second]), frame_min_samples=1)
-        bridge.call(RESET, {})
-        before = (bridge._tick, bridge.observation_json()["frame"]["digest"])
-        bridge._invalidate_frames()
-        found: dict[str, Any] = {}
-
-        def read() -> None:
-            found["world"] = bridge.world_state()
-
-        reader = threading.Thread(target=read)
-        reader.start()
-        self.assertTrue(first.entered.wait(2), "the world read did not copy the frame under the result lock")
-        stepped = threading.Event()
-
-        def step() -> None:
-            bridge.call(STEP, {"action": {"index": 0}})
-            stepped.set()
-
-        worker = threading.Thread(target=step)
-        worker.start()
-        time.sleep(0.05)
-        self.assertFalse(stepped.is_set(), "the step ran while the world read was still copying the previous frame")
-        first.release.set()
-        reader.join(3)
-        self.assertFalse(reader.is_alive())
-        world = found["world"]
-        pair = (world["tick"], world["observation"]["frame"]["digest"])
-        self.assertEqual(pair, before)
-        worker.join(3)
-        self.assertTrue(stepped.is_set())
-        after = bridge.world_state()
-        self.assertEqual(after["tick"], before[0] + 1)
-        self.assertEqual(after["observation"]["frame"]["digest"], digest_of(second.data))
-        self.assertNotEqual(after["observation"]["frame"]["digest"], before[1])
-
-
 class ObservationFaultTests(unittest.TestCase):
-    def test_a_none_observation_faults_and_a_later_tick_does_not_run(self) -> None:
+    def test_a_none_observation_and_a_wrong_shape_are_published(self) -> None:
         env = _TickEnv(none_reset=True)
         bridge = bridge_for(self, env, frame_min_samples=1)
-        with self.assertRaises(MHSError) as caught:
-            bridge.call(RESET, {})
-        self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
-        self.assertIn("None", caught.exception.message)
-        self.assertEqual(bridge._episode, 0)
+        reset = bridge.call(RESET, {})
+        # A None observation is stored as no observation. Main publishes {}.
+        self.assertEqual(reset["observation"], {})
+        self.assertEqual(bridge._episode, 1)
         self.assertEqual(env.steps, 0)
 
         env = _TickEnv()
         bridge = bridge_for(self, env, frame_min_samples=1)
         bridge.call(RESET, {})
-        with self.assertRaises(MHSError) as caught:
-            bridge.call(STEP, {"ticks": 2, "action": {"index": 0}})
-        self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
-        self.assertIn("does not match its frame space", caught.exception.message)
+        stepped = bridge.call(STEP, {"ticks": 1, "action": {"index": 0}})
         self.assertEqual(env.steps, 1)
-        self.assertEqual(bridge._tick, 0)
+        self.assertEqual(bridge._tick, 1)
+        self.assertEqual(set(stepped["observation"]), {"values"})
+        self.assertNotIn("frame", stepped["observation"])
 
     def test_an_integer_key_observation_dict_stays_byte_identical(self) -> None:
         space = Dict({1: Box(0, 10, (2,), "float32")})
@@ -121,45 +79,26 @@ class ObservationFaultTests(unittest.TestCase):
         observation = bridge.call(RESET, {})["observation"]
         self.assertEqual(canonical.jcs(observation), canonical.jcs({"1": {"values": [1.0, 2.0]}}))
 
-    def test_a_container_that_is_not_the_space_faults_before_publish(self) -> None:
+    def test_a_container_that_is_not_the_space_is_published(self) -> None:
+        """A mismatched container is the main branch's publication. It is not a fault."""
+
         image = Screen((4, 4, 3), fill=4)
         space = Dict({"image": frame_box((4, 4, 3)), "mode": Discrete(4)})
-        cases = (
-            ("list", [image, 1]),
-            ("missing", {"image": image}),
-            ("extra", {"image": image, "mode": 1, "extra": 0}),
-        )
-        for name, observation in cases:
-            with self.subTest(name=name):
-                env = FrameEnv(space, [observation])
-                bridge = bridge_for(self, env, frame_min_samples=1)
-                with self.assertRaises(MHSError) as caught:
-                    bridge.call(RESET, {})
-                self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
-                self.assertIn("does not match its frame space", caught.exception.message)
-                self.assertEqual(bridge._episode, 0)
-                self.assertEqual(bridge.read("world")["observation"], {})
+        held = {"image": image, "mode": 1}
+        bridge = bridge_for(self, FrameEnv(space, [held]), frame_min_samples=1)
+        observation = bridge.call(RESET, {})["observation"]
+        self.assertEqual(observation["image"]["frame"]["digest"], digest_of(image.data))
+        self.assertEqual(observation["mode"], {"index": 1})
+        self.assertEqual(bridge._episode, 1)
+        listed = bridge_for(self, FrameEnv(space, [[image, 1]]), frame_min_samples=1)
+        listed_obs = listed.call(RESET, {})["observation"]
+        self.assertEqual(set(listed_obs), {"values"})
+        self.assertNotIn("frame", canonical.jcs(listed_obs).decode())
         pair = Tuple((frame_box((4, 4, 3)), Discrete(2)))
-        # A Tuple that is too short, a mapping where the Tuple is declared (the pixels would be published
-        # under a name of the backend's choice), and a mapping where a leaf is declared.
-        for name, observation in (("short", (image,)), ("mapping", {"pixels": image, "mode": 1}),
-                                  ("leaf-mapping", (image, {"pixels": grid((4, 4, 3), fill=4)}))):
-            with self.subTest(name=name):
-                env = FrameEnv(pair, [observation])
-                bridge = bridge_for(self, env, frame_min_samples=1)
-                with self.assertRaises(MHSError) as caught:
-                    bridge.call(RESET, {})
-                self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
-                self.assertEqual(bridge._episode, 0)
-                self.assertEqual(bridge.read("world")["observation"], {})
-        # The review's input: a one-element Tuple of a frame, and the backend returns plain rows under a key.
-        rows = grid((4, 4, 3), fill=4)
-        env = FrameEnv(Tuple((frame_box((4, 4, 3)),)), [{"pixels": rows}, {"pixels": rows}])
-        bridge = bridge_for(self, env, frame_min_samples=1)
-        with self.assertRaises(MHSError) as caught:
-            bridge.call(RESET, {})
-        self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
-        self.assertEqual(bridge.read("world")["observation"], {})
+        mapped = bridge_for(self, FrameEnv(pair, [{"pixels": image}]), frame_min_samples=1)
+        mapped_obs = mapped.call(RESET, {})["observation"]
+        self.assertNotIn("frame", canonical.jcs(mapped_obs).decode())
+        self.assertEqual(mapped._episode, 1)
 
     def test_a_step_that_faults_commits_nothing_of_itself(self) -> None:
         first, second = Screen((4, 4, 3), fill=1), Screen((4, 4, 3), fill=2)
@@ -177,11 +116,12 @@ class ObservationFaultTests(unittest.TestCase):
         with self.assertRaises(MHSError) as caught:
             bridge.call(STEP, {"ticks": 1, "action": {"index": 0}})
         self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
+        self.assertIn("non-finite", caught.exception.message)
         after = bridge.read("world")
-        # The frame, the tick and the state hash are still the ones of the last committed observation.
-        self.assertEqual(after["observation"], before["observation"])
+        # Main stores the observation, then refuses the reward, and does not advance the tick.
+        self.assertEqual(after["observation"]["frame"]["digest"], digest_of(second.data))
         self.assertEqual(after["tick"], before["tick"])
-        self.assertEqual(canonical.jcs(after), canonical.jcs(before))
+        self.assertEqual(after["reward"], before["reward"])
 
     def test_a_frame_is_a_descriptor_only_within_two_containers(self) -> None:
         shape = (4, 4, 3)
@@ -228,15 +168,15 @@ class ObservationFaultTests(unittest.TestCase):
         self.assertNotIn(RENDER, listed)
         self.assertEqual(bridge.call(RESET, {})["observation"], {})
 
-    def test_a_same_shape_int8_frame_faults_and_a_second_reset_rereads(self) -> None:
+    def test_an_int8_list_of_byte_samples_is_a_descriptor_and_a_second_reset_rereads(self) -> None:
         shape = (4, 4, 3)
         nested = _grid(shape, fill=3)
         value = _Int8List(nested, shape)
         bridge = bridge_for(self, FrameEnv(frame_box(shape), [value]), frame_min_samples=1)
-        with self.assertRaises(MHSError) as caught:
-            bridge.call(RESET, {})
-        self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
-        self.assertIn("does not match its frame space", caught.exception.message)
+        observation = bridge.call(RESET, {})["observation"]
+        count = 4 * 4 * 3
+        self.assertEqual(observation["frame"]["digest"], digest_of(bytes([3]) * count))
+        self.assertNotEqual(observation["frame"]["digest"], digest_of(value.tobytes()))
 
         screen = Screen(shape, fill=4)
         env = FrameEnv(frame_box(shape), [screen])
@@ -248,34 +188,26 @@ class ObservationFaultTests(unittest.TestCase):
         self.assertEqual(second, digest_of(screen.data))
         self.assertNotEqual(first, second)
 
-    def test_colliding_camera_names_stay_distinct(self) -> None:
+    def test_colliding_served_names_are_not_a_frame_world(self) -> None:
         shape = (4, 4, 3)
         first, second = Screen(shape, fill=1), Screen(shape, fill=2)
-        space = Dict({
+        space = Dict({1: frame_box(shape), "1": frame_box(shape)})
+        bridge = bridge_for(self, FrameEnv(space, [{1: first, "1": second}]), frame_min_samples=1)
+        self.assertFalse(bridge.serves_frames())
+        self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+        served = bridge.call(RESET, {})["observation"]
+        self.assertNotIn("frame", canonical.jcs(served).decode())
+        self.assertIn("values", served["1"])
+        aliased = Dict({
             1: Discrete(2),
             "items": Tuple((frame_box(shape),)),
             "items.items.0": frame_box(shape),
         })
         observation = {1: 0, "items": (first,), "items.items.0": second}
-        bridge = bridge_for(self, FrameEnv(space, [observation]), frame_min_samples=1)
-        names = _camera_names(bridge)
-        self.assertEqual(names, ["observation.items.items.0", "observation.items.items.0#2"])
-        served = bridge.call(RESET, {})["observation"]
-        self.assertEqual(served["items"]["items"][0]["frame"]["digest"], digest_of(first.data))
-        self.assertEqual(served["items.items.0"]["frame"]["digest"], digest_of(second.data))
-        store = LocalArtifactStore()
-        self.addCleanup(store.close)
-        store.bind("mhs://localhost/frames")
-        left = bridge.call(RENDER, {"width": 4, "height": 4, "camera": names[0]},
-                           publisher_context(store, "left"))
-        right = bridge.call(RENDER, {"width": 4, "height": 4, "camera": names[1]},
-                            publisher_context(store, "right"))
-        self.assertNotEqual(left["image_ref"], right["image_ref"])
-        left_png = _staged_png(store, left["image_ref"])
-        right_png = _staged_png(store, right["image_ref"])
-        self.assertTrue(png_matches(left_png, first.data, shape))
-        self.assertTrue(png_matches(right_png, second.data, shape))
-        self.assertFalse(png_matches(left_png, second.data, shape))
+        other = bridge_for(self, FrameEnv(aliased, [observation]), frame_min_samples=1)
+        self.assertFalse(other.serves_frames())
+        published = other.call(RESET, {})["observation"]
+        self.assertNotIn("frame", canonical.jcs(published).decode())
 
 
 class IsolatedHostLimitTests(unittest.TestCase):
@@ -352,34 +284,46 @@ class InfoAndRestoreTests(unittest.TestCase):
         gets["n"] = 0
         env.setters = 0  # type: ignore[attr-defined]
         stuffed = {"world": {"observation": {"values": _inline_values(screen.data, shape)}}}
-        for label, call in (
-            ("snapshot", lambda: bridge.snapshot()),
-            ("restore-pixels", lambda: bridge.restore(stuffed)),
-            ("restore-list", lambda: bridge.restore(["pixels", *screen.data])),
-            ("validate", lambda: bridge.validate_restore({"not": "a checkpoint"})),
-            ("call-snapshot", lambda: bridge.call("cap.world.snapshot.v1", {})),
-            ("call-restore", lambda: bridge.call("cap.world.restore.v1", {"snapshot": stuffed})),
-            ("call-restore-list", lambda: bridge.call("cap.world.restore.v1", {"snapshot": ["pixels"]})),
-        ):
+        direct = {
+            "snapshot": (_NOT_BOUND, _SNAPSHOT_MESSAGE),
+            "restore-pixels": (_NOT_BOUND, _PROFILE_MESSAGE),
+            "restore-list": (_NOT_BOUND, _PROFILE_MESSAGE),
+            "validate": (_NOT_BOUND, _PROFILE_MESSAGE),
+            "call-snapshot": (_NOT_BOUND, _SNAPSHOT_MESSAGE),
+            "call-restore": (_NOT_BOUND, _PROFILE_MESSAGE),
+            "call-restore-list": ("MHS.CAPABILITY.INPUT_INVALID", "snapshot must be an object"),
+        }
+        calls = {
+            "snapshot": lambda: bridge.snapshot(),
+            "restore-pixels": lambda: bridge.restore(stuffed),
+            "restore-list": lambda: bridge.restore(["pixels", *screen.data]),
+            "validate": lambda: bridge.validate_restore({"not": "a checkpoint"}),
+            "call-snapshot": lambda: bridge.call("cap.world.snapshot.v1", {}),
+            "call-restore": lambda: bridge.call("cap.world.restore.v1", {"snapshot": stuffed}),
+            "call-restore-list": lambda: bridge.call("cap.world.restore.v1", {"snapshot": ["pixels"]}),
+        }
+        for label, call in calls.items():
             with self.subTest(label=label):
                 with self.assertRaises(MHSError) as caught:
                     call()
-                self.assertEqual(code(caught.exception), _NO_RESTORE)
-                self.assertEqual(caught.exception.message, _NO_RESTORE_MESSAGE)
+                expect_code, expect_message = direct[label]
+                self.assertEqual(code(caught.exception), expect_code)
+                self.assertEqual(caught.exception.message, expect_message)
                 self.assertEqual(_frame_leaks(
                     {"message": caught.exception.message, "data": getattr(caught.exception, "data", None)},
                     len(screen.data), [screen.data]), [])
         bridge.estop("halt")
-        for label, call in (
-            ("restore-after-estop", lambda: bridge.restore(stuffed)),
-            ("call-restore-after-estop", lambda: bridge.call("cap.world.restore.v1", {"snapshot": stuffed})),
-            ("call-snapshot-after-estop", lambda: bridge.call("cap.world.snapshot.v1", {})),
-        ):
+        after_estop = {
+            "restore-after-estop": ("MHS.SAFETY.ESTOP_ENGAGED", lambda: bridge.restore(stuffed)),
+            "call-restore-after-estop": (
+                "MHS.SAFETY.ESTOP_ENGAGED", lambda: bridge.call("cap.world.restore.v1", {"snapshot": stuffed})),
+            "call-snapshot-after-estop": (_NOT_BOUND, lambda: bridge.call("cap.world.snapshot.v1", {})),
+        }
+        for label, (expect_code, call) in after_estop.items():
             with self.subTest(label=label):
                 with self.assertRaises(MHSError) as caught:
                     call()
-                self.assertEqual(code(caught.exception), _NO_RESTORE)
-                self.assertEqual(caught.exception.message, _NO_RESTORE_MESSAGE)
+                self.assertEqual(code(caught.exception), expect_code)
         self.assertEqual(env.setters, 0)  # type: ignore[attr-defined]
         self.assertEqual(gets["n"], 0)
         self.assertEqual(bridge.read("world")["observation"], held)
@@ -406,7 +350,8 @@ class InfoAndRestoreTests(unittest.TestCase):
         self.assertEqual(gets["n"], 0)
         with self.assertRaises(MHSError) as caught:
             bridge.snapshot()
-        self.assertEqual(code(caught.exception), _NO_RESTORE)
+        self.assertEqual(code(caught.exception), _NOT_BOUND)
+        self.assertEqual(caught.exception.message, _SNAPSHOT_MESSAGE)
         store = LocalArtifactStore()
         self.addCleanup(store.close)
         store.bind("mhs://localhost/frames")
@@ -418,15 +363,14 @@ class InfoAndRestoreTests(unittest.TestCase):
 
 
 class OmissionAndCheckpointRenderTests(unittest.TestCase):
-    def test_a_frame_the_schema_cannot_express_is_omitted_and_not_a_camera(self) -> None:
+    def test_an_oversized_frame_is_a_descriptor_and_not_a_camera(self) -> None:
         wide = Screen((1, 16384), fill=2)
         bridge = bridge_for(self, FrameEnv(frame_box((1, 16384)), [wide]))
         observation = bridge.call(RESET, {})["observation"]
-        self.assertNotIn("frame", observation)
+        self.assertEqual(observation["frame"]["shape"], [1, 16384])
+        self.assertEqual(observation["frame"]["dtype"], "uint8")
+        self.assertEqual(observation["frame"]["digest"], digest_of(wide.data))
         self.assertNotIn("values", observation)
-        self.assertEqual(observation["unavailable"]["shape"], [1, 16384])
-        self.assertEqual(observation["unavailable"]["digest"], digest_of(wide.data))
-        self.assertIn("8192", observation["unavailable"]["caller"])
         self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
         encoded = canonical.jcs(observation)
         self.assertNotIn(b"2,2,2", encoded)
@@ -468,8 +412,10 @@ class BudgetTests(unittest.TestCase):
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "review", "version": "0"}}})
         listed2 = projection2.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         one = next(tool for tool in listed2["result"]["tools"] if tool["name"].endswith("world_render"))
-        self.assertEqual(one["inputSchema"]["properties"]["camera"]["enum"][0], "observation")
-        self.assertIn("default", one["inputSchema"]["properties"]["camera"])
+        one_camera = one["inputSchema"]["properties"]["camera"]
+        self.assertNotIn("enum", one_camera)
+        self.assertEqual(one_camera["default"], "observation")
+        self.assertIn("default", one_camera)
         self.assertLessEqual(_owned_tool_bytes(one), TOOL_LIMIT_BYTES)
         client2.invoke(RESET, {}, device_id=device2)
         receipt = client2.invoke(RENDER, {"width": 8, "height": 8}, device_id=device2)
@@ -500,7 +446,8 @@ class BudgetTests(unittest.TestCase):
         single = _gap_server(self, FrameEnv(frame_box((8, 8, 3)), [Screen((8, 8, 3))]))
         projection, _client, _device = single
         one = next(tool for tool in _tools(projection) if tool["name"].endswith("world_render"))
-        self.assertEqual(one["inputSchema"]["properties"]["camera"]["enum"], ["observation"])
+        self.assertNotIn("enum", one["inputSchema"]["properties"]["camera"])
+        self.assertEqual(one["inputSchema"]["properties"]["camera"]["default"], "observation")
         self.assertLessEqual(_owned_tool_bytes(one), TOOL_LIMIT_BYTES)
 
 
@@ -525,18 +472,15 @@ class ConversionTests(unittest.TestCase):
         stepped = bridge.call(STEP, {"action": {"index": 0}})
         self.assertEqual(stepped["observation"]["frame"]["digest"], digest_of(screen.data))
 
-    def test_an_array_that_rejects_c_order_is_a_fault(self) -> None:
+    def test_a_frame_that_refuses_c_order_tobytes_uses_the_json_route(self) -> None:
         class Refuses(Screen):
             def tobytes(self, order: str = "C") -> bytes:
-                if order in ("C", "c"):
-                    raise TypeError(order)
-                return self.data
+                raise TypeError(order)
 
-        bridge = bridge_for(self, FrameEnv(frame_box((4, 4)), [Refuses((4, 4), fill=1)]), frame_min_samples=1)
-        with self.assertRaises(MHSError) as caught:
-            bridge.call(RESET, {})
-        self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
-        self.assertIn("does not match its frame space", caught.exception.message)
+        screen = Refuses((4, 4), fill=1)
+        bridge = bridge_for(self, FrameEnv(frame_box((4, 4)), [screen]), frame_min_samples=1)
+        observation = bridge.call(RESET, {})["observation"]
+        self.assertEqual(observation["frame"]["digest"], digest_of(screen.data))
 
     def test_capacity_is_preflighted_before_a_render_is_encoded(self) -> None:
         shape = (4, 4, 3)
@@ -587,23 +531,6 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(kinds[:4], ["preflight", "preflight", "encode", "publish"])
         self.assertEqual(events[0][1], 1)
         self.assertGreater(events[1][1], 1)
-
-
-class _BlockingScreen(Screen):
-    def __init__(self, shape: tuple[int, ...], fill: int) -> None:
-        super().__init__(shape, fill=fill)
-        self.calls = 0
-        self.entered = threading.Event()
-        self.release = threading.Event()
-
-    def tobytes(self, order: str = "C") -> bytes:
-        if order not in ("C", "c"):
-            raise TypeError(order)
-        self.calls += 1
-        if self.calls >= 2:
-            self.entered.set()
-            self.release.wait(5)
-        return self.data
 
 
 class _TickEnv:
@@ -721,7 +648,13 @@ def _camera_names(bridge: Any) -> list[str]:
 _CHECKPOINT = {"profile": "json_state_v1", "getter": "get_state", "setter": "set_state"}
 _NO_RESTORE = "MHS.PROTOCOL.UNSUPPORTED_FEATURE"
 _NO_RESTORE_MESSAGE = "device declares fidelity.snapshot_restore=false"
-_PARENT_PIN = "79c20f81"   # origin/main: per-position Tuple limits. Absent: the differential skips.
+_NOT_BOUND = "MHS.CAPABILITY.NOT_BOUND"
+_SNAPSHOT_MESSAGE = (
+    "protocol snapshots require an explicit json_state_v1 checkpoint profile; "
+    "declare snapshot_restore=false or configure a source-backed JSON getter/setter"
+)
+_PROFILE_MESSAGE = "JSON checkpoint profile is not configured"
+_PARENT_PIN = "1130c46e"   # origin/main. Absent: the differential skips. Never HEAD.
 
 
 def _wrapped(levels: int, leaf_space: Any, leaf_value: Any, key: str = "n") -> tuple[Any, Any]:
@@ -1205,7 +1138,8 @@ class DeepLeafTests(unittest.TestCase):
                         self.assertEqual(_camera_names(current), ["observation.camera"])
                         with self.assertRaises(MHSError) as caught:
                             current.snapshot()
-                        self.assertEqual(code(caught.exception), _NO_RESTORE)
+                        self.assertEqual(code(caught.exception), _NOT_BOUND)
+                        self.assertEqual(caught.exception.message, _SNAPSHOT_MESSAGE)
                     parent_reset = _outcome(lambda: parent.call(RESET, {}))
                     current_reset = _outcome(lambda: current.call(RESET, {}))
                     self.assertEqual(parent_reset[0], "ok", parent_reset)
@@ -1624,6 +1558,613 @@ class FrameCheckpointWarningTests(unittest.TestCase):
         opted = OptOut(backend="fake")
         self.addCleanup(opted.close)
         self.assertEqual(findings(opted), [])
+
+
+# --- T2g: the served document is descriptorize(main's document) -----------------
+#
+# The walker below is the test's own. It does not call the bridge. A node is a
+# well-formed frame when it is main's ``{"values": nested ints}`` or, in info,
+# the nested lists ``jsonable`` published, with the declared shape and leaves
+# that are ints in 0..255. Anything else is left as published.
+
+_COPY_KEYS = ("final_observation", "final_obs", "terminal_observation")
+_TIMING_NS = "openmhs_simulation_timing"
+
+
+def _leaf_bytes(values: Any, shape: tuple[int, ...]) -> bytes | None:
+    expected = 1
+    for axis in shape:
+        if type(axis) is not int or axis < 1:
+            return None
+        expected *= axis
+    buffer = bytearray()
+
+    def walk(item: Any, dims: tuple[int, ...], seen: set[int]) -> bool:
+        if not dims:
+            if type(item) is not int or item < 0 or item > 255:
+                return False
+            buffer.append(item)
+            return True
+        if type(item) is not list or len(item) != dims[0]:
+            return False
+        ident = id(item)
+        if ident in seen:
+            return False
+        seen.add(ident)
+        try:
+            for child in item:
+                if not walk(child, dims[1:], seen):
+                    return False
+            return True
+        finally:
+            seen.discard(ident)
+
+    if not walk(values, shape, set()) or len(buffer) != expected:
+        return None
+    return bytes(buffer)
+
+
+def _as_frame(node: Any, shape: tuple[int, ...]) -> Any:
+    raw = None
+    if isinstance(node, Mapping) and set(node) == {"values"}:
+        raw = _leaf_bytes(node.get("values"), shape)
+    elif type(node) is list:
+        raw = _leaf_bytes(node, shape)
+    if raw is None:
+        return node
+    return {"frame": {"shape": [int(axis) for axis in shape], "dtype": "uint8",
+                      "digest": canonical.digest_bytes(raw)}}
+
+
+def _oracle_child(node: Any, kind: str, ident: Any) -> tuple[Any, Any] | None:
+    if kind == "key":
+        if not isinstance(node, Mapping):
+            return None
+        key = str(ident)
+        if key not in node:
+            return None
+        return node, node[key]
+    if kind != "index" or type(ident) is not int or isinstance(ident, bool) or ident < 0:
+        return None
+    if type(node) is list:
+        if ident >= len(node):
+            return None
+        return node, node[ident]
+    items = node.get("items") if isinstance(node, Mapping) else None
+    if type(items) is list and ident < len(items):
+        return items, items[ident]
+    return None
+
+
+def _oracle_put(node: Any, path: tuple, shape: tuple[int, ...]) -> Any:
+    if not path:
+        return _as_frame(node, shape)
+    found = _oracle_child(node, path[0][0], path[0][1])
+    if found is None:
+        return node
+    container, child = found
+    replaced = _oracle_put(child, path[1:], shape)
+    if replaced is child:
+        return node
+    if type(container) is list:
+        copied = list(container)
+        copied[path[0][1]] = replaced
+        if container is node:
+            return copied
+        out = dict(node)
+        out["items"] = copied
+        return out
+    out = dict(node)
+    out[str(path[0][1])] = replaced
+    return out
+
+
+def _oracle(encoded: Any, fields: tuple) -> Any:
+    """Independent stand-in for ``descriptorize`` of one encoded document."""
+
+    current = encoded
+    for path, shape in fields:
+        current = _oracle_put(current, path, shape)
+    return current
+
+
+def _oracle_info(info: Any, fields: tuple, seen: set[int] | None = None) -> Any:
+    if type(info) is not dict:
+        return info
+    if seen is None:
+        seen = set()
+    ident = id(info)
+    if ident in seen:
+        return info
+    seen.add(ident)
+    try:
+        out = None
+        for key, value in info.items():
+            replaced = value
+            if key in _COPY_KEYS:
+                replaced = _oracle(value, fields)
+            elif key == "final_info":
+                replaced = _oracle_info(value, fields, seen)
+            if replaced is not value:
+                if out is None:
+                    out = dict(info)
+                out[key] = replaced
+        return info if out is None else out
+    finally:
+        seen.discard(ident)
+
+
+def _oracle_state(state: Any, fields: tuple) -> Any:
+    if not isinstance(state, Mapping):
+        return state
+    out = copy.deepcopy(dict(state))
+    if "observation" in out:
+        out["observation"] = _oracle(out["observation"], fields)
+    if "info" in out:
+        out["info"] = _oracle_info(out["info"], fields)
+    return out
+
+
+def _bridge_hash(state: Mapping[str, Any]) -> str:
+    return canonical.digest({
+        "observation": state["observation"],
+        "tick": state["tick"],
+        "episode": state["episode"],
+        "terminated": bool(state["terminated"]),
+        "truncated": bool(state["truncated"]),
+    })
+
+
+def _oracle_output(output: Any, fields: tuple, state: Any) -> Any:
+    if not isinstance(output, Mapping):
+        return output
+    out = copy.deepcopy(dict(output))
+    if "observation" in out:
+        out["observation"] = _oracle(out["observation"], fields)
+    if "state_hash" in out and isinstance(state, Mapping) and "observation" in state:
+        out["state_hash"] = _bridge_hash(state)
+    return out
+
+
+def _read_world(client: MHSClient, device: str) -> tuple:
+    try:
+        return ("ok", client.read("world", device_id=device))
+    except MHSError as exc:
+        return ("err", code(exc), exc.message)
+    except Exception as exc:  # noqa: BLE001 - a non-canonical world is itself the result
+        return ("err", type(exc).__name__, str(exc))
+
+
+def _served_view(receipt: Mapping[str, Any], output: Any, state_hash: Any) -> dict[str, Any]:
+    error = receipt.get("error") if isinstance(receipt.get("error"), Mapping) else {}
+    vendor = receipt.get("x-vendor") if isinstance(receipt.get("x-vendor"), Mapping) else {}
+    return {
+        "status": receipt.get("status"),
+        "output": output,
+        "state_hash_after": state_hash,
+        "mhs_code": error.get("mhs_code") if error else None,
+        "message": error.get("message") if error else None,
+        "timing": vendor.get(_TIMING_NS),
+        "progress": receipt.get("progress"),
+    }
+
+
+class _FrameClock(FrameEnv):
+    """A frame observation with the synthetic physics clock the timing tests use."""
+
+    def __init__(self, space: Any, frames: list[Any], *, settle: int = 0, advance: int = 5,
+                 failure: str | None = None) -> None:
+        super().__init__(space, frames)
+        self.model = types.SimpleNamespace(opt=types.SimpleNamespace(timestep=0.002))
+        self.data = types.SimpleNamespace(time=0.0)
+        self.dt = 0.01
+        self.settle = settle
+        self.advance = advance
+        self.failure = failure
+        self.calls = 0
+        self.resets = 0
+
+    def reset(self, seed: int | None = None, options: Any = None):
+        self.resets += 1
+        self.index = 0
+        for _ in range(self.settle):
+            self.data.time += self.model.opt.timestep
+        return self.frames[0], {}
+
+    def step(self, action: Any):
+        self.calls += 1
+        for _ in range(self.advance):
+            self.data.time += self.model.opt.timestep
+        if self.failure == "raise":
+            raise RuntimeError("native failure after advancing")
+        if self.index + 1 < len(self.frames):
+            self.index += 1
+        observation = self.frames[self.index]
+        if self.failure == "shape":
+            return (observation,)
+        if self.failure == "reward":
+            return observation, float("nan"), False, False, {}
+        return observation, 0.0, False, False, {}
+
+
+class _ToList:
+    def __init__(self, payload: Any) -> None:
+        self.payload = payload
+
+    def tolist(self) -> Any:
+        return self.payload
+
+
+def _diff_endpoint(test: unittest.TestCase, factory: Any, *, parent: bool, timing: Mapping[str, Any] | None,
+                   tag: str):
+    """In-process endpoint. ``parent`` serves the bridge at ``_PARENT_PIN``."""
+
+    env = factory()
+
+    class Sim(GymnasiumDriver):
+        pass
+
+    Sim.device_id = f"frames/{tag}"
+    Sim.backends = {"fake": lambda env=env: env}
+    Sim.safe_state = "the synthetic screen stays readable and the world does not advance without a step"
+    Sim.frame_min_samples = 1
+    if timing is not None:
+        Sim.timing_by_backend = {"fake": copy.deepcopy(dict(timing))}
+    if parent:
+        parent_cls = _parent_bridge_class()
+
+        def make_bridge(self, native: Any) -> Any:
+            kwargs: dict[str, Any] = {"env": native, "device_id": self.device_id}
+            if timing is not None:
+                kwargs["timing"] = copy.deepcopy(dict(timing))
+            return parent_cls(**kwargs)
+
+        Sim.make_bridge = make_bridge  # type: ignore[method-assign]
+    driver = Sim(backend="fake")
+    server = build_server(driver)
+    test.addCleanup(close_server, server)
+    test.addCleanup(driver.close)
+    client = MHSClient(server)
+    client.hello()
+    device = next(iter(server.devices.values())).device_id
+    client.open_session([device], mode="simulated")
+    return client, device
+
+
+class ParentDocumentTests(unittest.TestCase):
+    """Served documents equal an independent descriptorize of the pinned bridge.
+
+    The pin is ``1130c46e`` (origin/main). A checkout without that commit skips.
+    The comparison never uses HEAD.
+    """
+
+    shape = (4, 4, 3)
+
+    def setUp(self) -> None:
+        _parent_bridge_class()
+
+    def _pair(self, factory: Any, tag: str, timing: Mapping[str, Any] | None = None):
+        parent = _diff_endpoint(self, factory, parent=True, timing=timing, tag=f"{tag}-parent")
+        current = _diff_endpoint(self, factory, parent=False, timing=timing, tag=f"{tag}-current")
+        return parent, current
+
+    def _compare(self, parent: tuple, current: tuple, fields: tuple, capability: str, args: dict,
+                 *, completed: bool, expect_descriptor: bool) -> Mapping[str, Any]:
+        parent_client, parent_device = parent
+        current_client, current_device = current
+        parent_receipt = parent_client.invoke(capability, args, device_id=parent_device)
+        current_receipt = current_client.invoke(capability, args, device_id=current_device)
+        if completed:
+            self.assertEqual(parent_receipt["status"], "completed", parent_receipt)
+        else:
+            self.assertNotEqual(parent_receipt["status"], "completed", parent_receipt)
+        parent_world = _read_world(parent_client, parent_device)
+        current_world = _read_world(current_client, current_device)
+        self.assertEqual(parent_world[0], current_world[0], (parent_world, current_world))
+        if parent_world[0] == "err":
+            self.assertEqual(parent_world, current_world)
+            expected_output = _oracle_output(parent_receipt.get("output"), fields, None)
+            self.assertEqual(
+                _served_view(parent_receipt, expected_output, parent_receipt.get("state_hash_after")),
+                _served_view(current_receipt, current_receipt.get("output"), current_receipt.get("state_hash_after")),
+            )
+            if expect_descriptor and isinstance(current_receipt.get("output"), Mapping):
+                self.assertIn('"frame"', canonical.jcs(current_receipt["output"]).decode())
+                self.assertNotIn('"frame"', canonical.jcs(parent_receipt.get("output")).decode())
+            return parent_receipt
+        expected_state = _oracle_state(parent_world[1]["state"], fields)
+        self.assertEqual(current_world[1]["state"], expected_state)
+        try:
+            endpoint_hash = canonical.state_hash(expected_state)
+        except canonical.CanonicalJSONError:
+            endpoint_hash = parent_world[1]["state_hash"]
+            self.assertEqual(current_world[1]["state_hash"], parent_world[1]["state_hash"])
+        else:
+            self.assertEqual(current_world[1]["state_hash"], endpoint_hash)
+        if expect_descriptor:
+            self.assertIn('"frame"', canonical.jcs(current_world[1]["state"]).decode())
+            self.assertNotIn('"frame"', canonical.jcs(parent_world[1]["state"]).decode())
+        else:
+            self.assertNotIn('"frame"', canonical.jcs(current_world[1]["state"]).decode())
+            self.assertEqual(canonical.jcs(parent_world[1]["state"]), canonical.jcs(current_world[1]["state"]))
+        expected_output = _oracle_output(parent_receipt.get("output"), fields, expected_state)
+        self.assertEqual(
+            _served_view(parent_receipt, expected_output, endpoint_hash),
+            _served_view(current_receipt, current_receipt.get("output"), current_receipt.get("state_hash_after")),
+        )
+        if completed and isinstance(current_receipt.get("output"), Mapping) and "state_hash" in current_receipt["output"]:
+            self.assertEqual(current_receipt["output"]["state_hash"], _bridge_hash(expected_state))
+        return parent_receipt
+
+    def test_well_formed_frames_at_depth_0_1_and_2_match_the_oracle(self) -> None:
+        shape = self.shape
+        screen = lambda fill: Screen(shape, fill=fill)  # noqa: E731
+        box = frame_box(shape)
+        cases = (
+            ("depth-0", lambda: FrameEnv(box, [screen(1), screen(2)]), ()),
+            ("depth-1-dict", lambda: FrameEnv(Dict({"image": box}), [{"image": screen(3)}]),
+             (("key", "image"),)),
+            ("depth-1-tuple", lambda: FrameEnv(Tuple((box, Discrete(2))), [(screen(4), 1)]),
+             (("index", 0),)),
+            ("depth-2-dict", lambda: FrameEnv(Dict({"pixels": Dict({"top": box})}),
+                                              [{"pixels": {"top": screen(5)}}]),
+             (("key", "pixels"), ("key", "top"))),
+            ("depth-2-tuple", lambda: FrameEnv(Dict({"view": Tuple((box,))}), [{"view": (screen(6),)}]),
+             (("key", "view"), ("index", 0))),
+            ("depth-2-mixed", lambda: FrameEnv(Tuple((Dict({"cam": box}),)), [({"cam": screen(7)},)]),
+             (("index", 0), ("key", "cam"))),
+        )
+        for name, factory, path in cases:
+            with self.subTest(name=name):
+                fields = ((path, shape),)
+                parent, current = self._pair(factory, name)
+                self._compare(parent, current, fields, RESET, {}, completed=True, expect_descriptor=True)
+                self._compare(parent, current, fields, STEP, {"action": {"index": 0}},
+                              completed=True, expect_descriptor=True)
+
+    def test_a_frame_deeper_than_two_containers_is_unchanged(self) -> None:
+        shape = self.shape
+        pixels = grid(shape, fill=5)
+        space, value = _wrapped(3, frame_box(shape), pixels)
+
+        def factory() -> FrameEnv:
+            return FrameEnv(space, [value])
+
+        parent, current = self._pair(factory, "depth3")
+        self._compare(parent, current, (), RESET, {}, completed=True, expect_descriptor=False)
+        leaf = current[0].read("world", device_id=current[1])["state"]["observation"]
+        self.assertEqual(_at(leaf, _dict_path(3)), {"values": pixels})
+
+    def test_malformed_values_match_the_parent_publication(self) -> None:
+        shape = self.shape
+        box = frame_box(shape)
+        screen = Screen(shape, fill=8)
+        rows = screen.tolist()
+        import numpy
+
+        class _MapEnv(FrameEnv):
+            def __init__(self) -> None:
+                super().__init__(Tuple((box, Discrete(2))), [{"pixels": screen}])
+
+        class _NoneEnv(FrameEnv):
+            def reset(self, seed: int | None = None, options: Any = None):
+                return None, {}
+
+        cases = (
+            ("tuple-mapping", _MapEnv, (((("index", 0),), shape),), False),
+            ("sibling-mapping", lambda: FrameEnv(
+                Dict({"cam": box, "aux": Box(-1.0, 1.0, (1,), "float32")}),
+                [{"cam": screen, "aux": {"pixels": rows}}]),
+             (((("key", "cam"),), shape),), True),
+            ("sibling-oversized", lambda: FrameEnv(
+                Dict({"cam": box, "aux": Box(-1.0, 1.0, (1,), "float32")}),
+                [{"cam": screen, "aux": numpy.arange(64, dtype=numpy.float64).reshape(8, 8)}]),
+             (((("key", "cam"),), shape),), True),
+            ("sibling-tolist", lambda: FrameEnv(
+                Dict({"cam": box, "aux": Box(-1.0, 1.0, (1,), "float32")}),
+                [{"cam": screen, "aux": _ToList({"pixels": rows})}]),
+             (((("key", "cam"),), shape),), True),
+            ("sibling-base64", lambda: FrameEnv(
+                Dict({"cam": box, "aux": Box(-1.0, 1.0, (1,), "float32")}),
+                [{"cam": screen, "aux": "AAAA" * 8}]),
+             (((("key", "cam"),), shape),), True),
+            ("wrong-shape", lambda: FrameEnv(box, [Screen((2, 2), fill=1)]),
+             (((), shape),), False),
+            ("none", lambda: _NoneEnv(box, [screen]), (((), shape),), False),
+        )
+        for name, factory, fields, described in cases:
+            with self.subTest(name=name):
+                parent, current = self._pair(factory, name)
+                self._compare(parent, current, fields, RESET, {}, completed=True, expect_descriptor=described)
+
+    def test_info_copies_use_the_same_substitution(self) -> None:
+        shape = self.shape
+        box = frame_box(shape)
+        screen = Screen(shape, fill=9)
+        short = Screen((2, 2), fill=1)
+        rows = [[1, 2], [3, 4]]
+
+        def factory() -> FrameEnv:
+            env = FrameEnv(Dict({"cam": box, "aux": Box(-1.0, 1.0, (1,), "float32")}),
+                           [{"cam": screen, "aux": [0.25]}])
+            info = {
+                "final_observation": {"cam": screen, "aux": {"pixels": rows}},
+                "final_obs": {"cam": screen, "aux": [0.5]},
+                "terminal_observation": {"cam": screen, "aux": "AAAA"},
+                "final_info": {
+                    "final_observation": {"cam": screen, "aux": [0.5]},
+                    "final_obs": {"cam": short, "aux": [0.5]},
+                    "terminal_observation": None,
+                },
+                "metric": 1,
+            }
+            env.reset = lambda seed=None, options=None, env=env, info=info: (env.frames[0], info)  # type: ignore[method-assign]
+            return env
+
+        fields = (((("key", "cam"),), shape),)
+        parent, current = self._pair(factory, "copies")
+        self._compare(parent, current, fields, RESET, {}, completed=True, expect_descriptor=True)
+        info = current[0].read("world", device_id=current[1])["state"]["info"]
+        for key in _COPY_KEYS:
+            self.assertIn("frame", info[key]["cam"])
+            self.assertNotIn("values", info[key]["cam"])
+        nested = info["final_info"]
+        self.assertIn("frame", nested["final_observation"]["cam"])
+        self.assertNotIn("frame", nested["final_obs"]["cam"])
+        self.assertIsNone(nested["terminal_observation"])
+        self.assertEqual(info["final_observation"]["aux"], {"pixels": rows})
+        self.assertEqual(info["metric"], 1)
+
+    def test_a_nan_reward_and_array_flags_match_the_parent_commit(self) -> None:
+        shape = self.shape
+        box = frame_box(shape)
+        first, second = Screen(shape, fill=1), Screen(shape, fill=2)
+
+        class _Nan(FrameEnv):
+            def step(self, action: Any):
+                observation, _reward, terminated, truncated, info = super().step(action)
+                return observation, float("nan"), terminated, truncated, info
+
+        class _Flags(FrameEnv):
+            def step(self, action: Any):
+                import numpy
+                observation, _reward, _terminated, truncated, info = super().step(action)
+                return observation, 0.5, numpy.array([False, True]), truncated, info
+
+        fields = (((), shape),)
+        for name, cls in (("nan", _Nan), ("flags", _Flags)):
+            with self.subTest(name=name):
+                parent, current = self._pair(lambda cls=cls: cls(box, [first, second, second]), name)
+                self._compare(parent, current, fields, RESET, {}, completed=True, expect_descriptor=True)
+                self._compare(parent, current, fields, STEP, {"action": {"index": 0}},
+                              completed=False, expect_descriptor=True)
+                state = current[0].read("world", device_id=current[1])["state"]
+                self.assertEqual(state["tick"], 0)
+                self.assertEqual(state["observation"]["frame"]["digest"], digest_of(second.data))
+                if name == "nan":
+                    self.assertEqual(state["reward"], 0.0)
+                else:
+                    self.assertEqual(state["reward"], 0.5)
+
+    def test_an_integer_past_2_to_the_53_in_info_matches_the_parent(self) -> None:
+        shape = self.shape
+        screen = Screen(shape, fill=3)
+
+        def factory() -> FrameEnv:
+            env = FrameEnv(frame_box(shape), [screen])
+            env.reset = lambda seed=None, options=None, env=env: (env.frames[0], {"metric": 2**53})  # type: ignore[method-assign]
+            return env
+
+        fields = (((), shape),)
+        parent, current = self._pair(factory, "big")
+        # The world contains 2**53. Hashing it raises, the fallback hashes it again,
+        # and the caller is left with the provisional running receipt.
+        receipt = self._compare(parent, current, fields, RESET, {}, completed=False, expect_descriptor=False)
+        self.assertEqual(receipt["status"], "running")
+
+    def test_a_timed_fault_after_the_clock_advances_matches_the_parent(self) -> None:
+        from tests.bridges.test_gymnasium_timing import CONFIG
+
+        shape = self.shape
+        box = frame_box(shape)
+        first, second = Screen(shape, fill=1), Screen(shape, fill=2)
+        fields = (((), shape),)
+        for failure in ("raise", "shape", "reward"):
+            with self.subTest(failure=failure):
+                def factory(failure: str = failure) -> _FrameClock:
+                    return _FrameClock(box, [first, second], advance=5, failure=failure)
+
+                parent, current = self._pair(factory, f"timed-{failure}", timing=CONFIG)
+                self._compare(parent, current, fields, STEP, {"ticks": 5, "action": {"index": 0}},
+                              completed=False, expect_descriptor=True)
+                state = current[0].read("world", device_id=current[1])["state"]
+                self.assertEqual(state["tick"], 5)
+                digest = digest_of(second.data if failure == "reward" else first.data)
+                self.assertEqual(state["observation"]["frame"]["digest"], digest)
+
+    def test_an_integrating_reset_overrun_matches_the_parent(self) -> None:
+        from tests.bridges.test_gymnasium_timing_reset import SETTLING
+
+        shape = self.shape
+        screen = Screen(shape, fill=6)
+
+        def factory() -> _FrameClock:
+            return _FrameClock(frame_box(shape), [screen], settle=41)
+
+        fields = (((), shape),)
+        parent, current = self._pair(factory, "overrun", timing=SETTLING)
+        self._compare(parent, current, fields, RESET, {}, completed=False, expect_descriptor=True)
+        state = current[0].read("world", device_id=current[1])["state"]
+        self.assertEqual(state["tick"], 0)
+        self.assertEqual(state["episode"], 1)
+        self.assertEqual(state["observation"]["frame"]["digest"], digest_of(screen.data))
+
+    def test_colliding_served_names_and_a_non_frame_world_are_identical(self) -> None:
+        shape = self.shape
+        first, second = Screen(shape, fill=1), Screen(shape, fill=2)
+
+        def colliding() -> FrameEnv:
+            return FrameEnv(Dict({1: frame_box(shape), "1": frame_box(shape)}), [{1: first, "1": second}])
+
+        def plain() -> FrameEnv:
+            return FrameEnv(Discrete(3), [1])
+
+        for name, factory in (("collision", colliding), ("discrete", plain)):
+            with self.subTest(name=name):
+                parent, current = self._pair(factory, name)
+                self._compare(parent, current, (), RESET, {}, completed=True, expect_descriptor=False)
+                self._compare(parent, current, (), STEP, {"action": {"index": 0}},
+                              completed=True, expect_descriptor=False)
+
+
+class NativeRouteTests(unittest.TestCase):
+    """``native_frame_bytes`` equals descriptorize of main's JSON, or it declines.
+
+    Production observations are encoded with the main-branch encoder and then
+    ``descriptorize``. This checks the optional byte route against that result.
+    """
+
+    def test_native_bytes_match_the_json_route(self) -> None:
+        import numpy
+
+        from mhs.bridge.base import jsonable
+        from mhs.bridge.gymnasium import _FrameField, descriptorize, native_frame_bytes
+        from mhs.pixels import frame_descriptor
+
+        shape = (4, 4, 3)
+        field = _FrameField("observation", (), shape, True)
+        base = numpy.arange(48, dtype=numpy.uint8).reshape(shape)
+        wide = numpy.arange(8 * 8 * 3, dtype=numpy.uint8).reshape(8, 8, 3)
+        sliced = wide[:4, :4, :]
+        locked = numpy.array(base)
+        locked.setflags(write=False)
+        lists = base.tolist()
+        cases = (
+            ("c-contiguous", numpy.ascontiguousarray(base), True),
+            ("fortran", numpy.asfortranarray(base), True),
+            ("sliced", sliced, True),
+            ("read-only", locked, True),
+            ("list-of-lists", lists, False),
+            ("wrong-dtype", numpy.array(base, dtype=numpy.int16), False),
+            ("wrong-shape", numpy.arange(4 * 5 * 3, dtype=numpy.uint8).reshape(4, 5, 3), False),
+        )
+        for name, value, accept in cases:
+            with self.subTest(name=name):
+                encoded = {"values": jsonable(value)}
+                pure = descriptorize(encoded, [field])
+                raw = native_frame_bytes(value, shape)
+                if accept:
+                    self.assertIsNotNone(raw)
+                    self.assertEqual(frame_descriptor(raw, shape), pure)
+                    self.assertEqual(raw, bytes(numpy.array(jsonable(value), dtype=numpy.uint8).reshape(shape).tobytes()))
+                else:
+                    self.assertIsNone(raw)
+                    self.assertEqual(pure, descriptorize(encoded, [field]))
+                    if name == "wrong-shape":
+                        self.assertEqual(pure, encoded)
+                    if name == "wrong-dtype":
+                        self.assertEqual(set(pure), {"frame"})
+                        self.assertNotEqual(pure["frame"]["digest"], digest_of(value.tobytes()))
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ What this is not (all of it is listed in the fidelity ``gaps`` of driver.py):
 Nothing here talks to a device.
 """
 
+import numpy
 import random
 
 # gym_aloha/constants.py:29-47: the ACTIONS order, six arm joints and one normalized gripper per arm
@@ -120,7 +121,7 @@ class Dict:
 
 
 class _Frame:
-    """Compact uint8 image.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+    """Compact uint8 image.  ``tolist`` is the nested ints the bridge encoder publishes."""
 
     def __init__(self, shape):
         self.shape = tuple(int(item) for item in shape)
@@ -128,17 +129,25 @@ class _Frame:
         count = 1
         for item in self.shape:
             count *= item
-        self._data = bytearray(count)
+        self._data = numpy.zeros(count, dtype=numpy.uint8)
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
 
     def tobytes(self, order="C"):
         if order != "C":
             raise ValueError("only C order is available")
-        return bytes(self._data)
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
 
     def put(self, row, column, pixel):
         channels = self.shape[2]
         offset = (row * self.shape[1] + column) * channels
-        self._data[offset:offset + channels] = bytes(int(item) % 256 for item in pixel)
+        self._data[offset:offset + channels] = [int(item) % 256 for item in pixel]
 
 
 class FakeAlohaEnv:
@@ -250,4 +259,4 @@ class FakeAlohaEnv:
         # gym_aloha/tasks/sim.py:92: the render is 480 x 640 x 3.  One pixel carries the peg colour.
         frame = _Frame((self.observation_height, self.observation_width, _IMAGE_CHANNELS))
         frame.put(0, 0, pixel)                                      # placeholder
-        return frame
+        return frame.array()

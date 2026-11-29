@@ -18,6 +18,8 @@ The public members are the ones the upstream class exposes to Gymnasium -- ``res
 G7); the state helpers are private.
 """
 
+import numpy
+
 # placeholder: the documented 1-1 opening values (test_smv_env.py:81-90) are used as the default start state
 _START_X = 40                       # placeholder
 _START_Y_PIXEL = 176                # placeholder
@@ -57,17 +59,25 @@ class Box:
 
 
 class _Screen:
-    """A compact uint8 frame.  The bridge reads ``shape``, ``dtype`` and ``tobytes(order="C")``."""
+    """A compact uint8 frame.  ``tolist`` is the nested ints the bridge encoder publishes."""
 
     def __init__(self, shape):
         self.shape = tuple(int(item) for item in shape)
         self.dtype = "uint8"
-        self._data = bytearray(self.shape[0] * self.shape[1] * self.shape[2])
+        self._data = numpy.zeros(self.shape[0] * self.shape[1] * self.shape[2], dtype=numpy.uint8)
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
 
     def tobytes(self, order="C"):
         if order != "C":
             raise ValueError("only C order is available")
-        return bytes(self._data)
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
 
     def put_rgb(self, pixel):
         """Write one placeholder pixel.  The rest of the frame stays zero."""
@@ -214,7 +224,7 @@ class FakeSuperMarioBrosEnv:
         """The upstream 240 x 256 x 3 uint8 screen, with one placeholder pixel."""
         pixel = (self._x + self._time + self._tick) % 256       # placeholder
         self._screen.put_rgb(pixel)
-        return self._screen
+        return self._screen.array()
 
     def _info(self):
         """The info keys of the upstream class (smb_env.py:585-616), filled from the stand-in state."""

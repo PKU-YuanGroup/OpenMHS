@@ -78,6 +78,21 @@ class Screen:
             raise TypeError(order)
         return self.data
 
+    def tolist(self) -> Any:
+        """Nested ints, the conversion main's encoder applies to an array."""
+
+        data = self.data
+        shape = self.shape
+        if len(shape) == 2:
+            height, width = shape
+            return [list(data[row * width:(row + 1) * width]) for row in range(height)]
+        height, width, channels = shape
+        stride = width * channels
+        return [
+            [list(data[row * stride + col * channels:row * stride + (col + 1) * channels]) for col in range(width)]
+            for row in range(height)
+        ]
+
 
 class FrameEnv:
     def __init__(self, observation_space: Any, frames: list[Any], *, render_mode: str | None = None,
@@ -224,9 +239,8 @@ class DescriptorTests(unittest.TestCase):
         self.assertEqual(observation["mode"], {"index": 2})
         self.assertEqual(observation["image"]["frame"]["digest"], digest_of(image.data))
         cameras = self.cameras(bridge)
-        self.assertEqual(cameras["enum"][0], "observation.image")
         self.assertEqual(cameras["default"], "observation.image")
-        self.assertNotIn("render", cameras["enum"])
+        self.assertNotIn("enum", cameras["schema"]["properties"]["camera"])
 
         item = Screen((3, 3), fill=13)
         space = Tuple((frame_box((3, 3)), Discrete(2)))
@@ -235,7 +249,8 @@ class DescriptorTests(unittest.TestCase):
         self.assertEqual(observation["items"][1], {"index": 1})
         self.assertEqual(observation["items"][0]["frame"]["digest"], digest_of(item.data))
         cameras = self.cameras(bridge)
-        self.assertEqual(cameras["enum"], ["observation.items.0"])
+        self.assertEqual(cameras["default"], "observation.items.0")
+        self.assertNotIn("enum", cameras["schema"]["properties"]["camera"])
 
     def test_uint8_box_that_is_not_a_frame_stays_inline(self) -> None:
         bounded = grid((4, 4), fill=1)
@@ -255,29 +270,24 @@ class DescriptorTests(unittest.TestCase):
         bridge.call(RESET, {})
         before = bridge._state_hash()
         bridge._last_observation = Screen(shape, fill=2)
-        bridge._invalidate_frames()
         after = bridge._state_hash()
         self.assertNotEqual(before, after)
         bridge._last_observation = Screen(shape, fill=2)
-        bridge._invalidate_frames()
         self.assertEqual(bridge._state_hash(), after)
 
         reused = Screen(shape, fill=5)
         bridge._last_observation = reused
-        bridge._invalidate_frames()
         kept = bridge.observation_json()["frame"]["digest"]
         reused.data = bytes([9]) * len(reused.data)
-        self.assertEqual(bridge.observation_json()["frame"]["digest"], kept)
-        bridge._invalidate_frames()
         self.assertEqual(bridge.observation_json()["frame"]["digest"], digest_of(reused.data))
         self.assertNotEqual(kept, digest_of(reused.data))
 
-    def test_a_frame_that_does_not_match_its_space_is_faulted(self) -> None:
-        bridge = self.bridge(FrameEnv(frame_box((4, 4, 3)), [Screen((4, 4), fill=1)]), frame_min_samples=1)
-        with self.assertRaises(MHSError) as caught:
-            bridge.call(RESET, {})
-        self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
-        self.assertIn("does not match its frame space", caught.exception.message)
+    def test_a_frame_that_does_not_match_its_space_stays_inline(self) -> None:
+        screen = Screen((4, 4), fill=1)
+        bridge = self.bridge(FrameEnv(frame_box((4, 4, 3)), [screen]), frame_min_samples=1)
+        observation = bridge.call(RESET, {})["observation"]
+        self.assertEqual(observation, {"values": screen.tolist()})
+        self.assertNotIn("frame", observation)
 
     def test_frame_min_samples_must_be_a_positive_integer(self) -> None:
         env = FrameEnv(frame_box((2, 2)), [Screen((2, 2), fill=0)])
@@ -329,13 +339,15 @@ class DescriptorTests(unittest.TestCase):
         self.assertLess(len(canonical.jcs(world["observation"])), 2048)
         with self.assertRaises(MHSError) as caught:
             bridge.snapshot()
-        self.assertEqual(code(caught.exception), "MHS.PROTOCOL.UNSUPPORTED_FEATURE")
-        self.assertEqual(caught.exception.message, "device declares fidelity.snapshot_restore=false")
+        self.assertEqual(code(caught.exception), "MHS.CAPABILITY.NOT_BOUND")
+        self.assertIn("json_state_v1 checkpoint profile", caught.exception.message)
         with self.assertRaises(MHSError) as caught:
             bridge.restore({"world": {"observation": {"values": list(screen.data)}}})
-        self.assertEqual(code(caught.exception), "MHS.PROTOCOL.UNSUPPORTED_FEATURE")
+        self.assertEqual(code(caught.exception), "MHS.CAPABILITY.NOT_BOUND")
+        self.assertEqual(caught.exception.message, "JSON checkpoint profile is not configured")
         screen.data = bytes([2]) * len(screen.data)
-        self.assertEqual(bridge.observation_json()["frame"]["digest"], frame["digest"])
+        self.assertEqual(bridge.observation_json()["frame"]["digest"], digest_of(screen.data))
+        self.assertNotEqual(bridge.observation_json()["frame"]["digest"], frame["digest"])
         store = LocalArtifactStore()
         self.addCleanup(store.close)
         store.bind("mhs://localhost/frames")
@@ -344,16 +356,15 @@ class DescriptorTests(unittest.TestCase):
         self.assertEqual(rendered["media_type"], "image/png")
         self.assertEqual(env.renders, 0)
 
-    def test_a_camera_name_longer_than_64_is_omitted_and_is_not_a_camera(self) -> None:
+    def test_a_camera_name_longer_than_64_is_a_descriptor_and_not_a_camera(self) -> None:
         key = "k" * 70
         image = Screen((4, 4), fill=1)
         bridge = self.bridge(FrameEnv(Dict({key: frame_box((4, 4))}), [{key: image}]), frame_min_samples=1)
         observation = bridge.call(RESET, {})["observation"]
-        self.assertNotIn("frame", observation[key])
+        self.assertEqual(observation[key]["frame"]["dtype"], "uint8")
+        self.assertEqual(observation[key]["frame"]["shape"], [4, 4])
+        self.assertEqual(observation[key]["frame"]["digest"], digest_of(image.data))
         self.assertNotIn("values", observation[key])
-        self.assertEqual(observation[key]["unavailable"]["dtype"], "uint8")
-        self.assertEqual(observation[key]["unavailable"]["shape"], [4, 4])
-        self.assertIn("64", observation[key]["unavailable"]["reason"])
         encoded = canonical.jcs(observation)
         self.assertNotIn(image.data[:8], encoded)
         self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
@@ -361,7 +372,8 @@ class DescriptorTests(unittest.TestCase):
     def cameras(self, bridge: GymnasiumBridge) -> dict[str, Any]:
         entry = next(item for item in bridge.capabilities() if item["capability_id"] == RENDER)
         camera = entry["input_schema"]["properties"]["camera"]
-        return {"enum": list(camera["enum"]), "default": camera["default"], "schema": entry["input_schema"]}
+        self.assertNotIn("enum", camera)
+        return {"default": camera["default"], "schema": entry["input_schema"]}
 
 
 class RenderTests(unittest.TestCase):
@@ -382,6 +394,8 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual((output["width"], output["height"]), (shape[1], shape[0]))
                 blob = client.read_artifact(output["image_ref"], session_id=client.session_id)["data"]
                 self.assertTrue(png_matches(blob, screen.data, shape))
+                world = client.read("world", device_id=device)
+                self.assertEqual(world["state"]["observation"]["frame"]["digest"], digest_of(screen.data))
                 self.assertEqual(env.renders, 0)
 
     def test_render_does_not_advance_the_world(self) -> None:
@@ -406,7 +420,7 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(png_matches(observation, screen.data, shape))
         # env.render() is not a camera: a renderer may advance or mutate native state.
         rendered = client.invoke(RENDER, {"width": 5, "height": 6, "camera": "render"}, device_id=device)
-        self.assertEqual(rendered["status"], "rejected", rendered)
+        self.assertEqual(rendered["status"], "failed", rendered)
         self.assertEqual(rendered["error"]["mhs_code"], "MHS.CAPABILITY.INPUT_INVALID")
         self.assertEqual(env.renders, 0)
         again = client.read("world", device_id=device)
@@ -487,6 +501,15 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "rejected", receipt)
         self.assertEqual(receipt["error"]["mhs_code"], "MHS.DEVICE.PRECONDITION_UNMET")
         self.assertEqual(env.renders, 0)
+        # The catalogue example names a camera this world does not serve. Before
+        # the first observation that name is the same precondition, so the gate
+        # records a stateful refusal rather than an input error.
+        overview = client.invoke(
+            RENDER, {"camera": "overview", "width": 640, "height": 480, "format": "png"}, device_id=device)
+        self.assertEqual(overview["status"], "rejected", overview)
+        self.assertEqual(overview["error"]["mhs_code"], "MHS.DEVICE.PRECONDITION_UNMET")
+        self.assertIn("no observation yet", overview["error"]["message"])
+        self.assertEqual(env.renders, 0)
 
     def test_a_finished_episode_still_renders_and_the_latch_splits(self) -> None:
         shape = (4, 4, 3)
@@ -524,6 +547,24 @@ class RenderTests(unittest.TestCase):
         refused = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
         self.assertEqual(refused["error"]["mhs_code"], "MHS.SAFETY.ESTOP_ENGAGED")
         self.assertEqual(endpoint.renders, 0)
+
+    def test_a_malformed_current_frame_is_refused(self) -> None:
+        shape = (4, 4, 3)
+        env = FrameEnv(frame_box(shape), [Screen(shape, fill=1)], render_mode="rgb_array")
+        bridge = GymnasiumBridge(env=env, frame_min_samples=1)
+        self.addCleanup(bridge.close)
+        store = LocalArtifactStore()
+        self.addCleanup(store.close)
+        store.bind("mhs://localhost/frames")
+        bridge.call(RESET, {})
+        bridge._last_observation = Screen((2, 2), fill=3)
+        with self.assertRaises(MHSError) as caught:
+            bridge.call(RENDER, {"width": 4, "height": 4, "camera": "observation"},
+                        publisher_context(store, "malformed"))
+        self.assertEqual(code(caught.exception), "MHS.DEVICE.PRECONDITION_UNMET")
+        self.assertEqual(caught.exception.message, "no frame available")
+        self.assertEqual(env.renders, 0)
+        self.assertEqual(getattr(caught.exception, "receipt_status", None), "rejected")
 
     def test_human_render_mode_does_not_bind_a_render_camera(self) -> None:
         env = FrameEnv(support.Box([-1.0], [1.0]), [[0.5]], render_mode="human")

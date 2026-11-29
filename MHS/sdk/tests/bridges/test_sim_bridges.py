@@ -132,8 +132,8 @@ class GymnasiumTests(unittest.TestCase):
             bridge.close()
 
     def test_render_is_left_unbound(self) -> None:
-        # No frame space and no rgb_array mode: the capability is absent.
-        # A call still needs a store before the bridge can say the camera is missing.
+        # No frame space and no rgb_array mode: the capability is absent, and the
+        # call is the bridge's ordinary unsupported error.
         bridge = GymnasiumBridge(env=support.FakeCartPole())
         try:
             ids = [item["capability_id"] for item in bridge.capabilities()]
@@ -142,7 +142,7 @@ class GymnasiumTests(unittest.TestCase):
                 bridge.call("cap.world.render.v1", {"width": 64, "height": 64})
             self.assertEqual(getattr(caught.exception, "code", None), "MHS.CAPABILITY.NOT_BOUND")
             self.assertEqual(getattr(caught.exception, "message", ""),
-                             "image capture needs an endpoint artifact store")
+                             "bridge does not expose the requested capability 'cap.world.render.v1'")
         finally:
             bridge.close()
 
@@ -157,7 +157,7 @@ class GymnasiumTests(unittest.TestCase):
                 bridge.call("cap.world.render.v1", {"width": 64, "height": 64})
             self.assertEqual(getattr(caught.exception, "code", None), "MHS.CAPABILITY.NOT_BOUND")
             self.assertEqual(getattr(caught.exception, "message", ""),
-                             "image capture needs an endpoint artifact store")
+                             "bridge does not expose the requested capability 'cap.world.render.v1'")
         finally:
             bridge.close()
 
