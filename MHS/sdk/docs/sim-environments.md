@@ -30,6 +30,7 @@ Exit codes are the CLI table. 2 is usage: a bad flag, an unknown package, or a r
 
 | Step | Network | Command |
 |---|---|---|
+| host fetch | the build host, only when the record has `lfs` or `assets` | download the named git-lfs objects and asset files; the bytes are data and nothing is executed |
 | install | the container's default network | `uv venv --python <minor> /env`, then each command of `environment.install`, then `uv pip freeze` |
 | gate | `--network none`, read-only | `/env/bin/python -m mhs.driver check <package> --root <tree> --backend sim --json --no-report` |
 | serve | `--network none`, read-only, and `-i` | `/env/bin/python -m mhs serve <package> --backend sim --stdio --state-dir /state` |
@@ -50,11 +51,13 @@ The gate and `serve` mount the OpenMHS tree read-only at its own absolute path, 
 
 `serve` also mounts the state directory read-write at `/state`. `--state-dir DIR` overrides the default. `--site-limits FILE` is mounted read-only at that file's own path and passed to the endpoint. `--cpus` defaults to 2 and `--memory` to `2500m`.
 
+When the record has `assets`, the gate and `serve` also mount `<home>/assets/<slug>` read-only. The mount point is `environment.asset_mount`, or `/assets` when that field is absent. A path that starts with `~/` is under `/tmp`, because those containers run with `HOME=/tmp`: `~/.cache/foo` is `/tmp/.cache/foo`. The install container does not get this mount, and it does not get `run_env`.
+
 ## The image
 
-The image is `python:<minor>-slim-bookworm`. `<minor>` comes from `environment.python`; a patch version such as `3.10.12` uses `3.10`. `environment.system_packages` are installed with `apt-get install -y --no-install-recommends`, and the image then runs `pip install uv`. The image environment is `PYTHONDONTWRITEBYTECODE=1`, `PIP_DISABLE_PIP_VERSION_CHECK=1`, `UV_LINK_MODE=copy`, `MUJOCO_GL=osmesa`, `PYOPENGL_PLATFORM=osmesa`, `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`.
+The image is `python:<minor>-slim-bookworm`, or `python:<minor>-slim-trixie` when `graphics` is `vulkan`. `<minor>` comes from `environment.python`; a patch version such as `3.10.12` uses `3.10`. `environment.system_packages` are installed with `apt-get install -y --no-install-recommends`, and the image then runs `pip install uv`. The image environment is `PYTHONDONTWRITEBYTECODE=1`, `PIP_DISABLE_PIP_VERSION_CHECK=1`, `UV_LINK_MODE=copy`, `MUJOCO_GL=osmesa`, `PYOPENGL_PLATFORM=osmesa`, `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`.
 
-The tag is `openmhs-sim:py<minor>`, then `-amd64` for a `linux/amd64` record, then `-x11` when the run needs a display, then 12 hex digits of the Dockerfile text. A changed package list is a different tag, and `build` builds the image when the tag is missing: `docker build` reads the Dockerfile on stdin and uses no build context. `--platform` on build and run is the record's `environment.platform`.
+The tag is `openmhs-sim:py<minor>`, then `-amd64` for a `linux/amd64` record, then `-vulkan` when `graphics` is `vulkan`, then `-x11` when the run needs a display, then 12 hex digits of the Dockerfile text. A changed package list is a different tag, and `build` builds the image when the tag is missing: `docker build` reads the Dockerfile on stdin and uses no build context. `--platform` on build and run is the record's `environment.platform`. A record without `graphics` keeps the tag it had before that field existed.
 
 The runtime is `docker`, or `--runtime NAME`, or `$MHS_SIM_RUNTIME` (for example `podman`). `build` and `serve` look it up with `PATH`. A missing runtime is an error that names `--runtime podman` and `MHS_SIM_RUNTIME`.
 
@@ -71,16 +74,35 @@ The runtime is `docker`, or `--runtime NAME`, or `$MHS_SIM_RUNTIME` (for example
 
 Records written before the fields existed keep the same facts in `notes`. Notes that contain `Xvfb` select a display. Notes that start with `the installed environment was writable during the gate` select a writable environment. Notes that contain `the source tree of the pinned commit is on PYTHONPATH` put the source on `PYTHONPATH`. When a field is present, including a false boolean, it wins.
 
+## Vulkan, git-lfs and assets
+
+Some upstreams need more than pip. The record can name three cases. `build` fetches what the record names, on the host, and checks every byte against a digest the record or the pointer states. `plan`, `serve`, `list` and `rm` do not use the network. A build of a record with neither `lfs` nor `assets` does not either. The gate and the endpoint stay on `--network none`.
+
+| Field | Effect |
+|---|---|
+| `graphics` | `"vulkan"` only. The image is `python:<minor>-slim-trixie` and also installs `mesa-vulkan-drivers`, `libvulkan1`, `libgl1`, `libegl1`, `libgles2`, `libglib2.0-0`, `libsm6`, `libxext6` and `libxrender1`. Debian bookworm's Mesa 22.3 has no usable lavapipe for current SAPIEN; trixie's Mesa does. `base_image` must be that trixie image. A bookworm `base_image` with `graphics: vulkan` is invalid. Install, the gate and `serve` get `XDG_RUNTIME_DIR=/tmp`. `VK_ICD_FILENAMES` is not set: the ICD file is named after the architecture and the loader finds it. `display: xvfb` may be combined with this. |
+| `lfs` | `{"objects": N, "bytes": M}`, both integers of at least 1. The pinned tree has N git-lfs pointer files whose objects total M bytes. After the export, `build` reads each pointer (`version https://git-lfs.github.com/spec/v1`, `oid sha256:<64 hex>`, `size <N>`, at most 1024 bytes), asks `POST <repo_url>.git/info/lfs/objects/batch` (batches of at most 100), and replaces the pointer with a copy of the object. The copy is not a link. `upstream.repo_url` is the https URL the batch call uses. The totals have to match the record. A record without `lfs` never calls the batch API; pointer files in its export are left as pointers and counted in a warning. |
+| `assets` | One to 64 files. Each is `url` (https), `sha256`, `bytes` and `path`. `path` is relative to the asset root, unique, with no leading slash and no `..`. `unpack` of `zip` or `tar` extracts into the directory `<asset root>/<path>/` and does not keep the archive there. A member that would land outside that directory (an absolute name, `..`, a link that leaves) is refused, and so is a device node. Links are not followed while writing. |
+| `asset_mount` | Where the asset root appears, read-only, in the gate and serve containers. An absolute path under `/assets` (the default is `/assets`) or a path that starts with `~/`. Only allowed together with `assets`. |
+| `run_env` | At most 16 variables, set in the gate and serve containers and not in the install container. A name matches `^[A-Z][A-Z0-9_]{1,63}$` and is not, and does not start with, `PATH`, `HOME`, `PYTHON`, `LD_`, `DYLD_`, `MHS_`, `DOCKER_`, `UV_`, `PIP_`, `MUJOCO_GL`, `PYOPENGL_PLATFORM`, `SDL_`, `XDG_RUNTIME_DIR`, `VK_` or `DISPLAY`. A value is at most 256 printable ASCII characters. The only whitespace it may contain is a space. `$`, a backtick and a newline are refused. Each variable is one `-e NAME=VALUE` argument. |
+
+Objects are cached at `cache/lfs/<oid[:2]>/<oid>` and assets at `cache/assets/<sha256>`. A file already there with the right size and digest is not downloaded again. `<home>/assets/<slug>/` is rebuilt from that cache when the asset list changes. `--max-lfs-bytes` (default 4 GiB) and `--max-asset-bytes` (default 8 GiB) refuse a larger declared total before any download.
+
+`mhs sim plan` prints the graphics mode, the lfs and asset totals, the asset mount and the `run_env` variables when the record has them. The same code (`dockerfile_text`, `fetch_lfs`, `fetch_assets`, `fetch_url`) is what a later build runs, so a record is made by the code that rebuilds it.
+
 ## Files on disk
 
 The home directory is `$MHS_SIM_HOME`, or `~/.mhs/sim`. `--home` overrides it.
 
 | Path | What it holds |
 |---|---|
-| `src/<slug>/` | `git archive` of `upstream.commit`, plus every git submodule the clone has checked out at its gitlink, two levels deep |
+| `src/<slug>/` | `git archive` of `upstream.commit`, plus every git submodule the clone has checked out at its gitlink, two levels deep. git-lfs pointers are replaced when the record has `lfs` |
 | `env/<slug>/` | the virtual environment the install created |
+| `assets/<slug>/` | files named by `environment.assets`, rebuilt from the asset cache |
 | `state/<slug>/` | the default state directory of `serve`: the e-stop latch and the evidence chain |
 | `cache/uv/` | the uv download cache, shared by every package |
+| `cache/lfs/` | git-lfs objects, shared, keyed by `<oid[:2]>/<oid>` |
+| `cache/assets/` | asset bytes, shared, one file per sha256 |
 | `build/<slug>.json` | the build record: record digest, image tag, upstream commit, gate result and time |
 
 `<slug>` is the package id with `/` replaced by `__`. A failed step leaves `build/<slug>.json` with `ok: false` and the path of the log. `build` reuses an environment only when that file says ok for the current record digest, the current image and the current commit, and `env/<slug>/bin/python` is present. `--rebuild` discards `src` and `env` and starts again. A build for a different record digest, image or commit does the same. The state directory is left in place.
@@ -93,9 +115,9 @@ python3 tools/fetch_clone.py <package dir>
 
 `mhs sim` never clones a repository. `tools/fetch_clone.py` does not reset a clone that already exists at another commit; the message says so. `--source DIR` names a different clone that holds the commit. The export is taken from there. The gate still reads the checkout's own clone.
 
-`list` prints each built environment, its record digest, and whether that digest is still the package's record. `--json` prints `{"environments": [...]}`. A row also carries the staleness reasons when the package is still on disk.
+`list` prints each built environment, its record digest, and whether that digest is still the package's record. `--json` prints `{"environments": [...]}`. A row carries `graphics` (`vulkan` or null), `assets` (`in_place`, `bytes`) and `lfs` (`in_place`, `bytes`). `bytes` is the total the record declares. `in_place` is true when those files are on disk: each asset path is a file, or a directory when `unpack` is set, and a recorded lfs tree has no pointer files left. A row also carries the staleness reasons when the package is still on disk.
 
-`rm <package>` removes that package's `src`, `env` and build record (the JSON file, the log and the constraints file). It does not remove the state directory. The command says so: that directory holds the e-stop latch and the evidence chain, and removing it is a separate decision. If the package directory is already gone, `rm` still removes an environment whose slug is that package id.
+`rm <package>` removes that package's `src`, `env`, `assets/<slug>` and build record (the JSON file, the log and the constraints file). It does not remove the state directory, and it does not remove `cache/lfs` or `cache/assets`. The command says so: the state directory holds the e-stop latch and the evidence chain, and the caches hold downloaded objects. Removing either is a separate decision. If the package directory is already gone, `rm` still removes an environment whose slug is that package id.
 
 ## Using the endpoint
 
@@ -129,6 +151,6 @@ OpenAI4S's Lab will take the same package with `openai4s lab add robots/huggingf
 
 `gate.evidence_state` in the record is `contract_checked`. That is evidence that the contract was checked against the simulator. It is not a hardware qualification, not an `MHS-Device` conformance level, and not a statement that a person reviewed the package.
 
-The upstream is third-party code. It runs only inside the container. The install container is the one step with a network, so it can fetch the pinned dependencies. The gate and the endpoint have none.
+The upstream is third-party code. It runs only inside the container. The install container has a network, so it can fetch the pinned dependencies. The gate and the endpoint have none. A record with `lfs` or `assets` also downloads those bytes on the host during `build`, and only those bytes: the URL, the size and the digest come from the record or from the pointer in the pinned tree. Nothing that was downloaded is executed.
 
 `environment.platform` is passed through as `--platform`. A `linux/arm64` record on a host of another architecture runs when the runtime can emulate that platform, and it does not run when the runtime cannot. `mhs sim` does not rewrite the platform and does not hide an emulator failure.
