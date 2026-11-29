@@ -738,11 +738,14 @@ def _child_at(node: Any, kind: str, ident: Any, *, info: bool = False) -> tuple[
         if type(node) is not dict or type(ident) is not str:
             return None
         # Read by iteration and compare characters only (``_names``): the
-        # comparison methods of a document key are never called.
-        for key, child in node.items():
-            if _names(key, ident):
-                return node, child
-        return None
+        # comparison methods of a document key are never called. Two keys
+        # with the same characters (a ``str`` and an instance of a subclass
+        # that does not equal it) make the name ambiguous: neither is the
+        # field, and both stay as main published them.
+        matched = [child for key, child in node.items() if _names(key, ident)]
+        if len(matched) != 1:
+            return None
+        return node, matched[0]
     if kind == "index":
         if type(ident) is not int or isinstance(ident, bool) or ident < 0:
             return None
@@ -2205,10 +2208,22 @@ class GymnasiumBridge(Bridge):
             # is published under is the name its path is matched by. The path
             # step is an exact ``str`` copy, so no key object (or a ``str``
             # subclass a key's ``__str__`` returned) is ever compared.
+            keys = list(value)
+            names = [str(key) for key in keys]
+            plains = [_exact_str(name) for name in names]
+            # A spelling shared by published keys that are not all exact
+            # strings may stand for two entries of the document (a ``str`` and
+            # an instance of a subclass that does not equal it). Then no node
+            # under that spelling is a frame field's: all are main's encoding.
+            first: dict[str, Any] = {}
+            mixed: set[str] = set()
+            for name, plain in zip(names, plains):
+                earlier = first.setdefault(plain, name)
+                if earlier is not name and (type(earlier) is not str or type(name) is not str):
+                    mixed.add(plain)
             out: dict[str, Any] = {}
-            for key in value:
-                name = str(key)
-                step = None if path is None else path + (("key", _exact_str(name)),)
+            for key, name, plain in zip(keys, names, plains):
+                step = None if path is None or plain in mixed else path + (("key", plain),)
                 out[name] = self._observation_json(
                     value[key], space.spaces.get(key), step, describe=describe, capture=capture)
             return out

@@ -1863,6 +1863,53 @@ class RoundTenReviewTests(unittest.TestCase):
         self.assertEqual(receipt["error"]["mhs_code"], "MHS.DEVICE.PRECONDITION_UNMET")
 
 
+class RoundTwelveReviewTests(unittest.TestCase):
+    def test_two_document_keys_with_one_spelling_stay_as_main_publishes_them(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+
+        class Alias(str):
+            """A ``str`` subclass that equals only its own kind: it lives beside the plain key in one dict."""
+
+            __hash__ = str.__hash__
+
+            def __str__(self) -> str:
+                return self
+
+            def __eq__(self, other: Any) -> bool:
+                return type(other) is Alias and str.__eq__(self, other)
+
+            def __ne__(self, other: Any) -> bool:
+                return not self.__eq__(other)
+
+        shape = (4, 4)
+        for label, make in (("arrays", lambda fill: numpy.full(shape, fill, "uint8")),
+                            ("rows", lambda fill: [[fill] * 4 for _ in range(4)])):
+            with self.subTest(values=label):
+                alias = Alias("cam")
+                space = Dict({alias: Box(0, 200, shape, "uint8"), "cam": frame_box(shape)})
+                self.assertEqual(len(space.spaces), 2)
+
+                def factory(alias: Any = alias, space: Any = space, make: Any = make) -> FrameEnv:
+                    return FrameEnv(space, [{alias: make(3), "cam": make(9)}], render_mode="rgb_array")
+
+                parent = _parent_bridge_class()(env=factory())
+                self.addCleanup(parent.close)
+                expected = parent.call(RESET, {})["observation"]
+                self.assertEqual(len(expected), 2)                       # main publishes both entries inline
+                driver, server, client, device = serve(factory(), samples=1)
+                self.addCleanup(close_server, server)
+                self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+                current = driver.inner.observation_json()
+                self.assertEqual([(type(key).__name__, value) for key, value in current.items()],
+                                 [(type(key).__name__, value) for key, value in expected.items()])
+                receipt = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
+                self.assertNotEqual(receipt["status"], "completed", receipt)     # the name is ambiguous
+                self.assertEqual(receipt["error"]["mhs_code"], "MHS.DEVICE.PRECONDITION_UNMET")
+
+
 class RenderBindingTests(unittest.TestCase):
     def test_only_this_bridges_frame_render_is_recognised(self) -> None:
         frame = {
