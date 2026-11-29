@@ -57,7 +57,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:0e85cba39aaec5474772ba4b8463dd535f463ac439381b9a537e7610d62f1790",
+  "digest": "sha256:4a08a0540d08070e7db5ab606e3daeef43591f12d3e37cf4bf5fd7c0ce9b0525",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -67,6 +67,6 @@
   ]
  },
  "fake_gate_digest": "sha256:8ae03148f4b57ecf73d83c99b01b6913b3adafbb4087ed545c6ff5341a0d0beb",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): evogym/simulator/externals/glew, evogym/simulator/externals/glfw, evogym/simulator/externals/pybind11, examples/externals/PyTorch-NEAT, examples/externals/pytorch_a2c_ppo_acktr_gail"
 }

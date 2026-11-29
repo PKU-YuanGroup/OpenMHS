@@ -168,7 +168,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:03df8ba76d466306dcda8789291fb5c58ccbb9171c81486c1ea19c2392a0c65e",
+  "digest": "sha256:c00ba298f641f796807d72ec1b4ce3b377d81db35cfda6699d27ec62c240a6b4",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -178,6 +178,6 @@
   ]
  },
  "fake_gate_digest": "sha256:8fcebb4195b271455a48a2b56dc798c26237c8ff1e262b2e4f305b946f5b3369",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build)"
 }

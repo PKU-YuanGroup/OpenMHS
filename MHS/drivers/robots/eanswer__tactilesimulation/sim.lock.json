@@ -84,7 +84,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:237bf3a9b0989d6a2ad6b474ca1a546b3484092c26e313fe51a3d5fba0a344fb",
+  "digest": "sha256:84ce497719014a9a8aee583a5bee3d1b3f9fdef55bec7f821addef7441efd8b4",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -94,6 +94,6 @@
   ]
  },
  "fake_gate_digest": "sha256:acc8428ec52fa17904f13caf4d0a6787fa5d2e5b47f02e02d62ee90343d9475c",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): externals/DiffHand, externals/DiffHand/core/externals/pybind11"
 }

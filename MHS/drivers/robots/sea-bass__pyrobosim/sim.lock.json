@@ -90,9 +90,11 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:b16c4f886a0408f85a396051b1e04c992e2ac0287e828427dc8b42b6c099b657",
+  "digest": "sha256:2c9f02d549617c4fa3f8653799fb47e982369ef0d22deadbd4adf2c70566145c",
   "evidence_state": "contract_checked",
-  "warnings": []
+  "warnings": [
+   "G5.FIDELITY_UNREAD"
+  ]
  },
  "fake_gate_digest": "sha256:db24561f68e88b32d5978ada240a3148ed2174adab25ccdbb2481d06bcf17d1b",
  "checked_at": "2026-11-29"

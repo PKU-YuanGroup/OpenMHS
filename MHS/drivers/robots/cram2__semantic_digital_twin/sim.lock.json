@@ -252,7 +252,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:5013928cbafaebd6a0f9888b9fc4a8d6f3d19606f3e1c7a1af1121470b65a3ec",
+  "digest": "sha256:3edbb7b41444d5eba4b2c11dc09338fe8ba9c21a1e61417fc986948323bacbe5",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -262,6 +262,6 @@
   ]
  },
  "fake_gate_digest": "sha256:c3f68cd8789c7be3f23bcb1c99e093aca8c17adf393b229457130a7a2b776511",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "the version 0.0.0+g40a35e7e4 was given to the build (SETUPTOOLS_SCM_PRETEND_VERSION) because the tree is exported without git metadata (`git describe` of the pinned commit: no tag); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): src/ripple_down_rules_meta; ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build)"
 }

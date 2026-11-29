@@ -146,7 +146,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:ae20a21fd4b20097dfc289ab2fd9ec5ac8b36a548a7c3ffd85940129a2efb9d9",
+  "digest": "sha256:1db961b789a835ae165cdfe260ceb20590005a9b8ac6baccb13934519ee9641c",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -156,6 +156,6 @@
   ]
  },
  "fake_gate_digest": "sha256:41db4656188c89477c963a7f18df232ff24255b922c702e9fd57a3171b9de921",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build)"
 }
