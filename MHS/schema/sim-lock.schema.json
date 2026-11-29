@@ -95,8 +95,8 @@
           "properties": {
             "LD_LIBRARY_PATH": {
               "type": "string",
-              "pattern": "^(?:/assets|/env)(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*(?::(?:/assets|/env)(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*){0,7}$",
-              "description": "Where the upstream's own native libraries are: one to eight absolute directories under /assets or /env, separated by ':'. Never a system directory, a relative path or an empty entry (the current directory)."
+              "pattern": "^(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|$))[A-Za-z0-9._+-]+)*(?::(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|$))[A-Za-z0-9._+-]+)*){0,7}$",
+              "description": "Where the upstream's own native libraries are: one to eight absolute directories under /assets or /env, separated by ':'. Never a system directory, a relative path, an empty entry (the current directory) or a '.' or '..' component."
             }
           },
           "patternProperties": {

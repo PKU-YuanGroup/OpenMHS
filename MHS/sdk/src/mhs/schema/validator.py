@@ -57,6 +57,42 @@ _TYPE_NAMES = frozenset(
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
+def _ecma_pattern(pattern: str) -> str:
+    r"""A JSON Schema pattern as a Python regular expression with the same end anchor.
+
+    JSON Schema patterns are ECMA-262 regular expressions, in which ``$`` (without the multiline flag) matches
+    only at the end of the input. Python's ``$`` also matches before a final line feed, so ``^a$`` would accept
+    ``"a\n"``. Every ``$`` outside a character class becomes ``\Z``; nothing else is rewritten.
+    """
+    out: list[str] = []
+    index, in_class = 0, False
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\" and index + 1 < len(pattern):
+            out.append(pattern[index:index + 2])
+            index += 2
+            continue
+        if in_class:
+            if char == "]":
+                in_class = False
+        elif char == "[":
+            in_class = True
+            follow = index + 1
+            if follow < len(pattern) and pattern[follow] == "^":
+                follow += 1
+            if follow < len(pattern) and pattern[follow] == "]":   # a leading ] is a literal member
+                out.append(pattern[index:follow + 1])
+                index = follow + 1
+                continue
+        elif char == "$":
+            out.append("\\Z")
+            index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
 class SchemaError(ValueError):
     """Raised when a *schema* is malformed or contains an unresolvable ``$ref``."""
 
@@ -495,7 +531,7 @@ class Validator:
         pattern = schema.get("pattern")
         if pattern is not None:
             try:
-                regex = re.compile(pattern)
+                regex = re.compile(_ecma_pattern(pattern))
             except re.error as exc:
                 raise SchemaError(f"{path}: invalid schema pattern {pattern!r}") from exc
             if regex.search(instance) is None:
@@ -698,7 +734,7 @@ class Validator:
         compiled_patterns = []
         for pattern, subschema in patterns.items():
             try:
-                compiled_patterns.append((re.compile(pattern), pattern, subschema))
+                compiled_patterns.append((re.compile(_ecma_pattern(pattern)), pattern, subschema))
             except re.error as exc:
                 raise SchemaError(
                     f"{path}: invalid patternProperties regex {pattern!r}"

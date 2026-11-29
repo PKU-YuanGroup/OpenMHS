@@ -164,14 +164,21 @@ class RecordRulesTests(unittest.TestCase):
             document["environment"]["run_env"] = {"LD_LIBRARY_PATH": value}
             self.assertEqual(STORE.validate(document, SCHEMA), [], value)
             self.assertEqual(check_record(document), [], value)
+        for value in ("/assets/.libs", "/env/_native", "/assets/..a"):   # a name may start with a dot or underscore
+            document = self._copy()
+            document["environment"]["run_env"] = {"LD_LIBRARY_PATH": value}
+            self.assertEqual(STORE.validate(document, SCHEMA), [], value)
+            self.assertEqual(check_record(document), [], value)
         for value in ("/usr/lib", "/assets/../etc", "assets/lib", "/assets/a::/assets/b", ":/assets/a", "/assets/a:",
-                      "/assets/a:/tmp/x", "/assetsfoo", "/env/lib /assets", "",
+                      "/assets/a:/tmp/x", "/assetsfoo", "/env/lib /assets", "", "/assets/", "/assets//a",
+                      "/assets/./a", "/assets/a/..", "/assets/..", "/assets/a/.:/env", "/assets/a\n",
+                      "/assets/a\n/env/b", "/assets/" + "a" * 250,
                       ":".join(["/assets/d%d" % i for i in range(9)])):
             document = self._copy()
             document["environment"]["run_env"] = {"LD_LIBRARY_PATH": value}
             self.assertTrue(STORE.validate(document, SCHEMA), repr(value))
             self.assertTrue(check_record(document), repr(value))
-        for name in ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH_EXTRA", "LD_LIBRARY"):
+        for name in ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH_EXTRA", "LD_LIBRARY", "LD_LIBRARY_PATH\n"):
             document = self._copy()
             document["environment"]["run_env"] = {name: "/assets/x"}
             self.assertTrue(STORE.validate(document, SCHEMA), name)

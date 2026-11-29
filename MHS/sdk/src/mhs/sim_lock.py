@@ -56,10 +56,11 @@ _RUN_ENV_NAME = re.compile(
 )
 #: ``LD_LIBRARY_PATH`` names where an upstream's own native libraries are (a simulator binary that came as an asset,
 #: a library its package builds into itself): one to eight absolute directories under ``/assets`` or ``/env``,
-#: separated by ``:``. Never a system directory, a relative path or an empty entry (the current directory).
+#: separated by ``:``. Never a system directory, a relative path, an empty entry (the current directory) or a
+#: ``.`` or ``..`` component. Matched with ``fullmatch``, so a final line feed is refused as well.
 _LIBRARY_PATH = re.compile(
-    r"^(?:/assets|/env)(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*"
-    r"(?::(?:/assets|/env)(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*){0,7}$"
+    r"^(?:/assets|/env)(?:/(?!\.{1,2}(?:[/:]|$))[A-Za-z0-9._+-]+)*"
+    r"(?::(?:/assets|/env)(?:/(?!\.{1,2}(?:[/:]|$))[A-Za-z0-9._+-]+)*){0,7}$"
 )
 #: Printable ASCII, spaces allowed, ``$`` and backtick excluded. No tab, newline or other whitespace.
 _RUN_ENV_VALUE = re.compile(r"^[ -#%-_a-~]{0,256}$")
@@ -396,7 +397,7 @@ def _check_run_env(environment: Mapping[str, Any], problems: list[str]) -> None:
         elif key == "LD_LIBRARY_PATH" and not _LIBRARY_PATH.fullmatch(value):
             problems.append(
                 "environment.run_env LD_LIBRARY_PATH must be one to eight absolute directories under /assets or "
-                "/env, separated by ':' (no system directory, no relative or empty entry)"
+                "/env, separated by ':' (no system directory, no relative or empty entry, no '.' or '..' component)"
             )
 
 
