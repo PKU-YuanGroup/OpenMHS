@@ -2238,15 +2238,18 @@ class GymnasiumBridge(Bridge):
             # ``str`` copy of that name, so no key object (or a ``str``
             # subclass a key's ``__str__`` returned) is ever compared.
             out: dict[str, Any] = {}
-            first: dict[str, Any] = {}
+            first: dict[str, bool] = {}
             described: dict[str, list[int]] = {}
             mixed: set[str] = set()
             for key in value:
                 name = str(key)
                 plain = _exact_str(name)
-                earlier = first.setdefault(plain, name)
-                if (plain not in mixed and earlier is not name
-                        and (type(earlier) is not str or type(name) is not str)):
+                # ``first`` remembers, per spelling, whether every published
+                # name so far was an exact ``str`` (it keeps no name object).
+                exact = type(name) is str
+                earlier = first.get(plain)
+                first[plain] = exact if earlier is None else (earlier and exact)
+                if plain not in mixed and earlier is not None and not (earlier and exact):
                     # A spelling shared by published keys that are not all
                     # exact strings may stand for two entries of the document.
                     # No node under it is a frame field's: what was described
@@ -2257,6 +2260,10 @@ class GymnasiumBridge(Bridge):
                 mark = len(capture) if capture is not None else 0
                 out[name] = self._observation_json(
                     value[key], space.spaces.get(key), step, describe=describe, capture=capture)
+                # Like the comprehension on main, hold no reference to the
+                # converted name past its insertion: a name the dict did not
+                # keep is released here, before the next entry is evaluated.
+                del name, earlier
                 if capture is not None and len(capture) > mark:
                     described.setdefault(plain, []).extend(list(capture)[mark:])
             return out
