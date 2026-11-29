@@ -36,6 +36,7 @@ from mhs.simenv import (
     list_environments,
     plan,
     remove,
+    lfs_stores,
 )
 from tests.core.test_sim_lock import REPO
 from tests.core.test_simenv import _Case, _Runner, _command, _envs, _has, _mounts, _tar
@@ -370,13 +371,17 @@ class FetchTests(unittest.TestCase):
         with self.assertRaises(SimError):
             _HttpsOnlyRedirect().redirect_request(request, None, 302, "Found", {}, "http://evil.example/x")
 
-    def test_the_batch_body_and_a_cache_hit(self) -> None:
-        data = b"mesh"
+    def _lfs_tree(self, data: bytes = b"mesh") -> tuple[Path, Path, str]:
         oid = _sha(data)
         tree = self.root / "src"
         tree.mkdir()
         pointer = tree / "mesh.bin"
         pointer.write_bytes(_pointer(oid, len(data)))
+        return tree, pointer, oid
+
+    def test_the_batch_body_of_a_cache_miss(self) -> None:
+        data = b"mesh"
+        tree, pointer, oid = self._lfs_tree(data)
         posts: list[dict] = []
 
         def post(url: str, payload: dict, *, headers: dict, max_bytes: int) -> dict:
@@ -386,15 +391,14 @@ class FetchTests(unittest.TestCase):
                 "download": {"href": "https://example.com/lfs/" + obj["oid"], "header": {"Authorization": "x"}}}}]}
 
         def fetch(url: str, dest: Path, *, sha256: str, max_bytes: int, headers: dict | None = None) -> None:
-            raise AssertionError(f"cache miss downloaded {url}")
+            self.assertEqual((url, sha256, headers), ("https://example.com/lfs/" + oid, oid, {"Authorization": "x"}))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
 
-        cache = self.root / "cache"
-        cached = cache / oid[:2] / oid
-        cached.parent.mkdir(parents=True)
-        cached.write_bytes(data)
         with patch("mhs.simenv._post_json", post), patch("mhs.simenv.fetch_url", fetch):
-            result = fetch_lfs(tree, REPO_URL + ".git", cache, max_bytes=100)
+            result = fetch_lfs(tree, REPO_URL + ".git", self.root / "cache", max_bytes=100)
         self.assertEqual(result, {"objects": 1, "bytes": len(data)})
+        self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0]["url"], REPO_URL + ".git/info/lfs/objects/batch")
         self.assertEqual(posts[0]["payload"], {
             "operation": "download", "transfers": ["basic"], "objects": [{"oid": oid, "size": len(data)}],
@@ -403,7 +407,63 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(posts[0]["headers"]["Content-Type"], "application/vnd.git-lfs+json")
         self.assertEqual(pointer.read_bytes(), data)
         self.assertFalse(pointer.is_symlink())
-        self.assertFalse(os.path.samefile(pointer, cached))
+
+    def _no_network(self):
+        def post(url: str, payload: dict, *, headers: dict, max_bytes: int) -> dict:
+            raise AssertionError(f"the LFS server was contacted: {url}")
+
+        def fetch(url: str, dest: Path, *, sha256: str, max_bytes: int, headers: dict | None = None) -> None:
+            raise AssertionError(f"an object was downloaded: {url}")
+
+        return patch("mhs.simenv._post_json", post), patch("mhs.simenv.fetch_url", fetch)
+
+    def test_a_cache_hit_contacts_no_server(self) -> None:
+        data = b"mesh"
+        tree, pointer, oid = self._lfs_tree(data)
+        cache = self.root / "cache"
+        cached = cache / oid[:2] / oid
+        cached.parent.mkdir(parents=True)
+        cached.write_bytes(data)
+        post, fetch = self._no_network()
+        with post, fetch:
+            result = fetch_lfs(tree, REPO_URL + ".git", cache, max_bytes=100)
+        self.assertEqual(result, {"objects": 1, "bytes": len(data)})
+        self.assertEqual(pointer.read_bytes(), data)
+        self.assertFalse(os.path.samefile(pointer, cached))                 # a copy: the tree is mounted elsewhere
+
+    def test_an_object_in_the_clone_s_own_store_needs_no_download(self) -> None:
+        data = b"mesh"
+        tree, pointer, oid = self._lfs_tree(data)
+        store = self.root / "clone" / ".git" / "lfs" / "objects"
+        local = store / oid[:2] / oid[2:4] / oid
+        local.parent.mkdir(parents=True)
+        local.write_bytes(data)
+        post, fetch = self._no_network()
+        with post, fetch:
+            result = fetch_lfs(tree, REPO_URL, self.root / "cache", max_bytes=100, local_stores=[store])
+        self.assertEqual(result, {"objects": 1, "bytes": len(data)})
+        self.assertEqual(pointer.read_bytes(), data)
+        self.assertEqual(local.read_bytes(), data)                       # the store is read, never changed
+        self.assertEqual(lfs_stores(self.root / "clone"), [store])
+
+    def test_a_store_object_with_a_wrong_digest_is_not_used(self) -> None:
+        data = b"mesh"
+        tree, pointer, oid = self._lfs_tree(data)
+        store = self.root / "clone" / ".git" / "lfs" / "objects"
+        local = store / oid[:2] / oid[2:4] / oid
+        local.parent.mkdir(parents=True)
+        local.write_bytes(b"mesX")                                       # same size, other content
+        asked: list[str] = []
+
+        def post(url: str, payload: dict, *, headers: dict, max_bytes: int) -> dict:
+            asked.append(url)
+            raise SimError("offline")
+
+        with patch("mhs.simenv._post_json", post):
+            with self.assertRaises(SimError):
+                fetch_lfs(tree, REPO_URL, self.root / "cache", max_bytes=100, local_stores=[store])
+        self.assertEqual(len(asked), 1)                                  # the bad copy sent the fetch to the server
+        self.assertEqual(pointer.read_bytes(), _pointer(oid, len(data)))  # and the pointer is untouched
 
     def test_one_hundred_and_one_pointers_are_two_batches(self) -> None:
         tree = self.root / "src"
