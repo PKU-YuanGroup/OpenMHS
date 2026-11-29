@@ -1429,7 +1429,10 @@ class RosBridge(Bridge):
                    deadline, context, epoch, actuation=True)
         if spec.get("then") is not None:
             return self._after_publication(spec["then"], context, epoch)
-        return {"published": True, "confirmed": False}
+        # ``message`` is the payload that was transmitted. A result map may read it (``message.linear.x``).
+        # ``call`` drops it when the command declares no result, so an unmapped receipt stays
+        # ``{published, confirmed}`` and still satisfies an output contract that forbids other properties.
+        return {"published": True, "confirmed": False, "message": payload}
 
     def _after_publication(self, then: Mapping[str, Any], context: BridgeContext, epoch: int | None) -> dict[str, Any]:
         """Run the stages of a publish-then-step command once its publication was transmitted.
@@ -1594,6 +1597,9 @@ class RosBridge(Bridge):
                     return output
                 if spec["result"] is not None:
                     return jsonable(spec["result"].map(raw))
+                if (spec["kind"] == "topic" and spec["operation"] == "publish" and isinstance(raw, Mapping)
+                        and set(raw) == {"published", "confirmed", "message"}):
+                    return {"published": raw["published"], "confirmed": raw["confirmed"]}
                 return raw if spec["kind"] == "topic" else {}
             except (MappingError, UnitError, TypeError, ValueError) as exc:
                 if spec.get("then") is not None:

@@ -21,7 +21,7 @@ SIM_VIEW = {"actions": [{"limit": {"min": 0, "max": 512}}], "name": "x"}
 LIVE = object()
 
 
-def _render(directory, *, cls=None, instance=None):  # the shape of package.reference_documents
+def _render(directory, *, cls=None, instance=None, live=False):  # the shape of package.reference_documents
     view = SIM_VIEW if instance is LIVE else FAKE_VIEW
     return json.dumps(view).encode() + b"\n", "# reference\n"
 

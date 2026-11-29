@@ -54,7 +54,7 @@ change between versions.
 | `discover` | list endpoints from `MHS_ENDPOINTS` and `~/.mhs/endpoints.json` and probe them |
 | `conform <dir>` / `conform -e URL [--token-file FILE]` | run the conformance suite; prints the failing and the capping test ids |
 | `registry` | query a local registry index |
-| `sim plan` / `sim build` / `sim serve` / `sim list` / `sim rm` | build and serve a simulator package on the upstream its `sim.lock.json` records ([sim-environments.md](sim-environments.md)) |
+| `sim plan` / `sim build` / `sim serve` / `sim list` / `sim rm` / `sim record` | build and serve a simulator package on the upstream its `sim.lock.json` records, including a ROS 2 graph ([sim-environments.md](sim-environments.md)) |
 | `version` | SDK, specification and protocol versions |
 
 `safety` is the deprecated spelling of `status`, `estop` and `reset`.
@@ -113,6 +113,9 @@ python3 -m mhs serve lab --port 7401                                # a referenc
 | `--arm` | operator decision: arm hardware actuation; without it hardware commands are refused with `MHS.AUTH.HARDWARE_DISABLED` |
 | `--state-dir DIR` | keep the e-stop latch, the evidence chain and the command journal across restarts |
 | `--site-limits FILE` | the operator overlay; it can only narrow limits |
+| `--simulation-deployment FILE` | `sim.deployment.json` of a simulated `RosDriver`, together with `--backend sim` and `--simulation-endpoint` |
+| `--simulation-endpoint URL` | rosbridge WebSocket URL (`ws://HOST:PORT`); on `serve` and `conform`, a host that is not loopback needs `--allow-remote-sim` |
+| `--allow-remote-sim` | `serve` and `conform` only: allow a simulation endpoint whose host is not loopback. The acceptance gate does not take this flag |
 | `--stdio` / `--port N` / `--mcp` | the transport (default: HTTP on port 7400; `--port 0` picks a free port) |
 | `--host H` | HTTP bind address; anything but loopback needs `--token-file` |
 | `--token-file FILE` | HTTP: clients must present this bearer token (principal kind `agent`) |
@@ -128,7 +131,7 @@ to stderr for `--stdio`. SIGTERM and Ctrl-C close the endpoint cleanly.
 
 ## Serving a recorded simulator
 
-`mhs sim` rebuilds the environment in a package's `sim.lock.json` and serves that package on the real upstream. `plan` only prints the container arguments. `build` installs with a network and runs the gate with none. `serve` is the endpoint, on stdio or as an MCP server, and it publishes no port. The full account of images, mounts and run settings is [sim-environments.md](sim-environments.md). A record may also name software Vulkan (`graphics`), git-lfs objects (`lfs`) and remote files (`assets`); `build` downloads those on the host, and `build --max-lfs-bytes` / `build --max-asset-bytes` cap the totals before any download.
+`mhs sim` rebuilds the environment in a package's `sim.lock.json` and serves that package on the real upstream. `plan` only prints the container arguments (`--lock FILE` plans a draft or another record). `build` installs with a network and runs the gate with none. `serve` is the endpoint, on stdio or as an MCP server, and it publishes no port. `record --draft FILE` writes the first `sim.lock.json` and only after the gate passes. A record with `environment.ros` builds a ROS 2 Humble or Jazzy graph (ROS 1 Noetic is out of scope: Python 3.8) and checks it through rosbridge on `127.0.0.1`. The full account of images, mounts and run settings is [sim-environments.md](sim-environments.md). A record may also name software Vulkan (`graphics`), git-lfs objects (`lfs`) and remote files (`assets`); `build` downloads those on the host, and `build --max-lfs-bytes` / `build --max-asset-bytes` cap the totals before any download.
 
 ```bash
 python3 -m mhs sim build robots/huggingface__gym-pusht
@@ -193,9 +196,15 @@ python3 -m mhs conform MHS/sdk/examples/thermostat --level CL3
 python3 -m mhs conform MHS/sdk/examples/thermostat --level CL4    # exit 5: capped at CL3 by FID-016, FID-025
 ```
 
-`conform` runs a driver directory in process on its fake backend (`--backend
-sim` for a simulator); `-e URL`, `--command CMD` and `--reference NAME` are
-the other subjects. It prints the failing tests and the tests that cap the
+`mhs conform` takes the same `--simulation-deployment`, `--simulation-endpoint`
+and `--allow-remote-sim` pair as `serve`, with `--backend sim` and a driver
+directory. `mhs driver check` takes the deployment and the endpoint with
+`--backend sim`, and it is loopback-only: it does not accept `--allow-remote-sim`.
+An empty string for either option is a usage error, on `serve` and on `conform`.
+`conform` runs a driver directory in
+process on its fake backend (`--backend sim` for a simulator); `-e URL`,
+`--command CMD` and `--reference NAME` are the other subjects. The simulation
+pair applies to the directory subject. `conform` prints the failing tests and the tests that cap the
 level; `-o report.json` saves the report. On hardware or hybrid devices,
 actuating tests need the operator's `--allow-actuation`. Over `-e` or
 `--command` the negative tests (commands the endpoint must refuse) are also

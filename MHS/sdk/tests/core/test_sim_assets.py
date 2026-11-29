@@ -10,13 +10,17 @@ import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tarfile
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 from urllib.request import Request
 
+from mhs.market import drivers_root
 from mhs.schema import default_store
 from mhs.sim_lock import check_record
 from mhs.simenv import (
@@ -342,15 +346,79 @@ class PlannerTests(_Case):
                 else:
                     self.assertNotIn(key, planned, str(path))
             with_lfs += "lfs" in declared
+            # A record without environment.ros keeps the plan it had: no workspace step and no ROS image.
+            self.assertNotIn("ros", planned, str(path))
+            self.assertNotIn("workspace", planned, str(path))
+            self.assertNotIn("FROM ros:", planned["image"]["dockerfile"])
             if "lfs" in declared or "assets" in declared:
                 self.assertTrue(path_keys <= set(planned["paths"]), str(path))
                 continue
             self.assertEqual(set(planned["paths"]), path_keys, str(path))
             self.assertIn("slim-bookworm", planned["image"]["dockerfile"])
+            self.assertIn("/env/bin/python", _command(planned["gate"]["argv"]))
             self.assertNotIn("-vulkan-", planned["image"]["tag"])
             self.assertNotIn("XDG_RUNTIME_DIR", _envs(planned["gate"]["argv"]))
             self.assertTrue(_has(planned["gate"]["argv"], "--network", "none"))
             self.assertTrue(_has(planned["serve"]["argv"], "--network", "none"))
+        self.assertFalse(home.exists())
+
+    def test_shipped_plans_match_the_head_planner_byte_for_byte(self) -> None:
+        """The plans of the records shipped at HEAD, compared with that commit's planner.
+
+        The baseline is produced in this test by ``git archive HEAD``. Nothing is checked out.
+        """
+        locks = sorted(str(path) for path in (REPO / "MHS" / "drivers").rglob("sim.lock.json"))
+        self.assertGreaterEqual(len(locks), 136)
+        home = self.home / "unused-head"
+        current = {
+            path: json.dumps(plan(Path(path).parent, home=home), sort_keys=True, separators=(",", ":"))
+            for path in locks
+        }
+        script = (
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "from mhs.simenv import plan\n"
+            "home, listing, dest = sys.argv[1:]\n"
+            "out = {}\n"
+            "for path in Path(listing).read_text(encoding='utf-8').splitlines():\n"
+            "    if not path:\n"
+            "        continue\n"
+            "    out[path] = json.dumps(plan(Path(path).parent, home=home), sort_keys=True, "
+            "separators=(',', ':'))\n"
+            "Path(dest).write_text(json.dumps(out), encoding='utf-8')\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = subprocess.run(
+                ["git", "archive", "HEAD", "MHS/sdk/src/mhs", "MHS/schema", "MHS/spec"],
+                cwd=REPO, check=False, capture_output=True,
+            )
+            self.assertEqual(archive.returncode, 0, archive.stderr.decode("utf-8", "replace")[-2000:])
+            extracted = subprocess.run(["tar", "-x"], cwd=root, input=archive.stdout, check=False, capture_output=True)
+            self.assertEqual(extracted.returncode, 0, extracted.stderr.decode("utf-8", "replace")[-2000:])
+            listing = root / "locks.txt"
+            listing.write_text("\n".join(locks) + "\n", encoding="utf-8")
+            planner = root / "plan_head.py"
+            planner.write_text(script, encoding="utf-8")
+            dest = root / "plans.json"
+            env = os.environ.copy()
+            env.pop("MHS_SCHEMA_DIR", None)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            env["PYTHONPATH"] = str(root / "MHS" / "sdk" / "src")
+            # The archive has no MHS/drivers. The package id is relative to that directory, so the
+            # archived planner must be pointed at this checkout or every mount path differs.
+            drivers = drivers_root()
+            if drivers is not None:
+                env["MHS_DRIVERS"] = str(drivers)
+            done = subprocess.run(
+                [sys.executable, str(planner), str(home), str(listing), str(dest)],
+                cwd=root, env=env, check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(done.returncode, 0, (done.stderr or "")[-4000:] + (done.stdout or "")[-1000:])
+            head_plans = json.loads(dest.read_text(encoding="utf-8"))
+        self.assertEqual(set(head_plans), set(current))
+        for path, blob in current.items():
+            self.assertEqual(head_plans[path], blob, path)
         self.assertFalse(home.exists())
 
 

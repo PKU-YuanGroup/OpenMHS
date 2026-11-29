@@ -113,6 +113,23 @@ class FreshnessTests(unittest.TestCase):
         d = self._with_record(status="blocked")
         self.assertIn("RESULT.json does not say pass", staleness(d))
 
+    def test_a_record_without_a_deployment_digest_stays_fresh_when_the_file_appears(self) -> None:
+        d = self._with_record()
+        (d / "sim.deployment.json").write_text("{}\n", encoding="utf-8")
+        self.assertEqual(staleness(d), [])
+        self.assertIsNotNone(market_sim(d))
+
+    def test_a_changed_deployment_file_makes_a_recorded_digest_stale(self) -> None:
+        d = self._with_record()
+        (d / "sim.deployment.json").write_bytes(b'{"v":1}\n')
+        lock = copy.deepcopy(RECORD)
+        lock["deployment_digest"] = "sha256:" + "a" * 64
+        (d / SIM_LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
+        self.assertIn("sim.deployment.json changed since this record; the environment is stale", staleness(d))
+        (d / "sim.deployment.json").write_bytes(b"")
+        # A dangling replacement is a different digest. The absent key above is what stays fresh.
+        self.assertTrue(any("sim.deployment.json changed" in item for item in staleness(d)))
+
 
 class GateAndMarketTests(unittest.TestCase):
     def setUp(self) -> None:

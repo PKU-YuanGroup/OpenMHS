@@ -1,0 +1,53 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:humble-ros-base",
+    "python": "3.10",
+    "system_packages": [
+      "ros-humble-turtlebot3-msgs",
+      "ros-humble-robot-state-publisher",
+      "ros-humble-tf2",
+      "ros-humble-tf2-msgs",
+      "ros-humble-nav-msgs",
+      "ros-humble-sensor-msgs",
+      "ros-humble-geometry-msgs"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "ros": {
+      "distro": "humble",
+      "packages": [
+        "turtlebot3_fake_node"
+      ],
+      "processes": [
+        [
+          "ros2",
+          "run",
+          "turtlebot3_fake_node",
+          "turtlebot3_fake_node",
+          "--ros-args",
+          "--params-file",
+          "{src}/turtlebot3_fake_node/param/burger.yaml"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/odom"
+        ],
+        "timeout_s": 30
+      }
+    }
+  },
+  "upstream": {
+    "commit": "9be186fb03d84ed4f293e5c0db71d8c05bbc91f3"
+  },
+  "notes": "Humble only. ROS 1 Noetic is out of scope (Python 3.8). The node is started with ros2 run and the burger parameter file; the package launch file needs turtlebot3_gazebo. The record is a draft until mhs sim record writes sim.lock.json after a passing gate."
+}

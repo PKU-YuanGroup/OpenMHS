@@ -78,6 +78,24 @@ class CustomDeviceTest(unittest.TestCase):
         self.assertEqual(unknown["error"]["mhs_code"], "MHS.CAPABILITY.UNKNOWN")
         self.assertEqual(self.client.read("world", device_id=self.device_id)["revision"], revision)
 
+    def test_volatile_only_effect_does_not_advance_the_revision(self):
+        # PROTO-023: hash_exclusions stay applied on a partial read, and a command whose only effect is on
+        # an excluded field does not advance the revision. state_hash_after matches the next full read.
+        before = self.client.read("world", device_id=self.device_id)
+        only = self.client.read("world", device_id=self.device_id, fields=["mono_ms"])
+        self.assertEqual(only["state_hash"], canonical.state_hash({}))
+        self.assertEqual(only["revision"], before["revision"])
+        both = self.client.read("world", device_id=self.device_id, fields=["tick", "mono_ms"])
+        self.assertEqual(both["state_hash"], canonical.state_hash({"tick": both["state"]["tick"]}))
+        receipt = self.client.invoke("x-cap.test.clock.v1", {}, device_id=self.device_id)
+        self.assertEqual(receipt["status"], "completed")
+        self.assertEqual(receipt["state_revision_after"], before["revision"])
+        after = self.client.read("world", device_id=self.device_id)
+        self.assertEqual(after["revision"], before["revision"])
+        self.assertEqual(receipt["state_hash_after"], after["state_hash"])
+        self.assertGreater(after["state"]["mono_ms"], before["state"]["mono_ms"])
+        self.assertEqual(after["state_hash"], before["state_hash"])
+
     def test_interlock_and_reset(self):
         opened = self.client.invoke(
             "cap.test.set_door.v1", {"state": "open"}, device_id=self.device_id

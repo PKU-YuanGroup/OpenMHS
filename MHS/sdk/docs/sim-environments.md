@@ -16,11 +16,15 @@ python3 -m mhs sim serve robots/huggingface__gym-pusht --stdio  # the endpoint, 
 python3 -m mhs sim serve robots/huggingface__gym-pusht --mcp    # the same endpoint as an MCP server
 python3 -m mhs sim list                                         # built environments
 python3 -m mhs sim rm    robots/huggingface__gym-pusht          # drop src, env and the build record
+python3 -m mhs sim plan  <package> --lock <draft>               # plan a draft that is not yet sim.lock.json
+python3 -m mhs sim record <package> --draft <draft>             # write sim.lock.json after a passing gate
 ```
 
 The package is what `mhs serve` accepts for a market package: an id such as `robots/huggingface__gym-pusht`, a unique name, or a driver directory.
 
-`plan` prints the image, the install script and the container arguments of install, the gate and `serve`. `--json` prints that plan as one JSON document. `plan` starts no process and writes nothing, and it does not need a container runtime or the upstream clone.
+`plan` prints the image, the install script and the container arguments of install, the gate and `serve`. `--json` prints that plan as one JSON document. `plan` starts no process and writes nothing, and it does not need a container runtime or the upstream clone. `--lock FILE` plans that file instead of `<package>/sim.lock.json`. The file may be a draft: `resolved`, `gate`, `fake_gate_digest` and `checked_at` are all present or all absent.
+
+`record <package> --draft FILE` builds from a draft exactly as `build` does. When the gate passes it writes `<package>/sim.lock.json` with the freeze list, the gate's stable digest, `RESULT.json`'s `gate.digest` as `fake_gate_digest`, and the UTC date. A failed gate leaves no record. An existing `sim.lock.json` is refused. The command is the first record of any simulator package, including one whose environment is only pip.
 
 `build` exports the pinned commit, installs it, and runs the gate. `serve` replaces this process with the serve container, so stdin, stdout and signals pass straight through. `--stdio` is the default. `--mcp` serves the MCP projection. Choose one.
 
@@ -40,6 +44,8 @@ A record with `checkout_name` gets the clone mounted a second time, read-only, a
 The export never runs git-lfs's smudge filter: `git archive` is called with the filter switched off, so every host exports the pointer files of the commit, and only a record with `lfs` gets them replaced. Without that the export held object contents on a host with git-lfs and the objects, pointer files on any other, and a missing object made the filter download into the clone.
 
 `serve --mcp` passes `--mcp` in place of `--stdio`. Nothing listens on a network port. The serve command never includes `--allow-hardware`, `--arm`, `-p` or `--publish`.
+
+A record with `environment.ros` inserts a workspace build before the install. That container has `--network none`. The install container is still the one with a network. The gate and `serve` stay on `--network none`. The ROS section below is that path.
 
 A record command `pip install ARGS` runs as `uv pip install --python /env/bin/python -c /constraints.txt ARGS`. Nothing else is run: a command that is not `pip install`, a pip option outside a short list (`-r`, `-e`, `-c`, `--no-build-isolation`, `--no-deps`, `--pre`, `--no-binary`, `--only-binary`), a URL and an absolute path are refused, so a record cannot point the installer at another index or outside the source tree. Each command's status is checked on its own; a failure fails the build. The install container also sets `UV_INDEX_STRATEGY=unsafe-best-match`.
 
@@ -61,7 +67,7 @@ When the record has `assets`, the gate and `serve` also mount `<home>/assets/<sl
 
 The image is `python:<minor>-slim-bookworm`, or `python:<minor>-slim-trixie` when `graphics` is `vulkan`. `<minor>` comes from `environment.python`; a patch version such as `3.10.12` uses `3.10`. `environment.system_packages` are installed with `apt-get install -y --no-install-recommends`, and the image then runs `pip install uv`. The image environment is `PYTHONDONTWRITEBYTECODE=1`, `PIP_DISABLE_PIP_VERSION_CHECK=1`, `UV_LINK_MODE=copy`, `MUJOCO_GL=osmesa`, `PYOPENGL_PLATFORM=osmesa`, `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`.
 
-The tag is `openmhs-sim:py<minor>`, then `-amd64` for a `linux/amd64` record, then `-vulkan` when `graphics` is `vulkan`, then `-x11` when the run needs a display, then 12 hex digits of the Dockerfile text. A changed package list is a different tag, and `build` builds the image when the tag is missing: `docker build` reads the Dockerfile on stdin and uses no build context. `--platform` on build and run is the record's `environment.platform`. A record without `graphics` keeps the tag it had before that field existed.
+The tag is `openmhs-sim:py<minor>`, then `-amd64` for a `linux/amd64` record, then `-vulkan` when `graphics` is `vulkan`, then `-x11` when the run needs a display, then 12 hex digits of the Dockerfile text. A changed package list is a different tag, and `build` builds the image when the tag is missing: `docker build` reads the Dockerfile on stdin and uses no build context. `--platform` on build and run is the record's `environment.platform`. A record without `graphics` keeps the tag it had before that field existed. A record with `environment.ros` uses a different image, described below, and its tag has no architecture suffix.
 
 The runtime is `docker`, or `--runtime NAME`, or `$MHS_SIM_RUNTIME` (for example `podman`). `build` and `serve` look it up with `PATH`. A missing runtime is an error that names `--runtime podman` and `MHS_SIM_RUNTIME`.
 
@@ -77,6 +83,48 @@ The runtime is `docker`, or `--runtime NAME`, or `$MHS_SIM_RUNTIME` (for example
 | `build_env` | Variables of the install, for a tree versioned by setuptools-scm, hatch-vcs or pbr. A key is `SETUPTOOLS_SCM_PRETEND_VERSION`, `SETUPTOOLS_SCM_PRETEND_VERSION_FOR_<DISTRIBUTION>` or `PBR_VERSION`. A value is a version string with no whitespace, at most 64 characters. `mhs sim` passes the field through and does not run `git describe` to invent one. |
 
 Records written before the fields existed keep the same facts in `notes`. Notes that contain `Xvfb` select a display. Notes that start with `the installed environment was writable during the gate` select a writable environment. Notes that contain `the source tree of the pinned commit is on PYTHONPATH` put the source on `PYTHONPATH`. When a field is present, including a false boolean, it wins.
+
+## A ROS 2 graph
+
+`environment.ros` records a ROS 2 graph that `mhs sim` builds and starts inside the containers, then checks through rosbridge. ROS 1 Noetic is out of scope: its interpreter is Python 3.8, and the gate runs on the interpreters of Humble and Jazzy.
+
+| Field | Meaning |
+|---|---|
+| `distro` | `humble` (Python 3.10) or `jazzy` (Python 3.12). |
+| `base_image` | `ros:<distro>-ros-base`. `python` is that distribution's interpreter and must agree (`3.10` or `3.10.x` for Humble, `3.12` or `3.12.x` for Jazzy). |
+| `system_packages` | Debian package names. They supply the colcon dependencies (`ros-<distro>-...` and plain names). |
+| `packages` | One to 32 colcon package names. |
+| `processes` | One to 8 commands. Each is an argv of at most 32 strings, each at most 512 characters. The entry script execs that argv literally. `if`, `FOO=bar` and `a;b` are legal arguments. A NUL byte is not an OS argument and is refused, and so is a word longer than 512 characters. |
+| `rosbridge.port` | The port rosbridge binds on `127.0.0.1`. |
+| `ready.topics` | One to 32 absolute topic names. |
+| `ready.timeout_s` | An integer from 1 to 300. |
+| `install` | Still a list of `pip install` commands, for what the gate itself needs (`websocket-client`, for example). |
+
+`graphics` and `display` cannot be combined with `ros`. An argv element may start with `{src}/` (the exported tree at `/src`) or `{ws}/` (the built workspace at `/env/ws`). Any other brace, a `..` component, or a path that leaves that root is refused. Nothing else is substituted.
+
+The image is `FROM ros:<distro>-ros-base`. It installs the record's `system_packages`, then `ros-<distro>-rosbridge-suite`, `python3-venv`, `python3-pip` and `python3-colcon-common-extensions`. `python3-pip` is there so the venv can run `python -m pip`. The image does not install uv. The tag is `openmhs-sim:ros-<distro>-<platform>-<12 hex of the Dockerfile>`, with `linux/arm64` written `linux-arm64` (a Docker tag cannot contain `/`). An image is reused only when that tag already exists, so a tag built for one platform is not reused for the other. A record without `environment.ros` keeps the tag it had (`openmhs-sim:py<minor>[-amd64][-vulkan][-x11]-<12 hex>`).
+
+`build` then does four things:
+
+1. Export the pinned commit, as every other record does.
+2. A container with `--network none` builds the workspace. `/src` is read-write (it is the export under the simulator home, never the clone) and `/env` is writable. The script sources `/opt/ros/<distro>/setup.sh` and execs `colcon build --merge-install --base-paths /src --install-base /env/ws --build-base /tmp/build --packages-up-to <packages>`. A missing dependency fails with colcon's own message.
+3. A container with a network creates `/env/venv` with `python3 -m venv --system-site-packages` and runs the record's pip commands under `/constraints.txt`, then freezes. The same pip restrictions apply.
+4. The gate container.
+
+The gate and `serve` containers are `--network none --read-only --tmpfs /tmp --init`, with `ROS_LOCALHOST_ONLY=1`, `ROS_LOG_DIR=/tmp/roslog` and `HOME=/tmp`. They mount the exported source read-only at `/src`. `mhs sim plan` prints a generated entry script, and `build` and `serve` write it under `<home>/build/` (`<slug>.ros-workspace.sh`, `<slug>.ros-gate.sh`, `<slug>.ros-serve.sh`) and mount that file read-only. The script saves descriptor 1 and points descriptor 1 at stderr, so its own lines and the ROS processes never write the protocol channel of `--stdio` or `--mcp`. Every child closes the saved descriptor before it execs. Each argv, including rosbridge and the final command, is written as octal into a file and exec'd from that file: no word of the record is in a position the shell parses. It sources `/opt/ros/<distro>/setup.sh` and `/env/ws/setup.sh` (nounset is off for those two lines, because the setup files read variables they have not set), starts every process in the background and starts rosbridge bound to `127.0.0.1` on the record's port. The starter closes the saved descriptor, drops standard input, output and error, execs the argv, waits for that process and writes its exit status. Any status written before the graph is ready, including status 0, fails at once. `kill -0` is checked as well, and an unreaped child still answers it, so the status file is what shows the exit. The TCP probe and `ros2 topic list` run under the deadline; a probe that is still running is killed, and a non-zero topic list is not ready. On that failure, or when the deadline passes, the script prints the tails of the process logs to stderr and exits 3. It then restores descriptor 1, closes the saved descriptor, and execs `/env/venv/bin/python -m mhs.driver check <dir> --backend sim --simulation-deployment <dir>/sim.deployment.json --simulation-endpoint ws://127.0.0.1:<port> ...`, or the `mhs serve` form of that command. The container publishes no port and never passes `--allow-hardware`.
+
+The gate child allows loopback and refuses every other host, so the endpoint inside the container is `127.0.0.1`. `--allow-remote-sim` is for `mhs serve` and `mhs conform` outside that child. `mhs driver check` does not accept it.
+
+`plan`, `list`, `rm` and the digest check are the same as for any other record. When the lock has `deployment_digest`, staleness compares it with the bytes of `sim.deployment.json`; a difference makes `build` and `serve` refuse with `sim.deployment.json changed since this record; the environment is stale`. A lock that has no `deployment_digest` stays fresh when that file appears. `record` writes the digest when the package has the file. `rm` also deletes the three entry scripts. The interpreter a ROS build must leave behind is `/env/venv/bin/python`.
+
+The pilot draft is `MHS/drivers/robots/robotis-git__turtlebot3_simulations/sim.lock.draft.json` (Humble, `turtlebot3_fake_node`, ready topic `/odom`). It becomes a record only after:
+
+```bash
+python3 -m mhs sim record MHS/drivers/robots/robotis-git__turtlebot3_simulations \
+  --draft MHS/drivers/robots/robotis-git__turtlebot3_simulations/sim.lock.draft.json
+```
+
+`record` refuses any existing `sim.lock.json`, including a dangling symlink, and creates the file with an exclusive create so a name that appears during the build is left untouched. It also refuses, before any container, when the draft's `upstream.commit` is not the card's pin or when `RESULT.json` does not say pass with a `sha256:` digest. Both are checked again immediately before the write.
 
 ## Vulkan, git-lfs and assets
 
@@ -101,7 +149,8 @@ The home directory is `$MHS_SIM_HOME`, or `~/.mhs/sim`. `--home` overrides it.
 | Path | What it holds |
 |---|---|
 | `src/<slug>/` | `git archive` of `upstream.commit`, plus every git submodule the clone has checked out at its gitlink, two levels deep. git-lfs pointers are replaced when the record has `lfs` |
-| `env/<slug>/` | the virtual environment the install created |
+| `env/<slug>/` | the virtual environment the install created (`bin/python`, or `venv/bin/python` for a ROS record) |
+| `build/<slug>.ros-workspace.sh`, `build/<slug>.ros-gate.sh`, `build/<slug>.ros-serve.sh` | the ROS entry scripts, when the record has `environment.ros` |
 | `assets/<slug>/` | files named by `environment.assets`, rebuilt from the asset cache |
 | `state/<slug>/` | the default state directory of `serve`: the e-stop latch and the evidence chain |
 | `cache/uv/` | the uv download cache, shared by every package |
@@ -109,7 +158,7 @@ The home directory is `$MHS_SIM_HOME`, or `~/.mhs/sim`. `--home` overrides it.
 | `cache/assets/` | asset bytes, shared, one file per sha256 |
 | `build/<slug>.json` | the build record: record digest, image tag, upstream commit, gate result and time |
 
-`<slug>` is the package id with `/` replaced by `__`. A failed step leaves `build/<slug>.json` with `ok: false` and the path of the log. `build` reuses an environment only when that file says ok for the current record digest, the current image and the current commit, and `env/<slug>/bin/python` is present. `--rebuild` discards `src` and `env` and starts again. A build for a different record digest, image or commit does the same. The state directory is left in place.
+`<slug>` is the package id with `/` replaced by `__`. A failed step leaves `build/<slug>.json` with `ok: false` and the path of the log. `build` reuses an environment only when that file says ok for the current record digest, the current image and the current commit, and the interpreter is present (`env/<slug>/bin/python`, or `env/<slug>/venv/bin/python` for a ROS record). `--rebuild` discards `src` and `env` and starts again. A build for a different record digest, image or commit does the same. The state directory is left in place.
 
 The gate reads the clone at `<root>/<local_path>`. `build` needs that clone to be a directory at the pinned commit. A tracked file of the clone that differs from that commit is reported as a warning and does not stop the build: the export is `git archive` of the commit, and the gate decides about the paths the package reads. A link of the upstream tree that points to an absolute path or above the tree's root is left out of the export and reported. When the directory is missing, `build` stops and prints:
 
@@ -121,7 +170,7 @@ python3 tools/fetch_clone.py <package dir>
 
 `list` prints each built environment, its record digest, and whether that digest is still the package's record. `--json` prints `{"environments": [...]}`. A row carries `graphics` (`vulkan` or null), `assets` (`in_place`, `bytes`) and `lfs` (`in_place`, `bytes`). `bytes` is the total the record declares. `in_place` is true when those files are on disk: each asset path is a file, or a directory when `unpack` is set, and a recorded lfs tree has no pointer files left. A row also carries the staleness reasons when the package is still on disk.
 
-`rm <package>` removes that package's `src`, `env`, `assets/<slug>` and build record (the JSON file, the log and the constraints file). It does not remove the state directory, and it does not remove `cache/lfs` or `cache/assets`. The command says so: the state directory holds the e-stop latch and the evidence chain, and the caches hold downloaded objects. Removing either is a separate decision. If the package directory is already gone, `rm` still removes an environment whose slug is that package id.
+`rm <package>` removes that package's `src`, `env`, `assets/<slug>` and build record (the JSON file, the log, the constraints file and, for a ROS record, the three entry scripts). It does not remove the state directory, and it does not remove `cache/lfs` or `cache/assets`. The command says so: the state directory holds the e-stop latch and the evidence chain, and the caches hold downloaded objects. Removing either is a separate decision. If the package directory is already gone, `rm` still removes an environment whose slug is that package id.
 
 ## Using the endpoint
 

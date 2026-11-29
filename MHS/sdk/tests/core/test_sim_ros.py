@@ -1,0 +1,1103 @@
+"""A ROS 2 graph through ``mhs sim``, and the deployment file the gate and the endpoint accept.
+
+No test starts a container, uses a network or needs ROS. Process starts go through ``mhs.simenv.start_process``.
+The entry script is the exception: it is run with ``sh`` against stub ``ros2``, ``colcon`` and ``python3``
+executables, because that is the script the container runs.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import shlex
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stderr
+from datetime import datetime, timezone
+from io import StringIO
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+from mhs.cli import main
+from mhs.driver.behaviour import BehaviourRun, live_transport_warnings
+from mhs.driver.check import CheckUsageError, Gate, _Context, _g1, _g4, run_check, run_check_isolated
+from mhs.driver.ros_check import ros_traffic_gap
+from mhs.driver.loader import driver_class
+from mhs.schema import default_store
+from mhs.sim_deployment import DeploymentUsage, coverage_problems, require_pair, simulation_mapping
+from mhs.sim_lock import check_record, deployment_file_digest, expand_ros_word, staleness
+from mhs.simenv import (
+    SimError,
+    SimUsage,
+    build,
+    format_plan,
+    plan,
+    record,
+    record_digest,
+    ros_entry_script,
+    ros_image_tag,
+    ros_workspace_script,
+    serve,
+)
+from tests.core.test_sim_lock import COMMIT, DIGEST, REPO
+from tests.core.test_simenv import _Case, _Runner, _command, _envs, _has
+
+PILOT = REPO / "MHS" / "drivers" / "robots" / "robotis-git__turtlebot3_simulations"
+THERMOSTAT = REPO / "MHS" / "sdk" / "examples" / "thermostat"
+DEPLOYMENT_SCHEMA = "sim-deployment.schema.json"
+LOCK_SCHEMA = "sim-lock.schema.json"
+_LIVE = "not applicable on a live deployment"
+
+_ROS = {
+    "distro": "humble",
+    "packages": ["turtlebot3_fake_node"],
+    "processes": [[
+        "ros2", "run", "turtlebot3_fake_node", "turtlebot3_fake_node",
+        "--ros-args", "--params-file", "{src}/turtlebot3_fake_node/param/burger.yaml",
+    ]],
+    "rosbridge": {"port": 9090},
+    "ready": {"topics": ["/odom"], "timeout_s": 30},
+}
+
+
+def _full_lock(ros: dict[str, Any] | None = None, **environment: Any) -> dict[str, Any]:
+    body = {
+        "openmhs": "0.9",
+        "backend": "sim",
+        "environment": {
+            "platform": "linux/arm64",
+            "base_image": "ros:humble-ros-base",
+            "python": "3.10",
+            "system_packages": ["ros-humble-nav-msgs"],
+            "install": ["pip install websocket-client"],
+            "constraints": ["websocket-client<2"],
+            "resolved": ["websocket-client==1.8.0"],
+            "ros": copy.deepcopy(ros if ros is not None else _ROS),
+        },
+        "upstream": {"commit": COMMIT},
+        "gate": {"sdk_version": "0.9.0.dev0", "digest": "sha256:" + "c" * 64,
+                 "evidence_state": "contract_checked", "warnings": []},
+        "fake_gate_digest": DIGEST,
+        "checked_at": "2026-11-17",
+    }
+    body["environment"].update(environment)
+    return body
+
+
+def _pilot_deployment() -> dict[str, Any]:
+    return json.loads((PILOT / "sim.deployment.json").read_text(encoding="utf-8"))
+
+
+def _write_json(path: Path, document: Any) -> None:
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def _executable(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+def _octal(word: str) -> str:
+    """The octal body the entry script writes, so no byte of ``word`` is shell syntax."""
+    return "".join(f"\\{ord(char):03o}" for char in word)
+
+
+def _shell() -> str:
+    """The container's shell is dash. Use it when this host has it; otherwise ``sh``."""
+    return shutil.which("dash") or "sh"
+
+
+class DeploymentSchemaTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = default_store()
+        self.document = _pilot_deployment()
+
+    def test_the_pilot_file_validates_and_the_mapping_drops_provenance(self) -> None:
+        self.assertEqual(self.store.validate(self.document, DEPLOYMENT_SCHEMA), [])
+        self.assertEqual(coverage_problems(self.document), [])
+        mapping = simulation_mapping(self.document, "ws://127.0.0.1:9090")
+        self.assertEqual(set(mapping), {"endpoint", "deployment_id", "fidelity", "estop_confirmation"})
+        self.assertNotIn("provenance", mapping)
+        self.assertEqual(mapping["deployment_id"], "turtlebot3-fake")
+        self.assertEqual(mapping["fidelity"]["timestep_ms"], 10)
+
+    def test_structural_refusals(self) -> None:
+        cases = {
+            "endpoint": {**self.document, "endpoint": "ws://127.0.0.1:9090"},
+            "no deployment id": {key: value for key, value in self.document.items() if key != "deployment_id"},
+            "bad id": {**self.document, "deployment_id": "/sim"},
+            "empty gaps": self._fidelity(gaps=[]),
+            "no provenance": {key: value for key, value in self.document.items() if key != "provenance"},
+            "citation without a ref": self._cite("engine", {"source": "upstream_code"}),
+            "operator citation without a reason": self._cite("engine", {"source": "operator_required"}),
+        }
+        for name, document in cases.items():
+            self.assertNotEqual(self.store.validate(document, DEPLOYMENT_SCHEMA), [], name)
+
+    def test_every_set_member_needs_a_citation_and_a_spare_citation_is_refused(self) -> None:
+        missing = copy.deepcopy(self.document)
+        del missing["provenance"]["thresholds"]["rest_x"]
+        problems = coverage_problems(missing)
+        self.assertTrue(any("rest_x" in item for item in problems), problems)
+        spare = copy.deepcopy(self.document)
+        spare["provenance"]["fidelity"]["authority"] = {
+            "source": "operator_required", "reason": "the file does not set authority",
+        }
+        problems = coverage_problems(spare)
+        self.assertTrue(any("authority" in item for item in problems), problems)
+        bound = copy.deepcopy(self.document)
+        bound["estop_confirmation"]["consecutive"] = 5
+        problems = coverage_problems(bound)
+        self.assertTrue(any("consecutive" in item for item in problems), problems)
+
+    def _fidelity(self, **change: Any) -> dict[str, Any]:
+        document = copy.deepcopy(self.document)
+        document["fidelity"].update(change)
+        return document
+
+    def _cite(self, name: str, citation: dict[str, Any]) -> dict[str, Any]:
+        document = copy.deepcopy(self.document)
+        document["provenance"]["fidelity"][name] = citation
+        return document
+
+
+class DeploymentOptionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.file = Path(self.tmp.name) / "sim.deployment.json"
+        _write_json(self.file, _pilot_deployment())
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_both_options_or_neither(self) -> None:
+        self.assertIsNone(require_pair(None, None, backend="fake", allow_remote=False))
+        with self.assertRaises(DeploymentUsage) as caught:
+            require_pair(str(self.file), None, backend="sim", allow_remote=False)
+        self.assertIn("together", str(caught.exception))
+        with self.assertRaises(DeploymentUsage) as caught:
+            require_pair(None, "ws://127.0.0.1:9090", backend="sim", allow_remote=False)
+        self.assertIn("together", str(caught.exception))
+        with self.assertRaises(DeploymentUsage) as caught:
+            require_pair(None, None, backend="sim", allow_remote=True)
+        self.assertIn("--allow-remote-sim", str(caught.exception))
+        for deployment, endpoint in (("", "ws://127.0.0.1:9090"), (str(self.file), ""), ("", "")):
+            with self.assertRaises(DeploymentUsage) as caught:
+                require_pair(deployment, endpoint, backend="sim", allow_remote=False)
+            self.assertIn("non-empty", str(caught.exception))
+
+    def test_backend_host_and_url(self) -> None:
+        with self.assertRaises(DeploymentUsage) as caught:
+            require_pair(str(self.file), "ws://127.0.0.1:9090", backend="fake", allow_remote=False)
+        self.assertIn("--backend sim", str(caught.exception))
+        with self.assertRaises(DeploymentUsage) as caught:
+            require_pair(str(self.file), "ws://example.com:9090", backend="sim", allow_remote=False)
+        self.assertIn("not loopback", str(caught.exception))
+        with self.assertRaises(DeploymentUsage) as caught:
+            require_pair(str(self.file), "ws://0.0.0.0:9090", backend="sim", allow_remote=False)
+        self.assertIn("not loopback", str(caught.exception))
+        remote = require_pair(str(self.file), "ws://example.com:9090", backend="sim", allow_remote=True)
+        self.assertEqual(remote["endpoint"], "ws://example.com:9090")
+        for endpoint in ("ws://127.0.0.1:9090", "ws://localhost:9090", "ws://[::1]:9090"):
+            mapping = require_pair(str(self.file), endpoint, backend="sim", allow_remote=False)
+            self.assertEqual(mapping["endpoint"], endpoint)
+        with self.assertRaises(DeploymentUsage):
+            require_pair(str(self.file), "http://127.0.0.1:9090", backend="sim", allow_remote=False)
+
+
+class RosRecordSchemaTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = default_store()
+
+    def test_humble_and_jazzy_records_validate(self) -> None:
+        self.assertEqual(self.store.validate(_full_lock(), LOCK_SCHEMA), [])
+        self.assertEqual(check_record(_full_lock()), [])
+        jazzy = _full_lock(base_image="ros:jazzy-ros-base", python="3.12",
+                           ros={**_ROS, "distro": "jazzy"})
+        self.assertEqual(self.store.validate(jazzy, LOCK_SCHEMA), [])
+        self.assertEqual(check_record(jazzy), [])
+
+    def test_schema_refusals(self) -> None:
+        cases = [
+            _full_lock(ros={**_ROS, "distro": "noetic"}),
+            _full_lock(python="3.12"),
+            _full_lock(base_image="python:3.10-slim-bookworm"),
+            _full_lock(ros={**_ROS, "packages": []}),
+            _full_lock(ros={**_ROS, "processes": []}),
+            _full_lock(ros={**_ROS, "processes": [["ros2"] for _ in range(9)]}),
+            _full_lock(ros={**_ROS, "processes": [["ros2"] * 33]}),
+            _full_lock(ros={**_ROS, "rosbridge": {}}),
+            _full_lock(ros={**_ROS, "rosbridge": {"port": 0}}),
+            _full_lock(ros={**_ROS, "rosbridge": {"port": 65536}}),
+            _full_lock(ros={**_ROS, "ready": {"topics": [], "timeout_s": 30}}),
+            _full_lock(ros={**_ROS, "ready": {"topics": ["odom"], "timeout_s": 30}}),
+            _full_lock(ros={**_ROS, "ready": {"topics": ["/odom"], "timeout_s": 0}}),
+            _full_lock(ros={**_ROS, "ready": {"topics": ["/odom"], "timeout_s": 301}}),
+            _full_lock(ros={**_ROS, "extra": True}),
+            _full_lock(graphics="vulkan", base_image="python:3.10-slim-trixie"),
+            _full_lock(display="xvfb"),
+        ]
+        for document in cases:
+            self.assertNotEqual(self.store.validate(document, LOCK_SCHEMA), [], document["environment"])
+
+    def test_checker_sentences_the_schema_does_not_state(self) -> None:
+        noetic = _full_lock(ros={**_ROS, "distro": "noetic"})
+        reasons = check_record(noetic)
+        self.assertTrue(any("Noetic" in item and "Python 3.8" in item for item in reasons), reasons)
+        accepted = _full_lock(ros={**_ROS, "processes": [["ros2", "run;rm"]]})
+        self.assertEqual(check_record(accepted), [])
+        self.assertEqual(self.store.validate(accepted, LOCK_SCHEMA), [])
+        bare = _full_lock(ros={**_ROS, "processes": [["{src}"]]})
+        reasons = check_record(bare)
+        self.assertTrue(any("{src}" in item for item in reasons), reasons)
+        other = _full_lock(ros={**_ROS, "processes": [["{home}/x"]]})
+        reasons = check_record(other)
+        self.assertTrue(any("substitution" in item for item in reasons), reasons)
+        escape = _full_lock(ros={**_ROS, "processes": [["{src}/../secret"]]})
+        reasons = check_record(escape)
+        self.assertTrue(any("relative path" in item for item in reasons), reasons)
+        apt = _full_lock(system_packages=["ros humble"])
+        reasons = check_record(apt)
+        self.assertTrue(any("apt" in item for item in reasons), reasons)
+        self.assertEqual(expand_ros_word("{ws}/install/setup.bash"), "/env/ws/install/setup.bash")
+        self.assertEqual(expand_ros_word("ros2"), "ros2")
+
+    def test_the_schema_and_the_checker_agree(self) -> None:
+        """One contract: every example the review named is accepted by both or refused by both."""
+        long_ok = "a" * 512
+        long_bad = "a" * 513
+        accept = [
+            ("if", _full_lock(ros={**_ROS, "processes": [["if"]]})),
+            ("assignment", _full_lock(ros={**_ROS, "processes": [["FOO=bar"]]})),
+            ("semicolon", _full_lock(ros={**_ROS, "processes": [["a;b"]]})),
+            ("space", _full_lock(ros={**_ROS, "processes": [["a b"]]})),
+            ("run;rm", _full_lock(ros={**_ROS, "processes": [["ros2", "run;rm"]]})),
+            ("512", _full_lock(ros={**_ROS, "processes": [[long_ok]]})),
+            ("substitution", _full_lock(ros={**_ROS, "processes": [["{src}/turtlebot3_fake_node/param/burger.yaml"]]})),
+            ("ws substitution", _full_lock(ros={**_ROS, "processes": [["{ws}/install/setup.bash"]]})),
+            ("port and timeout", _full_lock()),
+            ("pip", _full_lock(install=["pip install websocket-client"])),
+            ("quoted pin", _full_lock(install=["pip install gym==0.23.1 pybullet==3.2.7 'numpy<2'"])),
+        ]
+        refuse = [
+            ("nul", _full_lock(ros={**_ROS, "processes": [["ros2\x00"]]})),
+            ("513", _full_lock(ros={**_ROS, "processes": [[long_bad]]})),
+            ("empty", _full_lock(ros={**_ROS, "processes": [[""]]})),
+            ("parent", _full_lock(ros={**_ROS, "processes": [["{src}/../x"]]})),
+            ("nested parent", _full_lock(ros={**_ROS, "processes": [["{src}/foo/../x"]]})),
+            ("dot", _full_lock(ros={**_ROS, "processes": [["{src}/."]]})),
+            ("bare src", _full_lock(ros={**_ROS, "processes": [["{src}"]]})),
+            ("home", _full_lock(ros={**_ROS, "processes": [["{home}/x"]]})),
+            ("apt help", _full_lock(system_packages=["--help"])),
+            ("apt space", _full_lock(system_packages=["ros humble"])),
+            ("port float", _full_lock(ros={**_ROS, "rosbridge": {"port": 9090.0}})),
+            ("port bool", _full_lock(ros={**_ROS, "rosbridge": {"port": True}})),
+            ("timeout float", _full_lock(ros={**_ROS, "ready": {"topics": ["/odom"], "timeout_s": 30.0}})),
+            ("echo", _full_lock(install=["echo hello"])),
+            ("url", _full_lock(install=["pip install https://example.invalid/pkg.whl"])),
+            ("git", _full_lock(install=["pip install git+https://example.invalid/pkg.git"])),
+        ]
+        for name, document in accept:
+            schema = self.store.validate(document, LOCK_SCHEMA)
+            checker = check_record(document)
+            self.assertEqual(schema, [], name)
+            self.assertEqual(checker, [], name)
+        for name, document in refuse:
+            schema = self.store.validate(document, LOCK_SCHEMA)
+            checker = check_record(document)
+            self.assertNotEqual(schema, [], name)
+            self.assertNotEqual(checker, [], name)
+        blank_gap = _pilot_deployment()
+        blank_gap["fidelity"]["gaps"] = [" "]
+        blank_engine = _pilot_deployment()
+        blank_engine["fidelity"]["engine"] = " "
+        f3 = _pilot_deployment()
+        f3["fidelity"]["fidelity_level"] = "F3"
+        for name, document in (("blank gap", blank_gap), ("blank engine", blank_engine), ("f3", f3)):
+            schema = self.store.validate(document, DEPLOYMENT_SCHEMA)
+            checker = coverage_problems(document)
+            self.assertNotEqual(schema, [], name)
+            self.assertNotEqual(checker, [], name)
+        self.assertEqual(self.store.validate(_pilot_deployment(), DEPLOYMENT_SCHEMA), [])
+        self.assertEqual(coverage_problems(_pilot_deployment()), [])
+
+
+class RosPlanTests(_Case):
+    def _planned(self, **environment: Any) -> dict[str, Any]:
+        return self._plan(
+            base_image="ros:humble-ros-base",
+            system_packages=["ros-humble-nav-msgs"],
+            install=["pip install websocket-client"],
+            constraints=[],
+            ros=copy.deepcopy(_ROS),
+            **environment,
+        )
+
+    def test_the_image_the_three_steps_and_the_entry_script(self) -> None:
+        planned = self._planned()
+        dockerfile = planned["image"]["dockerfile"]
+        self.assertIn("FROM ros:humble-ros-base", dockerfile)
+        for name in ("ros-humble-nav-msgs", "ros-humble-rosbridge-suite", "python3-venv", "python3-pip",
+                     "python3-colcon-common-extensions"):
+            self.assertIn(name, dockerfile)
+        self.assertNotIn("pip install uv", dockerfile)
+        self.assertNotIn("MUJOCO_GL", dockerfile)
+        tag = planned["image"]["tag"]
+        self.assertTrue(tag.startswith("openmhs-sim:ros-humble-linux-arm64-"), tag)
+        self.assertEqual(len(tag.rsplit("-", 1)[-1]), 12)
+        self.assertNotIn("amd64", tag)
+        self.assertEqual(tag, ros_image_tag("humble", dockerfile, "linux/arm64"))
+        other = self._planned(platform="linux/amd64")
+        self.assertIn("linux-amd64", other["image"]["tag"])
+        self.assertNotEqual(other["image"]["tag"], tag)
+        workspace, install, gate, served = (
+            planned["workspace"]["argv"], planned["install"]["argv"],
+            planned["gate"]["argv"], planned["serve"]["argv"],
+        )
+        self.assertTrue(_has(workspace, "--network", "none"))
+        self.assertFalse(_has(workspace, "--read-only"))
+        self.assertEqual(_command(workspace), ["sh", "/mhs-ros-workspace.sh"])
+        self.assertFalse(_has(install, "--network", "none"))
+        self.assertIn("python3 -m venv --system-site-packages /env/venv", planned["install"]["script"])
+        self.assertIn("/env/venv/bin/python -m pip install -c /constraints.txt websocket-client",
+                      planned["install"]["script"])
+        self.assertNotIn("uv ", planned["install"]["script"])
+        for argv in (gate, served):
+            self.assertTrue(_has(argv, "--network", "none"))
+            self.assertTrue(_has(argv, "--read-only"))
+            self.assertIn("--init", argv)
+            self.assertIn("--tmpfs", argv)
+            self.assertIn("HOME=/tmp", _envs(argv))
+            self.assertIn("ROS_LOCALHOST_ONLY=1", _envs(argv))
+            self.assertIn("ROS_LOG_DIR=/tmp/roslog", _envs(argv))
+            self.assertNotIn("--publish", argv)
+            self.assertNotIn("-p", argv)
+            self.assertNotIn("--allow-hardware", argv)
+        self.assertNotIn("ROS_LOCALHOST_ONLY=1", _envs(workspace))
+        self.assertEqual(_command(gate), ["sh", "/mhs-ros-gate.sh"])
+        self.assertEqual(_command(served), ["sh", "/mhs-ros-serve.sh"])
+        self.assertIn("-i", served)
+        script = planned["ros"]["gate_script"]
+        self.assertIn(". /opt/ros/humble/setup.sh", script)
+        self.assertIn(". /env/ws/setup.sh", script)
+        burger = "/src/turtlebot3_fake_node/param/burger.yaml"
+        self.assertIn(_octal(burger), script)
+        self.assertNotIn(burger, script)
+        self.assertNotIn("{src}", script)
+        for word in ("address:=127.0.0.1", "port:=9090", "ws://127.0.0.1:9090", "mhs.driver"):
+            self.assertIn(_octal(word), script)
+            self.assertNotIn(word, script)
+        self.assertIn("ros2 topic list", script)
+        self.assertIn("mhs sim: ROS graph was not ready within 30s", script)
+        self.assertIn("exit 3", script)
+        self.assertIn("exec 3>&1", script)
+        self.assertIn("exec 1>&2", script)
+        self.assertIn('wait "$child" || return $?', script)
+        starting = next(line for line in script.splitlines() if "starting the ROS graph" in line)
+        self.assertNotIn(">&2", starting)
+        self.assertIn(_octal("--simulation-deployment"), script)
+        serve_script = planned["ros"]["serve_script"]
+        self.assertIn("mhs sim: starting the ROS graph", serve_script)
+        for word in ("serve", "--stdio", "--simulation-endpoint"):
+            self.assertIn(_octal(word), serve_script)
+            self.assertNotIn(word, serve_script)
+        workspace_script = planned["workspace"]["script"]
+        self.assertIn("colcon build", workspace_script)
+        self.assertIn("--merge-install", workspace_script)
+        self.assertIn("--packages-up-to", workspace_script)
+        self.assertIn("turtlebot3_fake_node", workspace_script)
+        self.assertIn("/opt/ros/humble/setup.sh", workspace_script)
+        self.assertNotIn("/env/ws/setup.sh", workspace_script)
+        text = format_plan(planned)
+        self.assertIn("# workspace script", text)
+        self.assertIn("# gate script", text)
+        self.assertIn(_octal("address:=127.0.0.1"), text)
+        self.assertNotIn("address:=127.0.0.1", text)
+        plain = self._plan()
+        self.assertNotIn("ros", plain)
+        self.assertNotIn("workspace", plain)
+        self.assertNotIn("linux-arm64", plain["image"]["tag"])
+        self.assertNotIn("linux-amd64", plain["image"]["tag"])
+        self.assertNotIn("FROM ros:", format_plan(plain))
+        self.assertNotIn("# workspace script", format_plan(plain))
+
+    def test_a_draft_plans_and_a_partial_record_does_not(self) -> None:
+        draft = _full_lock()
+        for key in ("gate", "fake_gate_digest", "checked_at"):
+            del draft[key]
+        del draft["environment"]["resolved"]
+        planned = plan(self.pkg, draft, home=self.home)
+        self.assertIn("ros", planned)
+        mixed = copy.deepcopy(draft)
+        mixed["gate"] = _full_lock()["gate"]
+        with self.assertRaises(SimUsage) as caught:
+            plan(self.pkg, mixed, home=self.home)
+        self.assertIn("neither a record nor a draft", str(caught.exception))
+
+    def test_the_pilot_draft_plans(self) -> None:
+        draft = json.loads((PILOT / "sim.lock.draft.json").read_text(encoding="utf-8"))
+        planned = plan(PILOT, draft, home=self.home)
+        self.assertEqual(planned["image"]["dockerfile"].splitlines()[0], "FROM ros:humble-ros-base")
+        burger = "/src/turtlebot3_fake_node/param/burger.yaml"
+        self.assertIn(_octal(burger), planned["ros"]["gate_script"])
+        self.assertNotIn(burger, planned["ros"]["gate_script"])
+        self.assertTrue(_has(planned["workspace"]["argv"], "--network", "none"))
+        self.assertTrue(_has(planned["gate"]["argv"], "--network", "none"))
+        self.assertTrue(_has(planned["serve"]["argv"], "--network", "none"))
+        self.assertFalse(self.home.joinpath("build").exists())
+
+
+class EntryScriptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.logs = self.root / "logs"
+        self.setup = self.root / "ros-setup.sh"
+        self.workspace = self.root / "ws-setup.sh"
+        _executable(self.setup, ":\n")
+        _executable(self.workspace, ":\n")
+        self.ran = self.root / "ran"
+        _executable(self.ran, "#!/bin/sh\nprintf '%s\\n' protocol-ok\n")
+        self.colcon_args = self.root / "colcon-args"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _stubs(self, *, python_status: int, topics: str, topic_exit: int = 0,
+               topic_sleep: float = 0, leak: bool = False, die: bool = False) -> dict[str, str]:
+        _executable(self.bin / "python3", f"#!/bin/sh\nexit {python_status}\n")
+        _executable(self.bin / "python", "#!/bin/sh\nexit 0\n")
+        # The starter's child is not the entry script. Stay alive until that script's pid exits.
+        # exec of the endpoint keeps the pid, so this also covers the protocol command.
+        pidfile = shlex.quote(str(self.logs / "entry.pid"))
+        stay = (f"parent=$(cat {pidfile})\n"
+                "while kill -0 \"$parent\" 2>/dev/null; do\n"
+                "  sleep 0.1\n"
+                "done\n"
+                "exit 0\n")
+        if die:
+            body = "printf '%s\\n' dead-process\nexit 0\n"
+        else:
+            body = ("echo leak >&3 || true\n" if leak else "") + stay
+        _executable(self.bin / "ros2",
+                    "#!/bin/sh\n"
+                    "if [ \"$1\" = topic ]; then\n"
+                    f"  printf '%s\\n' {topics!r}\n"
+                    f"  sleep {topic_sleep}\n"
+                    f"  exit {topic_exit}\n"
+                    "fi\n"
+                    f"{body}")
+        _executable(self.bin / "colcon", "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$COLCON_ARGS\"\nexit 0\n")
+        env = dict(os.environ)
+        env["PATH"] = str(self.bin) + os.pathsep + env.get("PATH", "")
+        env["COLCON_ARGS"] = str(self.colcon_args)
+        return env
+
+    def _entry(self, timeout_s: int = 30) -> Path:
+        text = ros_entry_script(
+            "humble", [["ros2", "run", "turtlebot3_fake_node", "turtlebot3_fake_node"]],
+            port=9090, topics=["/odom"], timeout_s=timeout_s, command=[str(self.ran)],
+            ros_setup=str(self.setup), ws_setup=str(self.workspace), log_dir=str(self.logs),
+            python=str(self.bin / "python3"),
+        )
+        path = self.root / "entry.sh"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _run(self, path: Path, env: dict[str, str], timeout: float = 15) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([_shell(), str(path)], capture_output=True, text=True, env=env,
+                              check=False, timeout=timeout)
+
+    def test_ready_path_keeps_descriptor_1_for_the_endpoint(self) -> None:
+        env = self._stubs(python_status=0, topics="/odom")
+        done = self._run(self._entry(), env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, "protocol-ok\n")
+        self.assertNotIn("starting the ROS graph", done.stdout)
+        self.assertIn("starting the ROS graph", done.stderr)
+        self.assertNotIn("protocol-ok", done.stderr)
+
+    def test_a_timeout_exits_3_and_writes_nothing_on_descriptor_1(self) -> None:
+        env = self._stubs(python_status=1, topics="")
+        done = self._run(self._entry(1), env)
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertIn("not ready within 1s", done.stderr)
+        self.assertIn("starting the ROS graph", done.stderr)
+
+    def test_a_topic_probe_past_the_deadline_exits_3(self) -> None:
+        env = self._stubs(python_status=0, topics="/odom", topic_sleep=5)
+        started = time.monotonic()
+        done = self._run(self._entry(1), env, timeout=8)
+        elapsed = time.monotonic() - started
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertIn("not ready within 1s", done.stderr)
+        self.assertLess(elapsed, 3, done.stderr)
+
+    def test_a_process_that_exits_before_readiness_fails_with_the_log_tail(self) -> None:
+        env = self._stubs(python_status=0, topics="/odom", die=True)
+        started = time.monotonic()
+        done = self._run(self._entry(30), env)
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertIn("a ROS process exited before the graph was ready", done.stderr)
+        self.assertIn("dead-process", done.stderr)
+        self.assertLess(time.monotonic() - started, 3, done.stderr)
+
+    def test_a_topic_list_that_exits_nonzero_is_not_ready(self) -> None:
+        env = self._stubs(python_status=0, topics="/odom", topic_exit=2)
+        done = self._run(self._entry(1), env)
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertIn("not ready within 1s", done.stderr)
+        script = (self.root / "entry.sh").read_text(encoding="utf-8")
+        self.assertIn('wait "$child" || return $?', script)
+
+    def test_children_close_the_saved_descriptor(self) -> None:
+        env = self._stubs(python_status=0, topics="/odom", leak=True)
+        done = self._run(self._entry(), env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, "protocol-ok\n")
+        self.assertNotIn("leak", done.stdout)
+
+    def test_a_shell_word_is_one_exec_argument(self) -> None:
+        recorded = self.root / "argv.txt"
+        program = self.bin / "if"
+        pidfile = shlex.quote(str(self.logs / "entry.pid"))
+        _executable(program, "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" > \"$RECORD\"\n"
+                    f"parent=$(cat {pidfile})\n"
+                    "while kill -0 \"$parent\" 2>/dev/null; do sleep 0.1; done\nexit 0\n")
+        env = self._stubs(python_status=0, topics="/odom")
+        env["RECORD"] = str(recorded)
+        text = ros_entry_script(
+            "humble", [[str(program), "FOO=bar", "a;b"]],
+            port=9090, topics=["/odom"], timeout_s=30, command=[str(self.ran)],
+            ros_setup=str(self.setup), ws_setup=str(self.workspace), log_dir=str(self.logs),
+            python=str(self.bin / "python3"),
+        )
+        path = self.root / "literal.sh"
+        path.write_text(text, encoding="utf-8")
+        self.assertNotIn("FOO=bar", text)
+        self.assertNotIn("a;b", text)
+        self.assertIn(_octal("FOO=bar"), text)
+        self.assertIn(_octal("a;b"), text)
+        done = self._run(path, env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(recorded.read_text(encoding="utf-8").splitlines(), [str(program), "FOO=bar", "a;b"])
+
+    def test_the_workspace_script_execs_colcon(self) -> None:
+        env = self._stubs(python_status=0, topics="/odom")
+        text = ros_workspace_script("humble", ["turtlebot3_fake_node"], ros_setup=str(self.setup))
+        path = self.root / "workspace.sh"
+        path.write_text(text, encoding="utf-8")
+        done = self._run(path, env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        recorded = self.colcon_args.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(recorded[:3], ["build", "--merge-install", "--base-paths"])
+        self.assertIn("--packages-up-to", recorded)
+        self.assertIn("turtlebot3_fake_node", recorded)
+        self.assertEqual(done.stdout, "")
+
+
+class RosRunner(_Runner):
+    """The plain runner, plus the workspace container and the venv interpreter a ROS build asks for."""
+
+    def __call__(self, argv: list[str], *, replace: bool = False, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        argv = [str(item) for item in argv]
+        if argv[-2:] == ["sh", "/mhs-ros-workspace.sh"]:
+            self.calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[-2:] == ["sh", "/mhs-ros-gate.sh"]:
+            self.calls.append(argv)
+            return subprocess.CompletedProcess(argv, self.gate_code, self.gate_stdout, "")
+        if argv[-2:] == ["sh", "/src/.mhs-sim-install.sh"]:
+            self.calls.append(argv)
+            if self.install_code == 0 and self.create_python:
+                for item in argv:
+                    if item.endswith(":/env"):
+                        bindir = Path(item[: -len(":/env")]) / "venv" / "bin"
+                        bindir.mkdir(parents=True, exist_ok=True)
+                        (bindir / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+            return subprocess.CompletedProcess(argv, self.install_code, self.install_stdout, "")
+        return super().__call__(argv, replace=replace, **kwargs)
+
+
+class RecordTests(_Case):
+    def setUp(self) -> None:
+        super().setUp()
+        (self.pkg / "sim.lock.json").unlink()
+        self.draft = _full_lock(constraints=[])
+        for key in ("gate", "fake_gate_digest", "checked_at"):
+            del self.draft[key]
+        del self.draft["environment"]["resolved"]
+        self.draft_path = self.home / "draft.json"
+        self.home.mkdir()
+        _write_json(self.draft_path, self.draft)
+
+    def _record(self, runner: RosRunner) -> dict[str, Any]:
+        with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
+             patch("mhs.simenv.start_process", runner):
+            return record(self.pkg, draft=self.draft_path, home=self.home, runtime="docker")
+
+    def test_a_passing_gate_writes_the_record_and_points_the_build_at_it(self) -> None:
+        report = {
+            "passed": True,
+            "sdk_version": "0.9.0.dev0",
+            "gates": [{"id": "G6", "findings": [
+                {"code": "G6.SENSED_WITHHOLD_LIVE", "severity": "warning", "message": "x"},
+                {"code": "G6.READ_FAILED", "severity": "error", "message": "y"},
+            ]}],
+        }
+        runner = RosRunner(install_stdout="websocket-client==1.8.0\n", gate_stdout=json.dumps(report))
+        written = self._record(runner)
+        lock = self.pkg / "sim.lock.json"
+        self.assertTrue(lock.is_file())
+        self.assertEqual(json.loads(lock.read_text(encoding="utf-8")), written)
+        self.assertEqual(written["environment"]["resolved"], ["websocket-client==1.8.0"])
+        self.assertEqual(written["fake_gate_digest"], DIGEST)
+        self.assertNotIn("deployment_digest", written)
+        self.assertEqual(written["gate"]["warnings"], ["G6.SENSED_WITHHOLD_LIVE"])
+        self.assertEqual(written["checked_at"], datetime.now(timezone.utc).date().isoformat())
+        self.assertEqual(written["gate"]["evidence_state"], "contract_checked")
+        saved = json.loads((self.home / "build" / "pkg.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["record_digest"], record_digest(written))
+        self.assertNotEqual(saved["record_digest"], record_digest(self.draft))
+        steps = [argv[-2:] for argv in runner.calls if argv[-2:][0] == "sh"]
+        self.assertIn(["sh", "/mhs-ros-workspace.sh"], steps)
+        self.assertIn(["sh", "/src/.mhs-sim-install.sh"], steps)
+        self.assertIn(["sh", "/mhs-ros-gate.sh"], steps)
+        workspace = next(argv for argv in runner.calls if argv[-2:] == ["sh", "/mhs-ros-workspace.sh"])
+        self.assertIn("--network", workspace)
+        self.assertEqual(workspace[workspace.index("--network") + 1], "none")
+
+    def test_a_failed_gate_writes_nothing(self) -> None:
+        runner = RosRunner(gate_code=1, gate_stdout=json.dumps({"passed": False, "failed": ["G6"]}))
+        with self.assertRaises(SimError):
+            self._record(runner)
+        self.assertFalse((self.pkg / "sim.lock.json").exists())
+
+        def failed(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            return {"ok": False, "gate_report": {"passed": False}, "freeze": ["websocket-client==1.8.0"]}
+
+        with patch("mhs.simenv.build", failed):
+            with self.assertRaises(SimError) as caught:
+                record(self.pkg, draft=self.draft_path, home=self.home, runtime="docker")
+        self.assertIn("passing gate", str(caught.exception))
+        self.assertFalse((self.pkg / "sim.lock.json").exists())
+
+    def test_an_existing_record_is_refused_before_any_process(self) -> None:
+        _write_json(self.pkg / "sim.lock.json", _full_lock())
+
+        def explode(*_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("record started a process")
+
+        with patch("mhs.simenv.start_process", explode):
+            with self.assertRaises(SimUsage) as caught:
+                record(self.pkg, draft=self.draft_path, home=self.home, runtime="docker")
+        self.assertIn("already exists", str(caught.exception))
+
+    def test_a_dangling_symlink_is_refused_and_left_in_place(self) -> None:
+        link = self.pkg / "sim.lock.json"
+        link.symlink_to(self.pkg / "missing-lock")
+
+        def explode(*_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("record started a process")
+
+        with patch("mhs.simenv.start_process", explode):
+            with self.assertRaises(SimUsage) as caught:
+                record(self.pkg, draft=self.draft_path, home=self.home, runtime="docker")
+        self.assertIn("already exists", str(caught.exception))
+        self.assertTrue(link.is_symlink())
+        self.assertFalse(link.exists())
+
+    def test_a_blocked_result_and_a_foreign_commit_are_refused_before_any_process(self) -> None:
+        def explode(*_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("record started a process")
+
+        self._result("blocked", DIGEST)
+        with patch("mhs.simenv.start_process", explode):
+            with self.assertRaises(SimUsage) as caught:
+                record(self.pkg, draft=self.draft_path, home=self.home, runtime="docker")
+        self.assertIn("does not say pass", str(caught.exception))
+        self._result("pass", DIGEST)
+        (self.pkg / "RESULT.json").write_text(json.dumps({"status": "pass", "gate": {}}), encoding="utf-8")
+        with patch("mhs.simenv.start_process", explode):
+            with self.assertRaises(SimUsage) as caught:
+                record(self.pkg, draft=self.draft_path, home=self.home, runtime="docker")
+        self.assertIn("has no gate.digest", str(caught.exception))
+        self._result("pass", DIGEST)
+        self.draft["upstream"]["commit"] = "b" * 40
+        _write_json(self.draft_path, self.draft)
+        with patch("mhs.simenv.start_process", explode):
+            with self.assertRaises(SimUsage) as caught:
+                record(self.pkg, draft=self.draft_path, home=self.home, runtime="docker")
+        self.assertIn("is not the card's pin", str(caught.exception))
+
+    def test_an_exclusive_create_does_not_truncate_a_file_that_appears(self) -> None:
+        path = self.pkg / "sim.lock.json"
+        payload = b'{"keep": true}\n'
+        path.write_bytes(payload)
+        runner = RosRunner(install_stdout="websocket-client==1.8.0\n",
+                           gate_stdout=json.dumps({"passed": True, "sdk_version": "0.9.0.dev0", "gates": []}))
+        with patch("mhs.simenv._lock_is_present", return_value=False), \
+             patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
+             patch("mhs.simenv.start_process", runner):
+            with self.assertRaises(SimUsage) as caught:
+                record(self.pkg, draft=self.draft_path, home=self.home, runtime="docker")
+        self.assertIn("already exists", str(caught.exception))
+        self.assertEqual(path.read_bytes(), payload)
+
+    def test_the_deployment_file_digest_is_recorded_and_a_change_makes_the_environment_stale(self) -> None:
+        data = b'{"deployment": 1}\n'
+        deployed = self.pkg / "sim.deployment.json"
+        deployed.write_bytes(data)
+        runner = RosRunner(install_stdout="websocket-client==1.8.0\n",
+                           gate_stdout=json.dumps({"passed": True, "sdk_version": "0.9.0.dev0", "gates": []}))
+        written = self._record(runner)
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        self.assertEqual(written["deployment_digest"], digest)
+        self.assertEqual(deployment_file_digest(self.pkg), digest)
+        deployed.write_bytes(b'{"deployment": 2}\n')
+        reasons = staleness(self.pkg)
+        self.assertIn("sim.deployment.json changed since this record; the environment is stale", reasons)
+
+        def explode(*_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("a stale record started a process")
+
+        with patch("mhs.simenv.start_process", explode), \
+             patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"):
+            with self.assertRaises(SimError) as caught:
+                build(self.pkg, home=self.home, runtime="docker")
+        self.assertIn("the simulator record is stale: ", str(caught.exception))
+        self.assertIn("sim.deployment.json changed since this record; the environment is stale",
+                      str(caught.exception))
+        with patch("mhs.simenv.start_process", explode):
+            with self.assertRaises(SimError) as caught:
+                serve(self.pkg, home=self.home, runtime="docker")
+        self.assertIn("sim.deployment.json changed since this record; the environment is stale",
+                      str(caught.exception))
+
+
+class CommandTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.file = Path(self.tmp.name) / "sim.deployment.json"
+        _write_json(self.file, _pilot_deployment())
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _cli(self, argv: list[str]) -> tuple[int, str]:
+        err = StringIO()
+        with redirect_stderr(err):
+            code = main(argv)
+        return code, err.getvalue()
+
+    def _pair(self, endpoint: str = "ws://127.0.0.1:9090") -> list[str]:
+        return ["--simulation-deployment", str(self.file), "--simulation-endpoint", endpoint]
+
+    def test_stdio_mcp_and_http_accept_the_pair(self) -> None:
+        from mhs.cli import _simulation_deployment, build_parser
+
+        parser = build_parser()
+        for mode in (["--stdio"], ["--mcp"], ["--port", "0"]):
+            args = parser.parse_args(["serve", str(THERMOSTAT), *mode, "--backend", "sim", *self._pair()])
+            self.assertEqual(args.simulation_deployment, str(self.file))
+            self.assertEqual(args.simulation_endpoint, "ws://127.0.0.1:9090")
+            mapping = _simulation_deployment(args)
+            assert mapping is not None
+            self.assertEqual(mapping["endpoint"], "ws://127.0.0.1:9090")
+            self.assertEqual(mapping["deployment_id"], "turtlebot3-fake")
+        conform = parser.parse_args(["conform", str(THERMOSTAT), "--backend", "sim", *self._pair()])
+        self.assertEqual(conform.simulation_endpoint, "ws://127.0.0.1:9090")
+        mapping = _simulation_deployment(conform)
+        assert mapping is not None
+        self.assertEqual(mapping["endpoint"], "ws://127.0.0.1:9090")
+
+    def test_an_empty_pair_and_a_reference_endpoint_are_usage_errors(self) -> None:
+        code, err = self._cli(["serve", "conveyor", "--stdio", "--simulation-endpoint", "ws://127.0.0.1:9090"])
+        self.assertEqual(code, 2, err)
+        self.assertIn("do not apply", err)
+        code, err = self._cli(["serve", str(THERMOSTAT), "--stdio",
+                               "--simulation-deployment", "", "--simulation-endpoint", ""])
+        self.assertEqual(code, 2, err)
+        self.assertIn("non-empty", err)
+
+    def test_serve_and_conform_refuse_a_bad_pair(self) -> None:
+        # HTTP, so a refusal returns before the endpoint listens. --stdio and --mcp share this parser.
+        cases = [
+            ["serve", str(THERMOSTAT), "--backend", "sim", "--simulation-deployment", str(self.file)],
+            ["serve", str(THERMOSTAT), "--backend", "sim", "--simulation-endpoint", "ws://127.0.0.1:9090"],
+            ["serve", str(THERMOSTAT), "--allow-remote-sim"],
+            ["serve", str(THERMOSTAT), *self._pair()],
+            ["serve", str(THERMOSTAT), "--backend", "sim", *self._pair("ws://example.com:9090")],
+            ["conform", "--endpoint", "http://127.0.0.1:9", *self._pair()],
+            ["conform", str(THERMOSTAT), "--backend", "fake", *self._pair()],
+        ]
+        for argv in cases:
+            code, err = self._cli(argv)
+            self.assertEqual(code, 2, (argv, err))
+            self.assertTrue(err.strip(), argv)
+
+    def test_serve_and_conform_refuse_a_driver_that_is_not_a_ros_driver(self) -> None:
+        for argv in (
+            ["serve", str(THERMOSTAT), "--backend", "sim", *self._pair()],
+            ["conform", str(THERMOSTAT), "--backend", "sim", "--level", "CL0", *self._pair()],
+        ):
+            code, err = self._cli(argv)
+            self.assertNotEqual(code, 0, err)
+            self.assertIn("RosDriver", err)
+
+    def test_check_forwards_the_pair_and_refuses_a_bad_one_before_a_child(self) -> None:
+        from mhs.driver.__main__ import main as driver_main
+
+        err = StringIO()
+        with redirect_stderr(err):
+            code = driver_main(["check", str(THERMOSTAT), "--backend", "sim",
+                                "--simulation-deployment", str(self.file)])
+        self.assertEqual(code, 2)
+        self.assertIn("together", err.getvalue())
+
+        seen: list[list[str]] = []
+
+        def fake_run(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[Any]:
+            seen.append([str(item) for item in command])
+            result = Path(command[command.index("--result") + 1])
+            result.write_text(json.dumps({"usage_error": "stop"}), encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        err = StringIO()
+        with redirect_stderr(err), patch("mhs.driver.check.subprocess.run", fake_run):
+            code = driver_main(["check", str(THERMOSTAT), "--backend", "sim", "--no-report",
+                                *self._pair(), "--allow-remote-sim"])
+        self.assertEqual(code, 2)
+        self.assertEqual(seen, [])
+        self.assertTrue(err.getvalue().strip())
+
+        err = StringIO()
+        with redirect_stderr(err), patch("mhs.driver.check.subprocess.run", fake_run):
+            code = driver_main(["check", str(THERMOSTAT), "--backend", "sim", "--no-report", *self._pair()])
+        self.assertEqual(code, 2)
+        self.assertIn("stop", err.getvalue())
+        command = seen[0]
+        self.assertIn("--simulation-deployment", command)
+        self.assertIn("--simulation-endpoint", command)
+        self.assertIn("ws://127.0.0.1:9090", command)
+        self.assertNotIn("--allow-remote-sim", command)
+
+        seen.clear()
+        with patch("mhs.driver.check.subprocess.run", fake_run):
+            driver_main(["check", str(THERMOSTAT), "--backend", "fake", "--no-report"])
+        self.assertNotIn("--simulation-deployment", seen[0])
+        self.assertNotIn("--simulation-endpoint", seen[0])
+
+        with self.assertRaises(CheckUsageError) as caught:
+            run_check(THERMOSTAT, "sim", write_report=False,
+                      simulation_deployment=self.file, simulation_endpoint="ws://127.0.0.1:9090")
+        self.assertIn("RosDriver", str(caught.exception))
+        with self.assertRaises(CheckUsageError) as caught:
+            run_check_isolated(THERMOSTAT, "sim", allow_remote_sim=True)
+        self.assertIn("loopback-only", str(caught.exception))
+        with self.assertRaises(CheckUsageError) as caught:
+            run_check(THERMOSTAT, "fake", allow_remote_sim=True)
+        self.assertIn("loopback-only", str(caught.exception))
+
+
+class LiveGateTests(unittest.TestCase):
+    def test_transport_manipulation_is_its_own_warning(self) -> None:
+        found = live_transport_warnings(sensed={"/odom": ("header.stamp", 2, "x")}, stall=("svc", "path"),
+                                        fresh=("/topic", "flag", True), hosted=True, recorded=True)
+        codes = [item[0] for item in found]
+        self.assertEqual(codes, [
+            "G6.SENSED_WITHHOLD_LIVE", "G6.SENSED_STAMP_LIVE", "G6.SENSED_NULL_LIVE",
+            "G6.STALL_LIVE", "G6.FRESH_FLIP_LIVE", "G6.FRESH_SILENT_LIVE", "G6.FRESH_REPLAY_LIVE",
+            "G6.HOST_READBACK_LIVE", "G6.HOST_STOP_LIVE", "G6.HOST_DEAD_LIVE",
+            "G6.FAILURE_HIDDEN_LIVE",
+        ])
+        for _code, message, severity, path in found:
+            self.assertEqual(severity, "warning")
+            self.assertIn(_LIVE, message)
+            self.assertIsNone(path)
+        quiet = live_transport_warnings(sensed=None, stall=None, fresh=None, hosted=False, recorded=False)
+        self.assertEqual(quiet, [])
+
+    def test_a_live_run_does_not_stage_the_filters(self) -> None:
+        sensed = {"/odom": ("header.stamp", 2, "pose.pose.position.x")}
+        binding = SimpleNamespace(
+            capability_id="cap.test.v1", verb="invoke",
+            schema={"type": "object", "properties": {}}, bounds=None,
+            requires_permit=False, capability={},
+        )
+
+        def run(live: bool) -> tuple[list[str], list[str], list[str]]:
+            behaviour = BehaviourRun(endpoint=lambda **_kwargs: None, model=SimpleNamespace(params=[]),
+                                     hardware_view=None, sensed=sensed, recorded=True, live=live)
+            called: list[str] = []
+            failed: list[str] = []
+            behaviour._with = lambda *_args, **_kwargs: ({}, {"cap.test.v1": binding})  # type: ignore[method-assign]
+            behaviour._valid = lambda _binding: {}  # type: ignore[method-assign]
+            behaviour._failure = lambda *_args, **_kwargs: failed.append("failure")  # type: ignore[method-assign]
+            behaviour._sensed_fail_open = lambda: called.append("sensed")  # type: ignore[method-assign]
+            behaviour._stall_fail_open = lambda: called.append("stall")  # type: ignore[method-assign]
+            behaviour._fresh_fail_open = lambda: called.append("fresh")  # type: ignore[method-assign]
+            behaviour._host_fail_open = lambda: called.append("host")  # type: ignore[method-assign]
+            codes = [item[0] for item in behaviour.run()]
+            return codes, called, failed
+
+        live_codes, live_called, live_failed = run(True)
+        self.assertEqual(live_called, [])
+        self.assertEqual(live_failed, [])
+        for code in ("G6.SENSED_WITHHOLD_LIVE", "G6.SENSED_STAMP_LIVE", "G6.SENSED_NULL_LIVE",
+                     "G6.FAILURE_HIDDEN_LIVE"):
+            self.assertIn(code, live_codes)
+        plain_codes, plain_called, plain_failed = run(False)
+        self.assertEqual(plain_called, ["sensed"])
+        self.assertEqual(plain_failed, ["failure"])
+        self.assertFalse(any(code.endswith("_LIVE") for code in plain_codes))
+
+    def test_a_live_write_without_a_log_is_missing_evidence(self) -> None:
+        class Session:
+            @staticmethod
+            def write(_values: dict[str, Any]) -> dict[str, str]:
+                return {"status": "completed", "output": {}}
+
+        class Opened:
+            def __init__(self, log: Any) -> None:
+                self.session = Session()
+                self.log = log
+
+            def mark(self) -> tuple[int]:
+                return (0,)
+
+            def actuations(self, _mark: tuple[int]) -> tuple[list[Any], list[Any]]:
+                return [], []
+
+        binding = SimpleNamespace(schema={"properties": {"gain": {"type": "number"}}},
+                                  capability_id="cap.device.configure.v1", capability={})
+
+        def run(live: bool, log: Any) -> list[str]:
+            behaviour = BehaviourRun(endpoint=lambda **_kwargs: None, model=SimpleNamespace(params=[]),
+                                     hardware_view=None, recorded=True, live=live)
+            behaviour._with = lambda fn, **_kwargs: fn(Opened(log))  # type: ignore[method-assign]
+            behaviour._param_value = lambda _binding, _name: 1  # type: ignore[method-assign]
+            behaviour._check_output = lambda *_args, **_kwargs: True  # type: ignore[method-assign]
+            behaviour._write_param(binding, "gain")  # type: ignore[arg-type]
+            return [item[0] for item in behaviour.findings]
+
+        self.assertIn("G6.LIVE_UNRECORDED", run(True, None))
+        self.assertNotIn("G6.NO_NATIVE_CALL", run(True, None))
+        recorded = run(True, object())
+        self.assertIn("G6.NO_NATIVE_CALL", recorded)
+        self.assertNotIn("G6.LIVE_UNRECORDED", recorded)
+        offline = run(False, None)
+        self.assertIn("G6.NO_NATIVE_CALL", offline)
+        self.assertNotIn("G6.LIVE_UNRECORDED", offline)
+
+    def test_g7_names_a_live_transport_that_was_not_recorded(self) -> None:
+        live = SimpleNamespace(simulation_deployment={"endpoint": "ws://127.0.0.1:9090"}, logs=[])
+        code, message = ros_traffic_gap(live, 0)
+        self.assertEqual(code, "ROS_TRANSPORT_UNRECORDED")
+        self.assertIn("not recorded", message)
+        recorded = SimpleNamespace(simulation_deployment={"endpoint": "ws://127.0.0.1:9090"}, logs=[object()])
+        self.assertEqual(ros_traffic_gap(recorded, 0)[0], "ROS_NO_MESSAGES")
+        self.assertEqual(ros_traffic_gap(recorded, 2)[0], "ROS_NO_MESSAGES")
+        offline = SimpleNamespace(simulation_deployment=None, logs=[])
+        self.assertEqual(ros_traffic_gap(offline, 0)[0], "ROS_NO_MESSAGES")
+
+    def test_g4_checks_a_deployment_citation_like_any_other_citation(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        directory = Path(tmp.name)
+        source = "line one\nline two\n"
+
+        class Tree:
+            root = "/clone"
+            pinned = True
+            commit = "a" * 40
+
+            def read_bytes(self, relpath: str) -> bytes | None:
+                if relpath == "node.cpp":
+                    return source.encode()
+                return None
+
+            def read_text(self, relpath: str) -> str | None:
+                data = self.read_bytes(relpath)
+                return data.decode() if data is not None else None
+
+            def refusal_for(self, _relpath: str) -> str | None:
+                return None
+
+        def gate_for(document: dict[str, Any] | None) -> list[str]:
+            if document is None:
+                path = directory / "sim.deployment.json"
+                if path.exists() or path.is_symlink():
+                    path.unlink()
+            else:
+                _write_json(directory / "sim.deployment.json", document)
+            gate = Gate("G4", "provenance")
+            ctx = SimpleNamespace(
+                model=SimpleNamespace(bindings=[], facts=[], estop_confirmation=None, estop_physical_ref=None),
+                cls=SimpleNamespace(action_space_ref=None), synthetic=True, tree=Tree(), dir=directory,
+                companions={}, family="ros",
+            )
+            _g4(ctx, gate)  # type: ignore[arg-type]
+            return [item.code for item in gate.findings]
+
+        cite = {"source": "upstream_code", "ref": "node.cpp:2"}
+        missing = {"source": "upstream_code", "ref": "missing.cpp:99"}
+        operator = {"source": "operator_required", "reason": "the operator sets this"}
+        self.assertNotIn("G4.REF_MISSING", gate_for(None))
+        self.assertIn("G4.REF_MISSING", gate_for({"provenance": {"fidelity": {"engine": missing}}}))
+        present = gate_for({"provenance": {"fidelity": {"engine": cite}}})
+        self.assertNotIn("G4.REF_MISSING", present)
+        self.assertNotIn("G4.REF_VALUE", present)
+        self.assertNotIn("G4.REF_LINE", present)
+        skipped = gate_for({"provenance": {"fidelity": {"engine": operator}, "bounds": {"rest_x": operator}}})
+        self.assertNotIn("G4.REF_MISSING", skipped)
+        self.assertNotIn("G4.REF_FORMAT", skipped)
+
+    def test_g1_rejects_a_deployment_file_whose_citations_do_not_cover_it(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        directory = Path(tmp.name)
+        document = _pilot_deployment()
+        del document["provenance"]["thresholds"]
+        _write_json(directory / "sim.deployment.json", document)
+        gate = Gate("G1", "package")
+        ctx = SimpleNamespace(dir=directory, mode="simulated", card=None, card_problem=None,
+                              fixtures_problem=None, prerequisites_problem=None, clone_path=None)
+        _g1(ctx, gate)  # type: ignore[arg-type]
+        invalid = [item for item in gate.findings if item.code == "G1.INVALID_FILE"
+                   and item.path == "sim.deployment.json"]
+        self.assertTrue(invalid, [item.code for item in gate.findings])
+        self.assertTrue(any("thresholds" in item.message for item in invalid), invalid)
+
+    def test_the_pilot_deployment_constructs_a_live_device_id(self) -> None:
+        mapping = require_pair(str(PILOT / "sim.deployment.json"), "ws://127.0.0.1:9090",
+                               backend="sim", allow_remote=False)
+        assert mapping is not None
+        cls = driver_class(PILOT)
+        instance = cls(backend="sim", base_dir=PILOT, simulation_deployment=mapping)
+        self.assertEqual(instance._model.device_id, "turtlebot3-sim/sim/turtlebot3-fake")
+        self.assertEqual(instance._model.fidelity["timestep_ms"], 10)
+        self.assertEqual(instance._model.fidelity["fidelity_level"], "F0")
+
+    def test_the_example_overlay_is_remapped_onto_the_live_device_id(self) -> None:
+        ctx = object.__new__(_Context)
+        ctx.example_overlay = {"devices": {"mhs://localhost/turtlebot3-sim": {"limits": {"rest_x": 0.01}}}}
+        ctx.model = SimpleNamespace(device_id="turtlebot3-sim/sim/turtlebot3-fake")
+        ctx.cls = SimpleNamespace(device_id="turtlebot3-sim")
+        ctx._remap_live_overlay()
+        devices = ctx.example_overlay["devices"]
+        self.assertIn("mhs://localhost/turtlebot3-sim/sim/turtlebot3-fake", devices)
+        self.assertNotIn("mhs://localhost/turtlebot3-sim", devices)
