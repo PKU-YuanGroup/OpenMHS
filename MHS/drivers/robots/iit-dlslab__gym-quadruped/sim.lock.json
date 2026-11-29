@@ -33,7 +33,7 @@
    "absl-py==2.5.1",
    "cloudpickle==3.1.3",
    "etils==1.13.0",
-   "exceptiongroup==1.3.1",
+   "exceptiongroup==1.3.2",
    "farama-notifications==0.0.6",
    "fsspec==2026.9.0",
    "gitdb==4.0.12",
@@ -47,7 +47,7 @@
    "noise==1.2.2",
    "numpy==2.2.6",
    "opencv-python==5.1.0.95",
-   "packaging==26.3",
+   "packaging==26.4",
    "pluggy==1.7.0",
    "pygments==2.21.0",
    "pyopengl==3.1.10",
@@ -68,16 +68,15 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:8e67ee788f17873f4fb0bfc10133934c48a7a529c9b45a40c0ec16faa1e4c058",
+  "digest": "sha256:c884c9c590a59c4172f292d7a0b6d682fc3119328b7c5469d66e503b5179fa4f",
   "evidence_state": "contract_checked",
   "warnings": [
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
-   "G8.NO_UNIT",
-   "G8.SAFE014_NOT_APPLICABLE"
+   "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:2ee756f911e29d8a5c5b17b596ff185fb410d8e8d0fd7981b3173426d6e327d9",
- "checked_at": "2026-11-18",
+ "fake_gate_digest": "sha256:318cee701fae7568a93be915adc2baae48cee58a6b26b006d9ccd4aa4eb50328",
+ "checked_at": "2026-11-28",
  "notes": "the installed environment was writable during the gate: the upstream writes into its own package directory at run time"
 }

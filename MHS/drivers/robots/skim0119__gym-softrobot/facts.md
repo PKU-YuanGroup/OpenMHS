@@ -13,6 +13,7 @@ written into `driver.py` (`facts = [...]`); the reference file is generated from
 | The observation space is a Box with shape (6,) | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:58-63 |
 | The observation is the central body's displacement from its reset pose (3 values) followed by its translational velocity (3 values) | vendor_doc | docs/envs/octopus_muscle.md:123-130 |
 | One step advances the simulation by one control interval, control_dt | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:103 |
+| advance integrates ceil(duration / time_step) Position Verlet substeps and no fewer than one | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py:299-302 |
 | The default control interval control_dt is 1/60 s | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:95 |
 | The default horizon is the number of control intervals in episode_duration_s | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:47-49 |
 | The default episode duration is five cycles of T_L = 2.4 s, 12 s | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:93-101 |
@@ -28,15 +29,18 @@ written into `driver.py` (`facts = [...]`); the reference file is generated from
 | Gravity acts in the negative y direction with -9.80665 m/s^2 | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:53 |
 | Rod-rod contact is disabled by default | upstream_code | gym_softrobot/envs/octopus/crawling_simulation/config.py:87 |
 | The environment supports an rgb_array render mode | upstream_code | gym_softrobot/envs/octopus/muscle_crawl_env.py:33 |
+| The full model is intentionally detailed and can be expensive | vendor_doc | docs/envs/octopus_muscle.md:192 |
 
 `env_module` is `gym_softrobot`. Importing that module runs `register(...)` at `gym_softrobot/__init__.py:1` and
 `:27-30`, which is what puts `OctoMuscleCrawl-v0` in the gymnasium registry. The registration passes no `kwargs`, so
 the sim backend calls `gymnasium.make("OctoMuscleCrawl-v0")` with the constructor defaults (`muscle_crawl_env.py:35-46`).
 The `fake` backend is still the package factory `.fake:FakeOctoMuscleCrawlEnv` and does not import `env_module`.
 
-Limits: the driver declares none. The action bound comes from the environment's `Box(-1, 1, shape=(8, 9))` and is
-derived by the Gymnasium bridge; `ticks` is bounded by the bridge's `max_ticks` (10000). The device is simulated (R0),
-so no limit is `operator_required`.
+Limits: the driver declares no safety `Limit`. The action bound comes from the environment's `Box(-1, 1, shape=(8, 9))`
+at `muscle_crawl_env.py:52-57` (`action_space_ref`) and is derived by the Gymnasium bridge; `ticks` is bounded by the
+bridge's `max_ticks` (10000). `cap.world.step.v1` is long-running and not cancellable, with `max_duration_ms` 600000,
+because one step integrates `ceil(control_dt / time_step)` Position Verlet substeps and the real simulator was still
+inside that call at the catalogue bound of 5000 ms. The device is simulated (R0), so no limit is `operator_required`.
 
 Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:OctoMuscleCrawl-v0`, level F0 (the deployed
 fake is a kinematic point-mass surrogate, not the upstream Cosserat-rod simulation), determinism `seeded` with

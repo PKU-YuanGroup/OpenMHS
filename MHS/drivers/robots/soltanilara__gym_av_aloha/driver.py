@@ -5,7 +5,9 @@ environments.  This package serves ``gym_av_aloha/cube-transfer-v1``: a simulate
 ``cap.world.step.v1``, ``cap.world.reset.v1`` and ``cap.world.seed.v1``.  A GymnasiumDriver is configuration only;
 the bridge derives the action schema from the environment's spaces.  With the default ``enable_av=True`` the action
 and the ``agent_pos`` observation are 21-value vectors; ``CubeTransferEnv`` adds a 7-value ``environment_state``
-(the bound cube pose).  The action space is an unbounded Box, so there is no finite action limit to declare.
+(the bound cube pose).  The Gymnasium action space is an unbounded Box.  The environment still clips each accepted
+command: ``set_joint_ctrl`` clips a joint command to that actuator's position ``ctrlrange``, and ``set_gripper_ctrl``
+clips a gripper command to 0..1.  Those clips are declared as per-element limits on ``cap.world.step.v1``.
 
 The package configures ``env_kwargs = {"cameras": {}}``: the registered default renders six 480x640 cameras, and
 that pixel array is NOT COVERED by this package (fake.py returns no pixels).  The driver therefore publishes the
@@ -18,14 +20,44 @@ Every Fact cites a line of the clone at the pinned commit 3e8edfdf5e2ff9cfc6e330
 model-authored and unreviewed: it is checked on the fake backend only, and its evidence is ``contract_checked``.
 """
 
-from mhs.driver import Fact, GymnasiumDriver
+from mhs.driver import Action, Fact, GymnasiumDriver, Limit
 
 INIT = "gym_av_aloha/__init__.py"
 SIM_ENV = "gym_av_aloha/env/sim_env.py"
 SIM_CONFIG = "gym_av_aloha/env/sim_config.py"
 CUBE = "gym_av_aloha/env/tasks/cube_transfer_env.py"
 ROBOT = "gym_av_aloha/env/robot.py"
+XML = "gym_av_aloha/assets/aloha.xml"
 PYPROJECT = "pyproject.toml"
+
+# (min, max, ref) in joint order: waist, shoulder, elbow, forearm_roll, wrist_angle, wrist_rotate.
+# Each pair is the position ctrlrange of that default class. set_joint_ctrl clips the command to it.
+_ARM = (
+    (-3.14158, 3.14158, f"{XML}:37"),
+    (-1.5, 1.25664, f"{XML}:41"),
+    (-1.76278, 1.6057, f"{XML}:45"),
+    (-1.57, 1.57, f"{XML}:49"),
+    (-1.8675, 2.23402, f"{XML}:53"),
+    (-3.14158, 3.14158, f"{XML}:57"),
+)
+# The gripper action is normalized. set_gripper_ctrl clips it to 0..1, then unnormalizes onto the finger actuator.
+_GRIPPER = (0.0, 1.0, f"{ROBOT}:104")
+# Middle-arm wrists, after the four joints that arm shares with the side arms.
+_MIDDLE_TAIL = (
+    (-1.8675, 2.23402, f"{XML}:61"),
+    (-3.14158, 3.14158, f"{XML}:65"),
+    (-3.14158, 3.14158, f"{XML}:69"),
+)
+
+
+def _clip_limits() -> dict[str, Limit]:
+    """Clips ``set_ctrl`` applies, in action order (``sim_env.py:249-257``)."""
+    # left 6 joints, left gripper, right 6 joints, right gripper, middle 4 joints, 3 middle wrists.
+    specs = (*_ARM, _GRIPPER, *_ARM, _GRIPPER, *_ARM[:4], *_MIDDLE_TAIL)
+    return {
+        f"action.values[{index}]": Limit(min=low, max=high, source="upstream_code", ref=ref)
+        for index, (low, high, ref) in enumerate(specs)
+    }
 
 
 class AVAlohaCubeTransfer(GymnasiumDriver):
@@ -38,6 +70,7 @@ class AVAlohaCubeTransfer(GymnasiumDriver):
     display_name = "gym_av_aloha cube-transfer-v1 (MuJoCo ALOHA simulation)"
     vendor, model = "Soltanilara", "gym_av_aloha/cube-transfer-v1"
     tags = ["aloha", "bimanual", "mujoco", "simulation", "reinforcement-learning", "gymnasium"]
+    actions = {"cap.world.step.v1": Action(name="step", limits=_clip_limits())}
     facts = [
         Fact("cube-transfer-v1 is registered with entry point "
              "gym_av_aloha.env.tasks.cube_transfer_env:CubeTransferEnv", source="upstream_code",
@@ -85,6 +118,11 @@ class AVAlohaCubeTransfer(GymnasiumDriver):
              ref=f"{SIM_ENV}:66-67"),
         Fact("SimRobotArm.set_joint_ctrl clips joint control to the actuator ctrlrange", source="upstream_code",
              ref=f"{ROBOT}:91-94"),
+        Fact("AVAlohaEnv.set_ctrl sends indices 0:6 to the left joints, 6 to the left gripper, 7:13 to the right "
+             "joints, 13 to the right gripper and, when enable_av, 14:21 to the middle joints",
+             source="upstream_code", ref=f"{SIM_ENV}:249-257"),
+        Fact("SimRobotArm.set_gripper_ctrl clips the gripper command to 0..1 and then unnormalizes it onto the "
+             "gripper actuator ctrlrange", source="upstream_code", ref=f"{ROBOT}:99-105"),
         Fact("The environment's render_fps is 1/SIM_DT and its only render mode is rgb_array", source="upstream_code",
              ref=f"{SIM_ENV}:27"),
         Fact("The upstream package requires Python ^3.10 and mujoco 3.3.3, dm-control ^1.0.31 and datasets 3.3.2",
@@ -121,8 +159,9 @@ class AVAlohaCubeTransfer(GymnasiumDriver):
             "and the lighting model are not modelled",
             "reward and termination are simplified: the fake returns reward 0 and never terminates, while "
             "CubeTransferEnv computes 0 to 4 from cube, gripper and table contacts and terminates at max_reward 4",
-            "action clipping is not modelled: SimRobotArm clips joint control to the actuator ctrlrange and the "
-            "grippers to 0..1, while the fake applies the commanded unbounded action values directly",
+            "the fake does not clip an accepted action: it stores the commanded 21 values as agent_pos. The endpoint "
+            "refuses a value outside the cited clips (each joint's position ctrlrange, each gripper 0..1) before "
+            "the call. Upstream SimRobotArm applies those same clips inside set_joint_ctrl and set_gripper_ctrl",
             "reset options (randomize_light, prompt, distractors) are accepted and ignored by the fake; only the "
             "seeded cube placement and the fixed arm pose are modelled",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
@@ -132,3 +171,12 @@ class AVAlohaCubeTransfer(GymnasiumDriver):
             "installed where the gate runs, and no physical device is modelled",
         ],
     }
+
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        super()._fill_model(model, instance, problems)
+        binding = model.binding("cap.world.step.v1")
+        if binding is None or not isinstance(binding.input_schema, dict):
+            return
+        # Declaring the step action supplies the clip limits and makes the family skip its input descriptions.
+        cls._describe_world_inputs(binding)

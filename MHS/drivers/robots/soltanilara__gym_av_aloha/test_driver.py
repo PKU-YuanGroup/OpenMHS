@@ -48,10 +48,10 @@ class CubeTransferCases(unittest.TestCase):
     def test_step_applies_the_action_to_the_observation(self) -> None:
         client = self.serve()
         self.assertEqual(self.reset(client, seed=1)["status"], "completed")
-        receipt = self.step(client, values(1.5))
+        receipt = self.step(client, values(0.4))
         self.assertEqual(receipt["status"], "completed")
         observation = receipt["output"]["observation"]
-        self.assertEqual(observation["agent_pos"]["values"], values(1.5))
+        self.assertEqual(observation["agent_pos"]["values"], values(0.4))
         self.assertEqual(observation["environment_state"]["values"][2], 0.0)
         self.assertEqual((receipt["output"]["tick"], receipt["output"]["terminated"]), (1, False))
         self.assertEqual(receipt["output"]["reward"], 0.0)
@@ -74,6 +74,16 @@ class CubeTransferCases(unittest.TestCase):
         self.assertEqual(refused["error"]["mhs_code"], INPUT_INVALID)
         self.assertEqual(self.state(client)["tick"], 0)                  # refused before the bridge call
 
+    def test_a_value_outside_a_clip_is_refused(self) -> None:
+        client = self.serve()
+        self.reset(client, seed=3)
+        action = values(0.4)
+        action[6] = 1.1                                                   # left gripper is clipped to 0..1
+        refused = self.step(client, action)
+        self.assertEqual(refused["status"], "rejected")
+        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE)
+        self.assertEqual(self.state(client)["tick"], 0)                  # refused before the bridge call
+
     def test_a_seed_repeats_the_cube_pose(self) -> None:
         client = self.serve()
         first = self.reset(client, seed=17)["output"]
@@ -94,7 +104,7 @@ class CubeTransferCases(unittest.TestCase):
     def test_reset_clears_the_tick_and_the_arm_pose(self) -> None:
         client = self.serve()
         self.reset(client, seed=4)
-        self.step(client, values(2.0))
+        self.step(client, values(0.4))
         self.assertEqual(self.state(client)["tick"], 1)
         self.assertEqual(self.reset(client, seed=5)["status"], "completed")
         state = self.state(client)

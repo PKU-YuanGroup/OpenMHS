@@ -7,9 +7,11 @@ environment object, not a bare ``mujoco`` module, so this package uses ``Gymnasi
 symbol is the Gymnasium one.  This is a deliberate deviation from the card (also recorded in RESULT.json notes).
 
 The bridge derives ``cap.world.step.v1`` (``{ticks, action}``) from the environment's action space, a
-``gymnasium.spaces.Box`` of one torque per actuator (quadruped_env.py:224-235), and the observation from the
-environment's ``spaces.Dict``.  ``cap.world.reset.v1`` passes ``seed`` and ``options`` to ``QuadrupedEnv.reset``
-(quadruped_env.py:319-326) and ``cap.world.seed.v1`` sets the seed of the next reset.
+``gymnasium.spaces.Box`` of one torque per actuator (quadruped_env.py:224-235).  That construction yields no finite
+bound, so the package declares the go2 motor ``ctrlrange`` on ``action.values`` (go2.xml:10-24, actuator order
+go2.xml:248-261).  The observation comes from the environment's ``spaces.Dict``.  ``cap.world.reset.v1`` passes
+``seed`` and ``options`` to ``QuadrupedEnv.reset`` (quadruped_env.py:319-326) and ``cap.world.seed.v1`` sets the seed
+of the next reset.
 
 The upstream registers no Gymnasium id: the clone contains no ``register(...)`` call, and its README constructs
 ``QuadrupedEnv`` directly (README.md:15-27).  ``env_id`` and ``env_module`` therefore stay unset.  The ``fake``
@@ -27,12 +29,30 @@ the upstream simulator.  Every fact cites a line of the clone at the pinned comm
 (097a8d649ae2232d3c0ed5eb83dc0e4f77483019).  This package is model-authored and unreviewed.
 """
 
-from mhs.driver import Fact, GymnasiumDriver
+import copy
+
+from mhs.bridge.gymnasium import GymnasiumBridge
+from mhs.driver import Action, Fact, GymnasiumDriver, Limit
 
 ENV = "gym_quadruped/quadruped_env.py"
 UTILS = "gym_quadruped/utils/quadruped_utils.py"
 CONFIG = "gym_quadruped/robot_cfgs.py"
 TERRAIN = "gym_quadruped/utils/mujoco/terrain.py"
+MODEL = "gym_quadruped/robot_model/go2/go2.xml"
+
+#: go2 actuator order (go2.xml:248-261): each leg is hip (class abduction), thigh (class hip), calf (class knee).
+_GO2_ACTUATORS = (
+    "FL_hip", "FL_thigh", "FL_calf",
+    "FR_hip", "FR_thigh", "FR_calf",
+    "RL_hip", "RL_thigh", "RL_calf",
+    "RR_hip", "RR_thigh", "RR_calf",
+)
+#: Default motor ctrlrange (go2.xml:10).  Abduction and hip motors inherit it; the knee class does not.
+_GO2_HIP_THIGH_NM = 23.7
+#: Knee-class motor ctrlrange (go2.xml:24), used by the four calf actuators.
+_GO2_CALF_NM = 45.43
+_GO2_CTRL_MIN = [-_GO2_HIP_THIGH_NM, -_GO2_HIP_THIGH_NM, -_GO2_CALF_NM] * 4
+_GO2_CTRL_MAX = [_GO2_HIP_THIGH_NM, _GO2_HIP_THIGH_NM, _GO2_CALF_NM] * 4
 
 #: The constructor arguments the ``sim`` backend passes.  ``robot`` is required (quadruped_env.py:85-99) and
 #: ``scene`` defaults to ``'flat'``, the scene this package deploys (quadruped_env.py:89).
@@ -54,6 +74,27 @@ def _build_sim_env(**_options):
     return QuadrupedEnv(**_SIM_ENV_KWARGS)
 
 
+class _Go2StepBridge(GymnasiumBridge):
+    """Restore step-input descriptions skipped when ``cap.world.step.v1`` is declared.
+
+    The family writes those descriptions, and requires ``action``, only for a step binding it did not declare.
+    This package declares the go2 motor ``ctrlrange`` on that binding.  The hook keeps the same contract text.
+    Reset and step behaviour are unchanged.
+    """
+
+    def step_input_schema(self):
+        schema = super().step_input_schema()
+        properties = schema["properties"]
+        properties["ticks"].setdefault(
+            "description", "Transitions to advance; the action is applied at every tick")
+        properties["action"].setdefault(
+            "description",
+            "Twelve joint-space torques in go2 actuator order (FL, FR, RL, RR; each hip, thigh, calf), "
+            "applied at every tick and bounded by the model motor ctrlrange")
+        schema["required"] = sorted(set(schema.get("required") or []) | {"action"})
+        return schema
+
+
 class GymQuadruped(GymnasiumDriver):
     device_id = "gym-quadruped"
     device_kind = "world.sim"
@@ -65,6 +106,20 @@ class GymQuadruped(GymnasiumDriver):
     # describes the package's declared string backend and G2 compares a lock only when every entry is a string.
     backends = {"fake": ".fake:FakeQuadrupedEnv", "sim": _build_sim_env}
     env_kwargs = dict(_SIM_ENV_KWARGS)
+    # The Gymnasium Box at quadruped_env.py:224-235 is unbounded as written, so the bridge derives no action.values
+    # rule.  The model the sim backend loads states the motor ctrlrange (go2.xml:10 for hip and thigh, go2.xml:24
+    # for calf).  A declared rule is kept on both backends.  name stays "step", the family's reference name.
+    actions = {
+        "cap.world.step.v1": Action(name="step", limits={
+            "action.values": Limit(
+                min=_GO2_CTRL_MIN,
+                max=_GO2_CTRL_MAX,
+                names=list(_GO2_ACTUATORS),
+                source="upstream_code",
+                ref=f"{MODEL}:10-24",
+            ),
+        }),
+    }
     display_name = "gym-quadruped MuJoCo quadruped locomotion environment"
     vendor, model = "IIT-DLSLab", "gym-quadruped"
     tags = ["quadruped", "legged-locomotion", "mujoco", "reinforcement-learning", "simulation", "gymnasium"]
@@ -78,8 +133,17 @@ class GymQuadruped(GymnasiumDriver):
              source="upstream_code", ref=f"{ENV}:80"),
         Fact("The observation space is a gymnasium Dict of Box bounds built from the model's joint ranges and "
              "actuator control ranges", source="upstream_code", ref=f"{UTILS}:250-326"),
-        Fact("The action space is a gymnasium Box of shape (mjModel.nu,): one torque per actuator, with low and high "
-             "taken from actuator_forcerange", source="upstream_code", ref=f"{ENV}:224-235"),
+        Fact("The action space is a gymnasium Box of shape (mjModel.nu,): one torque per actuator. Its low and high "
+             "are built from actuator_forcerange and actuator_forcelimited so that both branches are infinite",
+             source="upstream_code", ref=f"{ENV}:224-235"),
+        Fact("The go2 model sets compiler autolimits, so a stated motor ctrlrange is the actuator control limit",
+             source="upstream_code", ref=f"{MODEL}:2"),
+        Fact("The go2 default motor ctrlrange is -23.7 to 23.7; the knee class overrides the motor ctrlrange to "
+             "-45.43 to 45.43, and the abduction and hip classes inherit the default motor",
+             source="upstream_code", ref=f"{MODEL}:10-24"),
+        Fact("The go2 actuators are twelve motors in order FL, FR, RL, RR, and each leg is hip (class abduction), "
+             "thigh (class hip) and calf (class knee)",
+             source="upstream_code", ref=f"{MODEL}:248-261"),
         Fact("The constructor resolves robot_model/scene_<scene>.xml and the procedural utils/mujoco/assets from "
              "its own package directory", source="upstream_code", ref=f"{ENV}:150-155"),
         Fact("The constructor writes the composed scene to utils/mujoco/assets/<robot>-<scene>.xml beside the "
@@ -141,3 +205,24 @@ class GymQuadruped(GymnasiumDriver):
             "but its contract is derived from the environment's spaces rather than from a recorded trajectory",
         ],
     }
+
+    def make_bridge(self, native):
+        """Build the Gymnasium bridge with the step descriptions a declared Action would skip."""
+        cls = type(self)
+        spec = {"kwargs": dict(cls.env_kwargs)} if cls.env_kwargs else None
+        if isinstance(cls.env_module, str) and native is None:
+            spec = {**(spec or {}), "env_module": cls.env_module}
+        origin = None
+        if native is not None:
+            target = dict(cls.backends or {}).get(self.backend)
+            name = target if isinstance(target, str) else getattr(target, "__qualname__", type(target).__name__)
+            origin = f"the {self.backend} backend {name}"
+        ref = cls.action_space_ref if isinstance(cls.action_space_ref, str) else None
+        return _Go2StepBridge(
+            env=native, env_id=cls.env_id, env_spec=spec, seed=cls.seed, device_id=self.device_id,
+            autoreset=cls.autoreset, max_ticks=cls.max_ticks, env_origin=origin, action_space_ref=ref,
+            timing=copy.deepcopy(cls._timing_configs().get(self.backend)),
+            checkpoint=copy.deepcopy(cls._checkpoint_configs().get(self.backend)),
+            asynchronous=copy.deepcopy(cls._async_configs().get(self.backend)),
+            dm_env=copy.deepcopy(cls._dm_env_configs().get(self.backend)),
+            **self._process_bridge_options(native))

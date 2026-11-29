@@ -10,7 +10,10 @@ read-only and was not imported or installed.
 | QuadrupedEnv is constructed from a robot name and defaults to the flat scene, the default observation names, sim_dt 0.002 s, the forward velocity command of 0.5 m/s and 0.0 rad/s, ground friction 1.0 and the leg order FL, FR, RL, RR | upstream_code | gym_quadruped/quadruped_env.py:85-99 |
 | The default observations are qpos, qvel, tau_ctrl_setpoint, feet_pos:base and feet_vel:base | upstream_code | gym_quadruped/quadruped_env.py:80 |
 | The observation space is a gymnasium Dict of Box bounds built from the model's joint ranges and actuator control ranges | upstream_code | gym_quadruped/utils/quadruped_utils.py:250-326 |
-| The action space is a gymnasium Box of shape (mjModel.nu,): one torque per actuator, with low and high taken from actuator_forcerange | upstream_code | gym_quadruped/quadruped_env.py:224-235 |
+| The action space is a gymnasium Box of shape (mjModel.nu,): one torque per actuator. Its low and high are built from actuator_forcerange and actuator_forcelimited so that both branches are infinite | upstream_code | gym_quadruped/quadruped_env.py:224-235 |
+| The go2 model sets compiler autolimits, so a stated motor ctrlrange is the actuator control limit | upstream_code | gym_quadruped/robot_model/go2/go2.xml:2 |
+| The go2 default motor ctrlrange is -23.7 to 23.7; the knee class overrides the motor ctrlrange to -45.43 to 45.43, and the abduction and hip classes inherit the default motor | upstream_code | gym_quadruped/robot_model/go2/go2.xml:10-24 |
+| The go2 actuators are twelve motors in order FL, FR, RL, RR, and each leg is hip (class abduction), thigh (class hip) and calf (class knee) | upstream_code | gym_quadruped/robot_model/go2/go2.xml:248-261 |
 | The constructor resolves robot_model/scene_<scene>.xml and the procedural utils/mujoco/assets from its own package directory | upstream_code | gym_quadruped/quadruped_env.py:150-155 |
 | The constructor writes the composed scene to utils/mujoco/assets/<robot>-<scene>.xml beside the package and loads that file with MjModel.from_xml_path | upstream_code | gym_quadruped/quadruped_env.py:167-170 |
 | When robot_model/scene_<scene>.xml is absent (flat), generate_terrain parses the procedural utils/mujoco/assets/scene_flat.xml | upstream_code | gym_quadruped/utils/mujoco/terrain.py:318-358 |
@@ -37,11 +40,13 @@ redirect that write. The flat scene is the procedural `utils/mujoco/assets/scene
 `robot_model/scene_flat.xml` does not exist (terrain.py:318-358). The `sim` entry is a callable, so the lock's
 string entry (`fake` only) is unchanged and G2 compares a lock only when every declared entry is a string.
 
-Limits: the driver declares none of its own. The only bounds come from the catalogue classes and the bridge:
-`cap.world.step.v1.ticks` is 1 to 10000 (the family's `max_ticks`), and the action is one torque per actuator, shaped
-by the environment's action space. The upstream action-space construction reads `actuator_forcerange` and
-`actuator_forcelimited` (quadruped_env.py:225-233), so the driver does not claim a torque envelope of its own and does
-not narrow the simulator. The device is simulated (R0) and no limit is `operator_required`.
+Limits: `cap.world.step.v1.ticks` is 1 to 10000 (the family's `max_ticks`). The Gymnasium action Box is unbounded as
+written (quadruped_env.py:224-235), so the bridge derives no `action.values` rule. The driver declares that path from
+the go2 motor `ctrlrange` the deployed model states: hip and thigh -23.7 to 23.7 (go2.xml:10, classes abduction and
+hip inherit the default motor) and calf -45.43 to 45.43 (go2.xml:24, class knee), in actuator order FL, FR, RL, RR
+(go2.xml:248-261). `compiler autolimits` is set (go2.xml:2). A step writes the action to `mjData.ctrl` and calls
+`mj_step` (quadruped_env.py:279-281). The fake's Box stays unbounded with the same length and order. No limit is
+`operator_required`.
 
 Fidelity contract (`driver.py`, `fidelity = {...}`): engine `mujoco:gym_quadruped.QuadrupedEnv(go2, flat)`, level F1
 (rigid-body dynamics with contacts), determinism `seeded` with `seed_control` `parameter`, timestep 2.0 ms (the

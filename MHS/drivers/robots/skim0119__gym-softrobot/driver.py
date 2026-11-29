@@ -3,8 +3,10 @@
 A GymnasiumDriver is configuration only: ``env_id`` names the environment and the bridge derives the contract from
 the action and observation spaces.  ``cap.world.step.v1`` takes ``{ticks, action}`` where ``action`` is
 ``{"values": [...]}`` with ``n_arms * n_channels`` entries in ``[-1, 1]``, ``cap.world.reset.v1`` takes
-``{seed, options}`` and ``cap.world.seed.v1`` takes ``{seed}``.  The device is simulated (R0): no hardware backend
-exists, no e-stop reaches a machine and no operator-required limit is declared.
+``{seed, options}`` and ``cap.world.seed.v1`` takes ``{seed}``.  One real step integrates ``ceil(control_dt /
+time_step)`` Position Verlet substeps, so ``cap.world.step.v1`` is long-running with ``max_duration_ms`` 600000.
+The device is simulated (R0): no hardware backend exists, no e-stop reaches a machine and no operator-required
+limit is declared.
 
 The gate runs without the upstream stack (gymnasium, numpy, PyElastica, COOMM and the other dependencies in
 pyproject.toml:20-29), so the ``fake`` backend is the package's own pure-Python point-mass surrogate in fake.py.  A
@@ -19,13 +21,22 @@ This package is model-authored and unreviewed; it is checked on the fake backend
 of the clone at the pinned commit e4a73ed86191747f4d0af56e612a6e339e952448.
 """
 
-from mhs.driver import Fact, GymnasiumDriver
+from mhs.driver import Action, Fact, GymnasiumDriver
 
 ENV = "gym_softrobot/envs/octopus/muscle_crawl_env.py"
 CONFIG = "gym_softrobot/envs/octopus/crawling_simulation/config.py"
 PHASE = "gym_softrobot/envs/octopus/crawling_simulation/phase_simulation.py"
 DOC = "docs/envs/octopus_muscle.md"
 REGISTER = "gym_softrobot/__init__.py"
+
+#: One ``env.step`` calls ``advance(control_dt)`` (``muscle_crawl_env.py:103``), and ``advance`` integrates
+#: ``ceil(duration / time_step)`` Position Verlet substeps (``phase_simulation.py:299-302``). The defaults are
+#: ``time_step = 3.0e-4`` s and ``control_dt = 1/60`` s (``config.py:94-95``), so that count is 56. The upstream
+#: states no wall-clock duration; the muscle-crawl page only says the full model can be expensive
+#: (``docs/envs/octopus_muscle.md:192``). A real step was still running when the catalogue bound of 5000 ms fired.
+#: The endpoint accepts a command for at most 600000 ms, so the step binding uses that ceiling and does not shorten
+#: the integration. The action stays non-cancellable, as the class constraint is.
+STEP_MAX_DURATION_MS = 600_000
 
 
 class OctoMuscleCrawl(GymnasiumDriver):
@@ -36,6 +47,8 @@ class OctoMuscleCrawl(GymnasiumDriver):
     env_module = "gym_softrobot"
     native = "gym_softrobot.envs.octopus:OctoMuscleCrawlEnv"
     backends = {"fake": ".fake:FakeOctoMuscleCrawlEnv"}
+    #: The fake copies ``spaces.Box(low=-1.0, high=1.0, shape=(n_arms, n_channels))``.
+    action_space_ref = f"{ENV}:52-57"
     display_name = "gym-softrobot OctoMuscleCrawl-v0 (eight-arm soft crawler)"
     vendor, model = "skim0119", "gym-softrobot"
     tags = ["octopus", "soft-robot", "cosserat", "crawling", "reinforcement-learning", "simulation", "gymnasium"]
@@ -54,6 +67,8 @@ class OctoMuscleCrawl(GymnasiumDriver):
              "translational velocity (3 values)", source="vendor_doc", ref=f"{DOC}:123-130"),
         Fact("One step advances the simulation by one control interval, control_dt", source="upstream_code",
              ref=f"{ENV}:103"),
+        Fact("advance integrates ceil(duration / time_step) Position Verlet substeps and no fewer than one",
+             source="upstream_code", ref=f"{PHASE}:299-302"),
         Fact("The default control interval control_dt is 1/60 s", source="upstream_code", ref=f"{CONFIG}:95"),
         Fact("The default horizon is the number of control intervals in episode_duration_s",
              source="upstream_code", ref=f"{ENV}:47-49"),
@@ -76,7 +91,19 @@ class OctoMuscleCrawl(GymnasiumDriver):
              ref=f"{CONFIG}:53"),
         Fact("Rod-rod contact is disabled by default", source="upstream_code", ref=f"{CONFIG}:87"),
         Fact("The environment supports an rgb_array render mode", source="upstream_code", ref=f"{ENV}:33"),
+        Fact("The full model is intentionally detailed and can be expensive", source="vendor_doc", ref=f"{DOC}:192"),
     ]
+    #: Declaring the action is what publishes ``long_running`` and ``max_duration_ms``. The family then replaces the
+    #: step input schema with the bridge schema, which has no field descriptions unless physics timing is configured,
+    #: and it skips its own descriptions for a declared action. ``_fill_model`` puts those descriptions back.
+    actions = {
+        "cap.world.step.v1": Action(
+            name="step",
+            long_running=True,
+            cancellable=False,
+            max_duration_ms=STEP_MAX_DURATION_MS,
+        ),
+    }
     safe_state = ("the simulation stops advancing: after an e-stop no step, reset or seed is accepted until "
                   "mhs.safety.reset clears the latch, and the last observation stays readable")
     #: Fidelity of the model as deployed: the fake is a kinematic point-mass surrogate, not the upstream elastica
@@ -111,5 +138,14 @@ class OctoMuscleCrawl(GymnasiumDriver):
             "matplotlib",
             "snapshot and restore are not offered: the environment exposes no get_state/set_state pair",
             "no wall-clock pacing: realtime_factor 0, only steps advance simulated time by timestep_ms",
+            "one upstream environment step integrates ceil(control_dt / time_step) Position Verlet substeps "
+            "(56 at the defaults) and the step binding allows that call to run for up to 600000 ms",
         ],
     }
+
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        super()._fill_model(model, instance, problems)
+        step = model.binding("cap.world.step.v1")
+        if step is not None:
+            cls._describe_world_inputs(step)
