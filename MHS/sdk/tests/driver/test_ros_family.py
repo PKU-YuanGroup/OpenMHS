@@ -8,7 +8,8 @@ from unittest.mock import Mock, patch
 
 from mhs.adapter import LoadError, load_driver
 from mhs.bridge.ros_transport import RecordingRosTransport, WebSocketTransport
-from mhs.driver import Action, DriverDefinitionError, Field, Limit, RosDriver, build_manifest, close_server
+from mhs.driver import (Action, DriverDefinitionError, Field, Limit, RosDriver, build_manifest,
+                       build_reference, close_server)
 from mhs.driver.loader import review_problem
 from mhs.driver.package import _family_of, card_kind
 from mhs.driver.scaffold import default_values, render
@@ -261,6 +262,169 @@ class RosFamilyTests(unittest.TestCase):
             ros_version = True
         with self.assertRaises(DriverDefinitionError):
             WrongVersion.driver_model()
+
+
+class VolatileFieldTests(unittest.TestCase):
+    def test_declared_names_are_hash_exclusions_on_every_backend(self):
+        class Volatile(Sensor):
+            volatile_fields = ("status",)
+
+        for backend in (None, "fake", "hardware"):
+            manifest = build_manifest(Volatile, backend=backend)
+            self.assertEqual(manifest["resources"][0]["hash_exclusions"], ["/status"])
+        fake = Volatile(backend="fake")
+        try:
+            self.assertEqual(build_manifest(fake)["resources"][0]["hash_exclusions"], ["/status"])
+        finally:
+            fake.close()
+        reference = build_reference(Volatile)
+        measure = next(item for item in reference["measures"] if item["name"] == "status")
+        self.assertIs(measure["volatile"], True)
+        from mhs.reference_file import render_markdown
+
+        self.assertIn("Not part of the state hash.", render_markdown(reference))
+        plain = build_reference(Sensor)
+        self.assertNotIn("volatile", plain["measures"][0])
+        self.assertNotIn("hash_exclusions", build_manifest(Sensor)["resources"][0])
+
+    def test_a_mapping_names_the_main_resource_and_a_live_copy_keeps_it(self):
+        class Mapped(Sensor):
+            mode = "simulated"
+            fidelity = {
+                "engine": "recording", "fidelity_level": "F0", "determinism": {"kind": "none"},
+                "timestep_ms": 0, "realtime_factor": 0, "reset": "none", "snapshot_restore": False,
+                "gaps": ["Recording fake; no dynamics or simulator process."],
+            }
+            volatile_fields = {"main": ["status"]}
+
+        deployment = {
+            "endpoint": "ws://127.0.0.1:9090", "deployment_id": "volatile-test",
+            "fidelity": {
+                "engine": "synthetic test simulator", "fidelity_level": "F1", "determinism": {"kind": "none"},
+                "timestep_ms": 5, "realtime_factor": 1, "reset": "none", "snapshot_restore": False,
+                "gaps": ["Synthetic contract; no live ROS or physics validation."],
+            },
+        }
+        live = Mapped(backend="sim", simulation_deployment=deployment)
+        try:
+            manifest = build_manifest(live)
+            self.assertEqual(manifest["resources"][0]["hash_exclusions"], ["/status"])
+            self.assertIn("/sim/volatile-test", manifest["device_id"])
+        finally:
+            live.close()
+        self.assertIs(build_reference(Mapped)["measures"][0]["volatile"], True)
+
+    def test_the_declaration_is_refused_when_it_does_not_name_read_only_state(self):
+        class Unknown(Sensor):
+            volatile_fields = ("missing",)
+
+        class Twice(Sensor):
+            volatile_fields = ("status", "status")
+
+        class AsText(Sensor):
+            volatile_fields = "status"
+
+        class Writable(Sensor):
+            parameters = {"gain": Field("number", writable=True), "status": Field("string")}
+            reads = {"status": {"topic": "/status", "type": "std_msgs/msg/String", "path": "data"}}
+            volatile_fields = ("gain",)
+
+        class Extra(Sensor):
+            extra_resources = {"cloud": {"kind": "sensor.depth"}}
+            volatile_fields = {"cloud": ("status",)}
+
+        for cls, text in (
+            (Unknown, "not a declared state field"),
+            (Twice, "twice"),
+            (AsText, "not a string"),
+            (Writable, "applied state"),
+            (Extra, "no state fields"),
+        ):
+            with self.assertRaises(DriverDefinitionError) as caught:
+                cls.driver_model()
+            self.assertIn(text, str(caught.exception))
+
+    def test_a_live_second_read_names_undeclared_drift(self):
+        from mhs.driver.behaviour import BehaviourRun
+
+        class Session:
+            def __init__(self) -> None:
+                self.counts = {"main": 0, "cloud": 0}
+
+            def inspect(self) -> dict:
+                return {"resources": [
+                    {"resource_id": "main", "hash_exclusions": ["/odom_pose"],
+                     "state_schema": {"type": "object", "additionalProperties": False, "properties": {
+                         "odom_pose": {"type": "object"}, "tick": {"type": "integer"}}}},
+                    {"resource_id": "cloud",
+                     "state_schema": {"type": "object", "additionalProperties": False, "properties": {
+                         "stamp": {"type": "integer"}}}},
+                ]}
+
+            def read(self, resource_id: str | None = None) -> dict:
+                resource_id = resource_id or "main"
+                step = self.counts[resource_id]
+                self.counts[resource_id] = step + 1
+                if resource_id == "cloud":
+                    return {"state": {"stamp": step}}
+                return {"state": {"odom_pose": {"x": step}, "tick": 1 if step == 0 else 2}}
+
+        class Opened:
+            def __init__(self) -> None:
+                self.session = Session()
+
+            def close(self) -> None:
+                return None
+
+        class Model:
+            params: list = []
+
+        live = BehaviourRun(endpoint=lambda **_options: Opened(), model=Model(), hardware_view=None, live=True)
+        live._reads({})
+        warnings = [item for item in live.findings if item[0] == "G6.VOLATILE_UNDECLARED"]
+        self.assertEqual(sorted(item[3] for item in warnings), ["cloud", "main"])
+        main = next(item[1] for item in warnings if item[3] == "main")
+        self.assertIn("'tick'", main)
+        self.assertNotIn("odom_pose", main)
+        cloud = next(item[1] for item in warnings if item[3] == "cloud")
+        self.assertIn("'stamp'", cloud)
+
+        quiet = BehaviourRun(endpoint=lambda **_options: Opened(), model=Model(), hardware_view=None, live=False)
+        quiet._reads({})
+        self.assertFalse(any(item[0] == "G6.VOLATILE_UNDECLARED" for item in quiet.findings))
+
+    def test_a_live_reference_renders_the_supplied_instance(self):
+        import tempfile
+        from mhs.driver.package import reference_documents
+
+        class Mapped(Sensor):
+            mode = "simulated"
+            fidelity = {
+                "engine": "recording", "fidelity_level": "F0", "determinism": {"kind": "none"},
+                "timestep_ms": 0, "realtime_factor": 0, "reset": "none", "snapshot_restore": False,
+                "gaps": ["Recording fake; no dynamics or simulator process."],
+            }
+            volatile_fields = {"main": ["status"]}
+
+        deployment = {
+            "endpoint": "ws://127.0.0.1:9090", "deployment_id": "volatile-test",
+            "fidelity": {
+                "engine": "synthetic test simulator", "fidelity_level": "F1", "determinism": {"kind": "none"},
+                "timestep_ms": 5, "realtime_factor": 1, "reset": "none", "snapshot_restore": False,
+                "gaps": ["Synthetic contract; no live ROS or physics validation."],
+            },
+        }
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        declared, _markdown = reference_documents(tmp.name, cls=Mapped)
+        live = Mapped(backend="sim", simulation_deployment=deployment)
+        self.addCleanup(live.close)
+        rendered, _markdown = reference_documents(tmp.name, cls=Mapped, instance=live, live=True)
+        ignored, _markdown = reference_documents(tmp.name, cls=Mapped, instance=live, live=False)
+        self.assertEqual(ignored, declared)
+        self.assertNotEqual(rendered, declared)
+        self.assertIn(b"volatile-test", rendered)
+        self.assertIn(b'"volatile":true', rendered)
 
 
 if __name__ == "__main__":

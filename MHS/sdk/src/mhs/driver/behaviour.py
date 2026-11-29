@@ -66,6 +66,18 @@ Checks (finding codes ``G6.*``):
   command took effect), never ``completed``: first with every actuating native
   call failing, then with only the first one failing (by name), so a driver
   that swallows the failed call and reads back the old value is caught too;
+* ``SENSED_WITHHOLD_LIVE`` / ``SENSED_STAMP_LIVE`` / ``SENSED_NULL_LIVE``,
+  ``STALL_LIVE``, ``FRESH_FLIP_LIVE`` / ``FRESH_SILENT_LIVE`` /
+  ``FRESH_REPLAY_LIVE``, ``HOST_READBACK_LIVE`` / ``HOST_STOP_LIVE`` /
+  ``HOST_DEAD_LIVE`` and ``FAILURE_HIDDEN_LIVE`` -- on a live ROS deployment
+  the gate cannot withhold a sample, repeat a stamp, null a field, or inject
+  a native exception. Each such check is a warning that it is not applicable
+  on a live deployment. It is not passed and it is not failed;
+* ``VOLATILE_UNDECLARED`` -- on a live deployment only, two full reads of a
+  resource with no mutation between them differ in a top-level field that is
+  not listed in that resource's ``hash_exclusions``. The warning names the
+  fields so the author can declare them in ``volatile_fields`` before G8
+  fails PROTO-024;
 * ``OPERATOR_REQUIRED_*`` -- an ``operator_required`` bound refuses with
   ``MHS.SAFETY.LIMITS_UNSET`` (zero native calls) without an overlay and
   accepts the value under a synthesized narrow-only test overlay; an input
@@ -279,6 +291,41 @@ def _close(a: float, b: float) -> bool:
     return abs(a - b) <= 1e-6 * max(1.0, abs(a), abs(b))
 
 
+_LIVE = "not applicable on a live deployment"
+
+
+def live_transport_warnings(*, sensed: Any, stall: Any, fresh: Any, hosted: bool,
+                            recorded: bool) -> list[tuple[str, str, str, None]]:
+    """Warnings for transport checks a live ROS graph cannot stage.
+
+    A withheld sample, a repeated stamp, a nulled field, a rewritten stall or fresh value, a killed host and an
+    injected native exception need a gate-side filter. On a live deployment each one is its own warning. Nothing
+    here is a pass, and nothing here is an error.
+    """
+    found: list[tuple[str, str, str, None]] = []
+
+    def add(code: str, what: str) -> None:
+        found.append((f"G6.{code}", f"{what} is {_LIVE}", "warning", None))
+
+    if sensed:
+        add("SENSED_WITHHOLD_LIVE", "withholding sensed samples")
+        add("SENSED_STAMP_LIVE", "repeating one sensed stamp")
+        add("SENSED_NULL_LIVE", "nulling a sensed field")
+    if stall is not None:
+        add("STALL_LIVE", "changing a stall read-back on every answer")
+    if fresh is not None:
+        add("FRESH_FLIP_LIVE", "flipping a fresh-sample flag")
+        add("FRESH_SILENT_LIVE", "withholding fresh-sample topic messages")
+        add("FRESH_REPLAY_LIVE", "replaying a stale fresh-sample burst")
+    if hosted:
+        add("HOST_READBACK_LIVE", "replacing an isolated host read-back")
+        add("HOST_STOP_LIVE", "failing an isolated host stop")
+        add("HOST_DEAD_LIVE", "killing an isolated host")
+    if recorded:
+        add("FAILURE_HIDDEN_LIVE", "injecting a native exception")
+    return found
+
+
 @dataclass
 class BehaviourRun:
     """Runs the G6 checks; ``endpoint(...)`` comes from the gate (it knows how to load the package)."""
@@ -300,6 +347,8 @@ class BehaviourRun:
     fresh: tuple[str, str, bool] | None = None
     #: the backend runs in an isolated simulator host (isolated_process_v1)
     hosted: bool = False
+    #: a live ROS deployment: transport filters cannot be injected, so those checks are warnings
+    live: bool = False
     findings: list[tuple[str, str, str, str | None]] = field(default_factory=list)
 
     # -- findings ---------------------------------------------------------------
@@ -390,17 +439,22 @@ class BehaviourRun:
             if bindings[capability_id].bounds:
                 self._envelope(bindings[capability_id])
         self._estop(bindings, achieved_by, native_stop)
-        if self.sensed:
-            self._sensed_fail_open()
-        if self.stall is not None:
-            self._stall_fail_open()
-        if self.fresh is not None:
-            self._fresh_fail_open()
-        if self.hosted:
-            self._host_fail_open()
+        if self.live:
+            for finding in live_transport_warnings(sensed=self.sensed, stall=self.stall, fresh=self.fresh,
+                                                   hosted=self.hosted, recorded=self.recorded):
+                self._add(finding)
+        else:
+            if self.sensed:
+                self._sensed_fail_open()
+            if self.stall is not None:
+                self._stall_fail_open()
+            if self.fresh is not None:
+                self._fresh_fail_open()
+            if self.hosted:
+                self._host_fail_open()
         if self.hardware_view is not None:
             self._agent_reset()
-        if self.recorded:
+        if self.recorded and not self.live:
             for capability_id in sorted(bindings):
                 binding = bindings[capability_id]
                 if capability_id == "cap.device.configure.v1":
@@ -441,6 +495,8 @@ class BehaviourRun:
                 if problems:
                     self.error("READ_INVALID", f"the resource state does not match its state_schema: {problems[0]}",
                                "state")
+            if self.live and isinstance(document, Mapping):
+                self._volatile_undeclared(endpoint, resource, document)
             for extra in (published.get("resources") or [])[1:]:
                 # A composed package's further resources: each reads back a state that matches its own schema.
                 extra_id = str(extra.get("resource_id"))
@@ -458,6 +514,8 @@ class BehaviourRun:
                     if problems:
                         self.error("READ_INVALID", f"the state of resource {extra_id!r} does not match its "
                                    f"state_schema: {problems[0]}", f"state.{extra_id}")
+                if self.live and isinstance(extra_document, Mapping):
+                    self._volatile_undeclared(endpoint, extra, extra_document)
             for name in sorted(self.model_readable()):
                 if isinstance(document, Mapping) and name not in document:
                     self.warning("READ_MISSING", f"the state has no value for read parameter {name!r} (its getter "
@@ -476,6 +534,48 @@ class BehaviourRun:
                 self._check_output(binding, receipt, f"{capability_id} with {payload}")
 
         self._with(check)
+
+    def _live_unrecorded(self, endpoint: Endpoint, what: str, path: str) -> bool:
+        """Warn and return true when a live deployment completed ``what`` with no transport log.
+
+        An empty native-call list is then missing evidence (``G6.LIVE_UNRECORDED``), not a failed call
+        and not a pass. A log that exists and holds no call is still ``NO_NATIVE_CALL``.
+        """
+        if self.live and endpoint.log is None:
+            self.warning("LIVE_UNRECORDED", f"{what} completed but the live rosbridge transport was not "
+                         "recorded, so this check has no native calls to read", path)
+            return True
+        return False
+
+    def _volatile_undeclared(self, endpoint: Endpoint, resource: Mapping[str, Any], before: Mapping[str, Any]) -> None:
+        """Warn when a second full read drifts in a field the package did not declare volatile.
+
+        Live deployments only (the caller). The compared fields are the top-level keys of the two reads.
+        A key whose JSON Pointer ``/{name}`` is in the resource's ``hash_exclusions`` is expected to move.
+        """
+        resource_id = str(resource.get("resource_id") or "")
+        try:
+            again = endpoint.session.read(resource_id)
+        except RuntimeError as exc:
+            self.error("READ_FAILED", f"mhs.resource.read of resource {resource_id!r} failed: {exc}",
+                       f"state.{resource_id}")
+            return
+        after = again.get("state") if isinstance(again, Mapping) and "state" in again else again
+        if not isinstance(after, Mapping):
+            return
+        excluded = {str(item) for item in (resource.get("hash_exclusions") or [])}
+        names = [str(key) for key in sorted(set(before) | set(after), key=str)
+                 if before.get(key) != after.get(key) and f"/{key}" not in excluded]
+        if not names:
+            return
+        listed = ", ".join(repr(name) for name in names)
+        verb = "is" if len(names) == 1 else "are"
+        pronoun = "it" if len(names) == 1 else "them"
+        self.warning("VOLATILE_UNDECLARED",
+                     f"two full reads of resource {resource_id!r} without a mutation differ in {listed}, which "
+                     f"{verb} not declared in volatile_fields; declare {pronoun} so the state hash excludes "
+                     "free-running telemetry before G8 compares the reads",
+                     resource_id)
 
     def model_readable(self) -> list[str]:
         return [param.name for param in self.model.params if param.getter is not None]
@@ -505,6 +605,8 @@ class BehaviourRun:
             self._check_output(binding, receipt, f"write of {name} = {value!r}")
             native, _bridge = endpoint.actuations(mark)
             if self.recorded and not native:
+                if self._live_unrecorded(endpoint, f"an in-range write of {name} = {value!r}", name):
+                    return
                 self.error("NO_NATIVE_CALL", f"an in-range write of {name} = {value!r} completed without a native "
                            "call: the setter must reach the device", name)
                 return
@@ -555,6 +657,8 @@ class BehaviourRun:
             self._check_output(binding, receipt, f"{binding.capability_id} with {payload}")
             native, _bridge = endpoint.actuations(mark)
             if self.recorded and not native:
+                if self._live_unrecorded(endpoint, f"{binding.capability_id} with {payload}", binding.capability_id):
+                    return
                 # A warning only: some actions are bookkeeping (a simulator's seed); a do-nothing driver fails
                 # the effect test of G8 (TCAP-003) and the parameter writes above.
                 self.warning("NO_NATIVE_CALL", f"{binding.capability_id} with {payload} completed without a native "
@@ -710,11 +814,15 @@ class BehaviourRun:
                     self.error("ESTOP_NOT_CANCELLED", f"{running[0].capability_id} running during the e-stop ended "
                                f"{_brief(receipt) if receipt else outcome.get('error')}, expected cancelled",
                                running[0].capability_id)
-            if native_stop and self.recorded and endpoint.log is not None:
-                stops = endpoint.log.in_phase("estop", mark[0])
-                if not stops:
-                    self.error("ESTOP_NO_NATIVE", f"the e-stop did not reach the device: the native stop "
-                               f"({native_stop}) made no native call (a no-op @estop)", "estop")
+            if native_stop and self.recorded:
+                if self.live and endpoint.log is None:
+                    self.warning("LIVE_UNRECORDED", "the e-stop's native stop trace cannot be checked: the live "
+                                 "rosbridge transport was not recorded", "estop")
+                elif endpoint.log is not None:
+                    stops = endpoint.log.in_phase("estop", mark[0])
+                    if not stops:
+                        self.error("ESTOP_NO_NATIVE", f"the e-stop did not reach the device: the native stop "
+                                   f"({native_stop}) made no native call (a no-op @estop)", "estop")
             # Safe-state actions the runtime may still be running after the e-stop answered are not counted
             # against the latched refusals below.
             endpoint.harness.wait_idle(endpoint.device_id, timeout=5.0)

@@ -276,6 +276,9 @@ class DriverModel:
     #: E3: the bridges the operator must run (RosDriver ``operator_bridges``, validated), ``({args, ref,
     #: description?}, ...)``; listed in the reference file, never started by the package
     operator_bridges: tuple[dict[str, str], ...] = ()
+    #: JSON Pointers excluded from each resource's state hash (ADPT-014). A RosDriver fills this from
+    #: ``volatile_fields``; every backend of the package publishes the same list.
+    hash_exclusions: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: filled by :func:`finish`
     risk_floor: str = "R0"
     risk: str = "R0"
@@ -344,11 +347,21 @@ class DriverModel:
                                "state_schema": self.state_schema()}
         if self.resource_title:
             out["title"] = self.resource_title
+        exclusions = self.hash_exclusions.get(self.resource_id)
+        if exclusions:
+            out["hash_exclusions"] = list(exclusions)
         return out
 
     def resources_manifest(self) -> list[dict[str, Any]]:
         """The main resource followed by every extra resource (a one-element list without extras)."""
-        return [self.resource_manifest()] + [item.manifest() for item in self.extra_resources]
+        out = [self.resource_manifest()]
+        for item in self.extra_resources:
+            manifest = item.manifest()
+            exclusions = self.hash_exclusions.get(item.resource_id)
+            if exclusions:
+                manifest["hash_exclusions"] = list(exclusions)
+            out.append(manifest)
+        return out
 
     def estop_manifest(self) -> dict[str, Any]:
         out: dict[str, Any] = {"kind": "both" if self.estop_physical_ref else "software", "latching": True}

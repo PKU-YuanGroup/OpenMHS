@@ -20,9 +20,7 @@ as for any other capability. The store is required before any pixels are encoded
 and the PNG bound is checked again before encoding. A frame descriptor is a size
 reduction for a well-formed frame; a malformed value stays the JSON the main
 branch published. A well-formed frame in a receipt, the world resource or
-evidence is that descriptor. `python3 -m mhs sim serve <package> --mcp --artifacts`
-forwards `--artifacts` into the container (refused with `--stdio`; the store
-stays on the container's `/tmp` and adds no mount). Programmatic applications can
+evidence is that descriptor. Programmatic applications can
 pass `artifact_store=LocalArtifactStore(...)` to `build_server`, `MHSServer` or
 `mhs.adapter.load`; `MHSClient(InProcessTransport(server))` then supports
 `read_artifact(uri, session_id=original_session_id)`.

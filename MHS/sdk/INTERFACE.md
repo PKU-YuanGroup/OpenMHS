@@ -91,9 +91,9 @@ Exit status 0 pass, 1 fail (the failing gate ids are printed), 2 usage error. Wr
 | G1 | Layout and isolation | required files, task.json names this directory (and equals the registry card), no symlink out of the package, the clone exists and is unmodified |
 | G2 | Lock | driver.lock.json validates and pins the card's package id, commit, repository and licence |
 | G3 | Strict resolve | catalogue classes and kinds, no drift or widening, limit paths resolve, the card's expected mode and risk floor, hardware R1+ has @estop, safe_state and limits on every numeric input, every Limit cites source+ref; a hardware driver's fake is not the upstream native class; package code never exits, patches or reaches into the interpreter, the runtime or the gate; a Gymnasium driver that declares json_state_v1 and whose observation is a recognised frame warns G3.FRAME_CHECKPOINT (the profile is not published; the conformance ceiling is CL3) |
-| G4 | Provenance | every Limit/Fact ref path:LINE exists in the clone at the pinned commit |
+| G4 | Provenance | every Limit/Fact ref path:LINE exists in the clone at the pinned commit, and so does every sim.deployment.json citation |
 | G5 | Reference | reference.json and REFERENCE.md equal a fresh `reference` output; on --backend sim, a simulated package whose distinct fake and sim backends publish the same fidelity contract warns G5.FIDELITY_SHARED |
-| G6 | Behaviour | on fresh in-process endpoints: reads, in-range writes and actions reach the fake, every bound/element/leaf is refused ENVELOPE_VIOLATION with zero native calls, e-stop cancels a running action and calls the native stop, latched refusals, agent reset refused on hardware, native failure gives failed, operator_required gives LIMITS_UNSET, outputs validate |
+| G6 | Behaviour | on fresh in-process endpoints: reads, in-range writes and actions reach the fake, every bound/element/leaf is refused ENVELOPE_VIOLATION with zero native calls, e-stop cancels a running action and calls the native stop, latched refusals, agent reset refused on hardware, native failure gives failed, operator_required gives LIMITS_UNSET, outputs validate; a live deployment warns VOLATILE_UNDECLARED when an undeclared field drifts between reads and LIVE_UNRECORDED when the transport log is missing |
 | G7 | Native surface | attributes the fake defines or the driver touches exist on the native class (AST of the pinned clone, never imported); serial/SCPI: command mnemonics occur in the clone; ROS: pinned endpoint/type evidence, generated action wire types and exact cancellation scope |
 | G8 | Protocol and surface | in-process conformance MHS-Sim CL3; MCP projection builds; inputs have a description and a unit; tool description and driver-owned tool part <= 2048 bytes |
 | G9 | Repository tests | test_driver.py keeps the check_driver call and passes in <= 180 s with the network disabled |
@@ -102,7 +102,9 @@ Exit status 0 pass, 1 fail (the failing gate ids are printed), 2 usage error. Wr
 
 ```text
 python3 -m mhs.driver [-h] [--print-interface] {check,reference,new,export,catalog} ...
-python3 -m mhs.driver check [-h] [--backend {fake,sim,hardware}] [--root ROOT] [--clone CLONE] [--companions-root COMPANIONS_ROOT] [--json] [--no-report] [--verbose] directory
+python3 -m mhs.driver check [-h] [--backend {fake,sim,hardware}] [--root ROOT] [--clone CLONE] [--companions-root COMPANIONS_ROOT] [--json] [--no-report] [--verbose]
+                                   [--simulation-endpoint URL]
+                                   directory
 python3 -m mhs.driver reference [-h] [--check] directory
 python3 -m mhs.driver new [-h] [--card CARD] [--like LIKE] [--kind {direct,python-object,serial,scpi,gymnasium,mujoco,ros}] [--model-id MODEL_ID] [--run-id RUN_ID] [--force] directory
 python3 -m mhs.driver export [-h] [--out OUT] directory

@@ -153,6 +153,53 @@ class RosBridgeTests(unittest.TestCase):
         self.assertEqual([x["op"] for x in transport.sent], ["advertise", "publish"])
         self.assertEqual(transport.sent[-1]["msg"], {"angular": {"z": 0}, "linear": {"x": 0.2}})
 
+    def test_a_publish_result_map_reads_the_transmitted_message(self):
+        cfg = {"commands": {CAP: {
+            "topic": "/cmd_vel", "type": "geometry_msgs/msg/Twist",
+            "message": {"linear": {"x": 0.0, "y": 0.0, "z": 0.0},
+                        "angular": {"x": 0.0, "y": 0.0, "z": 0.0}},
+            "args": {"linear.x": {"from": "input.linear_velocity"},
+                     "angular.z": {"from": "input.angular_velocity"}},
+            "result": {"map": {
+                "published": "published",
+                "confirmed": "confirmed",
+                "sent_linear_velocity": "message.linear.x",
+                "sent_angular_velocity": "message.angular.z",
+            }},
+        }}}
+        bridge, transport = self.bridge(cfg)
+        self.assertEqual(bridge.call(CAP, {"linear_velocity": 0.2, "angular_velocity": 1.0}), {
+            "published": True, "confirmed": False,
+            "sent_linear_velocity": 0.2, "sent_angular_velocity": 1.0,
+        })
+        self.assertEqual(transport.sent[-1]["msg"]["linear"]["x"], 0.2)
+        self.assertEqual(transport.sent[-1]["msg"]["angular"]["z"], 1.0)
+
+    def test_a_whole_result_map_keeps_the_acknowledgement_flags(self):
+        cfg = {"commands": {CAP: {
+            "topic": "/cmd_vel", "type": "geometry_msgs/msg/Twist",
+            "message": {"linear": {"x": 0.0, "y": 0.0, "z": 0.0},
+                        "angular": {"x": 0.0, "y": 0.0, "z": 0.0}},
+            "args": {"linear.x": {"from": "input.speed"}},
+            "result": {"map": {"ack": "$"}},
+        }}}
+        bridge, transport = self.bridge(cfg)
+        result = bridge.call(CAP, {"speed": 0.2})
+        self.assertEqual(result, {"ack": {"published": True, "confirmed": False}})
+        self.assertNotIn("message", result["ack"])
+        self.assertEqual(transport.sent[-1]["msg"]["linear"]["x"], 0.2)
+
+    def test_a_service_result_with_acknowledgement_keys_keeps_every_field(self) -> None:
+        cfg = {"commands": {CAP: {
+            "service": "/calibrate", "type": "example/srv/Calibrate", "request": {},
+            "success": {"path": "published", "equals": True},
+            "result": {"map": {"ack": "$"}},
+        }}, "safety_bindings": config()["safety_bindings"]}
+        payload = {"published": True, "confirmed": True, "message": "calibration stored"}
+        bridge, transport = self.bridge(cfg, handler=lambda msg: response(msg, payload))
+        self.assertEqual(bridge.call(CAP), {"ack": payload})
+        self.assertEqual(transport.sent[0]["service"], "/calibrate")
+
     def test_topic_read_receives_fresh_interleaved_observation(self):
         cfg = {"reads": {"main": {"fields": {"temperature": {
             "topic": "/temperature", "type": "std_msgs/Float64", "path": "data"}}}}}

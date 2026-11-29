@@ -695,6 +695,8 @@ pitfalls: action cancellation must be reported as cancelled only after the goal 
           QoS reliability and queue depth must be declared; timestamps are not state.
 ```
 
+A `RosDriver` declares `volatile_fields` for state that moves between reads without a command. The value is a sequence of field names of the main resource, or a mapping from resource id to a sequence of that resource's field names. Every backend (the fake, a live deployment and hardware) lists `/{name}` in that resource's `hash_exclusions`. A field that is not declared is hashed. A partial read (`fields`) hashes the returned subset with those exclusions still applied (PROTO-023); a read of only volatile fields hashes `{}`. High-rate telemetry such as odometry is not normative state. A field that a write binding reports as applied state is not volatile: the declaration and the binding cannot name the same field.
+
 ### 12.5 SCPI instrument over PyVISA (tier B, E2, hardware)
 
 ```yaml

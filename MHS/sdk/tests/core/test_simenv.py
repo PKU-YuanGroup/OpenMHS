@@ -151,6 +151,71 @@ class PlannerTests(_Case):
         self.assertNotIn("-x11-", planned["image"]["tag"])
         self.assertEqual(len(planned["image"]["tag"].rsplit("-", 1)[-1]), 12)
 
+    def test_planning_a_fetched_companion_does_not_run_git(self) -> None:
+        commit = "c" * 40
+        name = "owner__repo@" + ("c" * 12)
+        clone = self.root / "work" / "companions" / name
+        clone.mkdir(parents=True)
+        (clone / ".git").mkdir()
+        (clone.parent / "LOCK.json").write_text("{}\n", encoding="utf-8")
+        card = json.loads((self.pkg / "task.json").read_text(encoding="utf-8"))
+        card["companions"] = [{
+            "alias": "gz_sim",
+            "package_id": "gh.example/helper",
+            "commit": commit,
+            "profile": "ros2-humble-gzsim6",
+            "local_path": f"work/companions/{name}",
+            "lock": "owner__repo@main",
+            "ref": "main",
+            "version_evidence": [{"side": "companion", "ref": "README.md:1", "token": "x"}],
+        }]
+        (self.pkg / "task.json").write_text(json.dumps(card), encoding="utf-8")
+
+        def explode(*args: Any, **_kwargs: Any) -> None:
+            raise AssertionError(f"plan ran a process: {args[:1]}")
+
+        with patch("mhs.driver.upstream.subprocess.run", explode), \
+             patch("mhs.driver.upstream.tempfile.mkdtemp", explode), \
+             patch("mhs.simenv.start_process", explode):
+            planned = plan(self.pkg, home=self.home)
+        self.assertFalse(self.home.exists())
+        resolved = clone.resolve()
+        self.assertIn(f"{resolved}:{resolved}:ro", planned["gate"]["argv"])
+        self.assertNotIn(f"{resolved}:{resolved}:ro", planned["serve"]["argv"])
+
+    def test_a_companion_outside_its_source_root_is_a_warning(self) -> None:
+        escaped = self.root / "escaped"
+        escaped.mkdir()
+        card = json.loads((self.pkg / "task.json").read_text(encoding="utf-8"))
+        card["companions"] = [{
+            "alias": "helper",
+            "package_id": "gh.example/helper",
+            "commit": "c" * 40,
+            "profile": "ros2-humble-gzsim6",
+            "local_path": "labs/../escaped",
+            "version_evidence": [{"side": "companion", "ref": "README.md:1", "token": "x"}],
+        }]
+        (self.pkg / "task.json").write_text(json.dumps(card), encoding="utf-8")
+        planned = plan(self.pkg, home=self.home)
+        self.assertFalse(self.home.exists())
+        resolved = escaped.resolve()
+        self.assertNotIn(f"{resolved}:{resolved}:ro", planned["gate"]["argv"])
+        self.assertTrue(
+            any(".." in item and "labs/../escaped" in item for item in planned["warnings"]),
+            planned["warnings"],
+        )
+
+    def test_companions_root_is_a_gate_argument_only_when_given(self) -> None:
+        plain = self._plan()
+        self.assertNotIn("--companions-root", plain["gate"]["argv"])
+        root = self.root / "companions"
+        given = plan(self.pkg, home=self.home, companions_root=root)
+        self.assertIn("--companions-root", given["gate"]["argv"])
+        self.assertIn(str(root.resolve()), given["gate"]["argv"])
+        self.assertNotIn("--companions-root", given["serve"]["argv"])
+        self.assertFalse(root.exists())
+        self.assertFalse(self.home.exists())
+
     def test_a_plain_record(self) -> None:
         planned = self._plan()
         dockerfile = planned["image"]["dockerfile"]
@@ -306,43 +371,6 @@ class PlannerTests(_Case):
         self.assertIn(mounted, _mounts(planned["serve"]["argv"]))
         self.assertIn("--site-limits", command)
         self.assertIn(str(limits.resolve()), command)
-
-    def test_serve_forwards_artifacts_and_does_not_start_a_container(self) -> None:
-        captured: dict[str, Any] = {}
-
-        def capture(argv: list[str], replace: bool = False) -> int:
-            captured["argv"] = list(argv)
-            captured["replace"] = replace
-            return 0
-
-        with patch("mhs.simenv.staleness", return_value=[]), \
-                patch("mhs.simenv._built_for_serve", return_value={"ok": True}), \
-                patch("mhs.simenv._has_interpreter", return_value=True), \
-                patch("mhs.simenv.require_runtime", return_value="docker"), \
-                patch("mhs.simenv.start_process", capture):
-            code = serve(self.pkg, home=self.home, mode="mcp", artifacts=True)
-        self.assertEqual(code, 0)
-        self.assertTrue(captured["replace"])
-        command = _command(captured["argv"])
-        self.assertIn("--mcp", command)
-        self.assertIn("--artifacts", command)
-        self.assertLess(command.index("--mcp"), command.index("--artifacts"))
-
-    def test_mcp_artifacts_is_passed_through_and_stdio_refuses_it(self) -> None:
-        planned = plan(self.pkg, home=self.home, mode="mcp", artifacts=True)
-        command = _command(planned["serve"]["argv"])
-        plain = _command(plan(self.pkg, home=self.home, mode="mcp")["serve"]["argv"])
-        self.assertIn("--mcp", command)
-        self.assertIn("--artifacts", command)
-        self.assertLess(command.index("--mcp"), command.index("--artifacts"))
-        self.assertLess(command.index("--artifacts"), command.index("--state-dir"))
-        self.assertNotIn("--artifacts", plain)
-        self.assertEqual(_mounts(planned["serve"]["argv"]),
-                         _mounts(plan(self.pkg, home=self.home, mode="mcp")["serve"]["argv"]))
-        with self.assertRaises(SimUsage) as caught:
-            plan(self.pkg, home=self.home, mode="stdio", artifacts=True)
-        self.assertIn("--artifacts", str(caught.exception))
-        self.assertIn("--mcp", str(caught.exception))
 
     def test_a_symlink_clone_is_mounted_at_the_path_the_gate_resolves(self) -> None:
         outside = Path(self.tmp.name) / "outside"
@@ -975,6 +1003,7 @@ class ServeTests(_Case):
         for forbidden in ("--allow-hardware", "--arm", "-p", "--publish"):
             self.assertNotIn(forbidden, argv)
         self.assertTrue((self.home / "state" / "pkg").is_dir())
+        self.assertFalse((self.home / "build" / "inputs").exists())
         limits = self.root / "limits.json"
         limits.write_text("{}", encoding="utf-8")
         with self.assertRaises(SimUsage):
@@ -1036,6 +1065,65 @@ class BookkeepingTests(_Case):
         self.assertFalse((self.home / "build" / f"{slug}.json").exists())
         self.assertEqual((state / "evidence").read_text(encoding="utf-8"), "kept")
 
+    def test_list_shows_both_packages_and_rm_removes_only_exact_names(self) -> None:
+        directory = self.home / "build"
+        directory.mkdir(parents=True)
+        shared = directory / "inputs" / ("ab" * 32 + ".json")
+        shared.parent.mkdir()
+        shared.write_text('{"deployment": 1}\n', encoding="utf-8")
+        tools = directory / "pkg.sim.deployment.tools.json"
+        tools.write_text("{}\n", encoding="utf-8")
+        (directory / "pkg.sim.deployment.tools.log").write_text("keep\n", encoding="utf-8")
+        (directory / "pkg.json").write_text(json.dumps({
+            "ok": True, "package": "pkg", "package_dir": str(self.pkg), "slug": "pkg",
+            "record_digest": "sha256:" + "ab" * 32,
+        }), encoding="utf-8")
+        (directory / "pkg.log").write_text("log\n", encoding="utf-8")
+        (directory / "pkg.ros-serve.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        self.assertEqual(
+            sorted(row["slug"] for row in list_environments(self.home)),
+            ["pkg", "pkg.sim.deployment.tools"],
+        )
+        lock = directory / "pkg.lock"
+        lock.write_text("", encoding="utf-8")
+        text = remove(self.pkg, home=self.home)
+        self.assertIn("inputs", text)
+        self.assertFalse((directory / "pkg.json").exists())
+        self.assertFalse((directory / "pkg.log").exists())
+        self.assertFalse((directory / "pkg.ros-serve.sh").exists())
+        self.assertEqual(tools.read_text(encoding="utf-8"), "{}\n")
+        self.assertEqual((directory / "pkg.sim.deployment.tools.log").read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual(shared.read_text(encoding="utf-8"), '{"deployment": 1}\n')
+        self.assertTrue(lock.is_file())
+        self.assertEqual(
+            sorted(row["slug"] for row in list_environments(self.home)),
+            ["pkg.sim.deployment.tools"],
+        )
+
+    def test_rm_of_a_missing_package_does_not_glob_another_name(self) -> None:
+        slug = "robots__not-a-real-package-xyz"
+        directory = self.home / "build"
+        directory.mkdir(parents=True)
+        (self.home / "src" / slug).mkdir(parents=True)
+        (directory / f"{slug}.json").write_text("{}\n", encoding="utf-8")
+        lookalike = directory / f"{slug}.sim.deployment.tools.json"
+        lookalike.write_text("{}\n", encoding="utf-8")
+        shared = directory / "inputs" / ("cd" * 32 + ".sh")
+        shared.parent.mkdir()
+        shared.write_text("#!/bin/sh\n", encoding="utf-8")
+        args = type("A", (), {})()
+        args.sim_command = "rm"
+        args.package = "robots/not-a-real-package-xyz"
+        args.home = str(self.home)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(execute(args), 0)
+        self.assertFalse((self.home / "src" / slug).exists())
+        self.assertFalse((directory / f"{slug}.json").exists())
+        self.assertEqual(lookalike.read_text(encoding="utf-8"), "{}\n")
+        self.assertEqual(shared.read_text(encoding="utf-8"), "#!/bin/sh\n")
+        self.assertIn("inputs", out.getvalue())
+
     def test_list_json_of_an_empty_home(self) -> None:
         args = type("A", (), {})()
         args.sim_command = "list"
@@ -1070,12 +1158,6 @@ class CliTests(_Case):
         code, _out, err = self._cli("sim", "serve", str(self.pkg), "--stdio", "--mcp", "--home", str(self.home))
         self.assertEqual(code, 2)
         self.assertIn("--stdio", err)
-        code, _out, err = self._cli("sim", "serve", str(self.pkg), "--stdio", "--artifacts", "--home", str(self.home))
-        self.assertEqual(code, 2)
-        self.assertIn("artifacts", err)
-        code, _out, err = self._cli("sim", "serve", str(self.pkg), "--artifacts", "--home", str(self.home))
-        self.assertEqual(code, 2)
-        self.assertIn("artifacts", err)
         self._result("blocked", DIGEST)
         code, _out, err = self._cli("sim", "serve", str(self.pkg), "--home", str(self.home))
         self.assertEqual(code, 1)

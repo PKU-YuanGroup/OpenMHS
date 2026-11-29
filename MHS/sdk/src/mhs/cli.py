@@ -661,7 +661,28 @@ def _split_command(command: str) -> list[str]:
     return parts
 
 
-def _driver_factory(directory: str, backend: str) -> Any:
+def _simulation_deployment(args: argparse.Namespace, package_dir: str | None) -> dict[str, Any] | None:
+    """The loader mapping for ``<package>/sim.deployment.json``, or None when no endpoint was passed."""
+    from .sim_deployment import DeploymentUsage, require_pair
+
+    try:
+        return require_pair(package_dir, getattr(args, "simulation_endpoint", None),
+                            backend=(args.backend or "fake"),
+                            allow_remote=bool(getattr(args, "allow_remote_sim", False)))
+    except DeploymentUsage as exc:
+        raise UsageError(str(exc)) from exc
+
+
+def _add_simulation_deployment(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--simulation-endpoint", default=None, metavar="URL",
+                        help="rosbridge WebSocket URL (ws://HOST:PORT) of the package's sim.deployment.json, "
+                             "with --backend sim")
+    parser.add_argument("--allow-remote-sim", action="store_true",
+                        help="allow a simulation endpoint whose host is not loopback")
+
+
+def _driver_factory(directory: str, backend: str, simulation_deployment: Mapping[str, Any] | None = None,
+                    site_limits: str | None = None) -> Any:
     from .adapter import close_server, load
 
     if backend == "hardware":
@@ -671,7 +692,10 @@ def _driver_factory(directory: str, backend: str) -> Any:
         raise UsageError(f"{directory} is not a directory")
 
     def factory() -> tuple[Any, Any]:
-        server = load(directory, backend=backend)
+        extra: dict[str, Any] = {}
+        if simulation_deployment is not None:
+            extra["simulation_deployment"] = simulation_deployment
+        server = load(directory, backend=backend, site_limits=site_limits, **extra)
         return server, (lambda: close_server(server))
 
     return factory
@@ -681,6 +705,7 @@ def _cmd_conform(args: argparse.Namespace) -> int:
     from .conformance import level_awarded, save_report
     from .conformance.suite import capping_tests, conformance_summary
     from .driver.spec import DriverDefinitionError
+    from .limits import LimitConfigError
 
     chosen = [name for name in ("directory", "endpoint", "command", "reference") if getattr(args, name, None)]
     if len(chosen) != 1:
@@ -691,12 +716,19 @@ def _cmd_conform(args: argparse.Namespace) -> int:
         raise UsageError(f"unknown level {required!r} (one of {', '.join(_LEVELS)})")
     options: dict[str, Any] = {"allow_actuation": args.allow_actuation, "read_only": args.read_only,
                                "fixtures": args.fixtures}
+    endpoint = getattr(args, "simulation_endpoint", None)
+    remote = bool(getattr(args, "allow_remote_sim", False))
+    site_limits = getattr(args, "site_limits", None)
+    if not args.directory and (endpoint is not None or remote or site_limits):
+        raise UsageError("--simulation-endpoint, --allow-remote-sim and --site-limits are used with a driver "
+                         "directory and --backend sim")
     try:
         if args.directory or args.reference:
             from .conformance.inprocess import reference_factory, run_suite_inprocess
 
             if args.directory:
-                factory = _driver_factory(args.directory, args.backend)
+                factory = _driver_factory(args.directory, args.backend,
+                                          _simulation_deployment(args, args.directory), site_limits=site_limits)
             else:
                 factory = reference_factory(args.reference, **({"test_profile": True} if args.test_profile else {}))
             report = run_suite_inprocess(factory, profile=args.profile, level=args.level, **options)
@@ -716,6 +748,9 @@ def _cmd_conform(args: argparse.Namespace) -> int:
                 client.close()
     except (DriverDefinitionError, PermissionError) as exc:
         print(f"mhs conform: the subject cannot be served: {exc}", file=sys.stderr)
+        return EXIT_REJECTED
+    except LimitConfigError as exc:
+        print(f"mhs conform: the driver cannot be served: {exc}", file=sys.stderr)
         return EXIT_REJECTED
     except ValueError as exc:
         raise UsageError(str(exc)) from exc
@@ -1070,6 +1105,10 @@ def _serve_mcp(server: Any, args: argparse.Namespace, stdout: Any = None) -> int
 
 
 def _serve_reference(args: argparse.Namespace) -> int:
+    if (getattr(args, "simulation_endpoint", None) is not None
+            or getattr(args, "allow_remote_sim", False)):
+        raise UsageError("--simulation-endpoint and --allow-remote-sim do not apply to "
+                         f"the reference endpoint {args.target!r}; serve a driver directory instead")
     for flag, value in (("--backend", args.backend), ("--site-limits", args.site_limits),
                         ("--state-dir", args.state_dir), ("--token-file", args.token_file),
                         ("--operator-token-file", args.operator_token_file), ("--allow-hardware", args.allow_hardware),
@@ -1189,6 +1228,10 @@ def _serve_driver(args: argparse.Namespace) -> int:
         options["armed"] = True
     if args.endpoint_id:
         options["endpoint_id"] = args.endpoint_id
+    # A bad pair is a usage error. Resolve it before the protocol channel moves descriptor 1.
+    deployment = _simulation_deployment(args, args.target)
+    if deployment is not None:
+        options["simulation_deployment"] = deployment
     artifact_store = None
     if getattr(args, "artifacts", False):
         from .artifacts import LocalArtifactStore
@@ -1336,6 +1379,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-external-sessions", action="store_true",
                    help="--mcp: accept a session_id the projection did not open")
     p.add_argument("--test-profile", action="store_true", help="conveyor: add the x-cap.mhs-test.* hooks")
+    _add_simulation_deployment(p)
     p.add_argument("--noise", action="store_true", help="arm: seeded pose noise")
     p.add_argument("--seed", type=int, default=0, help="arm: noise seed")
     p.add_argument("--bundle", default=None, metavar="FILE", help="replay: the recorded evidence bundle")
@@ -1494,6 +1538,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--read-only", action="store_true", help="send no command at all (CON-022)")
     p.add_argument("--fixtures", default=None, help="fixture file with test inputs (JSON)")
     p.add_argument("--json", action="store_true", help="print the whole report")
+    p.add_argument("--site-limits", default=None, metavar="FILE", help="operator overlay (site-limits.json)")
+    _add_simulation_deployment(p)
     p.set_defaults(func=_cmd_conform)
 
     p = sub.add_parser("registry", help="query a local registry index")
@@ -1531,13 +1577,16 @@ def build_parser() -> argparse.ArgumentParser:
                     "build exports the pinned commit, installs it and runs the gate with no network. "
                     "A record that names git-lfs objects or assets downloads those bytes on the host during the build; "
                     "plan, serve, list and rm do not use the network. "
+                    "A record with environment.ros builds a ROS 2 Humble or Jazzy graph (ROS 1 Noetic is out of scope) "
+                    "and serves it through rosbridge on 127.0.0.1. "
+                    "record writes the first sim.lock.json from a draft, and only after the gate passes. "
                     "serve replaces this process with that container (stdio or the MCP projection) "
                     "and publishes no port. list and rm manage built environments; rm keeps the state directory "
                     "and the download caches. "
                     "See MHS/sdk/docs/sim-environments.md.",
     )
     p.set_defaults(func=_cmd_sim)
-    sim_sub = p.add_subparsers(dest="sim_command", metavar="<plan|build|serve|list|rm>", required=True)
+    sim_sub = p.add_subparsers(dest="sim_command", metavar="{plan|build|serve|list|rm|record}", required=True)
     sim_common = argparse.ArgumentParser(add_help=False)
     sim_common.add_argument("--home", default=None, metavar="DIR",
                             help="simulator home (default: $MHS_SIM_HOME or ~/.mhs/sim)")
@@ -1551,6 +1600,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("package", help="market id, unique name, or driver directory")
     sp.add_argument("--source", default=None, metavar="DIR",
                     help="a clone that holds the pinned commit, used only to export the source")
+    sp.add_argument("--lock", default=None, metavar="FILE",
+                    help="plan this simulator record or draft instead of <package>/sim.lock.json")
 
     sp = sim_sub.add_parser("build", parents=[sim_common, sim_json],
                             help="build the recorded environment and check it with the gate")
@@ -1570,8 +1621,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--stdio", action="store_true",
                     help="newline-delimited JSON-RPC on stdin/stdout (the default)")
     sp.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
-    sp.add_argument("--artifacts", action="store_true",
-                    help="pass --artifacts to the in-container endpoint (requires --mcp; the store uses /tmp)")
     sp.add_argument("--state-dir", default=None, metavar="DIR",
                     help="e-stop latch and evidence (default: <home>/state/<slug>)")
     sp.add_argument("--site-limits", default=None, metavar="FILE",
@@ -1585,6 +1634,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sim_sub.add_parser("rm", parents=[sim_common],
                             help="remove the source, environment, assets and build record (keeps state and caches)")
     sp.add_argument("package", help="market id, unique name, or driver directory")
+
+    sp = sim_sub.add_parser("record", parents=[sim_common, sim_json],
+                            help="write the first sim.lock.json from a draft, after the gate passes")
+    sp.add_argument("package", help="market id, unique name, or driver directory")
+    sp.add_argument("--draft", required=True, metavar="FILE",
+                    help="a sim.lock.json without resolved, gate, fake_gate_digest and checked_at")
+    sp.add_argument("--source", default=None, metavar="DIR",
+                    help="a clone that holds the pinned commit, used only to export the source")
+    sp.add_argument("--rebuild", action="store_true",
+                    help="discard the built source and environment and start again")
+    sp.add_argument("--max-lfs-bytes", type=int, default=None,
+                    help="refuse a git-lfs total above this many bytes before downloading (default: 4 GiB)")
+    sp.add_argument("--max-asset-bytes", type=int, default=None,
+                    help="refuse a declared asset total above this many bytes before downloading (default: 8 GiB)")
 
     p = sub.add_parser("version", help="print the SDK, specification and protocol versions")
     p.set_defaults(func=_cmd_version)

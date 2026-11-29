@@ -245,6 +245,15 @@ contract, gate G5 warns `G5.FIDELITY_SHARED`. A `native` class name documents pr
 Use a real `backends["sim"]` factory, a supported environment registration, or an explicitly supplied environment.
 ROS live simulation instead uses the operator's [explicit deployment configuration](ros-driver.md#explicit-simulation-deployments).
 
+A `GymnasiumDriver` backend that cannot share the endpoint's process declares `process_by_backend` for that backend
+(`isolated_process_v1`, [sim-host.md](sim-host.md)). The `backends` entry is a package-relative `.module:attribute`
+the host imports in the child. The profile names a stop and a read-back. Those are attribute paths on the environment
+when the simulator has them (a pause and the property that reads it back). A simulation with no upstream stop uses the
+reserved built-in on both sides, `{"builtin": "halt"}`: the SDK host then refuses to advance the simulation, and that
+refusal is not an upstream function. `halt` is allowed on `fake` and `sim`, which is the rule every process host
+already has; it is not a separate risk class. Say this in `safe_state` and in `facts.md`. The fake reference stays the
+fake backend's: host the fake as well only when that backend should run in the child.
+
 A command table cannot reproduce bytes the upstream assembles at run time, and gate G7 cannot find them in the clone: it takes
 the text before the first space, `?`, `{` or `(` of every line the fake received and searches the clone for it. Do not change
 the wire syntax (adding a space, splitting a token) to get through G7: the fake would then answer something the device never

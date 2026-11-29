@@ -14,10 +14,12 @@ derives the action schema from ``RoboDesk.action_space`` (DEVIATION FROM THE CAR
 randomized initial state from numpy's global generator (robodesk/robodesk.py:207-229), so the fidelity contract
 declares statistical determinism with no seed control.
 
-The ``sim`` backend is the real upstream environment: ``_build_sim_env`` lazily imports the installed
-``robodesk.robodesk:RoboDesk`` and constructs it with the constructor defaults (robodesk/robodesk.py:19-20).  The
-package does not register a gym id (robodesk/__init__.py:1), so there is no ``env_id``/``env_module`` to make and
-the ``backends`` entry is the factory.  The upstream module imports ``dm_control.mujoco``,
+The ``sim`` backend is the real upstream environment, built in the SDK's isolated simulator host
+(``isolated_process_v1``).  ``.host:make_env`` imports the installed ``robodesk.robodesk:RoboDesk`` in that child
+and constructs it with the constructor defaults (robodesk/robodesk.py:19-20).  The package does not register a gym
+id (robodesk/__init__.py:1), so there is no ``env_id``/``env_module`` to make.  The host's built-in halt is the
+stop: the host refuses to advance the simulation.  That is not an upstream function.  The upstream module imports
+``dm_control.mujoco``,
 ``dm_control.utils.inverse_kinematics``, ``gym``, ``numpy`` and ``PIL.Image`` (robodesk/robodesk.py:9-13);
 setup.py:29 declares all but Pillow, so serving the sim backend also requires Pillow with the
 ``Image.ANTIALIAS`` API (robodesk/robodesk.py:129-131) and a legacy Gym release.  The setup script packages
@@ -35,24 +37,26 @@ DESK = "robodesk/assets/desk.xml"
 README = "README.md"
 
 
-def _build_sim_env(**_options):
-    """Build the real upstream ``robodesk.robodesk:RoboDesk`` environment for the ``sim`` backend.
-
-    The package does not register a gym id: ``robodesk/__init__.py:1`` only re-exports the class, so
-    ``gym.make`` cannot build it.  The factory imports the installed upstream lazily and calls the class with its
-    constructor defaults (robodesk/robodesk.py:19-20); the bridge reads the environment's own action and
-    observation spaces (robodesk/robodesk.py:97-112) and drives its ``reset()``/``step()``
-    (robodesk/robodesk.py:168-197, 207).  The fake backend and the fake gate never import it.
-    """
-    from robodesk.robodesk import RoboDesk as RoboDeskEnv
-
-    return RoboDeskEnv()
+#: Bounds are package choices, not upstream numbers.  They leave room for a dm_control and MuJoCo start, a rendered
+#: step and a reset that rebuilds the scene.  ``reset()`` takes no arguments (robodesk/robodesk.py:207).  The stop is
+#: the SDK host's built-in halt, not an attribute of the environment.
+_HOST = {
+    "mode": "isolated_process_v1",
+    "reset_kwargs": [],
+    "stop": {"builtin": "halt"},
+    "readback": {"builtin": "halt"},
+    "source_refs": [],
+}
 
 
 class RoboDesk(GymnasiumDriver):
     device_id = "robodesk"
     native = "robodesk.robodesk:RoboDesk"
-    backends = {"fake": ".fake:FakeRoboDesk", "sim": _build_sim_env}
+    backends = {"fake": ".fake:FakeRoboDesk", "sim": ".host:make_env"}
+    process_by_backend = {
+        "sim": {**_HOST, "start_timeout_s": 600.0, "step_timeout_s": 60.0, "reset_timeout_s": 120.0,
+                "close_timeout_s": 60.0, "stop_timeout_s": 5.0, "settle_timeout_s": 60.0},
+    }
     display_name = "RoboDesk multi-task manipulation benchmark"
     vendor, model = "Google Research", "RoboDesk"
     tags = ["robodesk", "mujoco", "manipulation", "robot-arm", "reinforcement-learning", "simulation", "gymnasium"]
@@ -106,8 +110,10 @@ class RoboDesk(GymnasiumDriver):
         Fact("Episodes end after 500 time steps by default and there are no early terminations",
              source="vendor_doc", ref=f"{README}:92-94"),
     ]
-    safe_state = ("the simulation stops advancing: after an e-stop no step or reset is accepted until "
-                  "mhs.safety.reset clears the latch; the simulated state is kept and stays readable")
+    safe_state = ("On the sim backend the SDK simulation host refuses to advance the simulation; that refusal is "
+                  "not an upstream function. No step or reset reaches the environment until mhs.safety.reset, and "
+                  "the simulated state stays readable. The fake backend is not hosted, so its e-stop is the runtime "
+                  "latch.")
     #: The fidelity contract of the default (fake) backend: a kinematic fake of the environment interface.  The
     #: upstream MuJoCo model is contact dynamics (F1), but the fake does not integrate it, so the fake is declared
     #: F0 and the omissions are listed in the gaps.  The sim backend's contract is ``fidelity_by_backend`` below.
@@ -169,6 +175,8 @@ class RoboDesk(GymnasiumDriver):
                 "not served",
                 "the upstream observation qpos_objects is filled from qvel (robodesk/robodesk.py:385) and is "
                 "published unchanged",
+                "the sim backend runs in the SDK isolated simulator host; the e-stop is that host refusing to "
+                "advance the simulation (built-in halt), not an upstream stop",
             ],
         },
     }

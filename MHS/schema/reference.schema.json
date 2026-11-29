@@ -863,6 +863,10 @@
             ]
           },
           "description": "Optional parameters a read-verb measure accepts (e.g. the probe or channel); none is required, a measure never needs input."
+        },
+        "volatile": {
+          "type": "boolean",
+          "description": "True when the field is listed in the resource hash_exclusions and is not part of the state hash (ADPT-014). Omitted when false."
         }
       }
     },

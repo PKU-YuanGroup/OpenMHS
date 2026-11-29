@@ -3327,11 +3327,10 @@ class MHSServer:
                 ) from exc
         state = self._read_state(device, resource_id, params.get("fields"))
         resource = device._by_resource.get(resource_id)
+        # PROTO-023: state_hash is sha256(JCS(state)) with the resource's hash_exclusions applied to the
+        # returned document. A partial read keeps those exclusions, so a read of only volatile fields hashes
+        # the empty object. A read does not advance the revision.
         exclusions = list((resource.hash_exclusions if resource else None) or [])
-        if params.get("fields"):
-            # A partial read hashes the returned subset; the revision still proves
-            # the underlying state did not change.
-            exclusions = []
         current_revision = self._revisions.get(device.device_id, 0)
         if device.mode == "replay" and getattr(bridge, "current_revision", None) is not None:
             current_revision = int(bridge.current_revision)

@@ -15,7 +15,7 @@ from pathlib import Path
 from mhs import market
 from mhs.driver.check import run_check
 from mhs.schema import default_store
-from mhs.sim_lock import SIM_LOCK_FILE, market_sim, run_settings, staleness
+from mhs.sim_lock import SIM_LOCK_FILE, check_record, market_sim, run_settings, staleness
 
 REPO = Path(__file__).resolve().parents[4]
 EXAMPLE = REPO / "MHS" / "sdk" / "examples" / "thermostat"
@@ -46,6 +46,20 @@ def _package(tmp: Path, *, status: str = "pass", digest: str = DIGEST, pin: str 
 class SchemaTests(unittest.TestCase):
     def test_the_record_validates(self) -> None:
         self.assertEqual(default_store().validate(RECORD, "sim-lock.schema.json"), [])
+
+    def test_a_non_ros_install_keeps_any_non_empty_command(self) -> None:
+        """The parent schema accepts these. The pip rules apply to a ROS record only."""
+        store = default_store()
+        for command in (
+            "pip  install numpy",
+            "pip install 'numpy",
+            "pip install --index-url https://example.invalid/simple numpy",
+            "echo hello",
+        ):
+            record = copy.deepcopy(RECORD)
+            record["environment"]["install"] = [command]
+            self.assertEqual(store.validate(record, "sim-lock.schema.json"), [], command)
+            self.assertEqual(check_record(record), [], command)
 
     def test_a_record_without_gate_or_with_another_backend_is_invalid(self) -> None:
         for change in ({"gate": None}, {"backend": "fake"}):
@@ -112,6 +126,23 @@ class FreshnessTests(unittest.TestCase):
     def test_a_package_that_no_longer_passes_makes_it_stale(self) -> None:
         d = self._with_record(status="blocked")
         self.assertIn("RESULT.json does not say pass", staleness(d))
+
+    def test_a_record_without_a_deployment_digest_stays_fresh_when_the_file_appears(self) -> None:
+        d = self._with_record()
+        (d / "sim.deployment.json").write_text("{}\n", encoding="utf-8")
+        self.assertEqual(staleness(d), [])
+        self.assertIsNotNone(market_sim(d))
+
+    def test_a_changed_deployment_file_makes_a_recorded_digest_stale(self) -> None:
+        d = self._with_record()
+        (d / "sim.deployment.json").write_bytes(b'{"v":1}\n')
+        lock = copy.deepcopy(RECORD)
+        lock["deployment_digest"] = "sha256:" + "a" * 64
+        (d / SIM_LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
+        self.assertIn("sim.deployment.json changed since this record; the environment is stale", staleness(d))
+        (d / "sim.deployment.json").write_bytes(b"")
+        # A dangling replacement is a different digest. The absent key above is what stays fresh.
+        self.assertTrue(any("sim.deployment.json changed" in item for item in staleness(d)))
 
 
 class GateAndMarketTests(unittest.TestCase):

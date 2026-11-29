@@ -85,6 +85,16 @@ class Peer:
 
 
 class RosSimulationTests(unittest.TestCase):
+    def test_open_native_of_a_deployment_is_the_websocket_and_does_not_connect(self):
+        with patch("mhs.bridge.ros_transport.WebSocketTransport._connect") as connect:
+            driver = SimWorld(backend="sim", simulation_deployment=deployment())
+            self.addCleanup(driver.close)
+            native = driver.open_native()
+            self.assertIsInstance(native, WebSocketTransport)
+            self.assertEqual(native.url, "ws://127.0.0.1:9090")
+            self.assertIsNone(native._socket)
+            connect.assert_not_called()
+
     def test_complete_deployment_is_lazy_and_distinct_from_fake(self):
         cached = SimWorld.driver_model()
         original = copy.deepcopy(cached.fidelity)
