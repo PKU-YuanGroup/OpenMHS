@@ -53,7 +53,7 @@ class FastSwarmSimCases(unittest.TestCase):
         self.assertEqual(driver.call("x-cap.shupx.pause.v1", {}), {"acknowledged": True})
         self.assertFalse(driver.native.running)
         self.assertEqual(driver.call("x-cap.shupx.resume.v1", {"max_real_time_factor": 2.5}),
-                         {"acknowledged": True})
+                         {"acknowledged": True, "requested_max_real_time_factor": 2.5})
         self.assertTrue(driver.native.running)
         self.assertEqual(driver.native.max_real_time_factor, 2.5)
         calls = [message for message in driver.native.sent if message.get("op") == "call_service"]

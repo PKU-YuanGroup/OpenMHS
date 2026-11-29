@@ -20,6 +20,7 @@ is generated from the driver, not from this page.
 | A 200 ms wall timer calls on_clock_status_tick. | upstream_code | src/fss_time/src/time_coordinator.cpp:341-344 |
 | on_clock_status_tick updates the observed real-time factor, calls publish_clock_locked and publishes the status. | upstream_code | src/fss_time/src/time_coordinator.cpp:609-617 |
 | publish_clock fills a rosgraph_msgs::msg::Clock from the current simulation time and publishes it when publish_clock_ and clock_pub_ are set. | upstream_code | src/fss_time/src/time_coordinator.cpp:785-791 |
+| status_message assigns sim_time from the coordinator's current sim_time_ns_, the same value publish_clock sends on /clock. | upstream_code | src/fss_time/src/time_coordinator.cpp:376-380 |
 | The fss_time README says the coordinator provides fss/clock_control to pause/resume the clock and set max_real_time_factor at runtime. | vendor_doc | src/fss_time/README.md:21 |
 | The fss_time README documents max_real_time_factor default 1.0, says 2.0 allows up to 2x and a large positive value gives the highest practical speed. | vendor_doc | src/fss_time/README.md:43 |
 | The fss_time README documents max_real_time_factor 0.0 as disabling periodic regulator requests and not as an unconstrained free-run mode. | vendor_doc | src/fss_time/README.md:221 |
@@ -44,6 +45,27 @@ The service is relative, so the driver records the upstream token
 that pushes the coordinator into a namespace must expose the namespace-qualified
 endpoints; `/clock` is absolute in the clone. Deployment namespace and remapping
 assumptions are not upstream facts.
+
+The coordinator publishes `/clock` with `rclcpp::ClockQoS()` (best effort,
+volatile, `src/fss_time/src/time_coordinator.cpp:180-183`). The rosbridge helper
+sends no subscription QoS selection, and a reliable rosbridge subscriber does not
+match a best-effort publisher. The driver therefore reads the same simulated
+time from `SimClockStatus.sim_time` on the reliable transient-local status topic
+(`src/fss_time/src/time_coordinator.cpp:185-186`, `:376-380`) instead of binding
+`/clock`. `/clock` stays an upstream process behavior and a fact, not a bound
+endpoint.
+
+`clock_running` and `clock_factor` are declared in `volatile_fields`: both are
+sampled from the coordinator's continuously republished `fss/sim_clock_status`
+topic (publisher `src/fss_time/src/time_coordinator.cpp:185-186`; the 200 ms wall
+timer that republishes it is `:341-344` and `:609-617`, and `status_message`
+assigns the fields at `:376-380`). The publisher is transient-local, so a new
+subscription may first receive a stored sample from before the latest pause or
+resume; the fields are therefore sensed telemetry, not applied command state.
+The resume receipt reports the factor handed to the acknowledged
+`fss/clock_control` request (the transmitted request, not a measurement), which
+keeps the command effect observable (`TCAP-003`). The simulated time is read by
+the explicit clock action and is not a resource field.
 
 The service callback applies both request fields unconditionally. A pause
 therefore also writes `max_real_time_factor`; this driver sends the documented

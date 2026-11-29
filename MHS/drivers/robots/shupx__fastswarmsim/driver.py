@@ -2,10 +2,18 @@
 
 FastSwarmSim is a ROS 2 PX4 multi-rotor simulator.  This package is a
 configuration-only :class:`RosDriver` over rosbridge for the simulation-time
-environment control exposed by the ``fss_time`` coordinator: the ``/clock``
-publication, the ``fss/sim_clock_status`` observation and the acknowledged
-``fss/clock_control`` service.  It declares no Python native class, imports no
-ROS and starts no coordinator.
+environment control exposed by the ``fss_time`` coordinator: the simulated
+clock carried on ``fss/sim_clock_status``, the full status observation and the
+acknowledged ``fss/clock_control`` service.  It declares no Python native
+class, imports no ROS and starts no coordinator.
+
+The coordinator also publishes ``/clock`` with ``rclcpp::ClockQoS()`` (best
+effort, volatile).  The rosbridge helper sends no subscription QoS selection
+(``ros-driver.md``), and a reliable rosbridge subscriber does not match a
+best-effort publisher.  The driver therefore reads the same simulated time from
+``SimClockStatus.sim_time`` on the reliable transient-local status topic
+instead of binding ``/clock``; ``/clock`` remains an upstream process behavior
+and fact, not a bound endpoint.
 
 ``pause`` stops a root coordinator from advancing the shared simulation clock;
 it is the simulator's stop and an input-free safe-state action, not a physical
@@ -37,13 +45,18 @@ _CONTROL_TYPE_REF = "src/fss_time/include/fss_time/time_coordinator.hpp:19"
 #: answers success=true.  A pause therefore also sets max_real_time_factor;
 #: this driver uses the documented 0.0 "disable the periodic regulator" value
 #: while stopped and requires the operator to choose the resume factor.
+#: The status message carries the same simulated time as the /clock publication.
+#: The /clock publisher uses rclcpp::ClockQoS (best effort, volatile,
+#: time_coordinator.cpp:180-183); the rosbridge helper cannot select a
+#: subscription QoS, so the reliable status publisher is the observable clock.
 _CLOCK = {
-    "topic": "/clock",
-    "type": "rosgraph_msgs/msg/Clock",
-    "source_name": "/clock",
-    "source_ref": _CLOCK_REF,
+    "topic": "/fss/sim_clock_status",
+    "type": "fss_time_interfaces/msg/SimClockStatus",
+    "source_name": "fss/sim_clock_status",
+    "source_ref": _STATUS_REF,
+    "type_ref": _STATUS_TYPE_REF,
     "operation": "subscribe",
-    "path": "clock",
+    "path": "sim_time",
     "result": {"map": {"sim_time": "output.$"}},
 }
 
@@ -145,6 +158,43 @@ _STATUS_OUTPUT = {
 _ACK = {"acknowledged": Field("boolean",
                               description="True once the clock_control service acknowledged the request")}
 
+_RESUME_ID = "x-cap.shupx.resume.v1"
+
+_RESUME_ACK = {
+    "acknowledged": Field("boolean",
+                          description="True once the clock_control service acknowledged the request"),
+    "requested_max_real_time_factor": Field(
+        "number", unit="1",
+        description="The max_real_time_factor handed to the acknowledged clock_control request (the transmitted "
+                    "request, not a measured factor)"),
+}
+
+
+class _ResumeReceipt:
+    """Add the requested factor to the acknowledged resume receipt.
+
+    The status publisher is transient-local; a new subscription may first receive a stored sample from
+    before the latest pause or resume (time_coordinator.cpp:185-186, 341-344, 609-617). The status fields
+    are therefore sampled telemetry and are excluded from the state hash, while this receipt reports the
+    request the driver transmitted (not a measurement). It keeps the resume effect observable (TCAP-003)
+    without treating a stored status sample as applied state. Every other call, the e-stop included, goes
+    to the SDK bridge unchanged.
+    """
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def call(self, capability_id, args=None, ctx=None):
+        output = self._inner.call(capability_id, args, ctx)
+        if capability_id != _RESUME_ID:
+            return output
+        output = dict(output)
+        output["requested_max_real_time_factor"] = float(dict(args or {})["max_real_time_factor"])
+        return output
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
 
 class FastSwarmSim(RosDriver):
     device_id = "fastswarmsim"
@@ -189,6 +239,9 @@ class FastSwarmSim(RosDriver):
         Fact("publish_clock fills a rosgraph_msgs::msg::Clock from the current simulation time and "
              "publishes it when publish_clock_ and clock_pub_ are set.",
              source="upstream_code", ref="src/fss_time/src/time_coordinator.cpp:785-791"),
+        Fact("status_message assigns sim_time from the coordinator's current sim_time_ns_, the same "
+             "value publish_clock sends on /clock.",
+             source="upstream_code", ref="src/fss_time/src/time_coordinator.cpp:376-380"),
         Fact("The fss_time README says the coordinator provides fss/clock_control to pause/resume the "
              "clock and set max_real_time_factor at runtime.",
              source="vendor_doc", ref="src/fss_time/README.md:21"),
@@ -269,12 +322,20 @@ class FastSwarmSim(RosDriver):
         "x-cap.shupx.clock.v1": _CLOCK,
         "x-cap.shupx.clock_status.v1": _STATUS,
         "x-cap.shupx.pause.v1": _PAUSE,
-        "x-cap.shupx.resume.v1": _RESUME,
+        _RESUME_ID: _RESUME,
     }
-    #: The coordinator status is the observable effect of pause/resume.  A
-    #: 200 ms wall timer keeps publishing it while paused; the publisher is
-    #: KeepLast(10) transient-local, so a new subscription may first receive a
-    #: stored sample from before the latest pause or resume.
+    #: The coordinator status is the observable state of pause/resume.  A
+    #: 200 ms wall timer republishes it (time_coordinator.cpp:341-344, 609-617)
+    #: from the KeepLast(10) transient-local publisher (185-186), and
+    #: status_message assigns running and max_real_time_factor (376-380).  Both
+    #: fields are sampled from that continuously published topic, not set by the
+    #: driver from a command it accepted, so they are excluded from the state
+    #: hash; a new subscription may first receive a stored sample from before
+    #: the latest pause or resume.  The resume receipt reports the requested
+    #: factor instead (the transmitted request, not a measurement), which keeps
+    #: the command effect observable (TCAP-003).  Simulated time is not a
+    #: resource field; the clock read action samples it explicitly.
+    volatile_fields = ("clock_running", "clock_factor")
     parameters = {
         "clock_running": Field("boolean",
                                description="Last SimClockStatus.running observed on the status topic"),
@@ -304,15 +365,20 @@ class FastSwarmSim(RosDriver):
             description="Pause clock advancement with the acknowledged fss/clock_control service",
             output=_ACK,
         ),
-        "x-cap.shupx.resume.v1": Action(
+        _RESUME_ID: Action(
             name="resume",
-            description="Resume clock advancement at an operator-selected real-time factor",
+            description="Resume clock advancement at an operator-selected real-time factor; the receipt also "
+                        "reports the factor handed to the acknowledged service (the transmitted request, not a "
+                        "measurement)",
             input={"max_real_time_factor": Field(
                 "number", unit="1", limit=_SPEED_LIMIT,
                 description="Simulation-time to wall-time ratio for the resumed clock")},
-            output=_ACK,
+            output=_RESUME_ACK,
         ),
     }
     #: The upstream stop is the same acknowledged clock_control service with a
     #: fixed running=false request.  The runtime latches in software first.
     safety_bindings = {"estop": _PAUSE}
+
+    def make_bridge(self, native):
+        return _ResumeReceipt(super().make_bridge(native))
