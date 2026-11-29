@@ -788,7 +788,7 @@ def _camera_names(bridge: Any) -> list[str]:
 _CHECKPOINT = {"profile": "json_state_v1", "getter": "get_state", "setter": "set_state"}
 _NO_RESTORE = "MHS.PROTOCOL.UNSUPPORTED_FEATURE"
 _NO_RESTORE_MESSAGE = "device declares fidelity.snapshot_restore=false"
-_PARENT_PIN = "ac0cb375"
+_PARENT_PIN = "df377ee600eb"   # the main branch after the Tuple change (pull request 16)
 
 
 def _wrapped(levels: int, leaf_space: Any, leaf_value: Any, key: str = "n") -> tuple[Any, Any]:
@@ -977,7 +977,7 @@ def _frame_leaks(value: Any, minimum: int, frames: list[bytes]) -> list[str]:
 
 
 def _parent_bridge_class() -> type:
-    """The Gymnasium bridge at ``ac0cb375``, loaded beside this one.
+    """The Gymnasium bridge at the pinned main-branch commit, loaded beside this one.
 
     The pin is an ancestor of this branch.  A checkout that does not have it
     skips the differential instead of failing the suite.
@@ -995,9 +995,9 @@ def _parent_bridge_class() -> type:
             f"parent pin {_PARENT_PIN} is absent; the non-frame snapshot differential needs that commit"
         ) from exc
     source = source.replace("from .", "from mhs.bridge.")
-    module = types.ModuleType("mhs.bridge._gymnasium_parent_ac0cb375")
+    module = types.ModuleType("mhs.bridge._gymnasium_parent_pin")
     module.__package__ = "mhs.bridge"
-    exec(compile(source, "gymnasium_ac0cb375.py", "exec"), module.__dict__)
+    exec(compile(source, "gymnasium_parent_pin.py", "exec"), module.__dict__)
     _parent_bridge_class.cached = module.GymnasiumBridge  # type: ignore[attr-defined]
     return module.GymnasiumBridge
 

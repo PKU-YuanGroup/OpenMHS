@@ -7,8 +7,9 @@ serves ``cap.world.step.v1`` (``{ticks, action}``), ``cap.world.reset.v1`` (``{s
 ``cap.world.seed.v1`` (``{seed}``).
 
 The action space of the base ``Environment`` is a ``Dict`` of ``pose0`` and ``pose1``, each a ``Tuple`` of a position
-box and a four-value rotation box (``environment.py:89-103``); the bridge turns that into nested JSON arrays and
-declares no per-element limits inside a ``Tuple`` (a simulation-only residual of the SDK bridge, listed in ``gaps``).
+box and a four-value rotation box (``environment.py:89-103``). The bridge types each element and publishes one scalar
+limit per position coordinate, and one scalar for each uniform rotation box, from the fake's action space (listed in
+``gaps`` as placeholder numbers copied from that span).
 The observation is a ``Dict`` of RGB-D ``color``/``depth`` tuples (``environment.py:77-88``).  ``step`` returns the
 legacy four-tuple ``(obs, reward, done, info)`` (``environment.py:224-255``), so the bridge treats ``done`` as
 ``terminated`` and never reports truncation.  ``reset`` rebuilds the PyBullet scene and returns the first observation
@@ -101,8 +102,9 @@ class Ravens(GymnasiumDriver):
             "the depth arrays stay a small float stand-in rather than a 480 by 640 number list",
             "no wall-clock pacing: realtime_factor 0, and one tick advances only the bridge's step counter, not the "
             "modelled physics timestep",
-            "the bridge derives no per-element limits for the Tuple pose actions (simulation-only residual): the "
-            "position and rotation boxes of environment.py:89-103 are not enforced by the step input schema",
+            "the published pose limits are taken from the fake's action space; the position and rotation boxes copy "
+            "environment.py:89-103 and are marked placeholder in fake.py, so their provenance names that fake "
+            "and not an upstream_code citation",
             "the fake was not compared with the upstream environment and no upstream run was made; the clone needs "
             "the PyBullet stack and its asset tree, which the gate cannot import",
             "no physical device is modelled and no hardware backend exists for this simulator",
