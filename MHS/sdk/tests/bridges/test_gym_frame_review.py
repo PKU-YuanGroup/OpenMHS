@@ -3232,16 +3232,17 @@ class RoundThirtyThreeReviewTests(unittest.TestCase):
         first = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
         bridge = bridge_for(self, first, frame_min_samples=1)
         decided = bridge._frames
-        # As a finaliser does when collection runs inside the guarded step of this thread:
+        self.assertFalse(bridge._frames_reentered())
+        # As a finaliser does when collection runs at any instruction after this thread took the
+        # lock (the lock's own owner record is the signal, so there is no instant before a flag):
         with bridge._frames_lock:
-            bridge._frames_busy = True
+            self.assertTrue(bridge._frames_reentered())
+            bridge._env = FrameEnv(Dict({"cam": frame_box((2, 8))}), [{"cam": Screen((2, 8), fill=2)}])
             try:
-                bridge._env = FrameEnv(Dict({"cam": frame_box((2, 8))}), [{"cam": Screen((2, 8), fill=2)}])
                 self.assertFalse(bridge._decide_frame_world())      # it answers for what it finds ...
                 self.assertIs(bridge._frames, decided)              # ... and changes nothing
             finally:
                 bridge._env = first
-                bridge._frames_busy = False
         self.assertIs(bridge._frames, decided)
         self.assertIsNot(bridge._frames, module._REPLACED)
         self.assertTrue(bridge.serves_frames())

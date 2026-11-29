@@ -1472,9 +1472,8 @@ class GymnasiumBridge(Bridge):
         #: environment or anything that calls out): a check and the store that follows it are one
         #: step, and nothing is stored once the bridge has released its environment. It is
         #: re-entrant, so a finaliser that runs on the holding thread and touches the bridge cannot
-        #: block on it; such a call finds the step busy and only reads.
+        #: block on it; such a call finds the lock owned by its own thread and only reads.
         self._frames_lock = threading.RLock()
-        self._frames_busy = False       # True inside a guarded step: a call re-entering it only reads
         self._frames_released = False
         #: What :meth:`serves_frames` answers after close: the decision in force when the bridge closed.
         self._served_frames = False
@@ -2547,6 +2546,18 @@ class GymnasiumBridge(Bridge):
             self._frames = None
             self._frames_released = True
 
+    def _frames_reentered(self) -> bool:
+        """Whether this thread is already inside a guarded step of the decision.
+
+        Collection can run a finaliser between any two instructions, and a
+        finaliser may call into the bridge. The lock's own record of its owner
+        is set by the acquisition itself, so there is no instant at which this
+        thread holds the lock and this answers False.
+        """
+
+        owned = getattr(self._frames_lock, "_is_owned", None)
+        return bool(owned()) if owned is not None else False
+
     def _decide_frame_world(self) -> bool:
         """Freeze the frame decision for the environment the bridge holds. A second call does not reclassify it.
 
@@ -2569,33 +2580,29 @@ class GymnasiumBridge(Bridge):
         ``_frames_lock``, so that mark stays once it is set, a classifier that
         finishes late stores nothing over an existing decision, and nothing
         is stored after the bridge has released its environment. The
-        environment itself is always read outside the lock.
+        environment itself is always read outside the lock, and a call that
+        re-enters a guarded step on its own thread answers from what it finds
+        and changes nothing.
         """
 
+        if self._frames_reentered():
+            return bool(self._frame_world)
         env = self._env
-        reentered = False
         for attempt in (0, 1):
             other = None
             with self._frames_lock:
-                if self._frames_busy:
-                    reentered = True                    # called from inside a guarded step: read only
-                    break
-                self._frames_busy = True
-                try:
-                    if self._frames_released:
-                        return False
-                    frames = self._frames
-                    if frames is _REPLACED:
-                        return False
-                    if frames is not None:
-                        if frames.env is env:
-                            return frames.plan is not None
-                        other = frames                  # a decision for another object than the sample
-                    elif self._process is not None:
-                        self._frames = _REPLACED        # a process host: main's documents
-                        return False
-                finally:
-                    self._frames_busy = False
+                if self._frames_released:
+                    return False
+                frames = self._frames
+                if frames is _REPLACED:
+                    return False
+                if frames is not None:
+                    if frames.env is env:
+                        return frames.plan is not None
+                    other = frames                      # a decision for another object than the sample
+                elif self._process is not None:
+                    self._frames = _REPLACED            # a process host: main's documents
+                    return False
             if other is None:
                 break
             held = self._env
@@ -2603,13 +2610,11 @@ class GymnasiumBridge(Bridge):
                 env = held                              # the sample was stale: look again with what is held
                 continue
             with self._frames_lock:
-                if not self._frames_busy and not self._frames_released and self._frames is other:
+                if not self._frames_released and self._frames is other:
                     self._frames = _REPLACED            # the environment was replaced: main's documents
             return False
         else:
             return False
-        if reentered:
-            return bool(self._frame_world)
         if env is None:
             return False
         try:
@@ -2623,13 +2628,14 @@ class GymnasiumBridge(Bridge):
         decision = _Frames(env, plan)                   # made before the lock: nothing is allocated under it
         held = self._env
         with self._frames_lock:
-            if (self._frames_busy or self._frames_released or self._frames is not None
-                    or held is not env):
-                # A guarded step is in progress on this thread, the bridge released its environment,
-                # another opening got ahead, or the environment was replaced while this one
-                # classified: this decision is not stored.
+            if self._frames_released or self._frames is not None or held is not env:
+                # The bridge released its environment, another opening got ahead, or the
+                # environment was replaced while this one classified: this decision is not stored.
                 return plan is not None
             self._frames = decision
+            if self._frames_released:                   # released by a finaliser at this very point
+                self._frames = None
+                return plan is not None
         if plan is not None:
             self._checkpoint = None
             self._checkpoint_opt_out = None
