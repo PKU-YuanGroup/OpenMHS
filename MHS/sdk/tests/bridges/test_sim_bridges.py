@@ -132,12 +132,32 @@ class GymnasiumTests(unittest.TestCase):
             bridge.close()
 
     def test_render_is_left_unbound(self) -> None:
+        # No frame space and no rgb_array mode: the capability is absent, and the
+        # call is the bridge's ordinary unsupported error.
+        bridge = GymnasiumBridge(env=support.FakeCartPole())
+        try:
+            ids = [item["capability_id"] for item in bridge.capabilities()]
+            self.assertNotIn("cap.world.render.v1", ids)
+            with self.assertRaises(Exception) as caught:
+                bridge.call("cap.world.render.v1", {"width": 64, "height": 64})
+            self.assertEqual(getattr(caught.exception, "code", None), "MHS.CAPABILITY.NOT_BOUND")
+            self.assertEqual(getattr(caught.exception, "message", ""),
+                             "bridge does not expose the requested capability 'cap.world.render.v1'")
+        finally:
+            bridge.close()
+
+    def test_rgb_array_render_mode_does_not_bind_a_render_camera(self) -> None:
+        # env.render() is not served. A renderer may advance or mutate native state,
+        # and the bridge cannot prove that it does not. CartPole has no frame observation.
         bridge = GymnasiumBridge(env=support.FakeCartPole(), render_mode="rgb_array")
         try:
             ids = [item["capability_id"] for item in bridge.capabilities()]
             self.assertNotIn("cap.world.render.v1", ids)
-            with self.assertRaises(Exception):
+            with self.assertRaises(Exception) as caught:
                 bridge.call("cap.world.render.v1", {"width": 64, "height": 64})
+            self.assertEqual(getattr(caught.exception, "code", None), "MHS.CAPABILITY.NOT_BOUND")
+            self.assertEqual(getattr(caught.exception, "message", ""),
+                             "bridge does not expose the requested capability 'cap.world.render.v1'")
         finally:
             bridge.close()
 

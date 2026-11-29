@@ -128,8 +128,9 @@ class OmniRobot(GymnasiumDriver):
             "moves, the 0.85 wall bumps, the 0.2 m target reward and the 251-step termination from "
             "real_robots/omnirobot_utils/omnirobot_manager_base.py:22-158 and real_robots/constants.py:78-121",
             "no rendering: the background image, marker sprites, camera projection, 480 x 480 crop and 224 x 224 "
-            "resize are not modelled; the fake returns a 16 x 16 x 3 placeholder marker image while the device "
-            "returns a 224 x 224 x 3 image (environments/omnirobot_gym/omnirobot_env.py:29-30,120-122,229-239)",
+            "resize are not modelled; the fake's frame matches the device's 224 x 224 x 3 uint8 image "
+            "(environments/omnirobot_gym/omnirobot_env.py:29-30,120-122,229-239) and is served as a descriptor; "
+            "the bytes are two placeholder marker pixels, not a camera picture",
             "no noise: the robot position (0.01 m), yaw, marker size and image luminosity noise of "
             "real_robots/omnirobot_simulator_server.py:16-22 are not modelled, and positions are exact",
             "the fake's seed() controls its own generator; the upstream simulator's random draws use numpy's "

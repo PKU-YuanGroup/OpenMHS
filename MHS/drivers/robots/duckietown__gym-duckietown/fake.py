@@ -9,7 +9,7 @@ public surface of ``MultiMapEnv`` (multimap_env.py:7-91): ``seed``, ``reset``, `
 What this is not: the upstream OpenGL simulator.  Its ``step`` reads the action as ``DuckietownEnv.step`` does, a
 velocity and a steering angle that it converts to the two wheel commands (envs/duckietown_env.py:36-63), but it
 moves the robot along a straight placeholder lane with simple kinematic differential-drive integration of those
-commands and returns one 3-value RGB pixel sample instead of the rendered 480 x 640 x 3 camera frame.  The
+commands and returns the 480 x 640 x 3 camera frame with one placeholder pixel, not a rendered picture.  The
 differences are the ``gaps`` in the driver's fidelity contract:
 
 * no rendering, textures, distortion, map geometry, collision polygons or domain randomization;
@@ -23,6 +23,7 @@ representation.  Nothing here talks to a device.
 """
 
 import math
+import numpy
 import random
 
 # The deployed action space: MultiMapEnv copies the space of the DuckietownEnv it builds (multimap_env.py:22), and
@@ -44,7 +45,37 @@ WHEEL_LIMIT = 1.0
 WHEEL_DIST = 0.102
 # placeholder: the deployed observation space is Box(0, 255, (480, 640, 3), uint8) (simulator.py:318-320); the fake
 # returns one 3-value RGB sample but declares the real shape so the bridge derives the real observation kind.
-CAMERA_SHAPE = (480, 640, 3)  # placeholder representation of the real camera frame
+CAMERA_SHAPE = (480, 640, 3)  # simulator.py:318-320
+
+
+class _Frame:
+    """Compact uint8 image.  ``tolist`` is the nested ints the bridge encoder publishes."""
+
+    def __init__(self, shape):
+        self.shape = tuple(int(item) for item in shape)
+        self.dtype = "uint8"
+        count = 1
+        for item in self.shape:
+            count *= item
+        self._data = numpy.zeros(count, dtype=numpy.uint8)
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
+
+    def tobytes(self, order="C"):
+        if order != "C":
+            raise ValueError("only C order is available")
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
+
+    def put(self, row, column, pixel):
+        channels = self.shape[2]
+        offset = (row * self.shape[1] + column) * channels
+        self._data[offset:offset + channels] = [int(item) % 256 for item in pixel]
 # placeholder: a bounded straight lane for the fake's pose update.
 LANE_HALF_WIDTH = 0.40
 TRACK_LENGTH = 8.0
@@ -188,8 +219,14 @@ class FakeMultiMapEnv:
         return self.env_list[self.cur_env_idx]["step_count"]
 
     def _observation(self, env):
-        """One placeholder RGB sample derived from the pose, map and step count (not a rendered camera image)."""
+        """The upstream 480 x 640 x 3 frame with one placeholder pixel (not a rendered camera image)."""
         red = int(255.0 * ((env["x"] / TRACK_LENGTH) % 1.0))
         green = int(127.5 * (1.0 + math.sin(env["angle"])))
         blue = 32 + 96 * env["map_id"] + min(31, env["step_count"] // 16)
-        return [max(0, min(255, red)), max(0, min(255, green)), max(0, min(255, blue))]
+        frame = _Frame(CAMERA_SHAPE)
+        frame.put(0, 0, (
+            max(0, min(255, red)),
+            max(0, min(255, green)),
+            max(0, min(255, blue)),
+        ))                                                  # placeholder pixel
+        return frame.array()

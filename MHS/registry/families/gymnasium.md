@@ -38,9 +38,9 @@ The code registers gym or gymnasium environments and needs no external simulator
 | `env.reset(seed=...)` | cap.world.reset.v1 | output: the initial observation and the seed |
 | seed | cap.world.seed.v1 | applies at the next reset |
 | `env.step(action)` | cap.world.step.v1 {ticks, action} | Discrete, Box, Dict, MultiDiscrete and Tuple spaces become the input schema; Box low/high become per-element limits |
-| `env.render()` | not mapped | GymnasiumDriver leaves cap.world.render.v1 unbound |
+| `env.render()` | cap.world.render.v1 | not served. The capability is bound only for a publishable observation frame. The call encodes the current observation and publishes a lossless PNG. Without an artifact store the call is refused MHS.CAPABILITY.NOT_BOUND |
 | `env.close()` | lifecycle: teardown | never cap.world.restore.v1 |
-| `get_state()` / `set_state()` | mhs.snapshot / mhs.restore | only when the environment restores its complete state |
+| `get_state()` / `set_state()` | mhs.snapshot / mhs.restore | only when the environment restores its complete state and the observation has no descriptor frame; a descriptor frame publishes fidelity.snapshot_restore false, and both methods are refused MHS.PROTOCOL.UNSUPPORTED_FEATURE |
 
 Class ids come from `python3 -m mhs.driver catalog search <words>`. The deprecated classes cap.device.describe.v1, cap.world.state.v1, cap.world.snapshot.v1 and cap.world.restore.v1 are replaced by the protocol methods mhs.devices.get, mhs.resource.read, mhs.snapshot and mhs.restore.
 
@@ -54,7 +54,7 @@ Fidelity is defined by the engine behind the environment; declare action space, 
 
 ## Pitfalls
 
-Wrappers clip or normalise actions; reset may not reseed every RNG; vectorised environments are not one device; rendering may need a display or GPU.
+Wrappers clip or normalise actions; reset may not reseed every RNG; vectorised environments are not one device; env.render() is not served.
 
 ## First task cards
 

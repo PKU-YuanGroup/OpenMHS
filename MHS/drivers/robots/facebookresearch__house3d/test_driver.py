@@ -43,7 +43,7 @@ class RoomNavCases(unittest.TestCase):
         return client.read("world", **self.ids)["state"]
 
     def observation(self, client):
-        return self.reset(client, seed=0)["output"]["observation"]["values"]
+        return self.reset(client, seed=0)["output"]["observation"]["frame"]
 
     def test_the_discrete_action_space_is_the_limit(self) -> None:
         client = self.serve()
@@ -59,9 +59,10 @@ class RoomNavCases(unittest.TestCase):
         receipt = self.reset(client, seed=5)
         self.assertEqual(receipt["status"], "completed")
         self.assertEqual(receipt["output"]["seed"], 5)
-        # the real observation is (120, 90, 4) (House3D/roomnav.py:58,119-127); the fake returns a 4x4x4
-        # placeholder array (fake.py) and says so in the fidelity gaps
-        self.assertEqual(len(receipt["output"]["observation"]["values"]), 64)
+        # House3D/roomnav.py:58,119-127: uint8 Box (120, 90, 4), served as a descriptor
+        frame = receipt["output"]["observation"]["frame"]
+        self.assertEqual((frame["shape"], frame["dtype"]), ([120, 90, 4], "uint8"))
+        self.assertTrue(frame["digest"].startswith("sha256:"))
 
     def test_ticks_advance_one_navigation_step_each(self) -> None:
         client = self.serve()
@@ -71,7 +72,7 @@ class RoomNavCases(unittest.TestCase):
         output = receipt["output"]
         self.assertEqual(output["tick"], 3)
         self.assertEqual(self.state(client)["tick"], 3)
-        self.assertGreaterEqual(len(output["observation"]["values"]), 1)
+        self.assertEqual(output["observation"]["frame"]["shape"], [120, 90, 4])
 
     def test_a_seed_repeats_the_trajectory(self) -> None:
         def trajectory(seed):

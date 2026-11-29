@@ -64,8 +64,11 @@ class NESPyCases(unittest.TestCase):
         client = self.serve()
         output = self.reset(client, seed=7)["output"]
         self.assertEqual(output["seed"], 7)
-        values = output["observation"]["values"]
-        self.assertEqual((len(values), len(values[0]), len(values[0][0])), (24, 32, 3))
+        frame = output["observation"]["frame"]
+        # nes_env.py:31-36 and :61-66: Box(0, 255, (240, 256, 3), uint8), served as a descriptor
+        self.assertEqual((frame["shape"], frame["dtype"]), ([240, 256, 3], "uint8"))
+        self.assertEqual(len(frame["digest"]), len("sha256:") + 64)
+        self.assertNotIn("values", output["observation"])
         self.assertEqual(self.state(client)["tick"], 0)
 
     def test_the_seed_controls_the_next_reset(self) -> None:
@@ -79,14 +82,15 @@ class NESPyCases(unittest.TestCase):
         # (nes_env.py:278, :285), so another seed starts from the same reset frame in the fake as upstream.
         self.assertEqual(self.reset(client, seed=22)["output"]["observation"], first["observation"])
 
-    def test_the_observation_is_a_downscaled_frame(self) -> None:
+    def test_the_observation_is_the_nes_frame(self) -> None:
         client = self.serve()
-        values = self.reset(client, seed=1)["output"]["observation"]["values"]
-        flat = [channel for row in values for pixel in row for channel in pixel]
-        self.assertEqual(len(flat), 24 * 32 * 3)                        # placeholder fake resolution
-        self.assertTrue(all(isinstance(value, int) and 0 <= value <= 255 for value in flat), flat[:6])
-        after = self.step(client, 5)["output"]["observation"]["values"]
-        self.assertNotEqual(after, values)                              # a tick leaves an observable effect
+        frame = self.reset(client, seed=1)["output"]["observation"]["frame"]
+        self.assertEqual((frame["shape"], frame["dtype"]), ([240, 256, 3], "uint8"))
+        digest = frame["digest"]
+        self.assertTrue(digest.startswith("sha256:") and len(digest) == len("sha256:") + 64)
+        after = self.step(client, 5)["output"]["observation"]["frame"]
+        self.assertEqual(after["shape"], [240, 256, 3])
+        self.assertNotEqual(after["digest"], digest)                    # a tick leaves an observable effect
 
     def test_the_fidelity_contract_is_published(self) -> None:
         client = self.serve()

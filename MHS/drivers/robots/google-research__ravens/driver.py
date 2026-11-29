@@ -97,9 +97,9 @@ class Ravens(GymnasiumDriver):
             "a deployment can change it, so the published timestep is not a bound of the environment",
             "the fake backend does not run PyBullet and models no contacts, actuator dynamics, grasp physics, task "
             "rewards or terminal conditions; it returns a constant reward without a terminal condition",
-            "the fake returns placeholder RGB-D arrays for the three cameras, smaller than the upstream "
-            "RealSenseD415 480 by 640 color and depth images (cameras.py:27-28, :41-73); the image content is a "
-            "stand-in",
+            "the fake's color frames match the upstream RealSenseD415 480 by 640 uint8 images "
+            "(cameras.py:27-28, :41-73) and are served as descriptors; the bytes are a placeholder pixel, and "
+            "the depth arrays stay a small float stand-in rather than a 480 by 640 number list",
             "no wall-clock pacing: realtime_factor 0, and one tick advances only the bridge's step counter, not the "
             "modelled physics timestep",
             "the published pose limits are taken from the fake's action space; the position and rotation boxes copy "

@@ -66,7 +66,10 @@ class AlohaCases(unittest.TestCase):
         output = receipt["output"]
         observation = output["observation"]
         self.assertEqual(list(observation), ["top"])
-        self.assertEqual(len(observation["top"]["values"]), 4)            # stand-in rows, not the 480 x 640 device image
+        frame = observation["top"]["frame"]
+        # env.py:56-66: uint8 top camera (480, 640, 3), served as a descriptor
+        self.assertEqual((frame["shape"], frame["dtype"]), ([480, 640, 3], "uint8"))
+        self.assertNotIn("values", observation["top"])
         self.assertEqual((output["reward"], output["tick"]), (0.0, 1))
         self.assertEqual((output["terminated"], output["truncated"]), (False, False))
 

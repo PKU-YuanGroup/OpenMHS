@@ -109,9 +109,9 @@ class House3DRoomNav(GymnasiumDriver):
         "gaps": [
             "the fake is a kinematic 5x5 grid stand-in, not the SUNCG renderer: no RGB, depth or semantic "
             "rendering, no house geometry, no collision mesh and no SUNCG data",
-            "the upstream observation is a Box of shape (resolution[0], resolution[1], n_channel), (120, 90, 4) at "
-            "the default resolution named in House3D/roomnav.py:58 with the defaults of :82-84 and :119-127; the "
-            "fake returns a 4x4x4 coarse array (marked placeholder in fake.py) to keep receipts small",
+            "the fake's observation space matches the upstream Box of shape (120, 90, 4) at the default "
+            "resolution named in House3D/roomnav.py:58 with the defaults of :82-84 and :119-127, and the frame "
+            "is served as a descriptor; the pixel bytes are a deterministic placeholder, not a SUNCG render",
             "the reward is reduced to the collision penalty, the in-room reward and the success reward; the "
             "linear, indicator, delta and speed shaping of step() (House3D/roomnav.py:324-345) is not modelled",
             "success is modelled as being within success_distance_range of the target for "

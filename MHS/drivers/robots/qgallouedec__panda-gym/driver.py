@@ -115,7 +115,8 @@ class PandaReach(GymnasiumDriver):
             "rigid-body PyBullet model of a Franka Panda arm, a table and a target sphere; the fake moves the "
             "end-effector by the clipped action times 0.05 and models neither inverse kinematics nor contacts, "
             "friction, actuators or sensor noise",
-            "no rendering: render_mode is not served and the fake has no renderer",
+            "cap.world.render.v1 is bound because render_mode is rgb_array; the fake has no renderer and "
+            "render() returns None, so no picture is produced",
             "the fake samples goals with Python's random.Random while upstream draws them from numpy's generator, "
             "so one seed can give different goals and trajectories",
             "the fake applies the 50-step TimeLimit that gymnasium.make adds to PandaReach-v3; RobotTaskEnv.step "

@@ -126,7 +126,8 @@ class Behavior1K(GymnasiumDriver):
             "conditions",
             "timestep_ms is the upstream default action interval (30 Hz, macros.py:219 and env_base.py:83); the "
             "fake advances no simulated time and is not wall-clock paced",
-            "no rendering (render returns None without external sensors, env_base.py:809-813), no snapshot or "
+            "cap.world.render.v1 is bound because render_mode is rgb_array, and render returns None without "
+            "external sensors (env_base.py:809-813); no snapshot or "
             "restore (the environment exposes no get_state/set_state), and no physical device is modelled",
             "the upstream Environment was never imported or run here (Isaac Sim 5.1.0, RTX GPU, setup.sh:339) and "
             "the fake was never compared with it",

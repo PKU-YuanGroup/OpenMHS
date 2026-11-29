@@ -46,8 +46,8 @@ Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:Omnirobot
 in-process simulator)`, level F0, determinism `seeded` with `seed_control` `parameter` for the fake (the fake's
 legacy `seed()` controls its own generator; upstream `SRLGymEnv.seed` only sets `np_random`, as the facts above
 say), `timestep_ms` 0 (a step is one 0.1 m discrete command, not an integration interval), `realtime_factor` 0,
-clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled: no rendering (the fake
-returns a 16 x 16 x 3 placeholder marker image while the device returns 224 x 224 x 3), no noise, no PyBullet, Gazebo
+clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled: the frame matches the
+device's 224 x 224 x 3 uint8 image and carries two placeholder marker pixels rather than a camera picture, no noise, no PyBullet, Gazebo
 or ROS path, no seeded control of the upstream simulator's global numpy draws, reset options that the family
 advertises but the native reset does not take, and no comparison with the upstream simulator.
 

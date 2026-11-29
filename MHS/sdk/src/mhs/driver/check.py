@@ -1889,6 +1889,7 @@ def _g3(ctx: _Context, gate: Gate) -> None:
                 gate.error("STRICT", f"{label}: {text}", "driver.py")
             else:
                 gate.warning("STRICT_NOTE", f"{label}: {text}", "driver.py")
+    _g3_frame_checkpoint(ctx, gate)
     if model.mode == "hardware" and not any(item.severity == "error" for item in gate.findings):
         _g3_hardware_limits(ctx, gate, build_manifest, device_from_manifest)
     floor = safety.get("risk_floor")
@@ -1939,6 +1940,44 @@ def _g3(ctx: _Context, gate: Gate) -> None:
                     gate.warning("XCAP_OWNER", f"{binding.capability_id}: extension ids are x-cap.{expected}.<name>.v1 "
                                  "(the owner of the upstream repository)", binding.capability_id)
     ctx.g3_ok = not any(item.severity == "error" for item in gate.findings)
+
+
+def _g3_frame_checkpoint(ctx: _Context, gate: Gate) -> None:
+    """Warn when a real JSON checkpoint meets a recognised frame.
+
+    The bridge drops that profile, so the device is published as a Gymnasium
+    driver with no checkpoint profile and its conformance ceiling is CL3.  An
+    explicit ``{"profile": "none"}`` opt-out already publishes no checkpoint
+    and is not this conflict.  An invalid profile fails earlier, at resolve.
+    """
+
+    configs = getattr(ctx.cls, "checkpoint_by_backend", None)
+    if not isinstance(configs, Mapping):
+        return
+    # Only the backend this gate run opened: another backend may have no frame
+    # and a checkpoint that works.
+    declared = configs.get(ctx.backend)
+    if not isinstance(declared, Mapping) or declared.get("profile") in (None, "none"):
+        return
+    named = [str(ctx.backend)]
+    bridge = getattr(ctx.instance, "inner", None) if ctx.instance is not None else None
+    probe = getattr(bridge, "serves_frames", None)
+    if not callable(probe):
+        return
+    try:
+        frame = bool(probe())
+    except Exception:  # noqa: BLE001 - a space that will not open is already a definition error
+        return
+    if not frame:
+        return
+    gate.warning(
+        "FRAME_CHECKPOINT",
+        "checkpoint_by_backend declares json_state_v1 for "
+        + ", ".join(named)
+        + " and the observation has a recognised frame; the bridge publishes no checkpoint profile "
+        "(a frame world's conformance ceiling is CL3)",
+        "driver.py",
+    )
 
 
 def _g3_sensed(ctx: _Context, gate: Gate, expected: Any) -> None:

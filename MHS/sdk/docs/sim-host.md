@@ -94,6 +94,8 @@ absolute path) selects it; the default is the endpoint's interpreter.
 name that acknowledges a request (`success`, `status`, `status_message`, `ok`, `result` ...) is refused at
 definition. The profile does not combine with physics timing, JSON checkpoints, the asynchronous profile or the dm_env
 profile on one backend, and a manifest built on one backend is never projected onto another whose profile differs.
+An environment served through this host does not get frame descriptors. Its observations are published as on the
+main branch, and `cap.world.render.v1` is not bound for it.
 
 ## The built-in halt
 

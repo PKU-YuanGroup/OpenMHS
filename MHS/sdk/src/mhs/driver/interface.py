@@ -128,7 +128,9 @@ def interface_text() -> str:
               "risk floor, hardware R1+ has @estop, safe_state and limits on every numeric input, every Limit cites "
               "source+ref; "
               "a hardware driver's fake is not the upstream native class; package code never exits, patches or "
-              "reaches into the interpreter, the runtime or the gate",
+              "reaches into the interpreter, the runtime or the gate; a Gymnasium driver that declares "
+              "json_state_v1 and whose observation is a recognised frame warns G3.FRAME_CHECKPOINT (the profile "
+              "is not published; the conformance ceiling is CL3)",
         "G4": "every Limit/Fact ref path:LINE exists in the clone at the pinned commit, and so does every "
               "sim.deployment.json citation",
         "G5": "reference.json and REFERENCE.md equal a fresh `reference` output; on --backend sim, a simulated "

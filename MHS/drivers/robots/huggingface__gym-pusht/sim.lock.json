@@ -33,7 +33,7 @@
   ],
   "resolved": [
    "cffi==2.1.1",
-   "cloudpickle==3.1.2",
+   "cloudpickle==3.1.3",
    "farama-notifications==0.0.6",
    "gymnasium==1.4.0",
    "imageio==2.38.0",
@@ -41,7 +41,7 @@
    "networkx==3.4.2",
    "numpy==2.2.6",
    "opencv-python==5.1.0.95",
-   "packaging==26.3",
+   "packaging==26.4",
    "pillow==12.3.0",
    "pycparser==3.11",
    "pygame==2.6.1",
@@ -58,15 +58,16 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:0d6662cf967e5e106832a082163e4d8d300b8432fa64868c6889c8fe53506155",
+  "digest": "sha256:17d351d262db1345bda6b67575836d535c9b5d2a7734aa5d59d5f12d9ba58923",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
+   "G5.FIDELITY_SHARED",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:d444ce24a69e13bfa7dd179769557197edb8645d8e27de11317733d2789056c5",
- "checked_at": "2026-11-17"
+ "checked_at": "2026-11-28"
 }

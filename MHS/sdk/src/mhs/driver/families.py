@@ -310,6 +310,14 @@ def _text(value: Any, problems: list[str]) -> Any:
     return value
 
 
+def _is_frame_render_binding(entry: Mapping[str, Any]) -> bool:
+    """The Gymnasium frame bridge's render binding, not any other render."""
+
+    from ..bridge.gymnasium import is_frame_render_binding
+
+    return is_frame_render_binding(entry)
+
+
 def _message(exc: BaseException) -> str:
     text = getattr(exc, "message", None) or str(exc)
     data = getattr(exc, "data", None)
@@ -1689,6 +1697,16 @@ class _SimDriver(_FamilyDriver):
         model.params = [_model.ParamModel(name, field) for name, field in cls._state_fields().items()]
         try:
             bridge = instance.inner
+            # The camera enum is sized from the fidelity gaps the projection will
+            # publish.  capabilities() runs before model.fidelity is assigned, so
+            # the gaps have to be installed on the bridge first.  A fidelity_for
+            # that raises is left for the assignment below.
+            announce = getattr(bridge, "set_projection_fidelity", None)
+            if callable(announce):
+                try:
+                    announce(instance.fidelity_for(None))
+                except Exception:  # noqa: BLE001 - the later assignment reports this
+                    pass
             listed = bridge.capabilities()
         except Exception as exc:  # noqa: BLE001 - the simulator cannot open: a definition problem here
             problems.append(f"the {cls.family} backend cannot be opened: {_message(exc)}")
@@ -1728,6 +1746,18 @@ class _SimDriver(_FamilyDriver):
                             binding.operator_reasons[str(path)] = reason[:500]
                 except Exception as exc:  # noqa: BLE001
                     problems.append(f"the step contract cannot be derived: {_message(exc)}")
+            if cls.family == "gymnasium" and _is_frame_render_binding(entry):
+                # Only the render binding the Gymnasium frame bridge creates.
+                # A manually bound renderer, or another family's render, keeps
+                # the projection the main branch publishes.
+                schema = entry.get("input_schema")
+                if isinstance(schema, Mapping):
+                    binding.input_schema = copy.deepcopy(dict(schema))
+                # Receipt effects follow the catalogue class.  Step and reset stay
+                # simulation advances and do not copy this object.
+                semantics = entry.get("semantics")
+                if isinstance(semantics, Mapping) and semantics.get("effects") == ["measurement.capture"]:
+                    binding.semantics = {"effects": ["measurement.capture"]}
             if capability_id not in declared or capability_id == "cap.world.step.v1":
                 # The step input schema is always the bridge's, also for a declared step action (declared for its
                 # limits or its duration), so the family's descriptions and the required action belong to it too;
@@ -1841,6 +1871,29 @@ class GymnasiumDriver(_SimDriver):
     with the action derived from the action space (``Discrete`` ->
     ``{index}``, ``Box`` -> ``{values}`` with per-element limits).
 
+    A uint8 image ``Box`` (low 0, high 255, shape ``(H, W)`` or ``(H, W, C)``
+    with ``C`` in 1, 3, 4) of at least ``frame_min_samples`` elements is a
+    recognised frame when it sits within two containers of the observation
+    root.  ``descriptorize`` replaces main's encoding of a well-formed frame
+    with ``{"frame": {"shape", "dtype", "digest"}}``.  A frame descriptor is a
+    size reduction for a well-formed frame; a malformed value stays the JSON
+    the main branch published.  A deeper uint8 image stays ``{"values": [...]}``.
+    ``frame_min_samples`` defaults to 16384 and must be a positive integer not
+    above 16384.  When two recognised fields share a served name, the space
+    has no recognised frame.  ``cap.world.render.v1`` is bound when a
+    publishable frame is recognised.  The camera input is a plain string with
+    no enum.  The call reads the observation the bridge holds and publishes
+    a lossless PNG.  ``env.render()`` is not called.  A camera name longer than
+    64 characters, or a side outside 1..8192, is still a descriptor and is not
+    a render camera.  An observation that contains a recognised frame drops
+    its checkpoint profile, including when ``checkpoint_by_backend`` declares
+    one: the gate warns ``G3.FRAME_CHECKPOINT``, the world document has no
+    ``native_checkpoint``, and ``fidelity.snapshot_restore`` is false.  That
+    is the same publication as a driver with no checkpoint profile, and the
+    conformance ceiling is CL3.  An environment served by
+    ``isolated_process_v1`` is not a frame world and does not bind
+    ``cap.world.render.v1``.
+
     The limits derived from the space of a ``backends`` environment (the
     package's fake) carry no ``source``, only a ``ref`` naming that backend;
     ``action_space_ref`` (``path/in/clone:LINE``, the upstream line that
@@ -1861,6 +1914,8 @@ class GymnasiumDriver(_SimDriver):
     autoreset: bool = False
     seed: int | None = None
     max_ticks: int = 10_000
+    #: Element count at which a uint8 0..255 image Box becomes a frame descriptor.
+    frame_min_samples: int = 16384
     fidelity_level: str = "F0"
     #: ``path/in/clone:LINE`` of the upstream code that defines the action space (None: not cited)
     action_space_ref: str | None = None
@@ -2031,10 +2086,30 @@ class GymnasiumDriver(_SimDriver):
         if selected != self.backend and (selected in configs or self.backend in configs):
             raise DriverDefinitionError("timed backends require a manifest from their own constructed instance")
 
+    def _observation_uses_frame_descriptor(self) -> bool:
+        """True when a recognised observation frame dropped the checkpoint profile."""
+
+        probe = getattr(self.inner, "serves_frames", None)
+        if not callable(probe):
+            return False
+        try:
+            return bool(probe())
+        except Exception as exc:
+            # A space that cannot be read does not invent a frame.  An adapter
+            # error (the environment will not open) still fails the manifest.
+            if getattr(exc, "mhs_code", None):
+                raise
+            return False
+
     def fidelity_for(self, backend: str | None) -> dict[str, Any]:
         self._validate_backend_projection(backend)
         out = super().fidelity_for(backend)
-        if out.get("snapshot_restore") and not self.inner.snapshot_supported:
+        if self._observation_uses_frame_descriptor():
+            # Same publication as a Gymnasium driver that declares no checkpoint
+            # profile.  A class that still says snapshot_restore=true is corrected
+            # here; the profile was already dropped, so the error below does not apply.
+            out["snapshot_restore"] = False
+        elif out.get("snapshot_restore") and not self.inner.snapshot_supported:
             raise DriverDefinitionError(
                 "snapshot_restore=True requires checkpoint_by_backend for the selected backend; "
                 "configure source-backed json_state_v1 methods covering native/wrapper/RNG state, "
@@ -2103,9 +2178,14 @@ class GymnasiumDriver(_SimDriver):
             name = target if isinstance(target, str) else getattr(target, "__qualname__", type(target).__name__)
             origin = f"the {self.backend} backend {name}"
         ref = cls.action_space_ref if isinstance(cls.action_space_ref, str) else None
+        samples = cls.frame_min_samples
+        if type(samples) is not int or not 1 <= samples <= 16384:
+            raise DriverDefinitionError(
+                f"{cls.__qualname__}: frame_min_samples must be a positive integer not above 16384, "
+                f"got {samples!r}")
         return GymnasiumBridge(env=native, env_id=cls.env_id, env_spec=spec, seed=cls.seed,
                                device_id=self.device_id, autoreset=cls.autoreset, max_ticks=cls.max_ticks,
-                               env_origin=origin, action_space_ref=ref,
+                               env_origin=origin, action_space_ref=ref, frame_min_samples=samples,
                                timing=copy.deepcopy(cls._timing_configs().get(self.backend)),
                                checkpoint=copy.deepcopy(cls._checkpoint_configs().get(self.backend)),
                                asynchronous=copy.deepcopy(cls._async_configs().get(self.backend)),

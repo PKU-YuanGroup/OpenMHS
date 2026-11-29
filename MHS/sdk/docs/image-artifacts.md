@@ -12,7 +12,15 @@ python3 -m mhs serve path/to/camera-driver --backend fake --mcp --artifacts
 ```
 
 This explicit option creates a private temporary store owned by that endpoint.
-It is limited to the in-process MCP launcher. Programmatic applications can
+It is limited to the in-process MCP launcher. A Gymnasium `cap.world.render.v1`
+call uses the same store. At call time the bridge reads the observation it
+holds and publishes a lossless PNG. The call does not call `env.render()`, and
+it keeps no copy of the pixels. The endpoint reads state around every invocation
+as for any other capability. The store is required before any pixels are encoded,
+and the PNG bound is checked again before encoding. A frame descriptor is a size
+reduction for a well-formed frame; a malformed value stays the JSON the main
+branch published. A well-formed frame in a receipt, the world resource or
+evidence is that descriptor. Programmatic applications can
 pass `artifact_store=LocalArtifactStore(...)` to `build_server`, `MHSServer` or
 `mhs.adapter.load`; `MHSClient(InProcessTransport(server))` then supports
 `read_artifact(uri, session_id=original_session_id)`.

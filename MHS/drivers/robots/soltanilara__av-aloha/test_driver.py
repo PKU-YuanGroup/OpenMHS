@@ -56,9 +56,9 @@ class InsertPegCases(unittest.TestCase):
         self.assertEqual(set(observation), {"pixels", "agent_pos"})
         self.assertEqual(set(observation["pixels"]), CAMERAS)
         for camera in CAMERAS:
-            image = observation["pixels"][camera]["values"]
-            # the upstream renders 480x640x3 (env.py:66-85); the fake returns a 2x2x3 placeholder
-            self.assertEqual((len(image), len(image[0]), len(image[0][0])), (2, 2, 3), camera)
+            frame = observation["pixels"][camera]["frame"]
+            # env.py:66-85: uint8 camera (480, 640, 3), served as a descriptor
+            self.assertEqual((frame["shape"], frame["dtype"]), ([480, 640, 3], "uint8"), camera)
         self.assertEqual(len(observation["agent_pos"]["values"]), 21)
 
     def test_step_applies_the_21_value_action_layout(self) -> None:

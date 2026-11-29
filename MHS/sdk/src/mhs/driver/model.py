@@ -134,6 +134,9 @@ class BindingModel:
     requires_permit: bool = False
     verb: str | None = None
     determinism: str | None = None
+    #: Catalogue semantics for this binding.  Emitted only when set.  ``cap.world.render.v1`` carries
+    #: ``{"effects": ["measurement.capture"]}``; step and reset do not.
+    semantics: dict[str, Any] | None = None
     native: str | None = None
     schema_digest: str | None = None
     examples: list[dict[str, Any]] = field(default_factory=list)
@@ -172,6 +175,8 @@ class BindingModel:
             out["limits"] = copy.deepcopy(self.limits)
         if self.determinism:
             out["determinism"] = self.determinism
+        if self.semantics:
+            out["semantics"] = copy.deepcopy(self.semantics)
         if self.exclusive:
             out["exclusive"] = True
         if self.requires_permit:

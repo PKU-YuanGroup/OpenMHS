@@ -1,11 +1,37 @@
-"""Lossless bounded PNG rows, independent of transport and optional decoders."""
+"""Lossless bounded PNG rows, and the frame descriptor those rows are named by.
+
+Independent of transport and optional decoders.  The descriptor carries the
+shape, the dtype and the SHA-256 of the C-order bytes.  It does not carry
+the pixels.
+"""
 from __future__ import annotations
 
 import struct
 import zlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+
+from mhs import canonical
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def frame_descriptor(data: bytes, shape: Sequence[int]) -> dict:
+    """``{"frame": {"shape", "dtype", "digest"}}`` for the C-order bytes of one frame.
+
+    ``digest`` is ``sha256:`` plus the hex SHA-256 of ``data``.  Callers that
+    already hold those bytes (a Gymnasium observation, a grip camera) share
+    this so the two paths cannot drift.
+    """
+    if isinstance(data, bytearray):
+        data = bytes(data)
+    if isinstance(data, memoryview):
+        data = data.tobytes()
+    if not isinstance(data, bytes):
+        raise TypeError("frame bytes must be bytes")
+    axes = [int(axis) for axis in shape]
+    if not axes or any(type(axis) is not int or axis < 1 for axis in axes):
+        raise ValueError("frame shape must be positive integers")
+    return {"frame": {"shape": axes, "dtype": "uint8", "digest": canonical.digest_bytes(data)}}
 
 
 def png_chunk(kind: bytes, data: bytes) -> bytes:

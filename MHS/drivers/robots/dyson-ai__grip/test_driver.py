@@ -4,8 +4,8 @@ Add cases, never remove the check_driver call.  The cases run on the fake backen
 upstream clone are not imported or run where the gate runs, so nothing here compares the fake with upstream.
 """
 
-import array
 import base64
+import hashlib
 import unittest
 from pathlib import Path
 
@@ -58,17 +58,51 @@ class PlainProjectionCases(unittest.TestCase):
         self.assertEqual(base64.b64decode(envelope["data"]), payload)
         self.assertEqual(out["camera"]["pose"], [[0.0] * 3, [0.0] * 4])
 
-    def test_a_flat_camera_tuple_is_a_lossless_base64_envelope(self) -> None:
-        # PyBullet without its NumPy extension returns a flat tuple (camera.py:195-199).
-        out = self.module()._plain({"camera": {"seg": tuple(range(1024))}})
-        envelope = out["camera"]["seg"]
-        self.assertEqual(envelope["encoding"], "base64")
-        self.assertEqual(envelope["shape"], [1024])
-        self.assertEqual(base64.b64decode(envelope["data"]), array.array("q", range(1024)).tobytes())
+    def test_depth_and_segmentation_are_omitted(self) -> None:
+        # The fake omits depth and seg.  The real observation uses the same schema,
+        # including a flat seg tuple (camera.py:195-199) and a float depth array.
+        class Depth:
+            dtype = "<f4"
+            shape = (512, 512)
+            size = 512 * 512
+
+            def tobytes(self) -> bytes:
+                return b"\x00" * (512 * 512 * 4)
+
+            def tolist(self):
+                raise AssertionError("depth must not become a JSON number list")
+
+        out = self.module()._plain({"camera": {
+            "seg": tuple(range(1024)),
+            "depth": Depth(),
+            "pose": [0.0, 1.0],
+        }})
+        self.assertNotIn("seg", out["camera"])
+        self.assertNotIn("depth", out["camera"])
+        self.assertEqual(out["camera"]["pose"], [0.0, 1.0])
 
     def test_a_small_camera_value_stays_a_json_list(self) -> None:
         out = self.module()._plain({"camera": {"rgb": [1, 2, 3]}})
         self.assertEqual(out["camera"]["rgb"], [1, 2, 3])
+
+    def test_a_descriptor_sized_uint8_frame_has_no_pixel_bytes(self) -> None:
+        # camera.py:18-19 and :201: rgb is uint8 (height, width, 3), here 128 x 128 x 3.
+        payload = bytes(range(256)) * (128 * 128 * 3 // 256)
+
+        class Array:
+            dtype = "uint8"
+            shape = (128, 128, 3)
+            size = 128 * 128 * 3
+
+            def tobytes(self, order="C") -> bytes:
+                return payload
+
+        out = self.module()._plain({"shoulder_camera": {"rgb": Array()}})
+        frame = out["shoulder_camera"]["rgb"]["frame"]
+        self.assertEqual((frame["shape"], frame["dtype"]), ([128, 128, 3], "uint8"))
+        self.assertEqual(frame["digest"], "sha256:" + hashlib.sha256(payload).hexdigest())
+        self.assertNotIn("data", out["shoulder_camera"]["rgb"])
+        self.assertNotIn("values", out["shoulder_camera"]["rgb"])
 
 
 class GripCases(unittest.TestCase):
@@ -107,7 +141,22 @@ class GripCases(unittest.TestCase):
         self.assertEqual(robot["joint_names"], ["panda_joint{}".format(index) for index in range(1, 8)])
         self.assertEqual(len(robot["positions"]), 7)
         self.assertAlmostEqual(robot["positions"][0], 0.05, places=7)   # 0.25 * (0.2 - 0.0)
-        self.assertAlmostEqual(robot["gripper_state"]["displacement"], 0.03, places=7)
+        # panda_robot.py:78-82, bullet_robot.py:668-684, panda_gripper.py:34
+        gripper = robot["gripper_state"]
+        self.assertEqual(gripper["joint_names"], ["panda_finger_joint1", "panda_finger_joint2"])
+        self.assertEqual(len(gripper["positions"]), 2)
+        self.assertAlmostEqual(gripper["positions"][0], 0.03, places=7)
+        self.assertAlmostEqual(gripper["positions"][1], 0.03, places=7)
+        self.assertEqual(gripper["velocities"], [0.0, 0.0])
+        self.assertEqual(gripper["efforts"], [0.0, 0.0])
+        self.assertEqual([len(part) for part in gripper["ee_pose"]], [3, 4])
+        self.assertNotIn("entity", gripper)
+        frame = output["observation"]["shoulder_camera"]["rgb"]["frame"]
+        # camera.py:18-19 and :201, served for camera_mode on_shoulder (template_env.py:51, :127-128)
+        self.assertEqual((frame["shape"], frame["dtype"]), ([512, 512, 3], "uint8"))
+        self.assertEqual(len(frame["digest"]), len("sha256:") + 64)
+        self.assertNotIn("depth", output["observation"]["shoulder_camera"])
+        self.assertNotIn("seg", output["observation"]["shoulder_camera"])
         self.assertEqual(self.state(client)["tick"], 1)
 
     def test_a_reset_restores_the_start_state_and_echoes_the_constructor_seed(self) -> None:

@@ -104,9 +104,9 @@ class Aloha(GymnasiumDriver):
             "the fake backend does not integrate any dynamics: the commanded joint targets and the unnormalized "
             "gripper positions become the state, so the contact-based reward (gym_aloha/tasks/sim.py:174-219) is "
             "always 0 and a success (reward 4) can never be observed there",
-            "the fake backend returns a 4 x 6 x 3 stand-in image where the environment renders 480 x 640 x 3 "
-            "(gym_aloha/tasks/sim.py:92); that stand-in is a uniform colour derived from the seeded peg pose, it is "
-            "not a picture of the scene",
+            "the fake's camera matches the 480 x 640 x 3 uint8 render (gym_aloha/tasks/sim.py:92) and is served "
+            "as a descriptor; one pixel carries a colour derived from the seeded peg pose, and it is not a "
+            "picture of the scene",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms (DT 0.02 s, "
             "gym_aloha/constants.py:4) only",
             "snapshot and restore are not offered: AlohaEnv exposes no get_state or set_state",

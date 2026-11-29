@@ -102,10 +102,11 @@ class SuperMarioBros(GymnasiumDriver):
             "the fake is a compact stand-in for the NES/nes-py emulator, not the emulator: it models the "
             "reset/step interface, the 256-action space, a monotone horizontal position and the in-game clock, "
             "not the game rules, collisions, enemies or level geometry",
-            "the real observation is the emulator's NES screen, a uint8 array of shape 240 x 256 x 3 (nes-py "
-            "_native.pyx:21-22,31 and nes_env.py:61-65 at commit 8d27b099f24a57afaac7339fab7ec0f1f96a59c8); the "
-            "fake returns a 2 x 2 x 3 uint8 stand-in of the same type and rank",
-            "no wall-clock pacing and no rendering: realtime_factor 0 and the fake has no render()",
+            "the fake's observation space matches the emulator's NES screen, a uint8 Box of shape 240 x 256 x 3 "
+            "(nes-py _native.pyx:21-22,31 and nes_env.py:61-65 at commit 8d27b099f24a57afaac7339fab7ec0f1f96a59c8); "
+            "the pixel bytes are a deterministic placeholder, not an emulated picture",
+            "no wall-clock pacing (realtime_factor 0); the fake has no render() method, and cap.world.render.v1 "
+            "encodes the last observation",
             "no physical device is modelled and the model was never validated against one",
             "snapshot and restore are not offered: the bridge requires get_state/set_state, which the upstream "
             "class does not expose (the emulator's own save_state/load_state is not that interface)",
