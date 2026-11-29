@@ -37,6 +37,17 @@ Every fact cites `upstream_code` at commit `e307f335a3f133ef6dc528a9bb3b2ceb0632
 | A single-satellite step wraps the scalar action in a one-element list | upstream_code | src/bsk_rl/gym.py:617-619 |
 | close deletes the simulator when one exists | upstream_code | src/bsk_rl/gym.py:576-579 |
 | UniqueImageReward rewards each newly imaged target by its priority, once per target | upstream_code | src/bsk_rl/data/unique_image_data.py:192-199 |
+| Importing bsk_rl runs the module-level gymnasium registrations, including SatelliteTasking-v1 | upstream_code | src/bsk_rl/__init__.py:1-30 |
+| SatelliteTasking requires a configured satellite instance as its first constructor argument | upstream_code | src/bsk_rl/gym.py:582-595 |
+| The upstream integration test configures SatelliteTasking-v1 with a DoNothingSatellite (Time observation, Drift action), UniformTargets(n_targets=0), NoReward, sim_rate=1.0, max_step_duration=10.0 and time_limit=100.0 | upstream_code | tests/integration/test_int_gym_env.py:12-31 |
+| The simulator is a Basilisk SimulationBaseClass | upstream_code | src/bsk_rl/sim/simulator.py:9-21 |
+| The simulator constructs the world model from the configured world type | upstream_code | src/bsk_rl/sim/simulator.py:155-165 |
+| The simulator propagates for at most max_step_duration and stops earlier at an FSW event or the time limit | upstream_code | src/bsk_rl/sim/simulator.py:167-189 |
+| The environment reports each step's elapsed simulation time as latest_step_duration | upstream_code | src/bsk_rl/gym.py:525-527 |
+| reset deletes the previous simulator and constructs a new one with sim_rate, max_step_duration and time_limit | upstream_code | src/bsk_rl/gym.py:338-386 |
+| The world model resolves the GGM03S gravity file and the de430 ephemeris directory through Basilisk's support-data fetcher | upstream_code | src/bsk_rl/sim/world.py:178-185 |
+| The world model creates the SPICE interface with the ephemeris directory and an epoch message | upstream_code | src/bsk_rl/sim/world.py:187-191 |
+| The upstream CI installs the large Basilisk support data with bskLargeData after pip install | upstream_code | .github/actions/build/action.yml:24-26 |
 
 ## Limits
 
@@ -51,14 +62,24 @@ real satellite's action space and therefore the real bound.
 
 ## Fidelity contract
 
-`engine` is `bsk_rl:SatelliteTasking-v1`, `fidelity_level` is `F0` because the checked model is the analytic
-stand-in (tasking state only, no dynamics), `timestep_ms` is 0 because an environment step is event-driven,
-`realtime_factor` is 0, the clock is `lockstep`, reset is `full`, and snapshot/restore is false (upstream exposes no
-`get_state`/`set_state`). Determinism is `seeded` with `seed_control` `parameter`: reset accepts a seed and the fake
-repeats a trajectory for the same seed and actions, but it uses Python's `random.Random` while upstream seeds numpy's
-global generator, so the two do not share a random stream. The gaps name the absent Basilisk dynamics, the fake
-configuration, the fixed fake step duration, the random-stream difference, the absent snapshot, and the unrun `sim`
-backend (which needs installed bsk_rl/Basilisk and a configured satellite in `env_kwargs`).
+The class-level `fidelity` describes the checked fake: `engine` is `bsk_rl:SatelliteTasking-v1`, `fidelity_level`
+is `F0` because the fake models tasking state only, `timestep_ms` is 0 because an environment step is event-driven,
+`realtime_factor` is 0, the clock is `lockstep`, reset is `full`, and snapshot/restore is false (the environment
+class exposes no `get_state`/`set_state`). Determinism is `seeded` with `seed_control` `parameter`: reset accepts a
+seed and the fake repeats a trajectory for the same seed and actions, but it uses Python's `random.Random` while
+upstream seeds numpy's global generator, so the two do not share a random stream. The fake's gaps name the absent
+Basilisk dynamics, the fake configuration, the fixed fake step duration and the random-stream difference.
+
+`fidelity_by_backend["sim"]` is the contract of the real simulator. `engine` is Basilisk's
+`SimulationBaseClass` (`src/bsk_rl/sim/simulator.py:9-21`, constructed at `src/bsk_rl/gym.py:377-386`), the level is
+`F1` for rigid-body orbital/attitude dynamics with actuator, instrument, power and storage models and no contact or
+noise model, determinism is `seeded`/`parameter` (`src/bsk_rl/gym.py:341-346`), `timestep_ms` is 0 because one
+bridge tick is one `env.step` whose duration is event-driven and variable (`src/bsk_rl/sim/simulator.py:167-189`,
+`src/bsk_rl/gym.py:525-527`), reset is full (`src/bsk_rl/gym.py:338-386`), and snapshot/restore is false because the
+class exposes reset/step/close but no state snapshot (`src/bsk_rl/gym.py:315-411`, `:576-579`). Its gaps include the
+Basilisk support data that must be present in the pooch cache (`src/bsk_rl/sim/world.py:178-191`; upstream CI runs
+`bskLargeData` at `.github/actions/build/action.yml:24-26`) and the integration test's DoNothingSatellite
+configuration (`tests/integration/test_int_gym_env.py:12-31`).
 
 ## Safety
 

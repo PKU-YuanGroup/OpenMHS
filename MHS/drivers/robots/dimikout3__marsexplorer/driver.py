@@ -3,37 +3,55 @@
 The card's family helper fits the interface: ``Explorer`` is a legacy ``gym.Env`` and the Gymnasium bridge accepts
 the legacy four-tuple ``(observation, reward, done, info)`` of ``step`` and the one-value ``reset`` of the clone
 (``mars-explorer/mars_explorer/envs/explorer.py:38-92``, ``:207-216``).  The environment is registered as
-``explorer-v01`` (``mars-explorer/mars_explorer/__init__.py:3-6``).  ``cap.world.step.v1`` takes ``{ticks, action}``
-with ``action.index`` bounded by ``Discrete(4)`` (0 to 3); ``cap.world.reset.v1`` takes ``{seed, options}`` and
-``cap.world.seed.v1`` takes ``{seed}``.  The bridge's ``autoreset`` is on, so a step after a terminal state starts the
-next episode (the environment itself ends the episode; the wrapper starts the next one).  The device is simulated
-(R0): there is no hardware backend, no stop path to a machine and no operator-required limit.
+``explorer-v01`` when ``mars_explorer`` is imported (``mars-explorer/mars_explorer/__init__.py:1-6``), so
+``env_module`` names that package and the bridge imports it before ``gym.make``.  ``cap.world.step.v1`` takes
+``{ticks, action}`` with ``action.index`` bounded by ``Discrete(4)`` (0 to 3); ``cap.world.reset.v1`` takes
+``{seed, options}`` and ``cap.world.seed.v1`` takes ``{seed}``.  The bridge's ``autoreset`` is on, so a step after a
+terminal state starts the next episode (the environment itself ends the episode; the wrapper starts the next one).
+The device is simulated (R0): there is no hardware backend, no stop path to a machine and no operator-required limit.
 
-The upstream package needs legacy ``gym``, ``numpy``, ``pygame`` and (through its utilities) ``matplotlib``
-(``mars-explorer/setup.py:9-13``, ``mars-explorer/mars_explorer/utils/randomMapGenerator.py:1-2``); the gate cannot
-import any of it, so the ``fake`` backend is the package's own pure Python grid world.  A backend name that
-``backends`` does not list (``sim``) would be served by the bridge's environment factory and needs the upstream
-package installed; that path was not run here.
+The upstream is installed from the pinned tree itself: ``README.md:25`` and ``setup.sh:3`` install it with
+``pip install -e mars-explorer``, and ``mars-explorer/setup.py:3-15`` is that nested project.  ``setup.py:14`` sets
+``py_modules=[]`` with no ``packages``, so a non-editable wheel publishes no ``mars_explorer`` module; the driver
+therefore adds the gate's mounted tree at ``/src/mars-explorer`` to the import path with ``site.addsitedir``, the
+same operation that editable install's ``.pth`` file performs.  The upstream declares legacy ``gym``, ``numpy`` and
+``pygame`` (``setup.py:8-12``) and its utilities import ``matplotlib.pyplot`` without declaring it
+(``mars-explorer/mars_explorer/utils/randomMapGenerator.py:1-2``).
 
-The ``fidelity`` attribute is the contract of the model as deployed (spec 05-fidelity FID-002).  ``Explorer`` has no
-seed argument, no ``seed()`` method and draws its map from numpy's global generator
-(``mars-explorer/mars_explorer/envs/explorer.py:38``, ``mars-explorer/mars_explorer/utils/randomMapGenerator.py:71-72``),
-so the upstream model is not seeded; the bridge still records a seed for the next reset, but the upstream environment
-does not consume it.  This package is model-authored and unreviewed: it is checked on the fake backend only.
+The ``fake`` backend is the package's own pure Python grid world; the gate cannot import the upstream stack there.
+The class-level ``fidelity`` describes that fake (F0), and ``fidelity_by_backend["sim"]`` describes the real
+environment the registration builds, so the endpoint on the real simulator does not publish the fake's contract.
+The real environment was not installed, imported or run in this workspace; the orchestrator's run is the check.
 """
+
+import site
 
 from mhs.driver import Fact, GymnasiumDriver
 
 EXPLORER = "mars-explorer/mars_explorer/envs/explorer.py"
 SETTINGS = "mars-explorer/mars_explorer/envs/settings.py"
 REGISTRY = "mars-explorer/mars_explorer/__init__.py"
+SETUP = "mars-explorer/setup.py"
 GENERATOR = "mars-explorer/mars_explorer/utils/randomMapGenerator.py"
 LIDAR = "mars-explorer/mars_explorer/utils/lidarSensor.py"
+VIEWER = "mars-explorer/mars_explorer/render/viewer.py"
+
+#: The upstream's own install (README.md:25, setup.sh:3) is ``pip install -e mars-explorer``: the project is the
+#: nested ``mars-explorer`` directory, not the archive root.  setup.py:14 ``py_modules=[]`` (with no ``packages``)
+#: makes a non-editable wheel metadata-only, so the source directory is the import path an editable install leaves.
+#: The gate mounts the pinned export at /src; ``site.addsitedir`` is the same operation a ``.pth`` file performs for
+#: that editable install (it appends the real source directory; no file is copied, aliased or re-implemented).  A
+#: missing mount is ignored by ``site.addsitedir``.
+_SOURCE = "/src/mars-explorer"
+site.addsitedir(_SOURCE)
 
 
 class MarsExplorer(GymnasiumDriver):
     device_id = "mars-explorer"
     env_id = "explorer-v01"
+    #: Importing mars_explorer runs the register(...) call at mars_explorer/__init__.py:3-6; the bridge imports it
+    #: before gym.make, then makes the id in the legacy gym registry that holds it.
+    env_module = "mars_explorer"
     native = "mars_explorer.envs:Explorer"
     backends = {"fake": ".fake:FakeExplorer"}
     action_space_ref = f"{EXPLORER}:32"
@@ -46,8 +64,9 @@ class MarsExplorer(GymnasiumDriver):
     vendor, model = "dimikout3", "mars_explorer 0.0.1"
     tags = ["mars", "exploration", "grid-world", "lidar", "reinforcement-learning", "simulation", "gym"]
     facts = [
-        Fact("The gym environment explorer-v01 is registered with entry point mars_explorer.envs:Explorer",
-             source="upstream_code", ref=f"{REGISTRY}:3-5"),
+        Fact("The gym environment explorer-v01 is registered with entry point mars_explorer.envs:Explorer when "
+             "mars_explorer is imported", source="upstream_code", ref=f"{REGISTRY}:1-6"),
+        Fact("Explorer subclasses the legacy gym.Env", source="upstream_code", ref=f"{EXPLORER}:12"),
         Fact("The action space is Discrete(4): four integer actions 0, 1, 2 and 3", source="upstream_code",
              ref=f"{EXPLORER}:32"),
         Fact("The observation space is a Box with minimum 0 and maximum 1", source="upstream_code",
@@ -84,20 +103,38 @@ class MarsExplorer(GymnasiumDriver):
         Fact("Obstacle positions are drawn with numpy's global random generator (np.random.randint)",
              source="upstream_code", ref=f"{GENERATOR}:71-72"),
         Fact("The lidar resolution default is 200 samples", source="upstream_code", ref=f"{LIDAR}:6-7"),
+        Fact("setup.py declares gym>=0.9.6, numpy>=1.19.2 and pygame>=2.0.0 and sets py_modules=[] with no "
+             "packages", source="upstream_code", ref=f"{SETUP}:8-14"),
+        Fact("The upstream README installs the nested project with pip install -e mars-explorer",
+             source="upstream_code", ref="README.md:25"),
+        Fact("setup.sh installs the nested project with pip install -e mars-explorer", source="upstream_code",
+             ref="setup.sh:3"),
+        Fact("randomMapGenerator.py and lidarSensor.py import matplotlib.pyplot at module import", source="upstream_code",
+             ref=f"{GENERATOR}:1-2"),
+        Fact("lidarSensor.py and randomMapGenerator.py use np.int, which NumPy removed in 1.24", source="upstream_code",
+             ref=f"{LIDAR}:26"),
+        Fact("The clone's conda environment pins Python 3.8.5, numpy 1.19.2 and matplotlib 3.3.2",
+             source="upstream_code", ref="setup/enviroment.yml:38-57"),
+        Fact("The clone's conda environment pins legacy gym 0.17.3", source="upstream_code",
+             ref="setup/enviroment.yml:103"),
+        Fact("Viewer.__init__ calls pygame.display.set_mode", source="upstream_code", ref=f"{VIEWER}:15"),
+        Fact("render() constructs the Viewer on its first call; reset() and step() never do", source="upstream_code",
+             ref=f"{EXPLORER}:100-106"),
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the last observation and grid state are kept and stay readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).
+    #: The contract of the package's fake (pure Python grid world), not of the upstream simulator.  The fake copies
+    #: the upstream's constants and rules but replaces numpy's global generator with Python's random.Random
+    #: (fake.py), draws no rendered frame and integrates no physics, so F0 is the honest level.
     fidelity = {
-        "engine": "gym:explorer-v01",
+        "engine": "analytic:mars-explorer pure Python grid-world fake",
         "fidelity_level": "F0",
         "determinism": {
             "kind": "none",
             "seed_control": "none",
-            "notes": "The map generator draws obstacle positions and sizes from numpy's global RNG "
-                     "(randomMapGenerator.py:71-72) and Explorer.reset() takes no seed (explorer.py:38); "
-                     "cap.world.seed.v1 records a seed for the next reset but the upstream environment does not "
-                     "consume it, so two resets do not repeat a trajectory.",
+            "notes": "FakeExplorer.reset() takes no seed, like Explorer.reset() (explorer.py:38), and draws its map "
+                     "with Python's random.Random (fake.py), so two resets do not repeat a trajectory; "
+                     "cap.world.seed.v1 only records a seed for the next reset and the fake does not consume it.",
         },
         "timestep_ms": 0,
         "realtime_factor": 0,
@@ -105,17 +142,53 @@ class MarsExplorer(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
+            "the fake is a pure Python re-implementation of the grid world (fake.py), not the upstream simulator; "
+            "it uses Python's random.Random and plain loops instead of numpy's global generator and vectorised "
+            "lidar, so its random stream differs from upstream's",
             "kinematic grid world only: one step is one discrete move to a neighbouring cell, with no forces, "
-            "velocities, contacts, actuator, sensor or noise dynamics (fidelity level F0)",
-            "the map and lidar come from numpy's global RNG and reset() accepts no seed; reset is stochastic and "
-            "cap.world.seed.v1 is not consumed by the upstream environment",
-            "no wall-clock pacing and no fixed timestep: one step is one control transition, so timestep_ms is 0 "
-            "(an event-driven analytic model)",
-            "the package's fake re-implements the map generator, lidar, reward and terminal rules in pure Python "
-            "without numpy or pygame; it was not compared with the upstream environment and its random stream "
-            "differs from numpy's",
-            "the bridge flattens the 21 x 21 x 1 observation array to 441 numbers in the JSON observation; "
-            "cap.world.render.v1 is not bound and the pygame viewer is not modelled",
-            "no physical device is modelled and the model was never validated against one",
+            "velocities, contacts, actuator, sensor or noise dynamics (explorer.py:111-141, :207-216; F0)",
+            "there is no rendering and no pygame viewer: the fake returns no rendered frame and "
+            "cap.world.render.v1 is not bound (viewer.py:15 is reached only from render(), explorer.py:100-106)",
+            "no wall-clock pacing and no fixed timestep: one step is one control transition, so timestep_ms is 0",
+            "snapshot and restore are not offered: the fake exposes no get_state/set_state pair",
+            "no physical device is modelled and the fake was never compared with the upstream environment",
         ],
+    }
+    #: The contract of the real environment that the registration builds (explorer-v01 -> mars_explorer.envs:Explorer,
+    #: __init__.py:3-6).  It is the upstream grid world, still F0: one step is one discrete move and the map is drawn
+    #: from numpy's global RNG with no seed (explorer.py:38, randomMapGenerator.py:71-72); reset() rebuilds the full
+    #: map, lidar, position and trajectories (explorer.py:38-92), and there is no get_state/set_state pair
+    #: (explorer.py:17-221).
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "gym:explorer-v01",
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "The map generator draws obstacle positions and sizes from numpy's global RNG "
+                         "(randomMapGenerator.py:71-72, :81-84) and Explorer.reset() takes no seed and defines no "
+                         "seed() (explorer.py:38), so cap.world.seed.v1 records a seed for the next reset but the "
+                         "upstream environment does not consume it and two resets do not repeat a trajectory.",
+            },
+            "timestep_ms": 0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "kinematic grid world only: one step is one discrete move to a neighbouring cell, with no forces, "
+                "velocities, contacts, actuator, sensor or noise dynamics (explorer.py:111-141, :207-216); the "
+                "fidelity level is F0",
+                "the map and lidar come from numpy's global RNG and reset() accepts no seed (explorer.py:38, "
+                "randomMapGenerator.py:71-72), so cap.world.seed.v1 is not consumed by the upstream environment",
+                "no wall-clock pacing and no fixed timestep: one step advances timeStep by one control transition "
+                "(explorer.py:164-173, :207-216), so timestep_ms is 0 (an event-driven analytic model)",
+                "the bridge flattens the 21 x 21 x 1 observation array to 441 numbers in the JSON observation; "
+                "cap.world.render.v1 is not bound and the pygame viewer (viewer.py:15) is not modelled",
+                "snapshot and restore are not offered: Explorer exposes no get_state/set_state pair "
+                "(explorer.py:17-221)",
+                "no physical device is modelled and the model was never validated against one",
+            ],
+        },
     }

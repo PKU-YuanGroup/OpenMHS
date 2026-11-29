@@ -32,6 +32,20 @@ Tags: `mani-skill`, `trifinger`, `rotate-cube`, `reinforcement-learning`, `simul
 | The default proprioception is the robot's qpos and qvel, plus a controller state when it is non-empty | upstream_code | `mani_skill/agents/base_agent.py:339-347` |
 | The RotateCube task adds goal_pos, goal_q, obj_p and obj_q to the extra observation | upstream_code | `mani_skill/envs/tasks/rotate_cube.py:253-263` |
 | A state observation is flattened with flatten_state_dict before it is returned | upstream_code | `mani_skill/envs/sapien_env.py:536-539` |
+| Importing mani_skill.envs.tasks.rotate_cube runs the decorator at mani_skill/envs/tasks/rotate_cube.py:351, whose gym.register call is mani_skill/utils/registration.py:242-249 | upstream_code | `mani_skill/utils/registration.py:242-249` |
+| mani_skill/__init__.py:70 runs from .envs import *, so importing the registration module loads the envs package | upstream_code | `mani_skill/__init__.py:70` |
+| The environment constructor defaults num_envs to 1 and sim_backend to auto | upstream_code | `mani_skill/envs/sapien_env.py:191-210` |
+| sim_backend auto selects physx_cpu when num_envs is 1 | upstream_code | `mani_skill/envs/sapien_env.py:232-236` |
+| physx_cpu builds sapien.Device("cpu") and torch.device("cpu") | upstream_code | `mani_skill/envs/utils/system/backend.py:58-60` |
+| render_backend "none" sets the render device to None | upstream_code | `mani_skill/envs/utils/system/backend.py:87-88` |
+| BaseEnv imports sapien.render and sapien.utils.viewer.control_window at module scope | upstream_code | `mani_skill/envs/sapien_env.py:10-13` |
+| With render_backend none the scene creates no RenderSystem | upstream_code | `mani_skill/envs/sapien_env.py:1216-1224` |
+| Sensors are set up only when the scene can render, and the viewer opens only for render_mode human | upstream_code | `mani_skill/envs/sapien_env.py:749-751` |
+| The TriFingerPro URDF declares the finger materials | upstream_code | `mani_skill/assets/robots/trifinger/trifingerpro.urdf:16-29` |
+| The table URDF declares a material and assigns it to the table visual | upstream_code | `mani_skill/assets/robots/trifinger/table_without_border.urdf:9-19` |
+| The constructor resets with the fixed seeds 2022..2022+num_envs-1 | upstream_code | `mani_skill/envs/sapien_env.py:318-325` |
+| reset(seed) sets the main RNG and the episode RNG; a reset without a seed samples an episode seed from the main RNG | upstream_code | `mani_skill/envs/sapien_env.py:892-895` |
+| TriFingerPro adds tip_poses (21 values) and tip_velocities (9 values) to the default qpos/qvel proprioception | upstream_code | `mani_skill/agents/robots/trifingerpro/trifingerpro.py:157-164` |
 
 ## What is served and what is not
 
@@ -40,13 +54,33 @@ The driver is `TriFingerRotateCube(GymnasiumDriver)` with `env_id = "TriFingerRo
 controller is `Box(-1, 1, shape=(9,))`; a step takes `{ticks, action: {values: [9 numbers]}}`, a reset takes
 `{seed, options}` and the seed capability sets the seed of the next reset.
 
-Only the fake backend is available in this package: `fake.py` is a pure-Python kinematic stand-in (fidelity F0) with
-the upstream class's `reset`, `step` and `close` surface. It moves the nine joints by the scaled action deltas and the
-cube by a placeholder drift, computes the success test and the normalised reward from the cited thresholds, and
-truncates at 250 steps. The 32-value flat observation has the layout of the default state observation (9 qpos, 9 qvel,
-3 goal_pos, 4 goal_q, 3 obj_p, 4 obj_q), but every value is produced by the stand-in.
+Two backends are declared. `fake.py` is a pure-Python kinematic stand-in (fidelity F0) with the upstream class's
+`reset`, `step` and `close` surface. It moves the nine joints by the scaled action deltas and the cube by a
+placeholder drift, computes the success test and the normalised reward from the cited thresholds, and truncates at
+250 steps. The 32-value flat observation is the fake's stand-in layout (9 qpos, 9 qvel, 3 goal_pos, 4 goal_q, 3 obj_p,
+4 obj_q); every value is produced by the stand-in, and the real TriFingerPro proprioception is longer because it adds
+21 tip-pose and 9 tip-velocity values (`trifingerpro.py:157-164`). The fake is the backend checked in this authoring
+workspace.
+
+The `sim` backend is the real upstream environment: ``env_module = "mani_skill.envs.tasks.rotate_cube"`` imports the
+module whose decorator registers the id (`rotate_cube.py:351`, `utils/registration.py:242-249`), and
+``env_kwargs = {"sim_backend": "physx_cpu", "render_backend": "none"}`` selects SAPIEN's CPU PhysX and disables the
+scene RenderSystem. The real state observation is the agent's proprioception plus the task's extra observations, and
+the environment's URDF materials make SAPIEN create render materials even with rendering disabled, so the run needs
+the Mesa lavapipe Vulkan image (the fix directory's `graphics.txt`). The sim contract is
+`fidelity_by_backend["sim"]`: F1, seeded reset, 50 ms control step (five 10 ms PhysX substeps at sim_freq 100 Hz /
+control_freq 20 Hz), full reset, no protocol snapshot, no cameras or visual observation mode, no wall-clock pacing,
+and no validation against a physical TriFinger. It was not installed or run in this workspace; the orchestrator's
+`--backend sim` gate is the evidence for that path.
+
+The install fixes are `platform.txt` (`linux/amd64`, because `mplib==0.1.1` and `sapien>=3.0.3` publish x86_64 Linux
+wheels), `graphics.txt` (`vulkan`, for SAPIEN's render materials), `constraints.txt` (`sapien==3.0.3`, `torch==2.7.1`)
+and `requirements.txt` (torch plus the OpenCV, matplotlib, Pillow and lxml modules the package imports but `setup.py`
+does not declare).
 
 Not covered: rigid-body dynamics, contacts, friction, actuators, constraints, rendering, cameras, sensor data and the
-visual observation modes; the upstream `sim` path (`gymnasium.make(env_id)`, which needs SAPIEN/PhysX and the upstream
-package) was not run. Snapshot and restore are not offered because the env exposes no `get_state`/`set_state` pair.
-The fake has never been compared with a run of the upstream environment, and this package claims no such comparison.
+visual observation modes are not modelled by the fake. No protocol snapshot is configured on either backend: the
+bridge offers snapshots only through `checkpoint_by_backend`, and no such profile is declared, although the real
+environment exposes `get_state`/`set_state` (`sapien_env.py:1281-1320`). The fake has never been compared with a run of
+the upstream environment, and this package claims no such comparison. This is model-authored and unreviewed.
+

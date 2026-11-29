@@ -11,16 +11,20 @@ that ``HumanoidEnv`` installs (``humanoid_bench/env.py:162-166``), ``cap.world.r
 options}`` and ``cap.world.seed.v1`` takes ``{seed}``.  The device is simulated (R0): there is no hardware
 backend, no e-stop path to a machine and no operator-required limit.
 
-The gate cannot import the upstream package (it needs MuJoCo, dm_control, numpy and the pinned ``install``
-dependencies, and package code never imports the clone), so the ``fake`` backend is the package's own pure
-Python stand-in (fake.py).  A backend name that ``backends`` does not list (``sim``) is served by
-``gymnasium.make("h1-stand-v0")`` after ``import humanoid_bench`` (``GymnasiumDriver.open_native`` and
-``humanoid_bench/__init__.py:1-21``); that path was not run here.
+The ``fake`` backend is the package's own pure Python analytic stand-in (fake.py).  The ``sim`` backend is the
+real upstream: importing ``humanoid_bench`` runs the module-level registration loop and registers
+``h1-stand-v0`` (``humanoid_bench/__init__.py:1-21``), then the bridge calls ``gymnasium.make("h1-stand-v0")``
+with the constructor's headless switch ``render_mode=None`` (``humanoid_bench/env.py:114``); ``HumanoidEnv``
+loads ``h1_pos_stand.xml`` from the package's ``assets`` directory (``humanoid_bench/env.py:123-130``).  The
+upstream README installs the checkout editable (``README.md:30``), and the tree is installed that way because
+``setup.py:31`` uses ``find_packages()`` with no ``package_data`` (``setup.py:23-35``): the normal wheel leaves
+out ``humanoid_bench/dmc_deps`` and ``humanoid_bench/envs`` (imported at ``humanoid_bench/env.py:9-16`` and
+``:27-56``) and the XML assets.  The driver never imports or patches the clone itself.
 
-The ``fidelity`` attribute is the contract of the model as deployed (spec 05-fidelity): the MuJoCo H1 stand
-model, its 20 ms control step and a seeded reset, with ``gaps`` naming what this package's fake does not
-model.  This package is model-authored and unreviewed: it is checked on the fake backend only, and its
-evidence is ``contract_checked``, never an MHS-Device level.
+The ``fidelity`` attribute describes the analytic fake (F0), and ``fidelity_by_backend["sim"]`` gives the real
+MuJoCo environment's contract (F1), so the endpoint on the real simulator does not publish the fake's contract.
+This package is model-authored and unreviewed: this session did not install or run the upstream; the
+orchestrator's sim run is the evidence for the sim path, and the fake gate's evidence is ``contract_checked``.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -36,6 +40,9 @@ STAND_XML = "humanoid_bench/assets/envs/h1_pos_stand.xml"
 class H1Stand(GymnasiumDriver):
     device_id = "humanoid-bench-h1-stand"
     env_id = "h1-stand-v0"
+    env_module = "humanoid_bench"          # importing it runs register(...) at humanoid_bench/__init__.py:5-21
+    env_kwargs = {"render_mode": None}     # headless switch at humanoid_bench/env.py:114; no viewer at
+                                           # humanoid_bench/tasks.py:25-26
     native = "humanoid_bench.env:HumanoidEnv"
     backends = {"fake": ".fake:FakeHumanoidStand"}
     display_name = "HumanoidBench H1 stand (h1-stand-v0)"
@@ -45,8 +52,15 @@ class H1Stand(GymnasiumDriver):
         Fact("h1-stand-v0 is registered by the loop that registers one <robot>-<task>-v0 environment for every "
              "robot and task, with entry point humanoid_bench.env:HumanoidEnv and the task's max_episode_steps",
              source="upstream_code", ref=f"{INIT}:5-21"),
+        Fact("Importing humanoid_bench runs the registration loop; before that import the id is not in the registry",
+             source="upstream_code", ref=f"{INIT}:1-21"),
         Fact("The environment id h1-stand-v0 is documented in the benchmark's environment list",
              source="vendor_doc", ref="README.md:131"),
+        Fact("The README installs the checkout with pip install -e .", source="vendor_doc", ref="README.md:30"),
+        Fact("HumanoidEnv's constructor takes render_mode and defaults it to rgb_array",
+             source="upstream_code", ref=f"{ENV}:109-114"),
+        Fact("Task.__init__ creates the renderer viewer only when render_mode is not None",
+             source="upstream_code", ref=f"{TASKS}:25-26"),
         Fact("The H1 robot has dof 26", source="upstream_code", ref=f"{ROBOTS}:1-2"),
         Fact("The Stand observation space is a Box from -inf to +inf with shape (robot.dof * 2 - 1,)",
              source="upstream_code", ref=f"{LOCOMOTION}:40-44"),
@@ -81,17 +95,18 @@ class H1Stand(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: after an e-stop the runtime refuses step and reset until "
                   "mhs.safety.reset clears the latch, and the last world state stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the
-    #: determinism kind and the lockstep clock; they are written out so the whole contract reads in one place.
+    #: The contract of the analytic fake this package deploys (spec 05-fidelity F0), not of the upstream MuJoCo
+    #: environment; ``fidelity_by_backend["sim"]`` below is the real environment's contract.
     fidelity = {
-        "engine": "mujoco:h1-stand-v0",
-        "fidelity_level": "F1",
+        "engine": "analytic:humanoid-bench h1-stand fake (no physics)",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "the upstream reset draws from numpy's seeded generator, so one seed and one action "
-                     "sequence repeat a trajectory; this package's fake draws its start noise from Python's "
-                     "random.Random, so the same seed gives a different trajectory on the fake and upstream",
+            "notes": "the fake reseeds Python's random.Random from reset(seed) or cap.world.seed.v1, so one seed "
+                     "and one action sequence repeat a fake trajectory; upstream seeds numpy's generator from the "
+                     "same seed (humanoid_bench/env.py:229-242), but the two random streams are not the same, so a "
+                     "seed gives different states on the fake and upstream",
         },
         "timestep_ms": 20.0,
         "realtime_factor": 0,
@@ -99,16 +114,60 @@ class H1Stand(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the deployed model is MuJoCo rigid-body dynamics with contacts (F1), but the fake backend is a "
-            "pure-Python analytic stand-in: it models no contacts, actuator forces, sensors or contact noise, "
-            "and its numeric constants are placeholders, not the model's",
-            "the fake does not reproduce the keyframe start state or the upstream numpy random stream: reset "
-            "draws Python random.Random noise for a repeatable stand-in, so a seed gives different states than "
-            "upstream",
-            "the fake does not model the stand reward, the 0.2 m termination height or the 1000-step episode "
-            "limit; it returns terminated=False and truncated=False",
+            "F0: the fake is a kinematic analytic state update, not a physics simulation: it models no rigid-body "
+            "dynamics, contacts, collisions, actuator forces or sensors, and its constants other than the 20 ms "
+            "step are placeholders",
+            "the fake does not reproduce the MuJoCo keyframe start state or numpy's random stream: reset draws "
+            "Python random.Random noise for a repeatable stand-in, so a seed gives different states than upstream",
+            "the fake does not model the stand reward, the 0.2 m termination height, the 1000-step episode limit "
+            "or the frame_skip=10 integration; it returns terminated=False and truncated=False",
             "no physical device is modelled and the benchmark was never validated against one",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only",
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
         ],
+    }
+    #: The real environment's contract (spec 05-fidelity FID-002).  Importing humanoid_bench registers h1-stand-v0
+    #: (humanoid_bench/__init__.py:1-21); gymnasium.make builds humanoid_bench.env:HumanoidEnv with the registration
+    #: kwargs and render_mode=None (the constructor's headless switch, humanoid_bench/env.py:114;
+    #: humanoid_bench/tasks.py:25-26), and the scene's includes and meshes are resolved relative to that source file
+    #: (humanoid_bench/env.py:123-130, humanoid_bench/assets/envs/h1_pos_stand.xml:5-7).
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco:h1-stand-v0",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "MujocoEnv.reset(seed) seeds self.np_random; HumanoidEnv.reset_model restores keyframe 0, "
+                         "calls mj_forward and draws uniform qpos noise from that generator "
+                         "(humanoid_bench/env.py:229-242), so with MuJoCo's deterministic integration one seed and "
+                         "one action sequence repeat a trajectory",
+            },
+            "timestep_ms": 20.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "F1: MuJoCo rigid-body dynamics with contacts (mujoco 3.1.6, setup.py:12), not F2/F3: actuator "
+                "dynamics, contact parameters and sensor noise are the model's defaults and were never validated "
+                "against a physical H1",
+                "one tick is Task.step: unnormalize the action, do_simulation for frame_skip=10 "
+                "(humanoid_bench/tasks.py:60-62, :10), i.e. 10 x 0.002 s = 20 ms "
+                "(humanoid_bench/assets/envs/h1_pos_stand.xml:2); the reward, termination and truncated flag come "
+                "from the task (humanoid_bench/tasks.py:64-69, "
+                "humanoid_bench/envs/basic_locomotion_envs.py:46-97)",
+                "reset restores keyframe 0, calls mj_forward and adds uniform qpos noise of +/-0.01 from the seeded "
+                "numpy generator (humanoid_bench/env.py:64, :229-242); it is a full reset of the model state, not a "
+                "replay of the previous episode",
+                "snapshot and restore are not offered: HumanoidEnv exposes no get_state/set_state and the bridge "
+                "declares snapshot_restore=False",
+                "rendering is not exercised: the driver passes render_mode=None (humanoid_bench/env.py:114), so "
+                "Task.__init__ does not create a viewer (humanoid_bench/tasks.py:25-26); cap.world.render.v1 is "
+                "unbound",
+                "the task is the registered h1-stand-v0 only (humanoid_bench/__init__.py:5-21, README.md:131), not "
+                "the other robot/task worlds",
+                "no wall-clock pacing: realtime_factor 0 and only ticks advance simulated time",
+            ],
+        },
     }

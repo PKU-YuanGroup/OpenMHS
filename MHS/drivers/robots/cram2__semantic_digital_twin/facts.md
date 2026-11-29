@@ -33,6 +33,11 @@ clone) or `upstream_code` (an MJCF, Python or packaging file of the clone). The 
 | The upstream test suite loads this exact MJCF file | upstream_code | test/test_adapters/test_multi_sim.py:41 |
 | The upstream MJCF adapter parses a scene with mujoco.MjSpec.from_file | upstream_code | src/semantic_digital_twin/adapters/mjcf.py:61 |
 | The upstream MJCF adapter iterates the spec's actuators when building its world | upstream_code | src/semantic_digital_twin/adapters/mjcf.py:82 |
+| The upstream MJCF adapter reads each actuator's ctrlrange into its world model | upstream_code | src/semantic_digital_twin/adapters/mjcf.py:415 |
+| The upstream requirements list embreex for trimesh raycasting | upstream_code | requirements.txt:15 |
+| The upstream requirements list random_events | upstream_code | requirements.txt:17 |
+| The upstream pins mujoco 3.3.5 | upstream_code | requirements.txt:34 |
+| The upstream simulation adapter imports the Multiverse mujoco connector | upstream_code | src/semantic_digital_twin/adapters/multi_sim.py:11 |
 | The package requires Python 3.10 or newer | upstream_code | pyproject.toml:17 |
 
 ## Limits
@@ -56,13 +61,24 @@ simulated (R0), so no limit is `operator_required` and there is no site-limits o
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `mujoco:mjx_single_cube_no_mesh`, level F1 (rigid-body MJCF, no rendering or
-sensor publication), determinism `exact` with seed control `none`, timestep 5 ms
+`driver.py` `fidelity = {...}` describes the deployed fake: engine `analytic:MuJoCo API stand-in (no MuJoCo engine)`,
+level F0, determinism `exact` with seed control `none`, timestep 5 ms
 (`resources/mjcf/mjx_single_cube_no_mesh.xml:118`), `realtime_factor` 0, clock `lockstep`, reset `full`, snapshot and
-restore supported through the bridge's integration state. The gaps say that the fake backend is not the engine, that
-the box free joint and finger equality are not simulated, that reset does not apply the keyframes, that the upstream
-Multiverse adapter is not used, that nothing paces wall-clock time, that no rendering or sensor stream is served, that
-no physical robot is modelled, and that the stand-in was not compared with an engine load.
+restore supported by the stand-in's state functions. The F0 gaps say that the stand-in computes no inertias, contacts,
+equality constraints or actuator dynamics; that the box free joint and finger equality are not simulated; that reset
+starts from the model defaults, not the keyframes; that the upstream Multiverse adapter is not used; that nothing paces
+wall-clock time; that no rendering or sensor stream is served; and that no physical robot is modelled.
+
+`driver.py` `fidelity_by_backend["sim"]` describes the real engine loading the same MJCF: engine
+`mujoco:mjx_single_cube_no_mesh`, level F1 (rigid-body dynamics with contacts, not F2/F3), determinism `exact` with
+seed control `none`, timestep 5 ms (`resources/mjcf/mjx_single_cube_no_mesh.xml:118`), `realtime_factor` 0, clock
+`lockstep`, reset `full`, snapshot and restore through the bridge's MuJoCo integration state. The F1 gaps say that
+actuator dynamics, contact parameters and sensor noise are the model's defaults and were never validated against a
+physical robot; that reset starts from the model defaults, not the keyframes (`:156-165`); that the upstream Multiverse
+connector (`src/semantic_digital_twin/adapters/multi_sim.py:11`) and its semantic world layer are not run; that no
+rendering or sensor stream is served; that nothing paces wall-clock time; and that no physical robot is modelled. The
+upstream pins `mujoco==3.3.5` (`requirements.txt:34`) and parses the same model in its own tests
+(`test/test_adapters/test_multi_sim.py:41`).
 
 ## Safety
 

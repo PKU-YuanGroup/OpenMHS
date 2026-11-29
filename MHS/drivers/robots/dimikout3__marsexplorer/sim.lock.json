@@ -1,0 +1,72 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install ./mars-explorer matplotlib==3.7.5"
+  ],
+  "constraints": [
+   "gym==0.23.1",
+   "numpy==1.23.5"
+  ],
+  "resolved": [
+   "cloudpickle==3.1.3",
+   "contourpy==1.3.2",
+   "cycler==0.12.1",
+   "fonttools==4.65.0",
+   "gym==0.23.1",
+   "gym-notices==0.1.0",
+   "kiwisolver==1.5.1",
+   "matplotlib==3.7.5",
+   "numpy==1.23.5",
+   "packaging==26.4",
+   "pillow==12.3.0",
+   "pygame==2.6.1",
+   "pyparsing==3.3.3",
+   "python-dateutil==3.0.0",
+   "six==1.17.0",
+   "tzdata==2026.6"
+  ],
+  "source_on_path": true
+ },
+ "upstream": {
+  "commit": "6533a9a05bde1050bc639ee40096240680ad6f2d"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:92cb65cbb45f38a3956d4c2c77e8fa2914fe1693f476a90a5a200394bddf01f6",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NOT_RECORDED",
+   "G7.UPSTREAM_BACKEND",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:04235a28f3013320c2b6470e169cf20847b785f1af7b312d26ac597c2f91e725",
+ "checked_at": "2026-11-28",
+ "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install)"
+}

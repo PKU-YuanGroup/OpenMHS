@@ -1,0 +1,99 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg",
+   "xorg-dev",
+   "libx11-dev",
+   "libxrandr-dev",
+   "libxinerama-dev",
+   "libxcursor-dev",
+   "libxi-dev",
+   "libxext-dev",
+   "libxxf86vm-dev",
+   "libgl-dev",
+   "libglu1-mesa-dev",
+   "libglew-dev"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install ./externals/DiffHand/core gym==0.23.1 numpy==1.24.1 scipy==1.9.3 matplotlib==3.6.2 opencv-python-headless==4.8.1.78 torch==2.1.1"
+  ],
+  "constraints": [
+   "gym==0.23.1",
+   "numpy==1.24.1",
+   "scipy==1.9.3",
+   "matplotlib==3.6.2",
+   "opencv-python-headless==4.8.1.78",
+   "torch==2.1.1",
+   "contourpy==1.1.1",
+   "Pillow==9.5.0"
+  ],
+  "resolved": [
+   "cloudpickle==3.1.3",
+   "contourpy==1.1.1",
+   "cycler==0.12.1",
+   "filelock==4.1.0",
+   "fonttools==4.65.0",
+   "fsspec==2026.9.0",
+   "gym==0.23.1",
+   "gym-notices==0.1.0",
+   "jinja2==3.1.6",
+   "kiwisolver==1.5.1",
+   "markupsafe==3.0.4",
+   "matplotlib==3.6.2",
+   "mpmath==1.3.0",
+   "networkx==3.4.2",
+   "numpy==1.24.1",
+   "opencv-python-headless==4.8.1.78",
+   "packaging==26.4",
+   "pillow==9.5.0",
+   "pyparsing==3.3.3",
+   "python-dateutil==3.0.0",
+   "scipy==1.9.3",
+   "six==1.17.0",
+   "sympy==1.14.0",
+   "torch==2.1.1",
+   "typing-extensions==4.16.0",
+   "tzdata==2026.6"
+  ],
+  "source_on_path": true
+ },
+ "upstream": {
+  "commit": "0c42783a8b5cc7abe1a9fa3e6aa65e4aeb8eb670"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:237bf3a9b0989d6a2ad6b474ca1a546b3484092c26e313fe51a3d5fba0a344fb",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NOT_RECORDED",
+   "G7.UPSTREAM_BACKEND",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:acc8428ec52fa17904f13caf4d0a6787fa5d2e5b47f02e02d62ee90343d9475c",
+ "checked_at": "2026-11-28",
+ "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): externals/DiffHand, externals/DiffHand/core/externals/pybind11"
+}

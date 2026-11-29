@@ -9,6 +9,8 @@ Every fact cites its source at commit `89b7e23cc5acbd9a164222fa548cb0113684523e`
 | The repository combines a MuJoCo simulation of the arm, gripper and flexible cable with Gymnasium integration and a graphical environment view | vendor_doc | README.md:11-13 |
 | The repository declares the dependencies gymnasium-robotics, mujoco, gymnasium and pynput | upstream_code | setup.py:7-12 |
 | The package registers the environment id BaseRobot-v0 with entry point homestri_ur5e_rl.envs.base_robot:BaseRobot | upstream_code | homestri_ur5e_rl/__init__.py:3-6 |
+| The README installs the repository with pip install -e . | vendor_doc | README.md:48-50 |
+| setup.py installs find_packages() and declares no package data or include_package_data | upstream_code | setup.py:3-13 |
 | BaseRobot is a subclass of the repository's MujocoEnv | upstream_code | homestri_ur5e_rl/envs/base_robot/base_robot_env.py:24 |
 | The BaseRobot constructor defaults are model_path ../assets/base_robot/scene.xml and frame_skip=40 | upstream_code | homestri_ur5e_rl/envs/base_robot/base_robot_env.py:34-40 |
 | The observation space is a Box with low=-inf, high=inf, shape=(28,) and dtype float64 | upstream_code | homestri_ur5e_rl/envs/base_robot/base_robot_env.py:46 |
@@ -19,6 +21,8 @@ Every fact cites its source at commit `89b7e23cc5acbd9a164222fa548cb0113684523e`
 | step returns the observation with reward 0.0, terminated=False, truncated=False and an empty info dictionary | upstream_code | homestri_ur5e_rl/envs/base_robot/base_robot_env.py:301-303 |
 | The observation concatenates the robot qpos and qvel returned by robot_get_obs | upstream_code | homestri_ur5e_rl/envs/base_robot/base_robot_env.py:305-311 |
 | reset_model restores init_qpos and init_qvel with set_state and returns the observation | upstream_code | homestri_ur5e_rl/envs/base_robot/base_robot_env.py:313-319 |
+| MujocoEnv.reset accepts seed and options and calls gymnasium's super().reset(seed=seed) before the model reset | upstream_code | homestri_ur5e_rl/envs/mujoco/mujoco_env.py:145-160 |
+| The gripper actuator robot0:2f85:fingers_actuator is a general actuator with ctrlrange 0 to 255 and forcerange -5 to 5 | upstream_code | homestri_ur5e_rl/envs/assets/base_robot/scene.xml:404-408 |
 | The README states that the repository is not actively maintained and is experimental | vendor_doc | README.md:27 |
 
 Limits: the driver declares none. The only bound is the action space, which the bridge derives from the environment
@@ -32,6 +36,23 @@ backend (kinematic, no MuJoCo dynamics), determinism `seeded` with `seed_control
 `full`, no snapshot and restore. The gaps say that the fake is not MuJoCo, that the controller, gripper and cable are
 not modelled, that there is no wall-clock pacing, that the fake was not compared with upstream, and that no physical
 UR5e was modelled or validated.
+
+Sim backend inputs: `env_module = "homestri_ur5e_rl"` because the id is registered by the package import
+(`homestri_ur5e_rl/__init__.py:1-6`), as the clone's own test imports it first
+(`scripts/test_base_robot_env.py:1-2`). `driver.py` declares
+`fidelity_by_backend = {"sim": {...}}` for the real MuJoCo environment: engine `mujoco`, level F1, `seeded`/`parameter`
+(reset accepts a seed at mujoco_env.py:145-160 but `reset_model` restores the fixed `init_qpos`/`init_qvel` at
+base_robot_env.py:313-319), timestep 80 ms (frame_skip 40 at base_robot_env.py:37 times 0.002 s at scene.xml:6),
+`realtime_factor` 0, `lockstep`, full reset, no snapshot, and gaps for the unvalidated contacts/actuators, the
+gripper `ctrlrange` 0..255 against the action space [-1, 1] (scene.xml:404-408, base_robot_env.py:65, :294), the
+constant zero reward (base_robot_env.py:301-303), no pacing, the cable plugin (wire.xml:16-19) and the
+`mjData.qM`/`mj_fullM` call (utils/mujoco_utils.py:33-36). Package inputs: `editable.txt` because the README installs
+with `pip install -e .` (README.md:48-50) and a non-editable wheel from `find_packages()` (setup.py:6) omits the
+`envs/mujoco` and `utils` modules and the assets that base_robot_env.py:11, :41-44 imports and loads;
+`constraints.txt` pins `mujoco==3.2.7` and `numpy<2` for that controller call. No `requirements.txt`, `python.txt`,
+`platform.txt`, `display.txt`, `writable-env.txt`, `lfs.txt`, `assets.json` or `run-env.json` entry: the environment
+opens no window at construction (`MujocoRenderer.__init__` only stores its arguments, mujoco_rendering.py:610-627),
+loads only clone files, and the declared dependencies are installed from setup.py:7-12.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch; after it no step or reset is accepted until
 `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend exists.

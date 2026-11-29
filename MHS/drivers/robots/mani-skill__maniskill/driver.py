@@ -8,16 +8,21 @@ symbol ``mani_skill.envs.tasks.rotate_cube:RotateCubeEnvLevel0`` is the upstream
 [-1, 1].
 
 The device is simulated (R0): there is no hardware backend, no machine e-stop path and no operator-required limit.
-The gate cannot install or import the upstream package (it needs SAPIEN, PhysX, torch and a GPU-capable stack), so the
-``fake`` backend is this package's pure-Python kinematic stand-in (fake.py).  A backend name that ``backends`` does not
-list (``sim``) would be served by ``gymnasium.make(env_id)`` (``GymnasiumDriver.open_native``); that path needs the
-upstream package and was not run here (facts.md).
+The ``fake`` backend is this package's pure-Python kinematic stand-in (fake.py).  The ``sim`` backend is the real
+upstream environment, built by ``gymnasium.make(env_id)`` (``GymnasiumDriver.open_native``) after importing the module
+whose decorator registers the id: ``env_module = "mani_skill.envs.tasks.rotate_cube"`` runs the ``@register_env`` at
+``mani_skill/envs/tasks/rotate_cube.py:351``, whose ``gym.register`` call is
+``mani_skill/utils/registration.py:242-249``.  ``env_kwargs`` selects the upstream PhysX CPU physics and disables
+rendering (``mani_skill/envs/sapien_env.py:95-109``).  The environment still needs SAPIEN's Vulkan renderer for the
+URDF materials (``mani_skill/assets/robots/trifinger/trifingerpro.urdf:16-29``), which is why the fix directory asks
+for the Mesa lavapipe image.  The sim path is declared here and is exercised by the orchestrator's gate; it was not
+installed or run in this authoring workspace, and the fake remains the backend checked here.
 
-The ``fidelity`` attribute is the contract of the model as deployed (spec 05-fidelity FID-002).  The fake is
+The ``fidelity`` attribute is the contract of the fake model as deployed (spec 05-fidelity FID-002).  The fake is
 kinematic, so it declares F0 and says in its gaps that it has no rigid-body dynamics, contacts or actuators and that it
-was never run against the upstream SAPIEN simulation.  Every fact cites a line of the clone at the pinned commit
-62ff3a5896b4d5b4cf0ac4c8d79afe600c9404a3.  This package is model-authored and unreviewed: it is checked on the fake
-backend only.
+was never run against the upstream SAPIEN simulation.  ``fidelity_by_backend["sim"]`` is the real simulator's contract.
+Every fact cites a line of the clone at the pinned commit 62ff3a5896b4d5b4cf0ac4c8d79afe600c9404a3.  This package is
+model-authored and unreviewed.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -29,11 +34,22 @@ BASE_AGENT = "mani_skill/agents/base_agent.py"
 GYM_UTILS = "mani_skill/utils/gym_utils.py"
 SAPIEN_ENV = "mani_skill/envs/sapien_env.py"
 SIM_TYPES = "mani_skill/utils/structs/types.py"
+REGISTRATION = "mani_skill/utils/registration.py"
+BACKEND = "mani_skill/envs/utils/system/backend.py"
+TRIFINGER_URDF = "mani_skill/assets/robots/trifinger/trifingerpro.urdf"
+TABLE_URDF = "mani_skill/assets/robots/trifinger/table_without_border.urdf"
 
 
 class TriFingerRotateCube(GymnasiumDriver):
     device_id = "trifinger-rotate-cube"
     env_id = "TriFingerRotateCubeLevel0-v1"
+    #: Importing this module runs @register_env at mani_skill/envs/tasks/rotate_cube.py:351, which calls
+    #: gym.register at mani_skill/utils/registration.py:242-249 for TriFingerRotateCubeLevel0-v1.
+    env_module = "mani_skill.envs.tasks.rotate_cube"
+    #: The upstream constructor's CPU and headless switches: physx_cpu is sapien.Device("cpu")
+    #: (mani_skill/envs/utils/system/backend.py:58-60) and render_backend "none" sets render_device None
+    #: (backend.py:87-88); the auto default also picks physx_cpu for one environment (sapien_env.py:232-236).
+    env_kwargs = {"sim_backend": "physx_cpu", "render_backend": "none"}
     native = "mani_skill.envs.tasks.rotate_cube:RotateCubeEnvLevel0"
     backends = {"fake": ".fake:FakeRotateCubeEnv"}
     action_space_ref = f"{GYM_UTILS}:110-112"
@@ -86,6 +102,34 @@ class TriFingerRotateCube(GymnasiumDriver):
              ref=f"{ROTATE_CUBE}:253-263"),
         Fact("A state observation is flattened with flatten_state_dict before it is returned", source="upstream_code",
              ref=f"{SAPIEN_ENV}:536-539"),
+        Fact("Importing mani_skill.envs.tasks.rotate_cube runs the decorator at mani_skill/envs/tasks/rotate_cube.py:351, "
+             "whose gym.register call is mani_skill/utils/registration.py:242-249", source="upstream_code",
+             ref=f"{REGISTRATION}:242-249"),
+        Fact("mani_skill/__init__.py:70 runs from .envs import *, so importing the registration module loads the envs "
+             "package", source="upstream_code", ref="mani_skill/__init__.py:70"),
+        Fact("The environment constructor defaults num_envs to 1 and sim_backend to auto", source="upstream_code",
+             ref=f"{SAPIEN_ENV}:191-210"),
+        Fact("sim_backend auto selects physx_cpu when num_envs is 1", source="upstream_code",
+             ref=f"{SAPIEN_ENV}:232-236"),
+        Fact("physx_cpu builds sapien.Device(\"cpu\") and torch.device(\"cpu\")", source="upstream_code",
+             ref=f"{BACKEND}:58-60"),
+        Fact("render_backend \"none\" sets the render device to None", source="upstream_code", ref=f"{BACKEND}:87-88"),
+        Fact("BaseEnv imports sapien.render and sapien.utils.viewer.control_window at module scope",
+             source="upstream_code", ref=f"{SAPIEN_ENV}:10-13"),
+        Fact("With render_backend none the scene creates no RenderSystem", source="upstream_code",
+             ref=f"{SAPIEN_ENV}:1216-1224"),
+        Fact("Sensors are set up only when the scene can render, and the viewer opens only for render_mode human",
+             source="upstream_code", ref=f"{SAPIEN_ENV}:749-751"),
+        Fact("The TriFingerPro URDF declares the finger materials", source="upstream_code",
+             ref=f"{TRIFINGER_URDF}:16-29"),
+        Fact("The table URDF declares a material and assigns it to the table visual", source="upstream_code",
+             ref=f"{TABLE_URDF}:9-19"),
+        Fact("The constructor resets with the fixed seeds 2022..2022+num_envs-1", source="upstream_code",
+             ref=f"{SAPIEN_ENV}:318-325"),
+        Fact("reset(seed) sets the main RNG and the episode RNG; a reset without a seed samples an episode seed from "
+             "the main RNG", source="upstream_code", ref=f"{SAPIEN_ENV}:892-895"),
+        Fact("TriFingerPro adds tip_poses (21 values) and tip_velocities (9 values) to the default qpos/qvel "
+             "proprioception", source="upstream_code", ref=f"{TRIFINGER}:157-164"),
     ]
     safe_state = ("the simulation stops advancing: after an e-stop no step or reset is accepted until "
                   "mhs.safety.reset clears the latch; the last world state stays readable")
@@ -120,4 +164,51 @@ class TriFingerRotateCube(GymnasiumDriver):
             "no wall-clock pacing: realtime_factor 0 and ticks advance simulated time by the 50 ms control step only",
             "snapshot and restore are not offered: the environment exposes no get_state/set_state pair",
         ],
+    }
+    #: The sim backend is the real SAPIEN environment, not the fake; this entry overrides the class-level fake contract
+    #: for that backend.  Each numeric/behavioural claim carries the clone line that states it where the clone states it.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": (
+                "sapien:PhysX CPU (physx_cpu) and sapien.render/Vulkan, TriFingerRotateCubeLevel0-v1 "
+                "(mani_skill/envs/sapien_env.py:10-13, :232-236; mani_skill/envs/utils/system/backend.py:58-60)"
+            ),
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": (
+                    "reset(seed) sets the main RNG and the episode RNG (mani_skill/envs/sapien_env.py:892-895, "
+                    ":911-922) and seeds torch's RNG for the episode initialization (:950-953); without a seed an "
+                    "episode seed is sampled from the main RNG (:893). No bit-identical replay claim is made for "
+                    "SAPIEN PhysX CPU."
+                ),
+            },
+            "timestep_ms": 50.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "the sim backend is the real SAPIEN 3 PhysX CPU environment, not the F0 kinematic fake; the "
+                "class-level contract describes the fake",
+                "one bridge tick is one env.step, which integrates sim_freq/control_freq = 5 PhysX substeps of 10 ms "
+                "each (100 Hz physics, 20 Hz control; mani_skill/utils/structs/types.py:83-86), so the declared 50 ms "
+                "is the control step, not the 10 ms physics timestep",
+                "rendering is disabled with render_backend=\"none\" (mani_skill/envs/sapien_env.py:102-109); SAPIEN "
+                "still creates render materials for the URDF visuals (mani_skill/assets/robots/trifinger/"
+                "trifingerpro.urdf:16-29), so the run needs Mesa's software Vulkan (lavapipe)",
+                "no camera, sensor data or visual observation mode is served: the default state observation only",
+                "reset is full: it clears the simulation state, resets the agent and re-initializes the actors from "
+                "the episode RNG (mani_skill/envs/sapien_env.py:911-972)",
+                "no protocol snapshot: snapshot_restore is false and no checkpoint_by_backend is configured, although "
+                "the environment exposes get_state/set_state (mani_skill/envs/sapien_env.py:1281-1320)",
+                "no wall-clock pacing: realtime_factor 0",
+                "contact, actuator and controller fidelity are SAPIEN's and the PD controller's; not validated "
+                "against a physical TriFinger",
+                "the TriFingerPro proprioception adds 21 tip-pose and 9 tip-velocity values to qpos/qvel "
+                "(mani_skill/agents/robots/trifingerpro/trifingerpro.py:157-164), so the real state observation is "
+                "longer than the fake's 32-value stand-in",
+            ],
+        },
     }

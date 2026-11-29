@@ -9,6 +9,7 @@ clone such as README.md) or `upstream_code` (`path/in/clone.py:LINE`). The same 
 | ArrayCan-v1 is registered with max_episode_steps=50 | upstream_code | envs/array_can.py:21 |
 | The default robot is panda_wristcam, the initial joint-position noise is 0.02, and the task holds 5 cans | upstream_code | envs/array_can.py:27-30 |
 | The supported robots are panda_wristcam, panda and fetch | upstream_code | envs/array_can.py:23 |
+| The can model is loaded from ../../../assets/models/coke/coke.obj relative to envs/array_can.py | upstream_code | envs/array_can.py:64 |
 | The can model is scaled by 0.03 with radius 1 m and height 3.5 m | upstream_code | envs/array_can.py:52-54 |
 | Each can has mass 0.5 | upstream_code | envs/array_can.py:59 |
 | The can xy positions start from torch.rand((b, 2)) * 0.26 - 0.13 and are sampled in the region [-0.15, -0.15] to [0.15, 0.15] | upstream_code | envs/array_can.py:85-86 |
@@ -21,16 +22,43 @@ clone such as README.md) or `upstream_code` (`path/in/clone.py:LINE`). The same 
 | The robot base is placed at [-0.615, 0, 0] | upstream_code | envs/array_can.py:44 |
 
 Limits: the driver declares none. The `cap.world.step.v1` class bounds `ticks` to 1 to 10000, and the bridge
-would derive the action from the environment's action space; the upstream space comes from ManiSkill's `BaseEnv`
-and the Panda agent, which are external to the clone and not stated in it, so the fake exposes no action space and
-the step action is an open object with no bounds. No limit is `operator_required`, because the device is simulated
-(R0) and nothing in this repository states a physical bound.
+derives the action from the environment's action space on the sim backend; on the fake, the upstream space comes
+from ManiSkill's `BaseEnv` and the Panda agent, which are external to the clone and not stated in it, so the fake
+exposes no action space and the step action is an open object with no bounds. No limit is `operator_required`,
+because the device is simulated (R0) and nothing in this repository states a physical bound.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `ManiSkill:SAPIEN/ArrayCan-v1`, level F0 (the deployed
-fake is a kinematic task model, not the SAPIEN physics), determinism `seeded` with `seed_control` `parameter`,
-`timestep_ms` 0 because the clone does not state ManiSkill's control period, `realtime_factor` 0, clock `lockstep`,
-reset `full`, no snapshot and restore. The gaps say that the robot, contacts, action/observation arrays, camera
-images and upstream dynamics are not modelled and that the fake was never compared with the upstream environment.
+Fidelity contract (`driver.py`, `fidelity = {...}`): this is the fake backend's contract. Engine
+`ManiSkill:SAPIEN/ArrayCan-v1` names the task family the fake imitates, level F0 (the deployed fake is a kinematic
+task model, not the SAPIEN physics), determinism `seeded` with `seed_control` `parameter`, `timestep_ms` 0 because
+the clone does not state ManiSkill's control period, `realtime_factor` 0, clock `lockstep`, reset `full`, no
+snapshot and restore. The gaps say that the robot, contacts, action/observation arrays, camera images and upstream
+dynamics are not modelled and that the fake was never compared with the upstream environment.
+
+Sim backend (`backends["sim"] = make_sim_env`): it executes the pinned `envs/array_can.py` (the decorator at
+`envs/array_can.py:21` registers `ArrayCan-v1`) and calls `gymnasium.make("ArrayCan-v1")` with the registered task's
+default `panda_wristcam` robot (`envs/array_can.py:27`), `obs_mode="state"` (`envs/array_can.py:142`),
+`sim_backend="physx_cpu"`, `render_backend="none"` and `render_mode=None`; ManiSkill's `CPUGymWrapper` only turns the
+one-environment batched result into numpy values of the same numbers. `envs/array_can.py:64` resolves the coke model
+as `/assets/models/coke/coke.obj` when the pinned tree is at `/src`, so `assets.json` mounts the upstream's own
+unchanged `coke.obj`, `coke.mtl` and `coca_cola.jpg` there (`mtllib` at `models/coke/coke.obj:3`, `map_Kd` at
+`models/coke/coke.mtl:22`). The default robot's URDF visual materials need a Vulkan device even with
+`render_backend="none"`, so `graphics.txt` selects Mesa's software Vulkan driver (lavapipe).
+
+The driver sets `seed = 3` for the bridge's first reset. At the bridge's default seed 0 the task's random placement
+already satisfies `is_equally_spaced` (`envs/array_can.py:111-114`; the two smallest gaps differ by 0.0072, within
+the 0.01 tolerance), so the first `step` returns `terminated=True` (`envs/array_can.py:128-131`) and the conformance
+probe cannot advance. Seed 3 selects an initial placement that is not successful. The task code, physics, reward,
+observation and success predicate are unchanged.
+
+Fidelity contract for `--backend sim` (`fidelity_by_backend["sim"]`): engine `sapien:PhysX CPU (physx_cpu) in
+ManiSkill 3.0.1, ArrayCan-v1`, level F1 (rigid-body dynamics with contacts, not validated against physical
+hardware), determinism `seeded` with `seed_control` `parameter` (a reset seed reseeds ManiSkill's main and episode
+RNG, and `envs/array_can.py:85-101` draws the can placement from it), `timestep_ms` 50 (one `env.step` is the 50 ms
+control period; it contains five 10 ms PhysX substeps at ManiSkill 3.0.1's 100 Hz sim / 20 Hz control defaults,
+`mani_skill/utils/structs/types.py:83-86`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
+restore, no wall-clock pacing. Gaps say the default `panda_wristcam` robot and its URDF materials are kept, no camera
+images are read in state mode, the upstream coke files are mounted unchanged at the path the clone computes, a lucky
+placement can still terminate an episode at its first step, and the model is not validated against a physical robot.
 
 Safety: simulated R0 device with only `cap.world.*` classes (all R0). The e-stop is the runtime's software latch (no
 native stop exists); after it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state

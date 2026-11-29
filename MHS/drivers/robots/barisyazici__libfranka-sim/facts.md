@@ -4,6 +4,11 @@ Every fact cites its source at commit `d893e17dc77a338a92a1673a8e616c8b251cc5a9`
 clone and `upstream_code` is code of the clone. The same facts are in `driver.py` (`facts = [...]`); the reference file
 is generated from the driver, not from this page. The package covers the simulated Franka Hand
 (`franka_sim.gripper.physics:FrankaHandPhysics`); the FCI arm bridge and the mobile-duo scene are not bound here.
+The `fake` backend is the package's F0 stand-in; the `sim` backend builds the upstream `FrankaHandPhysics` over the
+upstream's default MuJoCo FR3 + Franka Hand scene (`franka_sim/mujoco_franka_sim.py:244-250`). The driver runs the
+upstream `run_simulation` loop only while a command is in flight and stops it before returning; the loop steps while
+its `running` flag is set and `stop()` clears that flag (`franka_sim/mujoco_franka_sim.py:1123` and `:1180-1190`), so
+the state a receipt hashes is the state the next read returns (OP-001).
 
 | fact | source | ref |
 |---|---|---|
@@ -23,6 +28,19 @@ is generated from the driver, not from this page. The package covers the simulat
 | A width outside 0..max_width raises ValueError, which the gripper server turns into kFail | upstream_code | franka_sim/gripper/backend.py:37-38 |
 | The upstream physics-hand tests call grasp with epsilon_inner 0.005 m and epsilon_outer 0.005 m | upstream_code | tests/test_gripper_physics.py:124 |
 | The gripper command methods block until the fingers settle or the settle timeout elapses | vendor_doc | docs/robot-state.md:280-285 |
+| MujocoFrankaSim is the server's default single-arm physics backend | upstream_code | franka_sim/server/constants.py:181 |
+| The server builds that scene with the hand attached when gripper physics is enabled | upstream_code | franka_sim/franka_sim_server.py:300-305 |
+| The physics gripper is FrankaHandPhysics over the server's scene | upstream_code | franka_sim/franka_sim_server.py:338-343 |
+| build_model compiles the Menagerie FR3 and, with enable_hand, attaches the Menagerie Franka Hand | upstream_code | franka_sim/mujoco_franka_sim.py:244-250 |
+| $FR3_MJCF overrides the FR3 model path and skips robot_descriptions' network fetch | upstream_code | franka_sim/mujoco_franka_sim.py:178-184 |
+| $FRANKA_HAND_MJCF overrides the hand model path and skips robot_descriptions' network fetch | upstream_code | franka_sim/mujoco_franka_sim.py:201-207 |
+| The MuJoCo scene's default physics step is 1 ms | upstream_code | franka_sim/mujoco_franka_sim.py:51 |
+| run_simulation publishes the finger snapshot, applies the servo and steps while running, one step per millisecond of wall time | upstream_code | franka_sim/mujoco_franka_sim.py:1109-1153 |
+| run_simulation advances the scene only while its running flag is set | upstream_code | franka_sim/mujoco_franka_sim.py:1123 |
+| stop clears the running flag, so run_simulation exits its loop | upstream_code | franka_sim/mujoco_franka_sim.py:1180-1190 |
+| get_finger_state returns the latest snapshot published by run_simulation | upstream_code | franka_sim/mujoco_franka_sim.py:796-798 |
+| FrankaHandPhysics drives the scene's finger targets and reads its finger snapshot | upstream_code | franka_sim/gripper/physics.py:67-73 |
+| FrankaHandPhysics stores the scene it drives as self.sim | upstream_code | franka_sim/gripper/physics.py:52 |
 
 Limits (each `Limit` in `driver.py` cites its line; the value is the published `width_mm` / `open_width` in mm):
 
@@ -36,10 +54,11 @@ The source line states the stroke as 0.08 m and 8 cm; the catalogue class publis
 declares the same stroke as 80 mm. G4 reports a `REF_VALUE` warning because it compares the literal 80 with the
 literal 0.08 on the cited line; the number is the same bound converted to the class's unit, not an invented one.
 
-Safety: there is no hardware backend. The simulator is served as `mode = "simulated"`; every command blocks only in
-the fake. The native stop is `FrankaHandPhysics.stop()`, which drives the fingers fully open (docs/robot-state.md
-:271-276); `@estop` calls it and `x-cap.barisyazici.hand_stop.v1` is the `safe_state=True` action. The package
-declares R2 because the simulated device is a robot gripper that closes under force and can pinch; the catalogue
+Safety: there is no hardware backend. The simulator is served as `mode = "simulated"`; the fake's commands are
+instantaneous, while on the `sim` backend the upstream `FrankaHandPhysics` blocks until the fingers settle or its
+timeout elapses (`franka_sim/gripper/physics.py:99-142`). The native stop is `FrankaHandPhysics.stop()`, which drives
+the fingers fully open (docs/robot-state.md:271-276); `@estop` calls it and `x-cap.barisyazici.hand_stop.v1` is the
+`safe_state=True` action. The package declares R2 because the simulated device is a robot gripper that closes under force and can pinch; the catalogue
 class floor is R1. This package is model-authored and unreviewed and nothing here ran on a real hand.
 
 Extension ids: `x-cap.barisyazici.hand_home.v1`, `x-cap.barisyazici.hand_move.v1` and

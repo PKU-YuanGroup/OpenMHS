@@ -15,10 +15,10 @@ FROM THE CARD).
 ``cap.world.step.v1`` takes the catalogue ``ticks`` count and an action object ``{"values": [...]}``: one normalized
 muscle command per actuator, in the model's actuator order.  The command range is the environment's control range,
 ``[-1, 1]`` for every muscle actuator (``myofullbody.py:317-322``), and the default control function maps that range
-to the actuator range (``loco_mujoco/core/control_functions/default.py:24-50``).  The vector length is model-dependent
+to the actuator range (``loco_mujoco/core/control_functions/default.py:85-116``).  The vector length is model-dependent
 (the environment takes every actuator name, ``myofullbody.py:394-407``, and deletes the finger muscles when
 ``disable_fingers`` is true, ``myofullbody.py:157-301``); this driver therefore does not invent a length and leaves
-the native dimension check to the environment.  ``cap.world.reset.v1`` calls ``reset()`` and returns the initial
+the native broadcasting and dimension handling to the environment.  ``cap.world.reset.v1`` calls ``reset()`` and returns the initial
 observation.  The native reset takes a JAX key, not an integer seed, so the class seed input is accepted but not
 applied and the output seed is 0; ``cap.world.seed.v1`` is deliberately not bound.
 
@@ -27,12 +27,17 @@ the fourth is done (absorbing or the episode horizon, ``mujoco_base.py:397``); t
 ``terminated`` and ``truncated``.
 
 The device is simulated (R0): there is no hardware backend, no native stop and no operator-required limit.  The
-``fake`` backend (``fake.py``) is this package's pure Python stand-in.  MuJoCo, JAX and the external model package are
-not installed where the gate runs, and the model file is not in this clone, so only the fake backend is served and the
-real environment was not run.  This package is model-authored and unreviewed.
+``fake`` backend (``fake.py``) is this package's pure Python stand-in and the default view.  ``backends["sim"]``
+builds the real ``MyoFullBody`` through its constructor and resets it once, because the first ``step`` replaces and
+reads the ``AdditionalCarry`` that ``reset`` installs (``loco_mujoco/core/mujoco_base.py:212`` and ``:244-245``).
+The real environment needs MuJoCo, JAX, flax and the model package; the clone ships no MJCF and resolves the model
+through ``musclemimic_models.get_xml_path('myofullbody')`` (``myofullbody.py:449-453``).  The sim path was not run
+where this package was authored; the orchestrator's ``--backend sim`` run is the evidence.  This package is
+model-authored and unreviewed.
 """
 
 from collections.abc import Mapping
+import copy
 import math
 
 from mhs import canonical
@@ -113,6 +118,24 @@ def _native_action(values):
     return np.asarray(list(values), dtype=np.float32)
 
 
+def _build_sim_env(**_options):
+    """Build the real ``MyoFullBody`` for the ``sim`` backend and initialize it with its own reset.
+
+    Importing the humanoids package registers ``MyoFullBody`` (``musclemimic/environments/humanoids/__init__.py:1-9``)
+    and its constructor loads the default model (``musclemimic/environments/humanoids/myofullbody.py:17-22`` and
+    ``:54-58``); the model path comes from the installed ``musclemimic_models`` package (``:449-453``).  The
+    constructor alone leaves ``_additional_carry`` unset; ``Mujoco.reset`` installs it
+    (``loco_mujoco/core/mujoco_base.py:212``) and ``Mujoco.step`` replaces and reads it (``:244-245``), so the first
+    step needs the environment's own reset.  The factory returns the upstream object unchanged; nothing on it is
+    wrapped, patched or replaced.
+    """
+    from musclemimic.environments.humanoids.myofullbody import MyoFullBody
+
+    env = MyoFullBody()
+    env.reset()
+    return env
+
+
 class MuscleMimicMyoFullBody(Driver):
     device_id = "myofullbody"
     device_kind = "world.sim"
@@ -120,7 +143,9 @@ class MuscleMimicMyoFullBody(Driver):
     mode = "simulated"
     risk = "R0"
     native = "musclemimic.environments.humanoids.myofullbody:MyoFullBody"
-    backends = {"fake": ".fake:FakeMyoFullBody"}
+    #: ``fake`` is the package's stand-in; ``sim`` builds the real ``MyoFullBody`` (``_build_sim_env``).  The sim
+    #: entry is a callable, so the lock's string backend (``fake``) still describes the declared string backend.
+    backends = {"fake": ".fake:FakeMyoFullBody", "sim": _build_sim_env}
     display_name = "MuscleMimic MyoFullBody (MuJoCo muscle-actuated humanoid)"
     vendor, model = "MuscleMimic Team", "MyoFullBody"
     tags = ["biomechanics", "humanoid", "jax", "mujoco", "muscle", "musculoskeletal", "simulation"]
@@ -152,6 +177,8 @@ class MuscleMimicMyoFullBody(Driver):
              source="upstream_code", ref=f"{LOCO}:687-701"),
         Fact("The MuJoCo reset restores the data with mj_resetData and mj_forward and returns the initial "
              "observation", source="upstream_code", ref=f"{BASE}:194-228"),
+        Fact("The MuJoCo reset installs the AdditionalCarry that step replaces and reads, so the environment has "
+             "to be reset before its first step", source="upstream_code", ref=f"{BASE}:194-245"),
         Fact("The MuJoCo step preprocesses the action, writes data.ctrl, runs mj_step for n_substeps and returns "
              "observation, reward, absorbing, done and info", source="upstream_code", ref=f"{BASE}:230-288"),
         Fact("done is absorbing or the current step count reaches the configured episode horizon",
@@ -162,7 +189,7 @@ class MuscleMimicMyoFullBody(Driver):
     ]
     safe_state = ("the simulation stops advancing: the runtime latches the e-stop and no step or reset is accepted "
                   "until mhs.safety.reset clears it; the last observation and tick stay readable")
-    #: The deployed backend is an analytic stand-in; no MuJoCo backend is declared.
+    #: The contract of the default (fake) view: an analytic stand-in, not the MuJoCo model.
     fidelity = {
         "engine": "analytic:FakeMyoFullBody",
         "fidelity_level": "F0",
@@ -196,11 +223,56 @@ class MuscleMimicMyoFullBody(Driver):
             "the native reset takes a JAX key, not an integer seed, so the reset seed input is not applied and the "
             "fidelity determinism kind is none",
             "snapshot and restore are not offered: this driver declares no checkpoint methods",
-            "MuJoCo, JAX, flax and musclemimic_models were not installed or run where the gate ran; only the fake "
-            "backend is declared",
+            "MuJoCo, JAX, flax and musclemimic_models were not run where this package was authored; the fake was "
+            "never compared with the simulator",
             "no physical device is modelled and nothing was validated against hardware",
         ],
     }
+    #: The contract of the real simulator served by ``backends["sim"]``: ``mujoco`` with a 10 ms environment step
+    #: (five 2 ms physics substeps).  Every field overrides the fake's contract for that backend.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "MyoFullBody.reset takes a JAX random key and uses jax.random.key(0) when none is passed "
+                         "(mujoco_base.py:194-209); this driver passes no key, so every reset starts from the same "
+                         "key-derived carry and no operator seed selects a trajectory.  The default model runs no "
+                         "domain randomization, but the run is not compared with a reference trajectory.",
+            },
+            "timestep_ms": 10.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "rigid-body MuJoCo dynamics with contacts and Hill-type muscle actuators (myofullbody.py:26-27, "
+                "mujoco_base.py:230-288) plus four foot touch sensors (myofullbody.py:386-390); there is no noise "
+                "model and the contact and actuator parameters are the model's, not validated against a physical "
+                "human",
+                "one cap.world.step.v1 tick is one environment step: n_substeps=5 physics steps of the 0.002 s "
+                "timestep (myofullbody.py:56-57, mujoco_base.py:1326-1333), so the physics timestep is 2 ms and "
+                "the control period is 10 ms; no wall-clock pacing (realtime_factor 0)",
+                "the model and its meshes come from the installed musclemimic_models package (myofullbody.py:449-453, "
+                "pyproject.toml:70); this clone ships no MJCF",
+                "no snapshot or restore: the environment exposes no get_state/set_state and this driver declares no "
+                "checkpoint",
+                "not validated against hardware or a reference trajectory; the reset key is the upstream default "
+                "key 0 and the driver does not expose a seed",
+            ],
+        },
+    }
+
+    def fidelity_for(self, backend=None):
+        """The fidelity contract of the backend being opened (the fake by default, the sim override for ``sim``)."""
+        selected = self.backend if backend is None else backend
+        contract = copy.deepcopy(dict(type(self).fidelity))
+        override = type(self).fidelity_by_backend.get("sim") if selected == "sim" else None
+        if isinstance(override, Mapping):
+            contract.update(copy.deepcopy(dict(override)))
+        return contract
 
     # ------------------------------------------------------------------ hooks
     def setup(self) -> None:

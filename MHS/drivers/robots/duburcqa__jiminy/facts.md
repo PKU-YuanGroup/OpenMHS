@@ -6,7 +6,10 @@ because the claims come from the source of the clone, not from a manual. The sam
 
 | fact | source | ref |
 |---|---|---|
+| Importing gym_jiminy.envs imports register and the environment classes before registering anything, so the registration below happens at that import | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/__init__.py:1-12 |
 | The environment is registered as 'cartpole' with max_episode_steps=500, order_enforce=False and disable_env_checker=True | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/__init__.py:31-38 |
+| CartPoleJiminyEnv imports the compiled jiminy_py.core module and jiminy_py.simulator.Simulator | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:11-13 |
+| CartPoleJiminyEnv resolves its URDF from the installed gym_jiminy.envs package data | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:103-110 |
 | The environment step period STEP_DT and the controller update period CONTROL_DT are both 0.02 s | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:20-23 |
 | The failure thresholds are 2.4 for the cart position and 12 degrees for the pole angle | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:24-27 |
 | The sampling ranges of cart position, pole angle, cart velocity and pole velocity are all 0.05 | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:28-35 |
@@ -22,11 +25,26 @@ because the claims come from the source of the clone, not from a manual. The sam
 | The pole is a 0.1 kg point mass at 1.0 m from its joint | upstream_code | data/toys_models/cartpole/cartpole.urdf:59-64 |
 | The simulation uses the euler_explicit integrator with dtMax = CONTROL_DT | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:139-147 |
 | A reset samples cart position and pole angle, then cart velocity and pole velocity, from the environment's np_random generator | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:184-195 |
+| BaseJiminyEnv.reset(seed) calls _initialize_seed | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:560-562 |
+| _initialize_seed builds np.random.SeedSequence(seed), derives an SFC64 state and seeds the engine | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:383-388 |
 | A discrete action selects its force from AVAIL_CTRL | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:201-208 |
 | The reward is 1.0 if the episode is not terminated and 0.0 otherwise | upstream_code | python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:210-216 |
 | By default has_terminated returns terminated=False and truncates when the observation is out of bounds | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:1434-1464 |
 | A step truncates when the observation is out of bounds or the simulation exceeds simulation_duration_max | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:843-849 |
 | The default simulation_duration_max is 86400 s | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:125 |
+| The render mode defaults to a viewer backend choice and the constructor does not create a viewer | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:172-198 |
+| The viewer is created by render(), which the driver never calls | upstream_code | python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:898-917 |
+| Pre-compiled jiminy_py and gym_jiminy binaries are distributed on PyPI and the README installs them with pip | vendor_doc | README.md:78-85 |
+| The project version at the pinned commit is 1.8.13 | upstream_code | CMakeLists.txt:5 |
+| The compiled distribution is named jiminy-py | upstream_code | python/jiminy_py/setup.py:44-46 |
+| gym-jiminy requires jiminy-py~=1.8.13, h5py, numba>=0.56.0, gymnasium>=0.28,<1.1 and typing_extensions>=4.1.0 | upstream_code | python/gym_jiminy/common/setup.py:49-64 |
+| gym-jiminy-zoo requires gym-jiminy[toolbox]~=1.8.13 | upstream_code | python/gym_jiminy/envs/setup.py:31-33 |
+| The Linux release wheels are built only in manylinux_2_28_x86_64; the aarch64 container entry is commented out | upstream_code | .github/workflows/manylinux.yml:20-26 |
+| The wheel build copies the dependency Python bindings into jiminy_py/core | upstream_code | .github/workflows/manylinux.yml:94-99 |
+| The release workflow publishes the built wheels to PyPI | upstream_code | .github/workflows/manylinux.yml:217-236 |
+| The release build produces a wheel only (python -m build --wheel), not an sdist | upstream_code | build_tools/cmake/buildPythonWheel.cmake:69-73 |
+| jiminy_py.core requires the eigenpy, hppfcl and pinocchio modules | upstream_code | python/jiminy_py/src/jiminy_py/core/__init__.py:14-15 |
+| jiminy_py.core imports those bindings as jiminy_py.core submodules and registers them under their top-level names when the system copies are absent | upstream_code | python/jiminy_py/src/jiminy_py/core/__init__.py:73-79 |
 
 The observation is the flat `EncoderSensor` matrix: row Q is the slider then the pole joint, row V is the slider then
 the pole velocity (`core/src/hardware/basic_sensors.cc:394`, `cartpole.py:117-121`), and `reshape((-1,))` flattens it
@@ -49,11 +67,35 @@ the observation leaves the Box of `cartpole.py:158-169` (`generic.py:1434-1464`)
 500-step limit that `gymnasium.make` applies through its `TimeLimit` wrapper (`__init__.py:31-38`). The reward is
 computed from `terminated` only (`cartpole.py:210-216`), so the truncating step still pays 1.0.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gymnasium:cartpole`, level F1 (rigid-body cart-pole, no
-contacts, no friction, no actuator, sensor or noise model), determinism `seeded` with `seed_control` `parameter`,
-timestep 20 ms (`STEP_DT = 0.02` s, `cartpole.py:21`), `realtime_factor` 0, clock `lockstep`, reset `full`, no
-snapshot and restore. The gaps say what is not modelled, that the fake is a point-mass re-implementation and that it
-was never compared with the upstream environment.
+Fidelity contract of the fake (`driver.py`, `fidelity = {...}`): engine
+`python:point-mass cart-pole stand-in (no Jiminy engine)`, level F0 (a hand-written point-mass state update, not the
+rigid-body Jiminy engine: no contacts, friction, actuator, sensor or noise model), determinism `seeded` with
+`seed_control` `parameter`, timestep 20 ms (`STEP_DT = 0.02` s, `cartpole.py:20-21`), `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled and that the fake was never
+compared with the upstream environment.
+
+Fidelity contract on the real simulator (`driver.py`, `fidelity_by_backend["sim"]`): engine `jiminy:cartpole`, level
+F1 (the Jiminy engine integrates the rigid-body cart-pole URDF, `cartpole.py:11-13`, `:103-110`, `:139-147`; the toy
+model has no contacts and the motor is a commanded effort with no actuator dynamics), determinism `seeded` with
+`seed_control` `parameter` (`generic.py:383-388`, `:560-562`), timestep 20 ms (`cartpole.py:20-23`), `realtime_factor`
+0, clock `lockstep`, reset `full` (`cartpole.py:184-195`), no snapshot and restore, and the registration's 500-step
+`TimeLimit` (`__init__.py:31-38`) with truncation out of bounds or at `simulation_duration_max`
+(`generic.py:1434-1464`, `:843-849`, `:125`).
+
+Sim install: `env_module = "gym_jiminy.envs"` is the module whose import runs the registration (`__init__.py:1-12`,
+`:31-38`); the real distributions are the published 1.8.13 wheels (README.md:78-85, `CMakeLists.txt:5`,
+`python/jiminy_py/setup.py:44-46`, `python/gym_jiminy/common/setup.py:49-64`,
+`python/gym_jiminy/envs/setup.py:31-33`). The compiled engine has Linux wheels only for
+`manylinux_2_28_x86_64` (`.github/workflows/manylinux.yml:20-26`) and they are published
+(`.github/workflows/manylinux.yml:217-236`); the release build emits a wheel only
+(`build_tools/cmake/buildPythonWheel.cmake:69-73`), and the wheel carries its own eigenpy/hppfcl/pinocchio bindings
+(`.github/workflows/manylinux.yml:94-99`, `python/jiminy_py/src/jiminy_py/core/__init__.py:14-15`, `:73-79`). The
+sim-fix inputs therefore select `linux/amd64` (`platform.txt`), install `jiminy-py`, `gym-jiminy`,
+`gym-jiminy-zoo` and `gym-jiminy-toolbox` 1.8.13 (`requirements.txt`;
+`python/gym_jiminy/envs/gym_jiminy/envs/atlas.py:21` imports the toolbox), keep `gymnasium` in the `<1.1` range, the
+Panda3D 1.10 line and `trimesh` 4.x (`constraints.txt`; `python/jiminy_py/setup.py:104-111,118-120`,
+`python/jiminy_py/src/jiminy_py/robot.py:18-19`) and make the fresh venv writable for numba's in-tree `cache=True`
+files (`python/gym_jiminy/common/gym_jiminy/common/utils/misc.py:52`, `writable-env.txt`).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.

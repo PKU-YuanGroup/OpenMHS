@@ -137,6 +137,19 @@ Outputs:
 - A width outside 0..max_width raises ValueError, which the gripper server turns into kFail (upstream_code: franka_sim/gripper/backend.py:37-38)
 - The upstream physics-hand tests call grasp with epsilon_inner 0.005 m and epsilon_outer 0.005 m (upstream_code: tests/test_gripper_physics.py:124)
 - The gripper command methods block until the fingers settle or the settle timeout elapses (vendor_doc: docs/robot-state.md:280-285)
+- MujocoFrankaSim is the server's default single-arm physics backend (upstream_code: franka_sim/server/constants.py:181)
+- The server builds that scene with the hand attached when gripper physics is enabled (upstream_code: franka_sim/franka_sim_server.py:300-305)
+- The physics gripper is FrankaHandPhysics over the server's scene (upstream_code: franka_sim/franka_sim_server.py:338-343)
+- build_model compiles the Menagerie FR3 and, with enable_hand, attaches the Menagerie Franka Hand (upstream_code: franka_sim/mujoco_franka_sim.py:244-250)
+- $FR3_MJCF overrides the FR3 model path and skips robot_descriptions' network fetch (upstream_code: franka_sim/mujoco_franka_sim.py:178-184)
+- $FRANKA_HAND_MJCF overrides the hand model path and skips robot_descriptions' network fetch (upstream_code: franka_sim/mujoco_franka_sim.py:201-207)
+- The MuJoCo scene's default physics step is 1 ms (upstream_code: franka_sim/mujoco_franka_sim.py:51)
+- run_simulation publishes the finger snapshot, applies the servo and steps while running, one step per millisecond of wall time (upstream_code: franka_sim/mujoco_franka_sim.py:1109-1153)
+- run_simulation advances the scene only while its running flag is set (upstream_code: franka_sim/mujoco_franka_sim.py:1123)
+- stop clears the running flag, so run_simulation exits its loop (upstream_code: franka_sim/mujoco_franka_sim.py:1180-1190)
+- get_finger_state returns the latest snapshot published by run_simulation (upstream_code: franka_sim/mujoco_franka_sim.py:796-798)
+- FrankaHandPhysics drives the scene's finger targets and reads its finger snapshot (upstream_code: franka_sim/gripper/physics.py:67-73)
+- FrankaHandPhysics stores the scene it drives as self.sim (upstream_code: franka_sim/gripper/physics.py:52)
 
 Tags: franka, gripper, franka hand, grasp, manipulation, simulation.
 
