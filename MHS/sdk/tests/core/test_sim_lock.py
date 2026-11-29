@@ -15,7 +15,7 @@ from pathlib import Path
 from mhs import market
 from mhs.driver.check import run_check
 from mhs.schema import default_store
-from mhs.sim_lock import SIM_LOCK_FILE, market_sim, run_settings, staleness
+from mhs.sim_lock import SIM_LOCK_FILE, check_record, market_sim, run_settings, staleness
 
 REPO = Path(__file__).resolve().parents[4]
 EXAMPLE = REPO / "MHS" / "sdk" / "examples" / "thermostat"
@@ -46,6 +46,20 @@ def _package(tmp: Path, *, status: str = "pass", digest: str = DIGEST, pin: str 
 class SchemaTests(unittest.TestCase):
     def test_the_record_validates(self) -> None:
         self.assertEqual(default_store().validate(RECORD, "sim-lock.schema.json"), [])
+
+    def test_a_non_ros_install_keeps_any_non_empty_command(self) -> None:
+        """The parent schema accepts these. The pip rules apply to a ROS record only."""
+        store = default_store()
+        for command in (
+            "pip  install numpy",
+            "pip install 'numpy",
+            "pip install --index-url https://example.invalid/simple numpy",
+            "echo hello",
+        ):
+            record = copy.deepcopy(RECORD)
+            record["environment"]["install"] = [command]
+            self.assertEqual(store.validate(record, "sim-lock.schema.json"), [], command)
+            self.assertEqual(check_record(record), [], command)
 
     def test_a_record_without_gate_or_with_another_backend_is_invalid(self) -> None:
         for change in ({"gate": None}, {"backend": "fake"}):

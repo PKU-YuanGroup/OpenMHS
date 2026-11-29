@@ -674,30 +674,31 @@ history and bound the file sets (`vendor_doc` or `upstream_code` with `path:line
 reason). The loader never sees `provenance`: it still requires exactly `endpoint`, `deployment_id`, `fidelity` and, for
 a sensed stop, `estop_confirmation`. ROS 1 Noetic is out of scope (Python 3.8).
 
-`mhs serve`, `mhs driver check` and `mhs conform` accept the file where a backend is chosen, and only with
+`mhs serve`, `mhs driver check` and `mhs conform` read `<dir>/sim.deployment.json` where a backend is chosen, and only with
 `--backend sim`:
 
 ```bash
 python3 -m mhs serve <dir> --backend sim \
-  --simulation-deployment <dir>/sim.deployment.json \
   --simulation-endpoint ws://127.0.0.1:9090
 python3 -m mhs.driver check <dir> --backend sim \
-  --simulation-deployment <dir>/sim.deployment.json \
   --simulation-endpoint ws://127.0.0.1:9090
 python3 -m mhs conform <dir> --backend sim \
-  --simulation-deployment <dir>/sim.deployment.json \
-  --simulation-endpoint ws://127.0.0.1:9090
+  --simulation-endpoint ws://127.0.0.1:9090 \
+  --site-limits <dir>/site-limits.example.json
 ```
 
-`--stdio`, `--mcp` and the HTTP form of `serve` all take the pair. One option without the other is a usage error, an
-empty string is a usage error, and so is `--allow-remote-sim` on its own. A host other than loopback (`127.0.0.0/8`,
-`::1`, `localhost`, `ip6-localhost`) needs `--allow-remote-sim` on `mhs serve` and `mhs conform`. `0.0.0.0` is not
-loopback. The acceptance gate is loopback-only and does not accept `--allow-remote-sim`; `mhs driver check` rejects
-the flag before it starts a child. The reference endpoints (`conveyor`, `lab`, `arm`, `replay`) do not take the pair.
-Without the pair, nothing changes for any package. A declared `backends["sim"]` factory, an endpoint in options, a
-custom device id, and any family other than `RosDriver` are still refused by the loader.
+`--stdio`, `--mcp` and the HTTP form of `serve` all take the endpoint. There is no option that selects another file.
+An empty endpoint is a usage error, and so is `--allow-remote-sim` on its own. A missing `sim.deployment.json` is a
+usage error. A host other than loopback (`127.0.0.0/8`, `::1`, `localhost`, `ip6-localhost`) needs `--allow-remote-sim`
+on `mhs serve` and `mhs conform`. `0.0.0.0` is not loopback. The acceptance gate is loopback-only and does not accept
+`--allow-remote-sim`; a non-loopback host is refused before a child starts, and the message does not offer that flag.
+`mhs conform` takes `--site-limits FILE` with the same meaning as `serve` (an operator overlay). The reference
+endpoints (`conveyor`, `lab`, `arm`, `replay`) do not take the endpoint. An empty endpoint on
+`conform --reference <name>` is a usage error. Without the endpoint, nothing changes for any package. A declared
+`backends["sim"]` factory, an endpoint in options, a custom device id, and any family other than `RosDriver` are still
+refused by the loader. G4 checks the citations of this file, the one the endpoint and the gate use.
 
-When the pair is set, the gate runs G3 to G8 against that deployment. Construction does no network I/O; the first
+When the endpoint is set, the gate runs G3 to G8 against that deployment. Construction does no network I/O; the first
 bridge operation opens the WebSocket. `open_native` returns the WebSocket transport for that endpoint so the gate's
 recorder sees the publish, service and parameter frames the bridge sends. G3 resolves the live model (the device id
 suffix, the deployed fidelity, the recomputed e-stop latency and the resolved thresholds) and still checks the fake

@@ -707,7 +707,8 @@ class _Context:
     """What the gates share: the package, its card and lock, the driver class and model, the upstream tree."""
 
     def __init__(self, directory: Path, backend: str, root: Path | None, clone: Path | None, inner: bool,
-                 companions_root: Path | None = None, simulation_deployment: Mapping[str, Any] | None = None):
+                 companions_root: Path | None = None, simulation_deployment: Mapping[str, Any] | None = None,
+                 simulation_document: Mapping[str, Any] | None = None):
         self.dir = directory
         self.backend = backend
         self.root = root
@@ -758,6 +759,8 @@ class _Context:
             self.example_overlay = document if isinstance(document, Mapping) else None
         #: the loader mapping for a live ROS deployment, or None when the gate runs the declared backend
         self.simulation_deployment = simulation_deployment
+        #: the sim.deployment.json document that mapping was loaded from, provenance included
+        self.simulation_document = simulation_document
         self._load()
         if simulation_deployment is not None:
             self._apply_live()
@@ -2238,7 +2241,7 @@ def _g4(ctx: _Context, gate: Gate) -> None:
         # The definition already refuses it (families.py); refused here too, so the scope rule has one place.
         refs.append(("space", "action_space_ref", space_ref, None))
     label = _git_status_label(tree)
-    for where, text in _deployment_citations(ctx.dir):
+    for where, text in _deployment_citations(ctx.dir, getattr(ctx, "simulation_document", None)):
         refs.append(("deployment", where, text, None))
     for kind, where, text, rule in refs:
         if _upstream.is_companion_ref(text):
@@ -2275,20 +2278,23 @@ def _g4(ctx: _Context, gate: Gate) -> None:
         _g4_resolve(gate, tree, ref, kind, where, text, rule, label)
 
 
-def _deployment_citations(directory: Path) -> list[tuple[str, Any]]:
+def _deployment_citations(directory: Path, document: Mapping[str, Any] | None = None) -> list[tuple[str, Any]]:
     """``(where, ref)`` for vendor_doc and upstream_code citations in ``sim.deployment.json``.
 
+    ``document`` is the file the loader used. When it is absent, the package file is read, which is the same
+    file on a fake run and the snapshot mounted over the package file inside the gate container.
     ``operator_required`` carries a reason, not a path, and is skipped. A missing or unreadable file returns
     nothing: G1 already reports that file. A deployment citation is not a limit, so the cited line is not
     required to show a number.
     """
-    path = directory / "sim.deployment.json"
-    if not path.is_file():
-        return []
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    if document is None:
+        path = directory / "sim.deployment.json"
+        if not path.is_file():
+            return []
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
     if not isinstance(document, Mapping):
         return []
     provenance = document.get("provenance")
@@ -3370,7 +3376,6 @@ def run_check(directory: str | os.PathLike[str], backend: str = "fake", *, root:
               inner: bool = False, timeout_s: float = REPO_TEST_TIMEOUT_S,
               progress: Callable[[dict[str, Any]], None] | None = None,
               companions_root: str | os.PathLike[str] | None = None,
-              simulation_deployment: str | os.PathLike[str] | None = None,
               simulation_endpoint: str | None = None,
               allow_remote_sim: bool = False) -> dict[str, Any]:
     """Run the gates in this process on a driver directory and return the check report (``check-report.schema.json``).
@@ -3395,12 +3400,11 @@ def run_check(directory: str | os.PathLike[str], backend: str = "fake", *, root:
     if allow_remote_sim:
         raise CheckUsageError("the acceptance gate is loopback-only; --allow-remote-sim is not a gate option "
                               "(mhs serve and mhs conform accept it)")
-    from ..sim_deployment import DeploymentUsage, require_pair
+    from ..sim_deployment import DeploymentUsage, open_deployment
 
     try:
-        deployment = require_pair(
-            None if simulation_deployment is None else str(simulation_deployment),
-            simulation_endpoint, backend=backend, allow_remote=False,
+        deployment, deployment_document = open_deployment(
+            path, simulation_endpoint, backend=backend, allow_remote=False, remote_option=False,
         )
     except DeploymentUsage as exc:
         raise CheckUsageError(str(exc)) from exc
@@ -3442,7 +3446,7 @@ def run_check(directory: str | os.PathLike[str], backend: str = "fake", *, root:
 
     emit(progress, {"stage": "load"})
     ctx = _Context(directory_path, backend, root_path, clone_path, inner, companions_path,
-                   simulation_deployment=deployment)
+                   simulation_deployment=deployment, simulation_document=deployment_document)
     audit()
     try:
         # G3 first: the other gates read what it resolves.
@@ -3747,7 +3751,6 @@ def run_check_isolated(directory: str | os.PathLike[str], backend: str = "fake",
                        root: str | os.PathLike[str] | None = None, clone: str | os.PathLike[str] | None = None,
                        write_report: bool = True, timeout_s: float = GATE_TIMEOUT_S,
                        companions_root: str | os.PathLike[str] | None = None,
-                       simulation_deployment: str | os.PathLike[str] | None = None,
                        simulation_endpoint: str | None = None,
                        allow_remote_sim: bool = False) -> tuple[dict[str, Any], str]:
     """Run the gate in a child process and return ``(check report, the child's stderr)`` (the command line).
@@ -3799,8 +3802,6 @@ def run_check_isolated(directory: str | os.PathLike[str], backend: str = "fake",
             command += ["--clone", str(clone_path)]
         if companions_path is not None:
             command += ["--companions-root", str(companions_path)]
-        if simulation_deployment is not None:
-            command += ["--simulation-deployment", str(Path(simulation_deployment).expanduser())]
         if simulation_endpoint is not None:
             command += ["--simulation-endpoint", simulation_endpoint]
         command.append(str(directory_path))

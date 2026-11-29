@@ -14,10 +14,11 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
@@ -85,6 +86,7 @@ def _full_lock(ros: dict[str, Any] | None = None, **environment: Any) -> dict[st
         "gate": {"sdk_version": "0.9.0.dev0", "digest": "sha256:" + "c" * 64,
                  "evidence_state": "contract_checked", "warnings": []},
         "fake_gate_digest": DIGEST,
+        "deployment_digest": "sha256:" + "d" * 64,
         "checked_at": "2026-11-17",
     }
     body["environment"].update(environment)
@@ -105,8 +107,8 @@ def _executable(path: Path, text: str) -> None:
 
 
 def _octal(word: str) -> str:
-    """The octal body the entry script writes, so no byte of ``word`` is shell syntax."""
-    return "".join(f"\\{ord(char):03o}" for char in word)
+    """The octal body the entry script writes, one UTF-8 byte at a time."""
+    return "".join(f"\\{byte:03o}" for byte in word.encode("utf-8"))
 
 
 def _shell() -> str:
@@ -171,45 +173,49 @@ class DeploymentSchemaTests(unittest.TestCase):
 class DeploymentOptionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.file = Path(self.tmp.name) / "sim.deployment.json"
-        _write_json(self.file, _pilot_deployment())
+        self.package = Path(self.tmp.name)
+        _write_json(self.package / "sim.deployment.json", _pilot_deployment())
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_both_options_or_neither(self) -> None:
+    def test_the_endpoint_reads_the_package_file(self) -> None:
         self.assertIsNone(require_pair(None, None, backend="fake", allow_remote=False))
         with self.assertRaises(DeploymentUsage) as caught:
-            require_pair(str(self.file), None, backend="sim", allow_remote=False)
-        self.assertIn("together", str(caught.exception))
-        with self.assertRaises(DeploymentUsage) as caught:
-            require_pair(None, "ws://127.0.0.1:9090", backend="sim", allow_remote=False)
-        self.assertIn("together", str(caught.exception))
-        with self.assertRaises(DeploymentUsage) as caught:
             require_pair(None, None, backend="sim", allow_remote=True)
-        self.assertIn("--allow-remote-sim", str(caught.exception))
-        for deployment, endpoint in (("", "ws://127.0.0.1:9090"), (str(self.file), ""), ("", "")):
-            with self.assertRaises(DeploymentUsage) as caught:
-                require_pair(deployment, endpoint, backend="sim", allow_remote=False)
-            self.assertIn("non-empty", str(caught.exception))
+        self.assertIn("--allow-remote-sim needs --simulation-endpoint", str(caught.exception))
+        with self.assertRaises(DeploymentUsage) as caught:
+            require_pair(str(self.package), "", backend="sim", allow_remote=False)
+        self.assertIn("non-empty", str(caught.exception))
+        missing = self.package / "empty"
+        missing.mkdir()
+        with self.assertRaises(DeploymentUsage) as caught:
+            require_pair(str(missing), "ws://127.0.0.1:9090", backend="sim", allow_remote=False)
+        self.assertIn("sim.deployment.json", str(caught.exception))
 
     def test_backend_host_and_url(self) -> None:
+        package = str(self.package)
         with self.assertRaises(DeploymentUsage) as caught:
-            require_pair(str(self.file), "ws://127.0.0.1:9090", backend="fake", allow_remote=False)
+            require_pair(package, "ws://127.0.0.1:9090", backend="fake", allow_remote=False)
         self.assertIn("--backend sim", str(caught.exception))
         with self.assertRaises(DeploymentUsage) as caught:
-            require_pair(str(self.file), "ws://example.com:9090", backend="sim", allow_remote=False)
-        self.assertIn("not loopback", str(caught.exception))
+            require_pair(package, "ws://example.com:9090", backend="sim", allow_remote=False)
+        self.assertIn("--allow-remote-sim", str(caught.exception))
         with self.assertRaises(DeploymentUsage) as caught:
-            require_pair(str(self.file), "ws://0.0.0.0:9090", backend="sim", allow_remote=False)
-        self.assertIn("not loopback", str(caught.exception))
-        remote = require_pair(str(self.file), "ws://example.com:9090", backend="sim", allow_remote=True)
+            require_pair(package, "ws://example.com:9090", backend="sim", allow_remote=False, remote_option=False)
+        self.assertIn("loopback-only", str(caught.exception))
+        self.assertNotIn("--allow-remote-sim", str(caught.exception))
+        with self.assertRaises(DeploymentUsage) as caught:
+            require_pair(package, "ws://0.0.0.0:9090", backend="sim", allow_remote=False, remote_option=False)
+        self.assertIn("loopback-only", str(caught.exception))
+        remote = require_pair(package, "ws://example.com:9090", backend="sim", allow_remote=True)
         self.assertEqual(remote["endpoint"], "ws://example.com:9090")
+        self.assertEqual(remote["deployment_id"], "turtlebot3-fake")
         for endpoint in ("ws://127.0.0.1:9090", "ws://localhost:9090", "ws://[::1]:9090"):
-            mapping = require_pair(str(self.file), endpoint, backend="sim", allow_remote=False)
+            mapping = require_pair(package, endpoint, backend="sim", allow_remote=False)
             self.assertEqual(mapping["endpoint"], endpoint)
         with self.assertRaises(DeploymentUsage):
-            require_pair(str(self.file), "http://127.0.0.1:9090", backend="sim", allow_remote=False)
+            require_pair(package, "http://127.0.0.1:9090", backend="sim", allow_remote=False)
 
 
 class RosRecordSchemaTests(unittest.TestCase):
@@ -284,6 +290,7 @@ class RosRecordSchemaTests(unittest.TestCase):
             ("ws substitution", _full_lock(ros={**_ROS, "processes": [["{ws}/install/setup.bash"]]})),
             ("port and timeout", _full_lock()),
             ("pip", _full_lock(install=["pip install websocket-client"])),
+            ("two spaces", _full_lock(install=["pip  install numpy"])),
             ("quoted pin", _full_lock(install=["pip install gym==0.23.1 pybullet==3.2.7 'numpy<2'"])),
         ]
         refuse = [
@@ -303,6 +310,8 @@ class RosRecordSchemaTests(unittest.TestCase):
             ("echo", _full_lock(install=["echo hello"])),
             ("url", _full_lock(install=["pip install https://example.invalid/pkg.whl"])),
             ("git", _full_lock(install=["pip install git+https://example.invalid/pkg.git"])),
+            ("unclosed quote", _full_lock(install=["pip install 'numpy"])),
+            ("index url", _full_lock(install=["pip install --index-url https://example.invalid/simple numpy"])),
         ]
         for name, document in accept:
             schema = self.store.validate(document, LOCK_SCHEMA)
@@ -327,11 +336,15 @@ class RosRecordSchemaTests(unittest.TestCase):
             self.assertNotEqual(checker, [], name)
         self.assertEqual(self.store.validate(_pilot_deployment(), DEPLOYMENT_SCHEMA), [])
         self.assertEqual(coverage_problems(_pilot_deployment()), [])
+        removed = _full_lock()
+        del removed["deployment_digest"]
+        self.assertNotEqual(self.store.validate(removed, LOCK_SCHEMA), [])
+        self.assertTrue(any("deployment_digest" in item for item in check_record(removed)))
 
 
 class RosPlanTests(_Case):
     def _planned(self, **environment: Any) -> dict[str, Any]:
-        return self._plan(
+        lock = self._lock(
             base_image="ros:humble-ros-base",
             system_packages=["ros-humble-nav-msgs"],
             install=["pip install websocket-client"],
@@ -339,6 +352,9 @@ class RosPlanTests(_Case):
             ros=copy.deepcopy(_ROS),
             **environment,
         )
+        # A completed ROS record is invalid without the digest of the deployment the gate ran.
+        lock["deployment_digest"] = "sha256:" + "d" * 64
+        return plan(self.pkg, lock, home=self.home)
 
     def test_the_image_the_three_steps_and_the_entry_script(self) -> None:
         planned = self._planned()
@@ -402,7 +418,11 @@ class RosPlanTests(_Case):
         self.assertIn('wait "$child" || return $?', script)
         starting = next(line for line in script.splitlines() if "starting the ROS graph" in line)
         self.assertNotIn(">&2", starting)
-        self.assertIn(_octal("--simulation-deployment"), script)
+        self.assertNotIn("--simulation-deployment", script)
+        self.assertNotIn(_octal("--simulation-deployment"), script)
+        snapshot = planned["ros"]["deployment_snapshot"]
+        self.assertTrue(any(item.startswith(snapshot + ":") and item.endswith(":ro") for item in gate), gate)
+        self.assertFalse(any("sim.deployment.json" in item for item in served), served)
         serve_script = planned["ros"]["serve_script"]
         self.assertIn("mhs sim: starting the ROS graph", serve_script)
         for word in ("serve", "--stdio", "--simulation-endpoint"):
@@ -473,8 +493,9 @@ class EntryScriptTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def _stubs(self, *, python_status: int, topics: str, topic_exit: int = 0,
-               topic_sleep: float = 0, leak: bool = False, die: bool = False) -> dict[str, str]:
-        _executable(self.bin / "python3", f"#!/bin/sh\nexit {python_status}\n")
+               topic_sleep: float = 0, leak: bool = False, die: bool = False,
+               python_body: str | None = None) -> dict[str, str]:
+        _executable(self.bin / "python3", python_body or f"#!/bin/sh\nexit {python_status}\n")
         _executable(self.bin / "python", "#!/bin/sh\nexit 0\n")
         # The starter's child is not the entry script. Stay alive until that script's pid exits.
         # exec of the endpoint keeps the pid, so this also covers the protocol command.
@@ -554,6 +575,42 @@ class EntryScriptTests(unittest.TestCase):
         self.assertIn("dead-process", done.stderr)
         self.assertLess(time.monotonic() - started, 3, done.stderr)
 
+    def test_a_topic_list_that_omits_the_required_topic_is_not_ready(self) -> None:
+        env = self._stubs(python_status=0, topics="/clock")
+        done = self._run(self._entry(1), env)
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertIn("not ready within 1s", done.stderr)
+
+    def test_a_probe_that_ignores_term_cannot_outlive_the_deadline(self) -> None:
+        # The entry script execs this file as python3. A shebang of `env python3` would find this
+        # same file on PATH. The real interpreter ignores TERM; KILL is what has to reap it.
+        real = shlex.quote(sys.executable)
+        body = ("#!/bin/sh\n"
+                f"exec {real} -c 'import signal, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "while True:\n"
+                "    time.sleep(0.05)'\n")
+        env = self._stubs(python_status=0, topics="/odom", python_body=body)
+        started = time.monotonic()
+        done = self._run(self._entry(1), env, timeout=8)
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertLess(time.monotonic() - started, 5, done.stderr)
+
+    def test_setup_files_cannot_write_the_protocol_descriptor(self) -> None:
+        _executable(self.setup, "echo leak >&3 || true\n")
+        _executable(self.workspace, "echo leak >&3 || true\n")
+        env = self._stubs(python_status=0, topics="/odom")
+        path = self._entry()
+        script = path.read_text(encoding="utf-8")
+        setup_at = script.index(". " + shlex.quote(str(self.setup)))
+        self.assertIn("exec 3>&-", script[:setup_at])
+        done = self._run(path, env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("leak", done.stdout)
+        self.assertEqual(done.stdout, "protocol-ok\n")
+
     def test_a_topic_list_that_exits_nonzero_is_not_ready(self) -> None:
         env = self._stubs(python_status=0, topics="/odom", topic_exit=2)
         done = self._run(self._entry(1), env)
@@ -594,6 +651,45 @@ class EntryScriptTests(unittest.TestCase):
         done = self._run(path, env)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(recorded.read_text(encoding="utf-8").splitlines(), [str(program), "FOO=bar", "a;b"])
+
+    def test_argv_words_keep_every_utf8_byte(self) -> None:
+        recorded = self.root / "hex.txt"
+        program = self.bin / "show"
+        pidfile = shlex.quote(str(self.logs / "entry.pid"))
+        _executable(program, "#!/bin/sh\n"
+                    "{\n"
+                    "  printf '%s\\n' \"$0\"\n"
+                    "  for arg in \"$@\"; do\n"
+                    "    printf '%s' \"$arg\" | od -An -tx1 | tr -d ' \\n' | tr 'A-F' 'a-f'\n"
+                    "    printf '\\n'\n"
+                    "  done\n"
+                    "} > \"$RECORD\"\n"
+                    f"parent=$(cat {pidfile})\n"
+                    "while kill -0 \"$parent\" 2>/dev/null; do sleep 0.1; done\n"
+                    "exit 0\n")
+        newline = "line1\nline2"
+        word = "caf\u00e9"
+        checkout = "/tmp/caf\u00e9/checkout"
+        env = self._stubs(python_status=0, topics="/odom")
+        env["RECORD"] = str(recorded)
+        text = ros_entry_script(
+            "humble", [[str(program), newline, word, checkout]],
+            port=9090, topics=["/odom"], timeout_s=30, command=[str(self.ran)],
+            ros_setup=str(self.setup), ws_setup=str(self.workspace), log_dir=str(self.logs),
+            python=str(self.bin / "python3"),
+        )
+        path = self.root / "bytes.sh"
+        path.write_text(text, encoding="utf-8")
+        self.assertNotIn(newline, text)
+        self.assertNotIn(word, text)
+        self.assertNotIn(checkout, text)
+        for item in (newline, word, checkout):
+            self.assertIn(_octal(item), text)
+        done = self._run(path, env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        lines = recorded.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[0], str(program))
+        self.assertEqual(lines[1:], [item.encode("utf-8").hex() for item in (newline, word, checkout)])
 
     def test_the_workspace_script_execs_colcon(self) -> None:
         env = self._stubs(python_status=0, topics="/odom")
@@ -643,6 +739,7 @@ class RecordTests(_Case):
         self.draft_path = self.home / "draft.json"
         self.home.mkdir()
         _write_json(self.draft_path, self.draft)
+        (self.pkg / "sim.deployment.json").write_bytes(b'{"deployment": 1}\n')
 
     def _record(self, runner: RosRunner) -> dict[str, Any]:
         with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
@@ -665,7 +762,10 @@ class RecordTests(_Case):
         self.assertEqual(json.loads(lock.read_text(encoding="utf-8")), written)
         self.assertEqual(written["environment"]["resolved"], ["websocket-client==1.8.0"])
         self.assertEqual(written["fake_gate_digest"], DIGEST)
-        self.assertNotIn("deployment_digest", written)
+        digest = "sha256:" + hashlib.sha256(b'{"deployment": 1}\n').hexdigest()
+        self.assertEqual(written["deployment_digest"], digest)
+        saved_build = json.loads((self.home / "build" / "pkg.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved_build["deployment_digest"], digest)
         self.assertEqual(written["gate"]["warnings"], ["G6.SENSED_WITHHOLD_LIVE"])
         self.assertEqual(written["checked_at"], datetime.now(timezone.utc).date().isoformat())
         self.assertEqual(written["gate"]["evidence_state"], "contract_checked")
@@ -787,12 +887,59 @@ class RecordTests(_Case):
         self.assertIn("sim.deployment.json changed since this record; the environment is stale",
                       str(caught.exception))
 
+    def test_a_cached_report_for_deployment_a_is_not_reused_for_b(self) -> None:
+        data_a = b'{"deployment": 1}\n'
+        data_b = b'{"deployment": 2}\n'
+        digest_a = "sha256:" + hashlib.sha256(data_a).hexdigest()
+        digest_b = "sha256:" + hashlib.sha256(data_b).hexdigest()
+        deployed = self.pkg / "sim.deployment.json"
+        deployed.write_bytes(data_a)
+        planned = plan(self.pkg, self.draft, home=self.home, deployment_digest=digest_a)
+        bindir = Path(planned["paths"]["env"]) / "venv" / "bin"
+        bindir.mkdir(parents=True)
+        (bindir / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+        cached = {
+            "ok": True,
+            "record_digest": planned["record_digest"],
+            "image": planned["image"]["tag"],
+            "upstream_commit": planned["upstream_commit"],
+            "deployment_digest": digest_a,
+            "freeze": ["websocket-client==1.8.0"],
+            "gate_report": {"passed": True, "sdk_version": "0.9.0.dev0", "gates": []},
+        }
+        record_path = Path(planned["paths"]["build_record"])
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        record_path.write_text(json.dumps(cached), encoding="utf-8")
+        same = RosRunner(install_stdout="websocket-client==1.8.0\n",
+                         gate_stdout=json.dumps({"passed": True, "sdk_version": "0.9.0.dev0", "gates": []}))
+        with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
+             patch("mhs.simenv.start_process", same):
+            reused = build(self.pkg, home=self.home, runtime="docker", lock=self.draft)
+        self.assertEqual(reused["deployment_digest"], digest_a)
+        self.assertNotIn(["sh", "/mhs-ros-gate.sh"], [argv[-2:] for argv in same.calls])
+        deployed.write_bytes(data_b)
+        runner = RosRunner(install_stdout="websocket-client==1.8.0\n",
+                           gate_stdout=json.dumps({"passed": True, "sdk_version": "0.9.0.dev0", "gates": []}))
+        written = self._record(runner)
+        self.assertIn(["sh", "/mhs-ros-gate.sh"], [argv[-2:] for argv in runner.calls])
+        self.assertEqual(written["deployment_digest"], digest_b)
+        saved = json.loads(record_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["deployment_digest"], digest_b)
+        self.assertEqual(written["deployment_digest"], saved["deployment_digest"])
+
+    def test_a_completed_ros_lock_without_the_digest_is_stale(self) -> None:
+        lock = _full_lock()
+        del lock["deployment_digest"]
+        self.assertNotEqual(default_store().validate(lock, LOCK_SCHEMA), [])
+        self.assertTrue(any("deployment_digest" in item for item in check_record(lock)))
+        reasons = staleness(self.pkg, lock)
+        self.assertTrue(any("deployment_digest" in item for item in reasons), reasons)
+
 
 class CommandTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.file = Path(self.tmp.name) / "sim.deployment.json"
-        _write_json(self.file, _pilot_deployment())
+        self.root = Path(self.tmp.name)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -803,46 +950,80 @@ class CommandTests(unittest.TestCase):
             code = main(argv)
         return code, err.getvalue()
 
-    def _pair(self, endpoint: str = "ws://127.0.0.1:9090") -> list[str]:
-        return ["--simulation-deployment", str(self.file), "--simulation-endpoint", endpoint]
+    def _endpoint(self, endpoint: str = "ws://127.0.0.1:9090") -> list[str]:
+        return ["--simulation-endpoint", endpoint]
+
+    def _with_deployment(self) -> Path:
+        """A non-ROS package that ships the pilot's deployment file."""
+        package = self.root / "not-ros"
+        shutil.copytree(THERMOSTAT, package, ignore=shutil.ignore_patterns("__pycache__", "check-report.json"))
+        shutil.copy(PILOT / "sim.deployment.json", package / "sim.deployment.json")
+        return package
 
     def test_stdio_mcp_and_http_accept_the_pair(self) -> None:
-        from mhs.cli import _simulation_deployment, build_parser
+        from mhs.adapter import close_server, load
+        from mhs.cli import _driver_factory, _serve_driver, _simulation_deployment, build_parser
 
         parser = build_parser()
+        mapping = None
         for mode in (["--stdio"], ["--mcp"], ["--port", "0"]):
-            args = parser.parse_args(["serve", str(THERMOSTAT), *mode, "--backend", "sim", *self._pair()])
-            self.assertEqual(args.simulation_deployment, str(self.file))
+            args = parser.parse_args(["serve", str(PILOT), *mode, "--backend", "sim", *self._endpoint()])
+            self.assertFalse(hasattr(args, "simulation_deployment"))
             self.assertEqual(args.simulation_endpoint, "ws://127.0.0.1:9090")
-            mapping = _simulation_deployment(args)
+            mapping = _simulation_deployment(args, str(PILOT))
             assert mapping is not None
             self.assertEqual(mapping["endpoint"], "ws://127.0.0.1:9090")
             self.assertEqual(mapping["deployment_id"], "turtlebot3-fake")
-        conform = parser.parse_args(["conform", str(THERMOSTAT), "--backend", "sim", *self._pair()])
-        self.assertEqual(conform.simulation_endpoint, "ws://127.0.0.1:9090")
-        mapping = _simulation_deployment(conform)
+            self.assertNotIn("provenance", mapping)
         assert mapping is not None
-        self.assertEqual(mapping["endpoint"], "ws://127.0.0.1:9090")
+        server = load(PILOT, backend="sim", simulation_deployment=mapping)
+        try:
+            self.assertIn("mhs://localhost/turtlebot3-sim/sim/turtlebot3-fake", server.devices)
+        finally:
+            close_server(server)
+        conform = parser.parse_args(["conform", str(PILOT), "--backend", "sim", *self._endpoint()])
+        self.assertIsNone(conform.site_limits)
+        factory = _driver_factory(str(PILOT), "sim", _simulation_deployment(conform, str(PILOT)))
+        served, cleanup = factory()
+        try:
+            self.assertIn("mhs://localhost/turtlebot3-sim/sim/turtlebot3-fake", served.devices)
+        finally:
+            cleanup()
+        # serve and conform both call the package loader. Disabling it fails this path.
+        with patch("mhs.adapter.load", side_effect=RuntimeError("loader disabled")):
+            http = parser.parse_args(["serve", str(PILOT), "--port", "0", "--backend", "sim", *self._endpoint()])
+            with self.assertRaises(RuntimeError) as caught:
+                _serve_driver(http)
+            self.assertIn("loader disabled", str(caught.exception))
+            blocked = _driver_factory(str(PILOT), "sim", mapping)
+            with self.assertRaises(RuntimeError) as caught:
+                blocked()
+            self.assertIn("loader disabled", str(caught.exception))
 
-    def test_an_empty_pair_and_a_reference_endpoint_are_usage_errors(self) -> None:
+    def test_an_empty_endpoint_and_a_reference_endpoint_are_usage_errors(self) -> None:
         code, err = self._cli(["serve", "conveyor", "--stdio", "--simulation-endpoint", "ws://127.0.0.1:9090"])
         self.assertEqual(code, 2, err)
         self.assertIn("do not apply", err)
-        code, err = self._cli(["serve", str(THERMOSTAT), "--stdio",
-                               "--simulation-deployment", "", "--simulation-endpoint", ""])
+        self.assertNotIn("--simulation-deployment", err)
+        code, err = self._cli(["serve", "conveyor", "--stdio", "--simulation-endpoint", ""])
+        self.assertEqual(code, 2, err)
+        self.assertIn("do not apply", err)
+        code, err = self._cli(["serve", str(THERMOSTAT), "--stdio", "--simulation-endpoint", ""])
         self.assertEqual(code, 2, err)
         self.assertIn("non-empty", err)
+        code, err = self._cli(["conform", "--reference", "conveyor", "--simulation-endpoint", ""])
+        self.assertEqual(code, 2, err)
+        self.assertIn("usage error", err)
 
     def test_serve_and_conform_refuse_a_bad_pair(self) -> None:
-        # HTTP, so a refusal returns before the endpoint listens. --stdio and --mcp share this parser.
+        package = self._with_deployment()
         cases = [
-            ["serve", str(THERMOSTAT), "--backend", "sim", "--simulation-deployment", str(self.file)],
             ["serve", str(THERMOSTAT), "--backend", "sim", "--simulation-endpoint", "ws://127.0.0.1:9090"],
             ["serve", str(THERMOSTAT), "--allow-remote-sim"],
-            ["serve", str(THERMOSTAT), *self._pair()],
-            ["serve", str(THERMOSTAT), "--backend", "sim", *self._pair("ws://example.com:9090")],
-            ["conform", "--endpoint", "http://127.0.0.1:9", *self._pair()],
-            ["conform", str(THERMOSTAT), "--backend", "fake", *self._pair()],
+            ["serve", str(THERMOSTAT), "--simulation-endpoint", "ws://127.0.0.1:9090"],
+            ["serve", str(package), "--backend", "sim", "--simulation-endpoint", "ws://example.com:9090"],
+            ["conform", "--endpoint", "http://127.0.0.1:9", "--simulation-endpoint", "ws://127.0.0.1:9090"],
+            ["conform", str(THERMOSTAT), "--backend", "fake", "--simulation-endpoint", "ws://127.0.0.1:9090"],
         ]
         for argv in cases:
             code, err = self._cli(argv)
@@ -850,24 +1031,58 @@ class CommandTests(unittest.TestCase):
             self.assertTrue(err.strip(), argv)
 
     def test_serve_and_conform_refuse_a_driver_that_is_not_a_ros_driver(self) -> None:
+        package = self._with_deployment()
         for argv in (
-            ["serve", str(THERMOSTAT), "--backend", "sim", *self._pair()],
-            ["conform", str(THERMOSTAT), "--backend", "sim", "--level", "CL0", *self._pair()],
+            ["serve", str(package), "--backend", "sim", *self._endpoint()],
+            ["conform", str(package), "--backend", "sim", "--level", "CL0", *self._endpoint()],
         ):
             code, err = self._cli(argv)
             self.assertNotEqual(code, 0, err)
             self.assertIn("RosDriver", err)
 
-    def test_check_forwards_the_pair_and_refuses_a_bad_one_before_a_child(self) -> None:
+    def test_conform_accepts_site_limits_with_the_serve_meaning(self) -> None:
+        from mhs.cli import _cmd_conform, build_parser
+
+        for command in ("serve", "conform"):
+            out = StringIO()
+            with redirect_stdout(out):
+                code = main([command, "--help"])
+            self.assertEqual(code, 0)
+            text = out.getvalue()
+            self.assertIn("--site-limits FILE", text)
+            self.assertIn("operator overlay (site-limits.json)", text)
+        missing = self.root / "missing-site-limits.json"
+        for argv in (
+            ["conform", str(THERMOSTAT), "--backend", "fake", "--level", "CL0", "--site-limits", str(missing)],
+            ["serve", str(THERMOSTAT), "--port", "0", "--site-limits", str(missing)],
+        ):
+            code, err = self._cli(argv)
+            self.assertEqual(code, 1, (argv, err))
+            self.assertIn("the driver cannot be served", err)
+            self.assertIn(str(missing), err)
+        parser = build_parser()
+        absent = parser.parse_args(["conform", str(THERMOSTAT), "--level", "CL0"])
+        self.assertIsNone(absent.site_limits)
+        captured: dict[str, Any] = {}
+
+        def spy(*_args: Any, site_limits: Any = None, **_kwargs: Any) -> None:
+            captured["site_limits"] = site_limits
+            raise RuntimeError("stop")
+
+        with patch("mhs.adapter.load", spy):
+            with self.assertRaises(RuntimeError):
+                _cmd_conform(absent)
+        self.assertIsNone(captured["site_limits"])
+        present = parser.parse_args(["conform", str(THERMOSTAT), "--level", "CL0", "--site-limits", str(missing)])
+        with patch("mhs.adapter.load", spy):
+            with self.assertRaises(RuntimeError):
+                _cmd_conform(present)
+        self.assertEqual(captured["site_limits"], str(missing))
+
+    def test_check_forwards_the_endpoint_and_refuses_a_bad_one_before_a_child(self) -> None:
         from mhs.driver.__main__ import main as driver_main
 
-        err = StringIO()
-        with redirect_stderr(err):
-            code = driver_main(["check", str(THERMOSTAT), "--backend", "sim",
-                                "--simulation-deployment", str(self.file)])
-        self.assertEqual(code, 2)
-        self.assertIn("together", err.getvalue())
-
+        package = self._with_deployment()
         seen: list[list[str]] = []
 
         def fake_run(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[Any]:
@@ -878,19 +1093,27 @@ class CommandTests(unittest.TestCase):
 
         err = StringIO()
         with redirect_stderr(err), patch("mhs.driver.check.subprocess.run", fake_run):
-            code = driver_main(["check", str(THERMOSTAT), "--backend", "sim", "--no-report",
-                                *self._pair(), "--allow-remote-sim"])
+            code = driver_main(["check", str(package), "--backend", "sim", "--no-report",
+                                "--allow-remote-sim", *self._endpoint()])
         self.assertEqual(code, 2)
         self.assertEqual(seen, [])
-        self.assertTrue(err.getvalue().strip())
+        self.assertIn("unrecognized", err.getvalue())
+
+        err = StringIO()
+        with redirect_stderr(err):
+            code = driver_main(["check", str(package), "--backend", "sim", "--no-report",
+                                "--simulation-endpoint", "ws://example.com:9090"])
+        self.assertEqual(code, 2)
+        self.assertIn("loopback-only", err.getvalue())
+        self.assertNotIn("--allow-remote-sim", err.getvalue())
 
         err = StringIO()
         with redirect_stderr(err), patch("mhs.driver.check.subprocess.run", fake_run):
-            code = driver_main(["check", str(THERMOSTAT), "--backend", "sim", "--no-report", *self._pair()])
+            code = driver_main(["check", str(package), "--backend", "sim", "--no-report", *self._endpoint()])
         self.assertEqual(code, 2)
         self.assertIn("stop", err.getvalue())
         command = seen[0]
-        self.assertIn("--simulation-deployment", command)
+        self.assertNotIn("--simulation-deployment", command)
         self.assertIn("--simulation-endpoint", command)
         self.assertIn("ws://127.0.0.1:9090", command)
         self.assertNotIn("--allow-remote-sim", command)
@@ -902,8 +1125,7 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("--simulation-endpoint", seen[0])
 
         with self.assertRaises(CheckUsageError) as caught:
-            run_check(THERMOSTAT, "sim", write_report=False,
-                      simulation_deployment=self.file, simulation_endpoint="ws://127.0.0.1:9090")
+            run_check(package, "sim", write_report=False, simulation_endpoint="ws://127.0.0.1:9090")
         self.assertIn("RosDriver", str(caught.exception))
         with self.assertRaises(CheckUsageError) as caught:
             run_check_isolated(THERMOSTAT, "sim", allow_remote_sim=True)
@@ -1083,8 +1305,7 @@ class LiveGateTests(unittest.TestCase):
         self.assertTrue(any("thresholds" in item.message for item in invalid), invalid)
 
     def test_the_pilot_deployment_constructs_a_live_device_id(self) -> None:
-        mapping = require_pair(str(PILOT / "sim.deployment.json"), "ws://127.0.0.1:9090",
-                               backend="sim", allow_remote=False)
+        mapping = require_pair(PILOT, "ws://127.0.0.1:9090", backend="sim", allow_remote=False)
         assert mapping is not None
         cls = driver_class(PILOT)
         instance = cls(backend="sim", base_dir=PILOT, simulation_deployment=mapping)

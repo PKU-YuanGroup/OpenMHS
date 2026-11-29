@@ -103,7 +103,7 @@ Exit status 0 pass, 1 fail (the failing gate ids are printed), 2 usage error. Wr
 ```text
 python3 -m mhs.driver [-h] [--print-interface] {check,reference,new,export,catalog} ...
 python3 -m mhs.driver check [-h] [--backend {fake,sim,hardware}] [--root ROOT] [--clone CLONE] [--companions-root COMPANIONS_ROOT] [--json] [--no-report] [--verbose]
-                                   [--simulation-deployment FILE] [--simulation-endpoint URL]
+                                   [--simulation-endpoint URL]
                                    directory
 python3 -m mhs.driver reference [-h] [--check] directory
 python3 -m mhs.driver new [-h] [--card CARD] [--like LIKE] [--kind {direct,python-object,serial,scpi,gymnasium,mujoco,ros}] [--model-id MODEL_ID] [--run-id RUN_ID] [--force] directory

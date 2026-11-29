@@ -26,12 +26,12 @@ from typing import Any
 def _parse(argv: list[str]) -> dict[str, Any] | None:
     options: dict[str, Any] = {
         "root": None, "clone": None, "backend": "fake", "companions_root": None,
-        "simulation_deployment": None, "simulation_endpoint": None,
+        "simulation_endpoint": None,
     }
     positional: list[str] = []
     keys = {"--result": "result", "--progress": "progress", "--backend": "backend", "--root": "root",
             "--clone": "clone", "--companions-root": "companions_root",
-            "--simulation-deployment": "simulation_deployment", "--simulation-endpoint": "simulation_endpoint"}
+            "--simulation-endpoint": "simulation_endpoint"}
     index = 0
     while index < len(argv):
         item = argv[index]
@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     if options is None:
         print("usage: python -m mhs.driver._gate --result <file> --progress <file> [--backend fake|sim] "
               "[--root <dir>] [--clone <dir>] [--companions-root <dir>] "
-              "[--simulation-deployment <file> --simulation-endpoint <url>] "
+              "[--simulation-endpoint <url>] "
               "<driver dir>", file=sys.stderr)
         return 2
     from ._repotests import guard_process
@@ -84,7 +84,6 @@ def main(argv: list[str] | None = None) -> int:
             report = run_check(options["directory"], backend=options["backend"], root=options["root"],
                                clone=options["clone"], write_report=False, progress=progress,
                                companions_root=options["companions_root"],
-                               simulation_deployment=options["simulation_deployment"],
                                simulation_endpoint=options["simulation_endpoint"])
         except CheckUsageError as exc:
             _write(options["result"], {"usage_error": str(exc)})

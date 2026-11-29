@@ -175,6 +175,20 @@ class RosBridgeTests(unittest.TestCase):
         self.assertEqual(transport.sent[-1]["msg"]["linear"]["x"], 0.2)
         self.assertEqual(transport.sent[-1]["msg"]["angular"]["z"], 1.0)
 
+    def test_a_whole_result_map_keeps_the_acknowledgement_flags(self):
+        cfg = {"commands": {CAP: {
+            "topic": "/cmd_vel", "type": "geometry_msgs/msg/Twist",
+            "message": {"linear": {"x": 0.0, "y": 0.0, "z": 0.0},
+                        "angular": {"x": 0.0, "y": 0.0, "z": 0.0}},
+            "args": {"linear.x": {"from": "input.speed"}},
+            "result": {"map": {"ack": "$"}},
+        }}}
+        bridge, transport = self.bridge(cfg)
+        result = bridge.call(CAP, {"speed": 0.2})
+        self.assertEqual(result, {"ack": {"published": True, "confirmed": False}})
+        self.assertNotIn("message", result["ack"])
+        self.assertEqual(transport.sent[-1]["msg"]["linear"]["x"], 0.2)
+
     def test_topic_read_receives_fresh_interleaved_observation(self):
         cfg = {"reads": {"main": {"fields": {"temperature": {
             "topic": "/temperature", "type": "std_msgs/Float64", "path": "data"}}}}}

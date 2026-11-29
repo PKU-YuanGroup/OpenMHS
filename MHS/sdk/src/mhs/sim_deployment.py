@@ -21,6 +21,7 @@ __all__ = [
     "DeploymentUsage",
     "coverage_problems",
     "host_is_loopback",
+    "open_deployment",
     "require_pair",
     "simulation_mapping",
 ]
@@ -186,30 +187,42 @@ def _endpoint_host(endpoint: str) -> str:
     return host
 
 
-def require_pair(deployment: str | None, endpoint: str | None, *, backend: str | None,
-                 allow_remote: bool) -> dict[str, Any] | None:
-    """The loader mapping when both options are set, or ``None`` when neither is.
+def open_deployment(package_dir: str | Any | None, endpoint: str | None, *, backend: str | None,
+                    allow_remote: bool, remote_option: bool = True) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """``(loader mapping, deployment document)`` for ``<package>/sim.deployment.json``.
 
-    One without the other, an empty string, ``--allow-remote-sim`` alone, a backend other than ``sim``, and a
-    non-loopback host without ``--allow-remote-sim`` are :class:`DeploymentUsage`. An empty string is not the
-    same as omitting the option.
+    Both are ``None`` when the endpoint option is omitted. An empty endpoint, ``--allow-remote-sim`` without an
+    endpoint, a backend other than ``sim``, a missing or invalid file, and a non-loopback host are
+    :class:`DeploymentUsage`. An empty string is not the same as omitting the option. ``remote_option`` is false
+    on the acceptance gate, which has no ``--allow-remote-sim`` and says so.
     """
-    if deployment is None and endpoint is None:
+    if endpoint is None:
         if allow_remote:
-            raise DeploymentUsage(
-                "--allow-remote-sim needs --simulation-deployment and --simulation-endpoint"
-            )
-        return None
-    if deployment == "" or endpoint == "":
-        raise DeploymentUsage("--simulation-deployment and --simulation-endpoint must be non-empty")
-    if deployment is None or endpoint is None:
-        raise DeploymentUsage("--simulation-deployment and --simulation-endpoint are used together")
+            raise DeploymentUsage("--allow-remote-sim needs --simulation-endpoint")
+        return None, None
+    if endpoint == "":
+        raise DeploymentUsage("--simulation-endpoint must be non-empty")
     if backend != "sim":
         raise DeploymentUsage("a simulation deployment is only used with --backend sim")
-    document = _load_document(Path(deployment).expanduser())
+    if package_dir is None or str(package_dir) == "":
+        raise DeploymentUsage("a simulation endpoint needs the package directory that ships sim.deployment.json")
+    document = _load_document(Path(package_dir).expanduser() / SIM_DEPLOYMENT_FILE)
     host = _endpoint_host(endpoint)
     if not host_is_loopback(host) and not allow_remote:
+        if remote_option:
+            raise DeploymentUsage(
+                f"simulation endpoint host {host!r} is not loopback; pass --allow-remote-sim to use it"
+            )
         raise DeploymentUsage(
-            f"simulation endpoint host {host!r} is not loopback; pass --allow-remote-sim to use it"
+            f"simulation endpoint host {host!r} is not loopback; the acceptance gate is loopback-only"
         )
-    return simulation_mapping(document, endpoint)
+    return simulation_mapping(document, endpoint), document
+
+
+def require_pair(package_dir: str | Any | None, endpoint: str | None, *, backend: str | None,
+                 allow_remote: bool, remote_option: bool = True) -> dict[str, Any] | None:
+    """The loader mapping for the package's ``sim.deployment.json``, or ``None`` when no endpoint was passed."""
+    mapping, _document = open_deployment(
+        package_dir, endpoint, backend=backend, allow_remote=allow_remote, remote_option=remote_option,
+    )
+    return mapping
