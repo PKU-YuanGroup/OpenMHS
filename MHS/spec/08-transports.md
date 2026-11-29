@@ -476,7 +476,7 @@ commands, which are thin clients of an endpoint:
 | `estop [REASON]` | engage the e-stop; no session and no mode; every device unless `--device` |
 | `status` | e-stop latch and interlocks (`safety` is the deprecated spelling of `status`, `estop` and `reset`) |
 | `reset --operator-token-file FILE` | release a latched e-stop; an operator at an interactive terminal only |
-| `evidence [--verify] [--ledger FILE]` | export and verify the evidence bundle, and check a code-file ledger against it |
+| `evidence [--verify] [--ledger FILE] [--endpoint-verdict]` | export the bundle; `--verify` checks it in the client (`verified_by: "client"`); `--endpoint-verdict` adds the endpoint's own verdict without sending the bundle; `--ledger` checks a code-file ledger against the bundle |
 | `run script.py [args]` | run a code file and write its ledger ([core.md](core.md) §10.3) |
 | `discover` | list endpoints from `MHS_ENDPOINTS` and the endpoints file and probe them (§1.1) |
 | `conform <dir>` / `conform -e URL` | run the conformance suite and print the failing and the capping test ids |

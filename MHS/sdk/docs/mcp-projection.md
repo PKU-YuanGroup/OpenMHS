@@ -70,7 +70,7 @@ the conveyor, lab and arm reference endpoints.
 | `mhs__read` | one resource's state (`device_id` optional when the resource id is unique) | read-only |
 | `mhs__safety` | risk class, e-stop latch, interlocks, permits, safe state | read-only |
 | `mhs__operations` | list this connector's operations; `operation_id` (+ `wait_ms` <= 60000) reads one; `cancel_operation_id` cancels one | |
-| `mhs__evidence` | `count`, `head_digest`, `valid`, `verify`, the last `last_n` receipts (default 10, max 50) or the receipts of one `command_id`, and `uri` of the full bundle | read-only |
+| `mhs__evidence` | `count`, `head_digest`, `valid`, `verify` (the exported bundle checked in this process, `verified_by: "client"`), the last `last_n` receipts (default 10, max 50) or the receipts of one `command_id`, and `uri` of the full bundle | read-only |
 | `mhs__estop` | latch the e-stop of one device; never waits for a session or an approval | |
 | `mhs__reset` | operator tool: reset the latch | listed only with `operator_tools` |
 | `mhs__permit` | operator tool: issue a permit bound to the exact input | listed only with `operator_tools` |
