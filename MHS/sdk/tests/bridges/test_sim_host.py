@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import gc
 import os
 import shutil
 import signal
@@ -48,6 +49,12 @@ def code(exc):
     return getattr(exc, "code", None)
 
 
+def without_stop(profile=None):
+    """The same declaration with no simulator stop and no read-back."""
+    return {key: value for key, value in (profile or PROFILE).items()
+            if key not in ("stop", "readback", "stop_timeout_s", "settle_timeout_s")}
+
+
 def wait_for(predicate, timeout_s=5.0):
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -87,10 +94,33 @@ class ProfileTests(unittest.TestCase):
             {**PROFILE, "source_refs": "x.py:1"},
             {key: value for key, value in PROFILE.items() if key != "settle_timeout_s"},
             {key: value for key, value in PROFILE.items() if key != "stop"},
+            {key: value for key, value in PROFILE.items() if key != "readback"},
+            {**{key: value for key, value in PROFILE.items()
+                if key not in ("stop", "readback", "stop_timeout_s", "settle_timeout_s")}, "stop_timeout_s": 1.0},
+            {**{key: value for key, value in PROFILE.items()
+                if key not in ("stop", "readback", "stop_timeout_s", "settle_timeout_s")}, "settle_timeout_s": 1.0},
+            {**{key: value for key, value in PROFILE.items()
+                if key not in ("stop", "readback", "stop_timeout_s", "settle_timeout_s")}, "stop": "conn.pause"},
         ]
         for config in bad:
             with self.assertRaises(ProcessProfileError, msg=config):
                 ProcessProfile.resolve(config)
+
+    def test_a_profile_without_a_stop_is_the_software_latch(self):
+        config = {key: value for key, value in PROFILE.items()
+                  if key not in ("stop", "readback", "stop_timeout_s", "settle_timeout_s")}
+        profile = ProcessProfile.resolve(config)
+        self.assertIsNone(profile.stop)
+        self.assertFalse(profile.has_stop)
+        self.assertFalse(profile.confirms(True))
+        described = profile.descriptor()
+        self.assertEqual((described["stop"], described["readback"], described["estop"]), (None, None, "software"))
+        self.assertIsNone(described["stop_timeout_s"])
+        notes = " ".join(profile.notes())
+        self.assertIn("software latch", notes)
+        self.assertNotIn("confirmed only when", notes)
+        # Explicit nulls are the same form.  Naming only one side stays an error (covered above).
+        self.assertEqual(ProcessProfile.resolve({**config, "stop": None, "readback": None}), profile)
 
     def test_the_entry_and_options_are_checked_before_any_process_starts(self):
         for entry in ("fixture:make", ".sim_host_fixture", "pkg.mod:make", ".a:b()"):
@@ -126,6 +156,7 @@ class HostTests(unittest.TestCase):
         obs, reward, terminated, truncated, info = created.step([1.0, -1.0])
         self.assertEqual(obs, [0.1, -0.1, 1.0])
         self.assertEqual(info, {"steps": 1, "object": "<object>"})   # info is sent lossily, never fails the step
+        self.assertIs(created.ping()["gc_enabled"], False)           # the child collects only when it is asked
         self.assertEqual(created.describe()["state"], "ready")
         self.assertEqual(created.close(), "settled")
         self.assertEqual(created.state()["state"], "closed")
@@ -500,6 +531,173 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(made.host_status()["close"], "settled")
         self.assertEqual(made.estop("after close"), {})   # a settled close left nothing running
         self.assertIsNotNone(created._proc.poll())
+
+
+class StopLessTests(unittest.TestCase):
+    def test_close_does_not_call_a_stop_and_settles(self):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        log = os.path.join(directory, "events")
+        created = host(self, profile=without_stop(), log=log)
+        self.assertIs(created.ping()["gc_enabled"], False)
+        with self.assertRaises(HostUnavailable):
+            created.stop()
+        with self.assertRaises(HostUnavailable):
+            created.readback()
+        created.step([0.2, 0.0])
+        self.assertEqual(created.close(), "settled")
+        events = Path(log).read_text(encoding="utf-8").splitlines()
+        self.assertIn("close", events)
+        self.assertNotIn("pause", events)
+        self.assertNotIn("readback", events)
+
+    def test_the_bridge_latches_in_software_and_keeps_the_observation(self):
+        made, created = bridge(self, profile=without_stop())
+        self.assertIsNone(made.estop_native)
+        notes = " ".join(made.operating_notes())
+        self.assertIn("software latch", notes)
+        self.assertNotIn("confirmed only when", notes)
+        made.call(STEP, {"ticks": 1, "action": {"values": [0.2, 0.0]}})
+        before = made.observation_json()
+        self.assertEqual(made.estop("test"), {})
+        self.assertFalse(created.state()["fenced"])
+        with self.assertRaises(Exception) as refused:
+            made.call(STEP, {"ticks": 1, "action": {"values": [0.2, 0.0]}})
+        self.assertEqual(code(refused.exception), "MHS.SAFETY.ESTOP_ENGAGED")
+        self.assertEqual(made.observation_json(), before)
+        self.assertEqual(made.world_state()["tick"], 1)
+        made.reset()
+        self.assertEqual(made.call(STEP, {"ticks": 1, "action": {"values": [0.2, 0.0]}})["tick"], 2)
+        made.close()
+        self.assertEqual(made.host_status()["close"], "settled")
+
+
+class ThreadBoundTests(unittest.TestCase):
+    """The failure class: a cyclic finalizer blocks unless it runs on the thread that created it.
+
+    The in-process bridge leaves the cycle in the endpoint heap, so a command worker that collects runs the
+    finalizer.  The host collects on the world thread after the result is JSON, so the finalizer records that
+    thread and does not block.  Collection is forced; neither test waits for the collector to notice an allocation.
+    """
+
+    def test_the_in_process_bridge_finalizes_on_the_collecting_worker(self):
+        from tests.bridges.thread_bound import BLOCK_S, RECORD, CycleEnv
+
+        del RECORD[:]
+        env = CycleEnv(hold=True)
+        made = GymnasiumBridge(env=env)
+        self.addCleanup(env.release)
+        self.addCleanup(made.close)
+        # The test process's collector stays automatic outside this demonstration.  Disabling it here only
+        # keeps some other thread from finalizing the cycle before the worker we chose.
+        gc.disable()
+        self.addCleanup(gc.enable)
+        # The creator stays alive until the collection finishes.  A finished thread's id can be reused, and a
+        # reused id would look like the creating thread to the finalizer.
+        stepped, hold_creator = threading.Event(), threading.Event()
+        self.addCleanup(hold_creator.set)
+        try:
+            creator = {}
+
+            def step():
+                creator["ident"] = threading.get_ident()
+                try:
+                    creator["value"] = made.call(STEP, {"ticks": 1, "action": {"values": [0.0]}})
+                except BaseException as exc:  # noqa: BLE001 - the assertion below reports it
+                    creator["error"] = exc
+                finally:
+                    stepped.set()
+                hold_creator.wait(10.0)
+
+            worker = threading.Thread(target=step, daemon=True)
+            worker.start()
+            self.assertTrue(stepped.wait(5.0))
+            self.assertNotIn("error", creator, creator.get("error"))
+            self.assertIn("value", creator)
+            self.assertEqual(RECORD, [])
+            collector = {}
+
+            def collect():
+                collector["ident"] = threading.get_ident()
+                env.release()
+                gc.collect()
+
+            started = time.monotonic()
+            other = threading.Thread(target=collect, daemon=True)
+            other.start()
+            other.join(BLOCK_S + 5.0)
+            elapsed = time.monotonic() - started
+        finally:
+            hold_creator.set()
+            gc.enable()
+        worker.join(2.0)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(other.is_alive())
+        self.assertNotEqual(collector["ident"], creator["ident"])
+        self.assertGreaterEqual(elapsed, 0.5)   # BLOCK_S is 1.0; a same-thread finalizer does not sleep
+        self.assertEqual(RECORD[0][0], "blocked")
+        self.assertEqual(RECORD[0][1], collector["ident"])
+        self.assertEqual(RECORD[0][2], creator["ident"])
+        self.assertNotEqual(RECORD[0][1], RECORD[0][2])
+
+    def test_the_host_finalizes_on_the_world_thread_and_returns_json(self):
+        profile = {**without_stop(), "reset_kwargs": []}
+        created = host(self, entry=".thread_bound:make", profile=profile)
+        self.assertIs(created.ping()["gc_enabled"], False)
+        started = time.monotonic()
+        _obs, _reward, _terminated, _truncated, info = created.step([0.0])
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(info["previous"], [])
+        created_on = info["created_on"]
+        self.assertIsInstance(created_on, int)
+        started = time.monotonic()
+        _obs, _reward, _terminated, _truncated, info = created.step([0.0])
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertIn(["same", created_on, created_on], info["previous"])
+        made = GymnasiumBridge(env=created, process=profile, host=created, device_id="sim/thread-bound")
+        self.addCleanup(made.close)
+        started = time.monotonic()
+        output = made.call(STEP, {"ticks": 1, "action": {"values": [0.0]}})
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(set(output["observation"]), {"values"})
+        self.assertTrue(all(isinstance(item, (int, float)) for item in output["observation"]["values"]))
+        self.assertIsNone(made.estop_native)
+
+    def test_factory_objects_are_finalized_on_the_thread_that_created_them(self):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        log = os.path.join(directory, "finalizers")
+        profile = {**without_stop(), "reset_kwargs": []}
+        created = host(self, entry=".thread_bound:make_affine", profile=profile, log=log)
+        started = _records(log)
+        cycle = next(item for item in started if item["kind"] == "cycle")
+        self.assertTrue(cycle["same"], cycle)
+        self.assertEqual(cycle["name"], "mhs-sim-host-world")
+        self.assertEqual(cycle["owner"], cycle["finalizer"])
+        self.assertNotIn("held", {item["kind"] for item in started})
+        self.assertEqual(created.close(), "settled")
+        held = next(item for item in _records(log) if item["kind"] == "held")
+        self.assertTrue(held["same"], held)
+        self.assertEqual(held["name"], "mhs-sim-host-world")
+        self.assertEqual(held["owner"], held["finalizer"])
+        self.assertEqual(held["owner"], cycle["owner"])
+
+    def test_an_environment_that_reenables_collection_is_counted_and_disabled(self):
+        profile = {**without_stop(), "reset_kwargs": []}
+        created = host(self, entry=".thread_bound:make_reenable", profile=profile)
+        before = created.ping()
+        self.assertIs(before["gc_enabled"], False)
+        self.assertEqual(before["gc_reenabled"], 0)
+        created.step([0.0])
+        after = created.ping()
+        self.assertIs(after["gc_enabled"], False)
+        self.assertGreaterEqual(after["gc_reenabled"], 1)
+
+
+def _records(path):
+    import json
+    text = Path(path).read_text(encoding="utf-8") if Path(path).is_file() else ""
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
 if __name__ == "__main__":

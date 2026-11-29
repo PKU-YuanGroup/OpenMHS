@@ -7,7 +7,8 @@ third extension, resets that integrate physics, is part of the physics timing pr
 ([simulation-timing.md](simulation-timing.md)), and the explicit checkpoint opt-out is in
 [gym-checkpoints.md](gym-checkpoints.md).
 An environment that must live in its own process (a constructor that launches ROS, a close that exits the
-interpreter) is served by the isolated simulator host ([sim-host.md](sim-host.md)).
+interpreter, or a renderer or native client whose objects belong to one thread) is served by the isolated simulator
+host ([sim-host.md](sim-host.md)).
 
 ## Asynchronous environments (`asyncio_owned_loop_v1`)
 

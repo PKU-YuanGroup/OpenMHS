@@ -14,14 +14,18 @@ derives the action schema from ``RoboDesk.action_space`` (DEVIATION FROM THE CAR
 randomized initial state from numpy's global generator (robodesk/robodesk.py:207-229), so the fidelity contract
 declares statistical determinism with no seed control.
 
-The ``sim`` backend is the real upstream environment: ``_build_sim_env`` lazily imports the installed
-``robodesk.robodesk:RoboDesk`` and constructs it with the constructor defaults (robodesk/robodesk.py:19-20).  The
-package does not register a gym id (robodesk/__init__.py:1), so there is no ``env_id``/``env_module`` to make and
-the ``backends`` entry is the factory.  The upstream module imports ``dm_control.mujoco``,
-``dm_control.utils.inverse_kinematics``, ``gym``, ``numpy`` and ``PIL.Image`` (robodesk/robodesk.py:9-13);
-setup.py:29 declares all but Pillow, so serving the sim backend also requires Pillow with the
-``Image.ANTIALIAS`` API (robodesk/robodesk.py:129-131) and a legacy Gym release.  The setup script packages
-the assets directory (setup.py:13-26), so the installed wheel carries ``desk.xml`` and its meshes.
+The ``sim`` backend is the real upstream environment, built in the isolated simulator host
+(``isolated_process_v1``, no ``stop`` and no ``readback``).  The endpoint never imports ``robodesk``: the child
+imports ``.host:make_env``, which constructs ``RoboDesk`` with the constructor defaults (robodesk/robodesk.py:19-20).
+The package does not register a gym id (robodesk/__init__.py:1), so there is no ``env_id``/``env_module`` to make.
+Every ``step`` and ``reset`` builds a dm_control render context (robodesk/robodesk.py:114-133, :242, :380-381) whose
+finalizer is bound to the thread that created it; the host finalizes that context on its world thread.  ``step``
+and ``reset`` have no pause and no stop (robodesk/robodesk.py:168-197, :207-229), so the e-stop stays the software
+latch.  The upstream module imports ``dm_control.mujoco``, ``dm_control.utils.inverse_kinematics``, ``gym``,
+``numpy`` and ``PIL.Image`` (robodesk/robodesk.py:9-13); setup.py:29 declares all but Pillow, so serving the sim
+backend also requires Pillow with the ``Image.ANTIALIAS`` API (robodesk/robodesk.py:129-131) and a legacy Gym
+release.  The setup script packages the assets directory (setup.py:13-26), so the installed wheel carries
+``desk.xml`` and its meshes.
 
 The ``fake`` backend in fake.py is a small kinematic stand-in for the environment interface; it does not integrate
 the MuJoCo model, and the fake is the backend checked in this authoring workspace.  The orchestrator's container
@@ -35,24 +39,29 @@ DESK = "robodesk/assets/desk.xml"
 README = "README.md"
 
 
-def _build_sim_env(**_options):
-    """Build the real upstream ``robodesk.robodesk:RoboDesk`` environment for the ``sim`` backend.
-
-    The package does not register a gym id: ``robodesk/__init__.py:1`` only re-exports the class, so
-    ``gym.make`` cannot build it.  The factory imports the installed upstream lazily and calls the class with its
-    constructor defaults (robodesk/robodesk.py:19-20); the bridge reads the environment's own action and
-    observation spaces (robodesk/robodesk.py:97-112) and drives its ``reset()``/``step()``
-    (robodesk/robodesk.py:168-197, 207).  The fake backend and the fake gate never import it.
-    """
-    from robodesk.robodesk import RoboDesk as RoboDeskEnv
-
-    return RoboDeskEnv()
-
-
 class RoboDesk(GymnasiumDriver):
     device_id = "robodesk"
     native = "robodesk.robodesk:RoboDesk"
-    backends = {"fake": ".fake:FakeRoboDesk", "sim": _build_sim_env}
+    backends = {"fake": ".fake:FakeRoboDesk", "sim": ".host:make_env"}
+    # The sim backend runs in the host process.  The bounds are package choices for importing dm_control and a
+    # cold render (a reset is about 1.4 s and a step about 0.15 s on the measured simulator); they are not a
+    # longer gate duration.  There is no native stop: step and reset never pause the simulator
+    # (robodesk/robodesk.py:168-197, :207-229).
+    process_by_backend = {"sim": {
+        "mode": "isolated_process_v1",
+        "reset_kwargs": [],
+        "start_timeout_s": 120.0,
+        "step_timeout_s": 30.0,
+        "reset_timeout_s": 60.0,
+        "close_timeout_s": 30.0,
+        "source_refs": [
+            f"{ROBODESK}:114-133",   # the renderer builds a dm_control Camera on every render
+            f"{ROBODESK}:242",       # get_obs renders
+            f"{ROBODESK}:380-381",   # step and reset call get_obs
+            f"{ROBODESK}:168-197",   # step has no stop
+            f"{ROBODESK}:207-229",   # reset has no seed and no stop
+        ],
+    }}
     display_name = "RoboDesk multi-task manipulation benchmark"
     vendor, model = "Google Research", "RoboDesk"
     tags = ["robodesk", "mujoco", "manipulation", "robot-arm", "reinforcement-learning", "simulation", "gymnasium"]
@@ -162,8 +171,12 @@ class RoboDesk(GymnasiumDriver):
                 "no seed control: reset() uses numpy's global generator (robodesk/robodesk.py:207-229)",
                 "no get_state/set_state or checkpoint: snapshot and exact replay are not offered",
                 "no wall-clock pacing: simulated time advances only when a step command arrives (realtime_factor 0)",
-                "the renderer creates a dm_control.mujoco.Camera and uses Pillow's Image.ANTIALIAS "
-                "(robodesk/robodesk.py:114-133); rendering is exercised only by the gate's OSMesa run",
+                "the renderer creates a dm_control.mujoco.Camera inside every step and reset "
+                "(robodesk/robodesk.py:114-133, :242, :380-381); that context's finalizer is thread-bound, so the "
+                "sim backend runs in the isolated simulator host and the e-stop is the software latch (the "
+                "environment has no pause or stop, robodesk/robodesk.py:168-197, :207-229)",
+                "the renderer uses Pillow's Image.ANTIALIAS (robodesk/robodesk.py:129-131); rendering is exercised "
+                "only by the gate's OSMesa run",
                 "the sim backend builds the constructor defaults (robodesk/robodesk.py:19-20): task open_slide, "
                 "reward dense, action_repeat 1, episode_length 500 and image_size 64; other constructor options are "
                 "not served",

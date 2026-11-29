@@ -6,17 +6,26 @@ on ``/dev/null``: whatever the environment prints can never reach the endpoint's
 speaks one JSON document per line.
 
 The first request (``init``) names the driver package directory, a package-relative ``.module:attribute`` entry, its
-keyword arguments and the declared stop and read-back.  The entry is imported and called on the main thread (ROS 1
-must initialise its node there) and must return the environment; the reply describes its action and observation
-spaces.  After that the main thread only reads requests, and two worker threads run them, one at a time each:
+keyword arguments and the declared stop and read-back (both absent when the environment has no native stop).  The
+world lane imports and calls the entry, then runs ``step``, ``reset`` and ``close``: the environment is created on
+the same thread that later steps, resets, closes and collects it.  The reply describes its action and observation
+spaces.  The main thread only reads requests.  Two threads run calls, one at a time each:
 
-* the world lane: ``step``, ``reset`` and ``close`` of the environment;
-* the control lane: the declared stop and the declared read-back.
+* the world lane: construction, ``step``, ``reset`` and ``close`` of the environment;
+* the control lane: the declared stop and the declared read-back, when the profile names them.
+
+Automatic garbage collection is off for the whole process (``main`` calls ``gc.disable()``).  Only the world thread
+calls ``gc.collect()``: once when it starts, and after every world call returns, including construction, before the
+reply is sent.  If that thread finds automatic collection enabled again, it disables it and counts the event
+(``gc_reenabled`` on ``ping``).  The pipe-reader thread, the control thread, ``unfence`` and ``ping`` never collect
+and do not keep the environment, so none of them runs a cyclic finalizer of it.  ``close`` drops the environment on
+the world thread before that collection, so interpreter shutdown does not finalize it on the pipe-reader thread.
 
 A stop first fences the host, atomically with reading whether a world call is running: after that no world call
 starts here (``step`` and ``reset`` are refused, ``close`` is not), and the reply says whether one was running when
 the fence was set.  Only the endpoint's safety reset (``unfence``) lifts the fence.  The stop and read-back paths
 are resolved on ``env.unwrapped`` when the environment has one (a Gymnasium wrapper chain), else on the environment.
+A host with no declared stop refuses ``stop`` and ``readback`` and does not fence.
 
 Every call into package or upstream code is made inside ``try/except BaseException``: a ``SystemExit`` (for example
 ``sys.exit`` after a global ``rospy.signal_shutdown``) or ``KeyboardInterrupt`` is reported as the outcome of that
@@ -32,6 +41,7 @@ interpreter (``MHS_SIM_HOST_PYTHON``; ROS Noetic ships Python 3.8).  Under the a
 network and device guard (``MHS_SIM_HOST_GUARD``) before importing anything of the package, or refuses to start.
 """
 
+import gc
 import os
 import sys
 
@@ -288,12 +298,20 @@ class Channel(object):
 
 # -- the host ------------------------------------------------------------------------------------------------------
 class Lane(object):
-    """One worker thread running one request at a time."""
+    """One worker thread running one request at a time.
 
-    def __init__(self, name, handler, channel):
+    ``collect`` is set only on the world lane.  Automatic collection is off, so this thread is the only one that
+    can run a cyclic finalizer: once as it starts, and after every handler returns (construction included), before
+    the reply is sent and before waiters are released.  ``after_collect`` runs on this same thread after each of
+    those collections.
+    """
+
+    def __init__(self, name, handler, channel, collect=False, after_collect=None):
         self.name = name
         self.handler = handler
         self.channel = channel
+        self.collect = collect
+        self.after_collect = after_collect
         self.queue = queue.Queue()
         self.busy = False
         self.idle = threading.Event()
@@ -308,6 +326,10 @@ class Lane(object):
         self.queue.put((rid, op, request))
 
     def run(self):
+        if self.collect:
+            gc.collect()
+            if self.after_collect is not None:
+                self.after_collect()
         while True:
             item = self.queue.get()
             rid, op, request = item
@@ -316,10 +338,18 @@ class Lane(object):
                 reply = {"id": rid, "ok": True, "result": result}
             except BaseException as exc:  # noqa: BLE001 - SystemExit and KeyboardInterrupt are outcomes here
                 reply = {"id": rid, "ok": False, "error": describe_error(exc)}
+            if self.collect:
+                # The handler has returned, so its raw result is gone and only the JSON reply remains.
+                gc.collect()
+                if self.after_collect is not None:
+                    self.after_collect()
             self.busy = False
-            self.idle.set()
-            if rid is not None:
-                self.channel.send(reply)
+            try:
+                if rid is not None:
+                    self.channel.send(reply)
+            finally:
+                # Waiters (construction) observe the reply only after it has been written.
+                self.idle.set()
 
 
 class Host(object):
@@ -332,6 +362,7 @@ class Host(object):
         self.world_active = False
         self.exit_requested = None
         self.closed = False
+        self.gc_reenabled = 0
         self.world = None
         self.control = None
 
@@ -339,16 +370,20 @@ class Host(object):
     def init(self, request):
         package_dir, entry = request.get("package_dir"), request.get("entry")
         kwargs = request.get("kwargs") or {}
-        stop, readback = request.get("stop"), request.get("readback") or {}
+        # None means omitted.  Do not coerce a missing read-back to {}: that would hide a one-sided declaration.
+        stop, readback = request.get("stop"), request.get("readback")
         if request.get("protocol") != PROTOCOL:
             raise Refused("invalid", "protocol %r is not %r" % (request.get("protocol"), PROTOCOL))
         if not isinstance(package_dir, str) or not os.path.isdir(package_dir):
             raise Refused("invalid", "the package directory does not exist")
         if not isinstance(entry, str) or not entry.startswith(".") or ":" not in entry:
             raise Refused("invalid", "the entry must be a package-relative '.module:attribute'")
-        if not isinstance(readback, dict) or not valid_path(stop) or not valid_path(readback.get("path")) or (
+        if stop is None and readback is None:
+            pass
+        elif stop is None or readback is None or not isinstance(readback, dict) or not valid_path(stop) \
+                or not valid_path(readback.get("path")) or (
                 readback.get("field") is not None and not valid_path(readback.get("field"))):
-            raise Refused("invalid", "the stop and read-back must be public attribute paths")
+            raise Refused("invalid", "the stop and read-back must both be public attribute paths, or both be absent")
         if not isinstance(kwargs, dict):
             raise Refused("invalid", "kwargs must be an object")
         self.apply_guard()
@@ -367,11 +402,22 @@ class Host(object):
         env = target(**kwargs)
         if env is None:
             raise Refused("invalid", "the entry returned None, not an environment")
-        self.env = env
+        # Build the reply before publishing the environment.  A failure here drops the local on this thread
+        # and leaves the host without an environment, so the pipe reader never observes one.
+        result = {"protocol": PROTOCOL, "pid": os.getpid(), "python": list(sys.version_info[:3]),
+                  "action_space": describe_space(env.action_space),
+                  "observation_space": describe_space(env.observation_space)}
         self.config = {"stop": stop, "readback": readback}
-        return {"protocol": PROTOCOL, "pid": os.getpid(), "python": list(sys.version_info[:3]),
-                "action_space": describe_space(env.action_space),
-                "observation_space": describe_space(env.observation_space)}
+        self.env = env
+        return result
+
+    def _confine_collection(self):
+        """Disable automatic collection again when a world call turned it back on, and count that."""
+        if not gc.isenabled():
+            return
+        gc.disable()
+        with self.lock:
+            self.gc_reenabled += 1
 
     @staticmethod
     def apply_guard():
@@ -437,8 +483,12 @@ class Host(object):
                 if callable(close):
                     close()
             finally:
+                # The bound method holds the environment.  Drop both on this thread so the collection after
+                # this handler returns finalizes the environment here, not at shutdown on the pipe reader.
+                close = None
                 with self.lock:
                     self.closed = True
+                    self.env = None
             return {"closed": True}
         except (SystemExit, KeyboardInterrupt) as exc:
             with self.lock:
@@ -456,6 +506,8 @@ class Host(object):
         return active
 
     def control_call(self, op, request):
+        if not self.config or not self.config.get("stop"):
+            raise Refused("invalid", "this host declares no simulator stop")
         if op == "stop":
             return {"world_active": self.stop()}
         if op == "readback":
@@ -469,6 +521,12 @@ class Host(object):
         raise Refused("invalid", "unknown control call %r" % op)
 
     # -- serving ------------------------------------------------------------------------------------------------
+    def world_dispatch(self, op, request):
+        """World-lane entry: construction, then step, reset and close.  All of them run on this lane."""
+        if op == "init":
+            return self.init(request)
+        return self.world_call(op, request)
+
     def serve(self):
         first = self.channel.receive()
         if first is None:
@@ -477,13 +535,16 @@ class Host(object):
         if first.get("op") != "init":
             self.channel.send({"id": rid, "ok": False, "error": describe_error(Refused("invalid", "init first"))})
             return
-        try:
-            result = self.init(first)
-        except BaseException as exc:  # noqa: BLE001 - a failed construction (SystemExit included) is an outcome
-            self.channel.send({"id": rid, "ok": False, "error": describe_error(exc)})
+        # Start the world lane before the factory runs, and run the factory on it.  The pipe reader waits for
+        # that reply and does not keep the object the factory returned.
+        self.world = Lane("world", self.world_dispatch, self.channel, collect=True,
+                          after_collect=self._confine_collection)
+        self.world.submit(rid, "init", first)
+        self.world.idle.wait()
+        with self.lock:
+            built = self.env is not None
+        if not built:
             return
-        self.channel.send({"id": rid, "ok": True, "result": result})
-        self.world = Lane("world", self.world_call, self.channel)
         self.control = Lane("control", self.control_call, self.channel)
         while True:
             request = self.channel.receive()
@@ -510,7 +571,8 @@ class Host(object):
         elif op == "ping":
             with self.lock:
                 state = {"fenced": self.fenced, "world_active": self.world_active,
-                         "exit_requested": self.exit_requested, "closed": self.closed}
+                         "exit_requested": self.exit_requested, "closed": self.closed,
+                         "gc_enabled": gc.isenabled(), "gc_reenabled": self.gc_reenabled}
             self.channel.send({"id": rid, "ok": True, "result": state})
             return
         else:
@@ -524,8 +586,11 @@ class Host(object):
         lane.submit(rid, op, request)
 
     def orphaned(self):
-        """The endpoint vanished without closing: stop the simulator, let a running call end, close; each bounded."""
-        if self.control is not None and not self.control.busy:
+        """The endpoint vanished without closing: stop when one is declared, let a running call end, close.
+
+        Each step is bounded.  A host with no stop does not invent one.
+        """
+        if self.config and self.config.get("stop") and self.control is not None and not self.control.busy:
             self.control.submit(None, "stop", {})
             self.control.idle.wait(ORPHAN_BOUND_S)
         if self.world is not None:
@@ -540,6 +605,9 @@ def _terminate(signum, frame):
 
 
 def main():
+    # The SDK owns this process.  Automatic collection stays off so a thread that only allocates (the pipe
+    # reader, the control lane, a thread the environment itself starts) cannot finalize the environment.
+    gc.disable()
     fds = os.environ.get(FDS_ENV, "")
     try:
         read_fd, write_fd = (int(item) for item in fds.split(","))

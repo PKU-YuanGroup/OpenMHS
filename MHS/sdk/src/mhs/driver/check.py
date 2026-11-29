@@ -2328,7 +2328,9 @@ def _g6(ctx: _Context, gate: Gate) -> None:
                        hardware_id=hardware_device_id(ctx.model),
                        recorded=ctx.records_native, has_prerequisites=ctx.prerequisites is not None,
                        sensed=_sensed_sources(ctx), stall=_stall_source(ctx), fresh=_fresh_source(ctx),
-                       hosted=bool(_hosted_api(ctx)))
+                       # HOST_FAIL_OPEN breaks a declared stop open.  A stop-less host is the software latch
+                       # and is not a stop path; a profile that names a stop is checked exactly as before.
+                       hosted=_hosted_declares_stop(ctx))
     try:
         findings = run.run()
     except KeyboardInterrupt:
@@ -2599,6 +2601,25 @@ def _hosted_api(ctx: _Context) -> frozenset[str]:
     return ProcessHost.HOST_API
 
 
+def _hosted_declares_stop(ctx: _Context) -> bool:
+    """True when the gate's backend is an isolated host whose profile names a non-empty stop.
+
+    ``HOST_FAIL_OPEN`` runs only then.  A stop-less host (no ``stop`` key, or ``stop`` null) is the software
+    latch: subjecting it to the stop-path filter would demand a confirmation the environment does not have.
+    An empty string is not a stop-less profile; definition rejects it, and this stays false so it is not
+    treated as a confirmed stop either.
+    """
+    # A behaviour-only context (the coherence stand-in) has no driver class.  Missing attributes are "no stop".
+    cls = getattr(ctx, "cls", None)
+    configs = getattr(cls, "process_by_backend", None) if cls is not None else None
+    backend = getattr(ctx, "backend", None)
+    if not isinstance(configs, Mapping) or backend not in configs:
+        return False
+    config = configs.get(ctx.backend)
+    stop = config.get("stop") if isinstance(config, Mapping) else None
+    return isinstance(stop, str) and bool(stop)
+
+
 def _g7_host_paths(ctx: _Context, gate: Gate, symbol: str, surface: Any) -> None:
     """The declared stop and read-back of every isolated-process backend name upstream members (``HOST_PATH``).
 
@@ -2614,12 +2635,19 @@ def _g7_host_paths(ctx: _Context, gate: Gate, symbol: str, surface: Any) -> None
         config = configs.get(backend)
         if not isinstance(config, Mapping):
             continue   # G3 reports the declaration
+        # Neither path declared: the stop-less host.  There is nothing to look up.  A profile that names a
+        # stop is checked below exactly as before.  An empty string is a declared path, not an omission.
+        if "stop" not in config and "readback" not in config:
+            continue
         readback = config.get("readback") if isinstance(config.get("readback"), Mapping) else {}
         for label, path, whole in (("stop", config.get("stop"), True), ("readback.path", readback.get("path"), True),
                                    ("readback.field", readback.get("field"), False)):
-            if not isinstance(path, str) or not path:
+            if path is None:
                 continue
             where = f"process_by_backend[{backend!r}].{label} {path!r}"
+            if not isinstance(path, str) or not path:
+                gate.error("HOST_PATH", f"{where} is not a public attribute path", "driver.py")
+                continue
             parts = path.split(".")
             first, rest = (parts[0], parts[1:]) if whole else (None, parts)
             if first is not None and first not in surface.names:

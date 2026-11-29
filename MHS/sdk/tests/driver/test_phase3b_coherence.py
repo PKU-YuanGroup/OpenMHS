@@ -58,10 +58,11 @@ class _Gate:
         self.skipped = reason
 
 
-def _context():
+def _context(cls=None):
     model = types.SimpleNamespace(mode="simulated", device_id="coherence")
     return types.SimpleNamespace(g3_ok=True, endpoint=object(), model=model, hardware_endpoint=None, fixtures=None,
-                                 example_overlay=None, records_native=True, prerequisites=None)
+                                 example_overlay=None, records_native=True, prerequisites=None,
+                                 backend="sim", cls=cls)
 
 
 class G6HandsBothSources(unittest.TestCase):
@@ -69,19 +70,30 @@ class G6HandsBothSources(unittest.TestCase):
         sensed = {"/pose": ("header.stamp", 2, "pose.position.z")}
         stall = ("/get_model_list", "header.stamp")
         fresh = ("/world/w/stats", "paused", True)
+        class _NamedStop:
+            process_by_backend = {"sim": {"stop": "link.pause"}}
+
+        class _StopLess:
+            process_by_backend = {"sim": {"mode": "isolated_process_v1"}}
+
         with mock.patch.object(behaviour_module, "BehaviourRun", _Recorder), \
                 mock.patch.object(gate_check, "_sensed_sources", lambda ctx: sensed), \
                 mock.patch.object(gate_check, "_stall_source", lambda ctx: stall), \
                 mock.patch.object(gate_check, "_fresh_source", lambda ctx: fresh), \
                 mock.patch.object(gate_check, "_hosted_api", lambda ctx: frozenset({"step"})):
             gate = _Gate()
+            gate_check._g6(_context(_NamedStop), gate)
+            self.assertIsNone(gate.skipped)
+            self.assertIs(_Recorder.seen.get("sensed"), sensed)
+            self.assertIs(_Recorder.seen.get("stall"), stall)
+            # R-V4-10 and R-V4-13 (integrator v4, the four later inputs): the fresh read-back and the hosted flag too.
+            # The flag is the declared stop, not merely "this backend is a host": a stop-less host stays false.
+            self.assertIs(_Recorder.seen.get("fresh"), fresh)
+            self.assertIs(_Recorder.seen.get("hosted"), True)
+            gate_check._g6(_context(_StopLess), gate)
+            self.assertIs(_Recorder.seen.get("hosted"), False)
             gate_check._g6(_context(), gate)
-        self.assertIsNone(gate.skipped)
-        self.assertIs(_Recorder.seen.get("sensed"), sensed)
-        self.assertIs(_Recorder.seen.get("stall"), stall)
-        # R-V4-10 and R-V4-13 (integrator v4, the four later inputs): the fresh read-back and the hosted flag too
-        self.assertIs(_Recorder.seen.get("fresh"), fresh)
-        self.assertIs(_Recorder.seen.get("hosted"), True)
+            self.assertIs(_Recorder.seen.get("hosted"), False)
 
     def test_the_stall_source_reads_only_a_ros_stall_read_back(self):
         readback = {"service": "/get_model_list", "type": "gazebo_msgs/srv/GetModelList",

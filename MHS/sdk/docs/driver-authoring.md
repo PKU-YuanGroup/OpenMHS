@@ -239,6 +239,10 @@ and the real simulator have different fidelity. Entries override the derived def
 mapping for that backend; an omitted entry retains existing behavior. Keep engine, timing, determinism and gaps accurate
 for the backend actually opened. A `native` class name documents provenance; it does not create a simulator factory.
 Use a real `backends["sim"]` factory, a supported environment registration, or an explicitly supplied environment.
+An environment that renders with OpenGL or EGL, or that keeps a native client, runs in the host process
+(`isolated_process_v1`, [sim-host.md](sim-host.md)): the endpoint's command workers are not the thread those objects
+belong to. A backend with no native stop omits `stop` and `readback`; the e-stop is the software latch and the
+manifest says `software`. A backend that names a stop still needs the read-back that confirms it.
 ROS live simulation instead uses the operator's [explicit deployment configuration](ros-driver.md#explicit-simulation-deployments).
 
 A command table cannot reproduce bytes the upstream assembles at run time, and gate G7 cannot find them in the clone: it takes

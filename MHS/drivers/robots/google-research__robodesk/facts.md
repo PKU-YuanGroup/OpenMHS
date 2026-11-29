@@ -46,11 +46,15 @@ fake image is 4 x 4 x 3 instead of the upstream 64 x 64 x 3 default, that the ob
 placeholders, and that the fake was never compared with upstream.
 
 The `sim` backend publishes its own contract through `fidelity_by_backend = {"sim": {...}}`: F1
-`mujoco:robodesk/assets/desk.xml`, the real upstream `RoboDesk` built by the lazy factory with the constructor
-defaults (robodesk/robodesk.py:19-20), the same statistical determinism and no seed control (the bridge's seed does
-not steer the environment, robodesk/robodesk.py:207-229), and gaps for the missing seed control, checkpoint and
-wall-clock pacing, the defaults-only construction, the dm_control Camera/Pillow rendering path
-(robodesk/robodesk.py:114-133) and the unchanged qpos_objects-from-qvel observation (robodesk/robodesk.py:385).
+`mujoco:robodesk/assets/desk.xml`, the real upstream `RoboDesk` built by `.host:make_env` inside the isolated
+simulator host (`isolated_process_v1`, no `stop` and no `readback`) with the constructor defaults
+(robodesk/robodesk.py:19-20). The endpoint does not import `robodesk`. Every step and reset builds a dm_control
+render context (robodesk/robodesk.py:114-133, :242, :380-381) whose finalizer is thread-bound, which is why the
+environment runs in the host. `step` and `reset` have no pause and no stop (robodesk/robodesk.py:168-197,
+:207-229), so the e-stop is the software latch. Determinism stays statistical with no seed control (the bridge's
+seed does not steer the environment, robodesk/robodesk.py:207-229). The gaps also cover the missing checkpoint and
+wall-clock pacing, the defaults-only construction, the Pillow `Image.ANTIALIAS` resize
+(robodesk/robodesk.py:129-131) and the unchanged qpos_objects-from-qvel observation (robodesk/robodesk.py:385).
 The real backend also requires Pillow for the undeclared `PIL.Image` import (robodesk/robodesk.py:13,
 setup.py:29), with the `Image.ANTIALIAS` API used by the upstream resize (robodesk/robodesk.py:129-131).
 

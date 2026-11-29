@@ -4672,9 +4672,15 @@ class MHSServer:
         device then reports ``SAFE_STATE_UNREACHED`` (``no_stop_path``) instead
         of an e-stop "engaged" that called nothing (4d r2 verifier blocker) --
         and one added after start-up is called.
+
+        A stop-less isolated host has exactly one stop, the software latch,
+        even when its bridge method overrides ``Bridge.estop``.  Calling that
+        method would record ``engaged`` for a stop the environment does not have.
         """
         bridge = device.bridge
         if bridge is None:
+            return None
+        if _stop_less_isolated_host(bridge):
             return None
         if _bridge_overrides_estop(bridge):
             return "bridge"
@@ -4903,7 +4909,8 @@ class MHSServer:
         """Run the stop path once in a daemon worker (caller holds ``self._lock``)."""
         attempt = _EstopAttempt()
         state = self._estop_state.setdefault(device.device_id, {})
-        if _estop_terminal(device) is not None:
+        stop_less = _stop_less_isolated_host(device.bridge)
+        if not stop_less and _estop_terminal(device) is not None:
             # CORE-087: once this endpoint starts the stop path of a device
             # whose e-stop is declared terminal, no reset of this endpoint
             # undoes it (set before any bridge I/O of the attempt).
@@ -4925,7 +4932,7 @@ class MHSServer:
         # stop not confirmed, before that second run.  A device without a declared
         # re-enable keeps the single run.
         settle: list[Operation] = []
-        if _estop_reenable(device) is not None:
+        if not stop_less and _estop_reenable(device) is not None:
             settle = [operation for operation in self._operations.values()
                       if operation.device_id == device.device_id and not operation.done.is_set()
                       and not self._is_safe_state_action(device, operation.capability_id)
@@ -5028,9 +5035,14 @@ class MHSServer:
                 daemon=True,
             ).start()
             native_done.wait(self._estop_budget_ms(device) / 1000.0)
-        attempt.failed_actions = self._run_safe_state_actions(
-            device, skip=(_MOTION_ESTOP,) if path == "capability" else (), shared=attempt.shared_stops,
-        )
+        # A stop-less host's e-stop runs no capability.  safe_state.achieved_by on a hand-built manifest
+        # would otherwise reset or step the simulator during a software latch.
+        if _stop_less_isolated_host(bridge):
+            attempt.failed_actions = []
+        else:
+            attempt.failed_actions = self._run_safe_state_actions(
+                device, skip=(_MOTION_ESTOP,) if path == "capability" else (), shared=attempt.shared_stops,
+            )
         native_done.wait()
         with self._lock:
             restoring = device.device_id in self._restore_admissions
@@ -9562,6 +9574,49 @@ def _estop_deadline_ms(value: Any, default_ms: int) -> int:
 def _bridge_overrides_estop(bridge: Any) -> bool:
     """True when ``bridge.estop`` is more than the base class's no-op default."""
     return _bridge_overrides(bridge, "estop")
+
+
+def _stop_less_isolated_host(bridge: Any) -> bool:
+    """True when ``bridge`` is a stop-less isolated simulator host, or wraps one.
+
+    That host's only stop is the endpoint software latch.  An e-stop then calls
+    neither ``bridge.estop`` nor a capability.  A profile that names a stop is
+    left on the path it already had.  The inner bridge is read from the instance
+    dictionary, so this never opens a host.
+    """
+    current = bridge
+    seen: set[int] = set()
+    for _ in range(4):
+        if current is None or id(current) in seen:
+            return False
+        seen.add(id(current))
+        process = getattr(current, "_process", None)
+        has_stop = getattr(process, "has_stop", None) if process is not None else None
+        if has_stop is True:
+            return False
+        if has_stop is False:
+            return True
+        stored = getattr(current, "__dict__", None)
+        inner = stored.get("_inner_bridge") if isinstance(stored, dict) else None
+        if inner is not None:
+            current = inner
+            continue
+        return _class_profile_stop_less(current)
+    return False
+
+
+def _class_profile_stop_less(obj: Any) -> bool:
+    """The class's selected ``process_by_backend`` entry omits both stop and read-back."""
+    configs = getattr(type(obj), "process_by_backend", None)
+    backend = getattr(obj, "backend", None)
+    if not isinstance(configs, Mapping) or not isinstance(backend, str):
+        return False
+    config = configs.get(backend)
+    if not isinstance(config, Mapping) or config.get("mode") != "isolated_process_v1":
+        return False
+    stop_named = "stop" in config and config.get("stop") is not None
+    readback_named = "readback" in config and config.get("readback") is not None
+    return not stop_named and not readback_named
 
 
 def _bridge_overrides(bridge: Any, name: str) -> bool:

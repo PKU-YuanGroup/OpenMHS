@@ -1794,7 +1794,9 @@ class GymnasiumDriver(_SimDriver):
     #: dm_env / dm_control composer environments (``dm_env_v1``, :mod:`mhs.bridge.dm_env_adapter`), per backend.
     dm_env_by_backend: Mapping[str, Mapping[str, Any]] = {}
     #: Environments built and driven in a child process the endpoint owns (``isolated_process_v1``,
-    #: :mod:`mhs.bridge.sim_host`), per backend; the backend's ``backends`` entry runs in that process only.
+    #: :mod:`mhs.bridge.sim_host`), per backend.  The profile names a simulator stop and its read-back, or omits
+    #: both when the environment has no native stop (the e-stop is then the software latch).  The backend's
+    #: ``backends`` entry runs in that process only.
     process_by_backend: Mapping[str, Mapping[str, Any]] = {}
     #: An environment that a factory function of the clone builds from a class outside the clone: ``native`` names the
     #: function, this ``{"returns": "package.module.Class", "ref": "path:LINE-END"}`` names the class it returns and
@@ -1859,6 +1861,82 @@ class GymnasiumDriver(_SimDriver):
                 model.param("tick").field = Field("integer", description=(
                     "Verified physics ticks since reset; a lower bound after a timing fault. "
                     "Per-command completed ticks and duration are in receipt timing notes."))
+        cls._refuse_extra_stops_on_a_stop_less_host(model, instance, problems)
+
+    @classmethod
+    def _stop_less_profile(cls, instance: Any) -> Mapping[str, Any] | None:
+        """The selected backend's ``isolated_process_v1`` entry when it names neither stop nor read-back."""
+        backend = getattr(instance, "backend", None) if instance is not None else None
+        configs = getattr(cls, "process_by_backend", None)
+        if not isinstance(configs, Mapping) or not isinstance(backend, str):
+            return None
+        config = configs.get(backend)
+        if not isinstance(config, Mapping) or config.get("mode") != "isolated_process_v1":
+            return None
+        # The same rule as ProcessProfile: a present non-None value is a declared path, including "".
+        if ("stop" in config and config.get("stop") is not None) or (
+                "readback" in config and config.get("readback") is not None):
+            return None
+        return config
+
+    @classmethod
+    def _refuse_extra_stops_on_a_stop_less_host(cls, model: _model.DriverModel, instance: Any,
+                                                problems: list[str]) -> None:
+        """A stop-less host has one stop, the software latch.  Anything else is a definition error.
+
+        Runs after the backend open, and also when that open failed: the class attributes are the
+        declaration, and a host that cannot be imported must still not publish another stop.  A profile
+        that names a stop is left to the checks it already had.  ``estop_latency_ms`` is a budget, and
+        the ``safe_state`` sentence is the description of the latch; neither is another stop.
+        """
+        if cls._stop_less_profile(instance) is None:
+            return
+        where = (f"{cls.__qualname__}: a stop-less isolated host has exactly one stop, the software latch")
+        safe_state: set[str] = set()
+        reenable: set[str] = set()
+        declared = getattr(cls, "actions", None) or {}
+        if isinstance(declared, Mapping):
+            for capability_id, action in declared.items():
+                if not isinstance(action, Action):
+                    continue
+                if action.safe_state:
+                    safe_state.add(str(capability_id))
+                if action.reenable:
+                    reenable.add(str(capability_id))
+                if str(capability_id) in ("cap.motion.estop.v1", "cap.motion.stop.v1"):
+                    problems.append(f"{where}; {capability_id} is a stop class, and the server would call it "
+                                    "during an e-stop")
+        for binding in model.bindings:
+            if binding.safe_state:
+                safe_state.add(binding.capability_id)
+            if binding.reenable:
+                reenable.add(binding.capability_id)
+            if binding.capability_id in ("cap.motion.estop.v1", "cap.motion.stop.v1"):
+                problems.append(f"{where}; {binding.capability_id} is a stop class, and the server would call it "
+                                "during an e-stop")
+        for capability_id in sorted(safe_state):
+            problems.append(f"{where}; {capability_id} declares safe_state=True, which publishes "
+                            "safe_state.achieved_by and the server would run that capability during an e-stop")
+        for capability_id in sorted(reenable):
+            problems.append(f"{where}; {capability_id} declares reenable=True, which the server runs as another "
+                            "stop after the commands in flight settle")
+        if model.estop_physical_ref:
+            problems.append(f"{where}; estop_physical_ref {model.estop_physical_ref!r} publishes "
+                            "safety.estop.kind 'both'")
+        if getattr(cls, "safety_bindings", None):
+            problems.append(f"{where}; safety_bindings names a stop or a confirmation the software latch "
+                            "does not perform")
+        if model.estop_terminal is not None:
+            problems.append(f"{where}; estop_terminal claims a native stop a reset cannot undo")
+        confirmation = model.estop_confirmation
+        if confirmation is None:
+            confirmation = getattr(cls, "estop_confirmation", None)
+        if confirmation is not None:
+            problems.append(f"{where}; estop_confirmation claims a sensed confirmation of a stop this "
+                            "environment does not have")
+        if model.estop is not None:
+            problems.append(f"{where}; a native stop {model.estop.native!r} is declared, and the server would "
+                            "call it during an e-stop")
 
     @classmethod
     def _timing_configs(cls) -> Mapping[str, Mapping[str, Any]]:

@@ -42,7 +42,8 @@ state after a newer attempt or close recorded a failure.  A ``process`` profile 
 :mod:`mhs.bridge.sim_host`) drives an environment built in a child process the
 endpoint owns: exits inside the environment end only that process, every call
 is bounded, and the e-stop is the declared simulator stop confirmed by its
-declared read-back, or an unreached safe state.  A ``dm_env`` profile (``dm_env_v1``,
+declared read-back, or, when the profile names no stop, the software latch.
+A ``dm_env`` profile (``dm_env_v1``,
 :mod:`mhs.bridge.dm_env_adapter`) maps dm_env ``TimeStep`` results; a TimeStep
 that reaches the tuple path without it is refused, never misread.
 
@@ -1004,7 +1005,10 @@ class GymnasiumBridge(Bridge):
 
     @property
     def estop_native(self) -> str | None:
-        """The declared stop of a simulator host or an asynchronous environment (``None``: software latch only)."""
+        """The declared stop of a simulator host or an asynchronous environment (``None``: software latch only).
+
+        A stop-less host returns None and does not fall through to another profile: the manifest says ``software``.
+        """
         if self._process is not None:
             return self._process.stop
         return self._async.remote_stop if self._async is not None else None
@@ -1407,18 +1411,23 @@ class GymnasiumBridge(Bridge):
         self._admitted.context = context
         if context.cancelled() or capability_id in _EFFECT_CALLS:
             self._raise_world_fence("cancelled before the environment call")
-        self._ensure_env()
-        if self._checkpoint_fault and capability_id in {"cap.world.step.v1", "cap.world.reset.v1", "cap.world.seed.v1"}:
-            raise make_mhs_error("MHS.DEVICE.FAULTED", self._checkpoint_fault, {"retryable": False})
+        # A step whose host died mid-call is already an unknown outcome.  Checking that before
+        # _ensure_env keeps a dead host from answering the next step as NOT_READY, which would
+        # read as a call that was never sent.  The recorded fault asks for a world reset.
         if capability_id == "cap.world.step.v1":
             if self._async_fault:
                 raise make_mhs_error("MHS.DEVICE.PRECONDITION_UNMET",
                                      f"{self._async_fault}; reset the environment first",
                                      {"retryable": False, "details": {"owned": self._owned_loop.owned()}})
             if self._host_fault:
+                owned = self._host.world_owned() if self._host is not None else None
                 raise make_mhs_error("MHS.DEVICE.PRECONDITION_UNMET",
                                      f"{self._host_fault}; reset the environment first",
-                                     {"retryable": False, "details": {"owned": self._host.world_owned()}})
+                                     {"retryable": False, "details": {"owned": owned}})
+        self._ensure_env()
+        if self._checkpoint_fault and capability_id in {"cap.world.step.v1", "cap.world.reset.v1", "cap.world.seed.v1"}:
+            raise make_mhs_error("MHS.DEVICE.FAULTED", self._checkpoint_fault, {"retryable": False})
+        if capability_id == "cap.world.step.v1":
             return self._step(args, context)
         if capability_id == "cap.world.reset.v1":
             return self._reset_call(args, context)
@@ -2072,7 +2081,10 @@ class GymnasiumBridge(Bridge):
         try:
             if self._owned_loop is not None:
                 return self._estop_owned()
-            if self._host is not None:
+            # A stop-less host has no simulator stop.  The server sees that host
+            # (_stop_less_isolated_host) and does not call this method: the receipt is the software latch.
+            # A direct caller still latches and, when nothing native is in flight, reports the idle safe state.
+            if self._host is not None and self._process is not None and self._process.stop is not None:
                 return self._estop_hosted()
             return self.safe_state(ctx)
         finally:

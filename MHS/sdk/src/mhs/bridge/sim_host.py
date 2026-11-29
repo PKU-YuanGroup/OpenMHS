@@ -28,16 +28,30 @@ the SDK; they prove nothing about the simulator.  What the SDK guarantees:
 * Bounded calls.  Every request waits at most its declared bound.  A world call that outlives its bound is never
   cancelled: its outcome is ``unknown``, it stays *owned* (new world calls are refused ``MHS.DEVICE.BUSY``, the safety
   status is unachieved, safety reset is refused) until the child answers; the late answer is recorded, never applied.
-* Fail-closed e-stop (:meth:`ProcessHost.stop`, used by :class:`mhs.bridge.gymnasium.GymnasiumBridge`).  The endpoint
-  latches first; the host is fenced before the stop request is written (no world call is sent after it, and the
-  child refuses one it receives after it); the stop runs in the child; a world call that was in flight is waited for
-  and the stop is sent again; then the read-back must return exactly the declared value.  Anything else (a dead,
-  broken or unresponsive host, a stop or read-back that raises or times out, another value) is an unreached safe
-  state: the latch stays and the endpoint retries.
-* Close sends the stop, waits for a world call in flight, closes the environment in the child, closes the request
-  pipe and waits for the child to exit, each bounded; a child that does not exit is sent SIGTERM and then its process
-  group SIGKILL, and the outcome says so (``unsettled``): processes the environment launched outside that group can
-  survive it.
+* Fail-closed e-stop when the profile names a stop (:meth:`ProcessHost.stop`, used by
+  :class:`mhs.bridge.gymnasium.GymnasiumBridge`).  The endpoint latches first; the host is fenced before the stop
+  request is written (no world call is sent after it, and the child refuses one it receives after it); the stop runs
+  in the child; a world call that was in flight is waited for and the stop is sent again; then the read-back must
+  return exactly the declared value.  Anything else (a dead, broken or unresponsive host, a stop or read-back that
+  raises or times out, another value) is an unreached safe state: the latch stays and the endpoint retries.
+* Software e-stop when the profile omits both ``stop`` and ``readback``.  An environment with no native stop is still
+  served in the child (its objects are created, used, converted to JSON and finalized on the child's world thread).
+  The e-stop is the endpoint's software latch, the same one an in-process bridge uses: no step, reset or seed is
+  accepted until the safety reset, and the last observation stays readable.  The manifest says ``software``.  Ending
+  the child is not that stop and is not reported as a safe state the environment does not implement.
+* Close, when a stop is declared, sends the stop, waits for a world call in flight, closes the environment in the
+  child, closes the request pipe and waits for the child to exit, each bounded.  Without a stop it closes the
+  environment and waits for the child to exit; it does not invent a stop.  A child that does not exit is sent
+  SIGTERM and then its process group SIGKILL, and the outcome says so (``unsettled``): processes the environment
+  launched outside that group can survive it.  ``settled`` means the declared stop was confirmed when there is one,
+  ``env.close()`` returned, and the child exited by itself.
+* Finalizers.  The environment is built on the child's world thread, the same thread that later steps, resets,
+  closes and collects.  The child turns automatic garbage collection off and calls ``gc.collect()`` only on that
+  thread, once when the thread starts and after each world call's result is JSON (construction included) and before
+  that result is sent.  No other SDK thread of the child collects or keeps the environment, so a cyclic finalizer of
+  an object the factory created runs on the thread that created it.  A thread the environment starts itself, or a
+  call it makes to ``gc.collect()`` or ``gc.enable()``, is outside this.  When a world call leaves automatic
+  collection enabled, the child disables it again and the parent reads the count as ``gc_reenabled`` on ping.
 
 Standard library only; POSIX (descriptor passing, sessions, process-group signals).  ``MHS_SIM_HOST_PYTHON`` (an
 absolute path) selects the child's interpreter, for a simulator whose Python is not the endpoint's (ROS Noetic: 3.8);
@@ -171,21 +185,31 @@ def _path(value: Any, name: str) -> str:
     return value
 
 
+def _named(config: Mapping[str, Any], key: str) -> bool:
+    """True when ``key`` is present and not None.  An empty string counts as named and is then rejected."""
+    return key in config and config[key] is not None
+
+
 @dataclass(frozen=True)
 class ProcessProfile:
-    """A resolved ``isolated_process_v1`` declaration (see the module docstring)."""
+    """A resolved ``isolated_process_v1`` declaration (see the module docstring).
+
+    ``stop is None`` is the stop-less form: the environment has no native stop, both ``stop`` and ``readback`` were
+    omitted, and the e-stop is the software latch.  A profile that names either one has to name both, and is checked
+    exactly as before.
+    """
 
     reset_kwargs: tuple[str, ...]
     start_timeout_s: float
     step_timeout_s: float
     reset_timeout_s: float
     close_timeout_s: float
-    stop: str
-    readback_path: str
+    stop: str | None
+    readback_path: str | None
     readback_field: str | None
     readback_equals: Any
-    stop_timeout_s: float
-    settle_timeout_s: float
+    stop_timeout_s: float | None
+    settle_timeout_s: float | None
     source_refs: tuple[str, ...] = ()
 
     @classmethod
@@ -204,6 +228,29 @@ class ProcessProfile:
                 or any(name not in _RESET_KWARGS for name in kwargs)):
             raise ProcessProfileError("reset_kwargs must list the distinct native reset keywords (a subset of "
                                       "['seed', 'options'])")
+        refs = config.get("source_refs", ())
+        if not isinstance(refs, (list, tuple)) or len(refs) > 20 or any(
+                not isinstance(ref, str) or not ref or len(ref) > 500 for ref in refs):
+            raise ProcessProfileError("source_refs must be bounded strings; citations do not validate the backend")
+        common = dict(
+            reset_kwargs=tuple(kwargs),
+            start_timeout_s=_bound(config, "start_timeout_s", 0.1, 3600.0),
+            step_timeout_s=_bound(config, "step_timeout_s", 0.001, 600.0),
+            reset_timeout_s=_bound(config, "reset_timeout_s", 0.001, 3600.0),
+            close_timeout_s=_bound(config, "close_timeout_s", 0.001, 600.0),
+            source_refs=tuple(refs),
+        )
+        stop_named, readback_named = _named(config, "stop"), _named(config, "readback")
+        if not stop_named and not readback_named:
+            # Empty string is named, so it cannot take this branch and hide a declared stop.
+            if "stop_timeout_s" in config or "settle_timeout_s" in config:
+                raise ProcessProfileError("stop_timeout_s and settle_timeout_s belong to a profile that names a stop; "
+                                          "an environment with no native stop omits them with stop and readback")
+            return cls(stop=None, readback_path=None, readback_field=None, readback_equals=None,
+                       stop_timeout_s=None, settle_timeout_s=None, **common)
+        if not stop_named or not readback_named:
+            raise ProcessProfileError("stop and readback are declared together, or neither is: an environment with "
+                                      "no native stop omits both, and the e-stop is then the software latch")
         stop = _path(config.get("stop"), "stop")
         readback = config.get("readback")
         if not isinstance(readback, Mapping) or set(readback) - {"path", "field", "equals"} \
@@ -224,56 +271,77 @@ class ProcessProfile:
         equals = readback.get("equals")
         if isinstance(equals, float) or not isinstance(equals, (bool, int, str)):
             raise ProcessProfileError("readback.equals must be a boolean, an integer or a string (compared exactly)")
-        refs = config.get("source_refs", ())
-        if not isinstance(refs, (list, tuple)) or len(refs) > 20 or any(
-                not isinstance(ref, str) or not ref or len(ref) > 500 for ref in refs):
-            raise ProcessProfileError("source_refs must be bounded strings; citations do not validate the backend")
         return cls(
-            reset_kwargs=tuple(kwargs),
-            start_timeout_s=_bound(config, "start_timeout_s", 0.1, 3600.0),
-            step_timeout_s=_bound(config, "step_timeout_s", 0.001, 600.0),
-            reset_timeout_s=_bound(config, "reset_timeout_s", 0.001, 3600.0),
-            close_timeout_s=_bound(config, "close_timeout_s", 0.001, 600.0),
             stop=stop, readback_path=path, readback_field=field, readback_equals=equals,
             stop_timeout_s=_bound(config, "stop_timeout_s", 0.001, 60.0),
             settle_timeout_s=_bound(config, "settle_timeout_s", 0.0, 600.0),
-            source_refs=tuple(refs),
+            **common,
         )
+
+    @property
+    def has_stop(self) -> bool:
+        """True when this profile names a simulator stop (the stop-less form has none)."""
+        return self.stop is not None
 
     def confirms(self, value: Any) -> bool:
         """True only for exactly the declared value (``True`` is not ``1``; ``1`` is not ``True``)."""
+        if self.stop is None:
+            return False
         expected = self.readback_equals
         return type(value) is type(expected) and value == expected
 
     @property
     def readback_label(self) -> str:
+        if not self.readback_path:
+            return ""
         return f"{self.readback_path}(){'.' + self.readback_field if self.readback_field else ''}"
 
     def descriptor(self) -> dict[str, Any]:
-        return {"mode": PROCESS_MODE, "reset_kwargs": list(self.reset_kwargs),
-                "start_timeout_s": self.start_timeout_s, "step_timeout_s": self.step_timeout_s,
-                "reset_timeout_s": self.reset_timeout_s, "close_timeout_s": self.close_timeout_s,
-                "stop": self.stop, "readback": {"path": self.readback_path, "field": self.readback_field,
-                                                "equals": self.readback_equals},
-                "stop_timeout_s": self.stop_timeout_s, "settle_timeout_s": self.settle_timeout_s,
-                "source_refs": list(self.source_refs)}
+        out: dict[str, Any] = {"mode": PROCESS_MODE, "reset_kwargs": list(self.reset_kwargs),
+                               "start_timeout_s": self.start_timeout_s, "step_timeout_s": self.step_timeout_s,
+                               "reset_timeout_s": self.reset_timeout_s, "close_timeout_s": self.close_timeout_s,
+                               "source_refs": list(self.source_refs)}
+        if self.stop is None:
+            out.update({"stop": None, "readback": None, "stop_timeout_s": None, "settle_timeout_s": None,
+                        "estop": "software"})
+            return out
+        out.update({"stop": self.stop, "readback": {"path": self.readback_path, "field": self.readback_field,
+                                                    "equals": self.readback_equals},
+                    "stop_timeout_s": self.stop_timeout_s, "settle_timeout_s": self.settle_timeout_s})
+        return out
 
     def notes(self) -> list[str]:
         """Operating notes for the manifest profile (plain sentences, no claim beyond the declaration)."""
-        out = [f"Isolated simulator host ({PROCESS_MODE}): the environment is built and driven in a child process "
-               f"that this endpoint starts and owns (construction bound {self.start_timeout_s:g} s); an exit, "
-               "KeyboardInterrupt or global ROS shutdown inside the environment ends a call in that process, never "
-               f"the endpoint. Local bounds step {self.step_timeout_s:g} s, reset {self.reset_timeout_s:g} s, close "
-               f"{self.close_timeout_s:g} s. A call that exceeds its bound is not cancelled: its outcome is unknown, "
-               "it stays owned, new world calls and safety reset are refused until it settles, and an explicit world "
-               "reset is required afterwards.",
-               f"E-stop: the endpoint latches and fences the host, then {self.stop} runs in the host (bound "
-               f"{self.stop_timeout_s:g} s); a world call in flight must end within {self.settle_timeout_s:g} s and "
-               f"the stop is sent again; the stop is confirmed only when {self.readback_label} returns "
-               f"{self.readback_equals!r}. A dead or unresponsive host, a failed or late stop or read-back, or another "
-               "value is an unreached safe state: the latch stays and the stop is retried.",
-               "Close sends the stop, closes the environment in the host and waits for the host to exit; a host that "
-               "does not exit is terminated, which can leave processes the environment launched running."]
+        bounds = (f"Isolated simulator host ({PROCESS_MODE}): the environment is built and driven in a child process "
+                  f"that this endpoint starts and owns (construction bound {self.start_timeout_s:g} s); an exit, "
+                  "KeyboardInterrupt or global ROS shutdown inside the environment ends a call in that process, never "
+                  f"the endpoint. Local bounds step {self.step_timeout_s:g} s, reset {self.reset_timeout_s:g} s, close "
+                  f"{self.close_timeout_s:g} s. A call that exceeds its bound is not cancelled: its outcome is unknown, "
+                  "it stays owned, new world calls and safety reset are refused until it settles, and an explicit world "
+                  "reset is required afterwards.")
+        if self.stop is None:
+            out = [bounds,
+                   "E-stop: this environment declares no simulator stop. The e-stop is the endpoint's software latch: "
+                   "no step, reset or seed is accepted until the safety reset, and the last observation stays readable. "
+                   "The manifest says software. Ending the host process is not the stop and is not reported as a safe "
+                   "state.",
+                   "Close closes the environment in the host and waits for the host to exit. It does not call a stop. "
+                   "A host that does not exit is terminated, which can leave processes the environment launched "
+                   "running. The outcome settled means env.close() returned and the host exited by itself."]
+        else:
+            out = [bounds,
+                   f"E-stop: the endpoint latches and fences the host, then {self.stop} runs in the host (bound "
+                   f"{self.stop_timeout_s:g} s); a world call in flight must end within {self.settle_timeout_s:g} s and "
+                   f"the stop is sent again; the stop is confirmed only when {self.readback_label} returns "
+                   f"{self.readback_equals!r}. A dead or unresponsive host, a failed or late stop or read-back, or "
+                   "another value is an unreached safe state: the latch stays and the stop is retried.",
+                   "Close sends the stop, closes the environment in the host and waits for the host to exit; a host "
+                   "that does not exit is terminated, which can leave processes the environment launched running."]
+        out.append("The host process turns automatic garbage collection off. The environment is built on the world "
+                   "thread, the same thread that calls step, reset and close, and that thread collects after each "
+                   "of those calls, including construction, once the result is JSON and before it is sent, so a "
+                   "finalizer runs on the thread that created the object. If a world call enables automatic "
+                   "collection, the host disables it again and counts that on ping as gc_reenabled.")
         if "seed" not in self.reset_kwargs:
             out.append("The native reset accepts no seed: no seed capability is served and no seeded determinism is "
                        "claimed.")
@@ -510,10 +578,14 @@ class ProcessHost:
                 self._state = "starting"
             try:
                 self._spawn()
+                if self.profile.stop is None:
+                    declared_stop, declared_readback = None, None
+                else:
+                    declared_stop = self.profile.stop
+                    declared_readback = {"path": self.profile.readback_path, "field": self.profile.readback_field}
                 result = self._roundtrip("init", {
                     "protocol": PROTOCOL, "package_dir": self.package_dir, "entry": self.entry,
-                    "kwargs": self.options, "stop": self.profile.stop,
-                    "readback": {"path": self.profile.readback_path, "field": self.profile.readback_field}},
+                    "kwargs": self.options, "stop": declared_stop, "readback": declared_readback},
                     lane="world", timeout_s=self.profile.start_timeout_s, starting=True)
                 if not isinstance(result, Mapping) or result.get("protocol") != PROTOCOL:
                     raise HostUnavailable("the simulator host answered with another protocol")
@@ -792,8 +864,15 @@ class ProcessHost:
         return result["result"]
 
     # -- the safety path --------------------------------------------------------------------------------------------
+    def _control_timeout(self) -> float:
+        """Bound of a control round trip.  A stop-less profile has no ``stop_timeout_s``; ping uses the close bound."""
+        timeout = self.profile.stop_timeout_s
+        return self.profile.close_timeout_s if timeout is None else timeout
+
     def stop(self) -> dict[str, Any]:
         """Fence the host, then run the declared stop in the child; ``{"world_active": bool}`` (bounded)."""
+        if self.profile.stop is None:
+            raise HostUnavailable("this simulator host declares no stop; the e-stop is the software latch")
         result = self._roundtrip("stop", {}, lane="control", timeout_s=self.profile.stop_timeout_s, fence=True)
         if not isinstance(result, Mapping) or not isinstance(result.get("world_active"), bool):
             raise HostUnavailable("the simulator host sent an invalid stop reply", sent=True)
@@ -801,6 +880,8 @@ class ProcessHost:
 
     def readback(self) -> Any:
         """The declared read-back value, read in the child (bounded); the caller compares it."""
+        if self.profile.stop is None:
+            raise HostUnavailable("this simulator host declares no read-back; the e-stop is the software latch")
         result = self._roundtrip("readback", {}, lane="control", timeout_s=self.profile.stop_timeout_s)
         if not isinstance(result, Mapping) or "value" not in result:
             raise HostUnavailable("the simulator host sent an invalid read-back reply", sent=True)
@@ -808,17 +889,20 @@ class ProcessHost:
 
     def unfence(self) -> None:
         """Lift the fence in the child and here (a safety reset; bounded)."""
-        self._roundtrip("unfence", {}, lane="control", timeout_s=self.profile.stop_timeout_s)
+        self._roundtrip("unfence", {}, lane="control", timeout_s=self._control_timeout())
         with self._cond:
             self._fenced = False
 
     def ping(self) -> dict[str, Any]:
-        result = self._roundtrip("ping", {}, lane="control", timeout_s=self.profile.stop_timeout_s)
+        result = self._roundtrip("ping", {}, lane="control", timeout_s=self._control_timeout())
         return dict(result) if isinstance(result, Mapping) else {}
 
     # -- close ------------------------------------------------------------------------------------------------------
     def close(self) -> str:
-        """Stop, close the environment, end the child; each bounded.  ``settled`` or ``unsettled: ...``; once."""
+        """Close the environment and end the child, each bounded.  ``settled`` or ``unsettled: ...``; once.
+
+        When the profile names a stop, that stop and its read-back run first.  A stop-less host does not call a stop.
+        """
         with self._cond:
             if self._state == "closed" or self._state == "closing":
                 return self._close_outcome or "unsettled: close is running"
@@ -829,13 +913,14 @@ class ProcessHost:
             self._state = "closing"
         notes: list[str] = []
         if was == "ready" and self.alive():
-            try:
-                self.stop()
-                value = self.readback()
-                if not self.profile.confirms(value):
-                    notes.append(f"the read-back before close returned {value!r}, not the stopped value")
-            except BaseException as exc:  # noqa: BLE001 - recorded; the environment is closed anyway
-                notes.append(f"the stop before close was not confirmed ({type(exc).__name__})")
+            if self.profile.stop is not None:
+                try:
+                    self.stop()
+                    value = self.readback()
+                    if not self.profile.confirms(value):
+                        notes.append(f"the read-back before close returned {value!r}, not the stopped value")
+                except BaseException as exc:  # noqa: BLE001 - recorded; the environment is closed anyway
+                    notes.append(f"the stop before close was not confirmed ({type(exc).__name__})")
             if not self.wait_world_idle(self.profile.close_timeout_s):
                 notes.append("a world call was still running at close")
             try:
@@ -917,7 +1002,10 @@ class ProcessHost:
 
 @atexit.register
 def _close_live_hosts() -> None:
-    """At interpreter exit, end every host this process still owns (bounded): its pipe closes, it stops and closes."""
+    """At interpreter exit, end every host this process still owns (bounded): its pipe closes and the child exits.
+
+    A child whose profile names a stop runs that stop before ``env.close``; a stop-less child only closes.
+    """
     for host in list(_LIVE):
         try:
             host._close_write_end()

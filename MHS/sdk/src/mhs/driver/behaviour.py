@@ -52,11 +52,12 @@ Checks (finding codes ``G6.*``):
   each subscription only with a burst of stale samples that hold the flag, as a
   history replayed on subscribe would, the e-stop must end ``failed``
   ``MHS.SAFETY.SAFE_STATE_UNREACHED`` with the latch held;
-* ``HOST_FAIL_OPEN`` -- a backend in an isolated simulator host
+* ``HOST_FAIL_OPEN`` -- an isolated simulator host whose profile names a stop
   (``isolated_process_v1``): with a gate-side filter on the host that makes the
   read-back answer another value, makes the declared stop fail, or kills the host
   process before the stop, each e-stop must end ``failed``
-  ``MHS.SAFETY.SAFE_STATE_UNREACHED`` with the latch held;
+  ``MHS.SAFETY.SAFE_STATE_UNREACHED`` with the latch held.  A host that declares
+  no stop is the software latch and is not put through this check;
 * ``AGENT_RESET_ACCEPTED`` -- on the hardware view of a hardware driver
   (served over the same fake object; the hardware factory is never called)
   an agent's reset of a latched e-stop is refused and the native reset is not

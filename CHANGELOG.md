@@ -6,6 +6,8 @@ hardware emergency stop.
 
 ## Unreleased
 
+- **`isolated_process_v1` can serve an environment with no native stop.** The host child builds the environment on the world thread, the same thread that later calls `step`, `reset` and `close`. It turns automatic garbage collection off and collects only on that thread, after the result is JSON and before it is sent, so a thread-bound finalizer runs on the thread that created the object. If a world call enables automatic collection, the child disables it again and counts that (`gc_reenabled` on ping). A profile that omits `stop` and `readback` keeps the endpoint's software latch (the manifest says `software`); an e-stop on that host calls no native stop and no capability. A profile that names a stop is checked and confirmed as before. `robots/google-research__robodesk` runs its `sim` backend this way, because every step and reset builds a dm_control render context. See `MHS/sdk/docs/sim-host.md`.
+
 - **`mhs sim`** (`mhs/simenv.py`): `plan`, `build`, `serve`, `list` and `rm` run a simulator package on the real upstream recorded in `sim.lock.json`. `build` installs inside a container that has a network and runs the gate in one that has none; `serve` is that container on stdio or as an MCP server and publishes no port. Optional `environment` fields `display`, `writable_env`, `source_on_path` and `build_env` record how the run was started. A record that only wrote those facts in `notes` still works. See `MHS/sdk/docs/sim-environments.md`.
 
 ### Safety and security
