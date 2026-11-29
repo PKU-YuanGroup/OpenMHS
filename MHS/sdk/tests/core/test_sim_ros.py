@@ -7,7 +7,6 @@ executables, because that is the script the container runs.
 from __future__ import annotations
 
 import copy
-import fcntl
 import hashlib
 import json
 import os
@@ -357,6 +356,25 @@ class RosRecordSchemaTests(unittest.TestCase):
         self.assertNotEqual(self.store.validate(removed, LOCK_SCHEMA), [])
         self.assertTrue(any("deployment_digest" in item for item in check_record(removed)))
 
+    def test_one_pip_list_has_one_verdict_from_the_schema_and_the_checker(self) -> None:
+        cases = (
+            ("pip install -r x", True),
+            ("pip install -r /abs", False),
+            ("pip install --requirement=../in.txt", False),
+            ("pip install --requirement x", True),
+            ("pip install -rfile", False),
+            ("pip install -e .", True),
+            ("pip install ~/pkg", False),
+            ("pip install foo/../bar", False),
+            ("pip install --only-binary=:all:", True),
+        )
+        for command, accepted in cases:
+            document = _full_lock(install=[command])
+            schema = self.store.validate(document, LOCK_SCHEMA)
+            checker = check_record(document)
+            self.assertEqual(schema == [], checker == [], (command, schema, checker))
+            self.assertEqual(schema == [], accepted, (command, schema, checker))
+
 
 class RosPlanTests(_Case):
     def _planned(self, **environment: Any) -> dict[str, Any]:
@@ -436,7 +454,7 @@ class RosPlanTests(_Case):
         self.assertNotIn(">&2", starting)
         self.assertNotIn("--simulation-deployment", script)
         self.assertNotIn(_octal("--simulation-deployment"), script)
-        snapshot = planned["ros"]["deployment_snapshot"]
+        snapshot = planned["ros"]["deployment_input"]
         mounted = f"{snapshot}:{self.pkg.resolve() / 'sim.deployment.json'}:ro"
         self.assertIn(mounted, gate)
         self.assertIn(mounted, served)
@@ -465,15 +483,38 @@ class RosPlanTests(_Case):
         self.assertNotIn("FROM ros:", format_plan(plain))
         self.assertNotIn("# workspace script", format_plan(plain))
 
-    def test_each_plan_names_its_own_snapshot_and_writes_nothing(self) -> None:
+    def test_a_plan_names_the_digest_and_writes_nothing(self) -> None:
         first = self._planned()
         second = self._planned()
-        left = first["ros"]["deployment_snapshot"]
-        right = second["ros"]["deployment_snapshot"]
-        self.assertNotEqual(left, right)
-        self.assertIn(".sim.deployment.", Path(left).name)
+        left = first["ros"]["deployment_input"]
+        right = second["ros"]["deployment_input"]
+        digest = "d" * 64
+        self.assertEqual(left, right)
+        self.assertEqual(Path(left).name, f"{digest}.json")
+        self.assertEqual(Path(left).parent.name, "inputs")
+        self.assertEqual(first["deployment_digest"], "sha256:" + digest)
+        self.assertEqual(first["ros"]["serve_script_path"], second["ros"]["serve_script_path"])
+        self.assertTrue(first["ros"]["serve_script_path"].endswith(".sh"))
+        self.assertEqual(Path(first["ros"]["serve_script_path"]).parent.name, "inputs")
+        self.assertTrue(str(first["ros"]["gate_script_path"]).endswith(f"{first['slug']}.ros-gate.sh"))
+        self.assertNotIn("/inputs/", str(first["ros"]["gate_script_path"]))
         self.assertFalse(Path(left).exists())
-        self.assertFalse(Path(right).exists())
+        self.assertFalse((self.home / "build").exists())
+        lock = self._lock(
+            base_image="ros:humble-ros-base",
+            system_packages=["ros-humble-nav-msgs"],
+            install=["pip install websocket-client"],
+            constraints=[],
+            ros=copy.deepcopy(_ROS),
+        )
+        lock["deployment_digest"] = "sha256:" + digest
+        mcp = plan(self.pkg, lock, home=self.home, mode="mcp")
+        self.assertNotEqual(mcp["ros"]["serve_script_path"], first["ros"]["serve_script_path"])
+        self.assertEqual(mcp["ros"]["deployment_input"], left)
+        limits = self.home / "site-limits.json"
+        limited = plan(self.pkg, lock, home=self.home, site_limits=limits)
+        self.assertNotEqual(limited["ros"]["serve_script_path"], first["ros"]["serve_script_path"])
+        self.assertEqual(limited["ros"]["deployment_input"], left)
         self.assertFalse((self.home / "build").exists())
 
     def test_a_companions_root_is_passed_to_the_gate_only(self) -> None:
@@ -769,6 +810,8 @@ def _mounted_snapshot(argv: list[str], package_file: Path) -> Path:
 
 def _lock_is_held(path: Path) -> bool:
     """True when an exclusive non-blocking lock on ``path`` is refused."""
+    import fcntl
+
     fd = os.open(path, os.O_RDWR)
     try:
         try:
@@ -820,46 +863,6 @@ class RosRunner(_Runner):
         return super().__call__(argv, replace=replace, **kwargs)
 
 
-class _SecondBuild(RosRunner):
-    """During A's gate, start B. B must fail before it changes a byte A wrote."""
-
-    def __init__(self, case: "RecordTests", data: bytes) -> None:
-        super().__init__(install_stdout="websocket-client==1.8.0\n",
-                         gate_stdout=json.dumps({"passed": True, "sdk_version": "0.9.0.dev0", "gates": []}))
-        self.case = case
-        self.data = data
-        self.inside = False
-        self.refused = ""
-
-    def __call__(self, argv: list[str], *, replace: bool = False, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-        argv = [str(item) for item in argv]
-        if self.inside:
-            raise AssertionError(f"the refused build started a process: {argv}")
-        if argv[-2:] == ["sh", "/mhs-ros-gate.sh"]:
-            self.calls.append(argv)
-            home = self.case.home
-            lock = home / "build" / "pkg.lock"
-            snap = _mounted_snapshot(argv, self.case.pkg / "sim.deployment.json")
-            if snap.read_bytes() != self.data:
-                raise AssertionError("the gate ran before the snapshot held the bytes build read")
-            self.snapshot = snap
-            before = _signatures(home)
-            inode = lock.stat().st_ino
-            self.inside = True
-            try:
-                build(self.case.pkg, home=home, runtime="docker", lock=self.case.draft)
-            except SimError as exc:
-                self.refused = str(exc)
-            else:
-                raise AssertionError("the second build was not refused")
-            finally:
-                self.inside = False
-            if _signatures(home) != before or lock.stat().st_ino != inode:
-                raise AssertionError("the refused build wrote a file")
-            return subprocess.CompletedProcess(argv, self.gate_code, self.gate_stdout, "")
-        return super().__call__(argv, replace=replace, **kwargs)
-
-
 class _EditDuringGate(RosRunner):
     """Replace the live deployment after the snapshot is written and before record creates the lock."""
 
@@ -896,11 +899,11 @@ class _ServeLaunch(RosRunner):
         self.captured = b""
         self.snapshot: Path | None = None
 
-    def __call__(self, argv: list[str], *, replace: bool = False, supervise: bool = False,
+    def __call__(self, argv: list[str], *, replace: bool = False,
                  **kwargs: Any) -> subprocess.CompletedProcess[Any]:
         argv = [str(item) for item in argv]
-        if not supervise or replace:
-            raise AssertionError(f"serve started a process before launch: {argv}")
+        if not replace:
+            raise AssertionError(f"serve started a process before replacing itself: {argv}")
         self.argv = argv
         self.snapshot = _mounted_snapshot(argv, self.path)
         self.captured = self.snapshot.read_bytes()
@@ -960,11 +963,25 @@ class RecordTests(_Case):
         self.assertIn("--network", workspace)
         self.assertEqual(workspace[workspace.index("--network") + 1], "none")
 
-    def test_a_failed_gate_writes_nothing(self) -> None:
+    def test_a_failed_gate_leaves_no_record_and_keeps_the_input(self) -> None:
+        data = b'{"deployment": 1}\n'
+        (self.pkg / "sim.deployment.json").write_bytes(data)
+        sibling = self.home / "build" / "pkg.sim.deployment.tools.json"
+        sibling.parent.mkdir(parents=True)
+        sibling.write_text("{}\n", encoding="utf-8")
         runner = RosRunner(gate_code=1, gate_stdout=json.dumps({"passed": False, "failed": ["G6"]}))
         with self.assertRaises(SimError):
             self._record(runner)
         self.assertFalse((self.pkg / "sim.lock.json").exists())
+        published = self.home / "build" / "inputs" / f"{hashlib.sha256(data).hexdigest()}.json"
+        self.assertEqual(published.read_bytes(), data)
+        self.assertEqual(
+            sorted(path.name for path in (self.home / "build").glob("pkg.sim.deployment.*.json")),
+            ["pkg.sim.deployment.tools.json"],
+        )
+        self.assertEqual(sibling.read_text(encoding="utf-8"), "{}\n")
+        saved = json.loads((self.home / "build" / "pkg.json").read_text(encoding="utf-8"))
+        self.assertIs(saved["ok"], False)
 
         def failed(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
             return {"ok": False, "gate_report": {"passed": False}, "freeze": ["websocket-client==1.8.0"]}
@@ -974,6 +991,8 @@ class RecordTests(_Case):
                 record(self.pkg, draft=self.draft_path, home=self.home, runtime="docker")
         self.assertIn("passing gate", str(caught.exception))
         self.assertFalse((self.pkg / "sim.lock.json").exists())
+        self.assertEqual(published.read_bytes(), data)
+        self.assertEqual(sibling.read_text(encoding="utf-8"), "{}\n")
 
     def test_an_existing_record_is_refused_before_any_process(self) -> None:
         _write_json(self.pkg / "sim.lock.json", _full_lock())
@@ -1107,22 +1126,94 @@ class RecordTests(_Case):
         self.assertEqual(saved["deployment_digest"], digest_b)
         self.assertEqual(written["deployment_digest"], saved["deployment_digest"])
 
-    def test_a_second_build_is_refused_before_it_writes(self) -> None:
+    def test_a_second_build_from_another_thread_is_refused_before_it_writes(self) -> None:
+        import threading
+
         data = b'{"deployment": 1}\n'
         (self.pkg / "sim.deployment.json").write_bytes(data)
-        runner = _SecondBuild(self, data)
-        with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
-             patch("mhs.simenv.start_process", runner):
-            built = build(self.pkg, home=self.home, runtime="docker", lock=self.draft)
-        self.assertTrue(built["ok"])
-        self.assertIn("already running", runner.refused)
-        self.assertIn("pkg", runner.refused)
-        self.assertIn(str(self.home.resolve()), runner.refused)
-        self.assertFalse(runner.snapshot.exists())
+
+        class _Hold(RosRunner):
+            def __init__(self) -> None:
+                super().__init__(
+                    install_stdout="websocket-client==1.8.0\n",
+                    gate_stdout=json.dumps({"passed": True, "sdk_version": "0.9.0.dev0", "gates": []}),
+                )
+                self.release_gate = threading.Event()
+                self.gate_entered = threading.Event()
+
+            def __call__(self, argv: list[str], *, replace: bool = False,
+                         **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+                argv = [str(item) for item in argv]
+                if argv[-2:] == ["sh", "/mhs-ros-gate.sh"]:
+                    self.calls.append(argv)
+                    mounted = _mounted_snapshot(argv, self_pkg)
+                    if mounted.read_bytes() != data:
+                        raise AssertionError("the gate ran before the input held the bytes build read")
+                    self.gate_entered.set()
+                    if not self.release_gate.wait(30):
+                        raise AssertionError("the gate was not released within 30s")
+                    return subprocess.CompletedProcess(argv, self.gate_code, self.gate_stdout, "")
+                return super().__call__(argv, replace=replace, **kwargs)
+
+        self_pkg = self.pkg / "sim.deployment.json"
+        runner = _Hold()
+        outcome: dict[str, Any] = {}
+
+        def run_first() -> None:
+            try:
+                outcome["built"] = build(self.pkg, home=self.home, runtime="docker", lock=self.draft)
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        def run_second() -> None:
+            try:
+                build(self.pkg, home=self.home, runtime="docker", lock=self.draft)
+            except SimError as exc:
+                outcome["refused"] = str(exc)
+            except BaseException as exc:
+                outcome["second_error"] = exc
+
+        first = threading.Thread(target=run_first)
+        second = threading.Thread(target=run_second)
+        try:
+            with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
+                 patch("mhs.simenv.start_process", runner):
+                first.start()
+                self.assertTrue(runner.gate_entered.wait(30), "the first build did not reach the gate within 30s")
+                before = _signatures(self.home)
+                calls = len(runner.calls)
+                second.start()
+                second.join(30)
+                self.assertFalse(second.is_alive(), "the second build did not return within 30s")
+                self.assertNotEqual(first.ident, second.ident)
+                self.assertNotIn("second_error", outcome)
+                refused = outcome.get("refused", "")
+                self.assertIn("already running", refused)
+                self.assertIn("pkg", refused)
+                self.assertIn(str(self.home.resolve()), refused)
+                self.assertEqual(_signatures(self.home), before)
+                self.assertEqual(len(runner.calls), calls)
+                runner.release_gate.set()
+                first.join(30)
+        finally:
+            runner.release_gate.set()
+            first.join(30)
+        self.assertFalse(first.is_alive(), "the first build did not return within 30s")
+        self.assertNotIn("error", outcome)
+        self.assertTrue(outcome["built"]["ok"])
+        published = self.home / "build" / "inputs" / f"{hashlib.sha256(data).hexdigest()}.json"
+        self.assertEqual(published.read_bytes(), data)
         self.assertFalse(_lock_is_held(self.home / "build" / "pkg.lock"))
-        self.assertEqual(list((self.home / "build").glob("pkg.sim.deployment.*.json")), [])
+        held = _acquire_build_lock(self.home, "pkg", "pkg")
+        _release_build_lock(held)
 
     def test_two_descriptors_conflict_and_a_killed_holder_is_released(self) -> None:
+        import selectors
+
+        try:
+            import fcntl
+        except ImportError:
+            self.skipTest("fcntl.flock is not available")
         lock = self.home / "build" / "pkg.lock"
         lock.parent.mkdir(parents=True, exist_ok=True)
         flags = os.O_RDWR | os.O_CREAT
@@ -1147,22 +1238,28 @@ class RecordTests(_Case):
             "fcntl.flock(fd, fcntl.LOCK_EX)\n"
             "os.write(1, b'held\\n')\n"
             "sys.stdout.flush()\n"
-            "time.sleep(60)\n"
+            "while True:\n"
+            "    time.sleep(3600)\n"
         )
         proc = subprocess.Popen(
             [sys.executable, "-c", script, str(lock)],
             stdout=subprocess.PIPE,
         )
         assert proc.stdout is not None
-        self.assertEqual(proc.stdout.readline(), b"held\n")
+        selector = selectors.DefaultSelector()
+        selector.register(proc.stdout, selectors.EVENT_READ)
         try:
+            ready = selector.select(timeout=15)
+            self.assertTrue(ready, "the lock holder did not report held within 15s")
+            self.assertEqual(proc.stdout.readline(), b"held\n")
             with self.assertRaises(SimError) as caught:
                 _acquire_build_lock(self.home, "pkg", "pkg")
             self.assertIn("already running", str(caught.exception))
             self.assertIn(str(self.home.resolve()), str(caught.exception))
         finally:
+            selector.close()
             proc.kill()
-            proc.wait(timeout=5)
+            proc.wait(timeout=15)
             proc.stdout.close()
         held = _acquire_build_lock(self.home, "pkg", "pkg")
         try:
@@ -1173,6 +1270,65 @@ class RecordTests(_Case):
             _release_build_lock(held)
         again = _acquire_build_lock(self.home, "pkg", "pkg")
         _release_build_lock(again)
+
+    def test_a_home_that_cannot_be_written_releases_the_reservation(self) -> None:
+        import errno
+
+        def refuse(target: Path, *args: Any, **kwargs: Any) -> None:
+            raise OSError(errno.EROFS, "Read-only file system", str(target))
+
+        directory = str((self.home / "build").resolve())
+        with patch.object(Path, "mkdir", refuse):
+            with self.assertRaises(SimError) as caught:
+                _acquire_build_lock(self.home, "pkg", "pkg")
+        message = str(caught.exception)
+        self.assertIn(directory, message)
+        self.assertNotIn("already running", message)
+        held = _acquire_build_lock(self.home, "pkg", "pkg")
+        try:
+            with self.assertRaises(SimError) as busy:
+                _acquire_build_lock(self.home, "pkg", "pkg")
+            self.assertIn("already running", str(busy.exception))
+        finally:
+            _release_build_lock(held)
+        again = _acquire_build_lock(self.home, "pkg", "pkg")
+        _release_build_lock(again)
+
+    def test_a_platform_without_a_lock_releases_the_reservation(self) -> None:
+        real_import = __import__
+
+        def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name in ("fcntl", "msvcrt"):
+                raise ImportError(name)
+            return real_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", fake_import):
+            with self.assertRaises(SimError) as caught:
+                _acquire_build_lock(self.home, "pkg", "pkg")
+        self.assertNotIn("already running", str(caught.exception))
+        self.assertIn("cannot keep two builds", str(caught.exception))
+        held = _acquire_build_lock(self.home, "pkg", "pkg")
+        _release_build_lock(held)
+
+    def test_an_input_is_written_once_and_a_mismatch_is_left_in_place(self) -> None:
+        from mhs.simenv import _publish_input
+
+        data = b'{"deployment": 1}\n'
+        path = _publish_input(self.home, data, ".json")
+        self.assertEqual(path.name, hashlib.sha256(data).hexdigest() + ".json")
+        self.assertEqual(path.parent.name, "inputs")
+        inode = path.stat().st_ino
+        again = _publish_input(self.home, data, ".json")
+        self.assertEqual(again, path)
+        self.assertEqual(path.stat().st_ino, inode)
+        self.assertEqual(path.read_bytes(), data)
+        path.write_bytes(b"not the digest\n")
+        with self.assertRaises(SimError) as caught:
+            _publish_input(self.home, data, ".json")
+        self.assertIn(str(path), str(caught.exception))
+        self.assertEqual(path.read_bytes(), b"not the digest\n")
+        names = sorted(item.name for item in path.parent.iterdir())
+        self.assertEqual(names, [path.name])
 
     def test_a_refused_record_does_not_release_another_holders_lock(self) -> None:
         held = _acquire_build_lock(self.home, "pkg", "pkg")
@@ -1212,7 +1368,8 @@ class RecordTests(_Case):
         self.assertFalse((self.pkg / "sim.lock.json").exists())
         self.assertEqual(runner.snapshot_bytes, original)
         self.assertIsNotNone(runner.snapshot)
-        self.assertFalse(runner.snapshot.exists())
+        self.assertEqual(runner.snapshot.read_bytes(), original)
+        self.assertEqual(runner.snapshot.name, hashlib.sha256(original).hexdigest() + ".json")
         self.assertTrue(runner.held_during_gate)
         self.assertFalse(_lock_is_held(self.home / "build" / "pkg.lock"))
 
@@ -1235,9 +1392,15 @@ class RecordTests(_Case):
         self.assertEqual(code, 0)
         self.assertIsNotNone(launch.snapshot)
         snapshot = launch.snapshot
-        self.assertTrue(snapshot.name.startswith("pkg.sim.deployment."))
-        self.assertNotEqual(snapshot.name, "pkg.sim.deployment.json")
-        self.assertFalse(snapshot.exists())
+        self.assertEqual(snapshot.name, hashlib.sha256(pilot).hexdigest() + ".json")
+        self.assertEqual(snapshot.parent, (self.home / "build" / "inputs").resolve())
+        self.assertEqual(snapshot.read_bytes(), pilot)
+        script_mounts = [item for item in launch.argv if str(item).endswith(":/mhs-ros-serve.sh:ro")]
+        self.assertEqual(len(script_mounts), 1)
+        script_path = Path(str(script_mounts[0]).split(":")[0])
+        self.assertEqual(script_path.parent.name, "inputs")
+        self.assertTrue(script_path.is_file())
+        self.assertEqual(script_path.suffix, ".sh")
         mounted = f"{snapshot}:{self.pkg.resolve() / 'sim.deployment.json'}:ro"
         self.assertIn(mounted, launch.argv)
         self.assertEqual(launch.captured, pilot)
@@ -1276,6 +1439,8 @@ class RecordTests(_Case):
         self.assertEqual(runner.mounted, original)
         self.assertEqual(built["deployment_digest"], lock["deployment_digest"])
         self.assertEqual(deployed.read_bytes(), edited)
+        published = self.home / "build" / "inputs" / f"{hashlib.sha256(original).hexdigest()}.json"
+        self.assertEqual(published.read_bytes(), original)
         self.assertEqual(list((self.home / "build").glob("pkg.sim.deployment.*.json")), [])
 
     def test_a_deployment_changed_after_freshness_is_not_gated(self) -> None:

@@ -200,8 +200,10 @@ class PlannerTests(_Case):
         self.assertFalse(self.home.exists())
         resolved = escaped.resolve()
         self.assertNotIn(f"{resolved}:{resolved}:ro", planned["gate"]["argv"])
-        self.assertTrue(any("outside" in item and str(resolved) in item for item in planned["warnings"]),
-                        planned["warnings"])
+        self.assertTrue(
+            any(".." in item and "labs/../escaped" in item for item in planned["warnings"]),
+            planned["warnings"],
+        )
 
     def test_companions_root_is_a_gate_argument_only_when_given(self) -> None:
         plain = self._plan()
@@ -1001,6 +1003,7 @@ class ServeTests(_Case):
         for forbidden in ("--allow-hardware", "--arm", "-p", "--publish"):
             self.assertNotIn(forbidden, argv)
         self.assertTrue((self.home / "state" / "pkg").is_dir())
+        self.assertFalse((self.home / "build" / "inputs").exists())
         limits = self.root / "limits.json"
         limits.write_text("{}", encoding="utf-8")
         with self.assertRaises(SimUsage):
@@ -1062,31 +1065,52 @@ class BookkeepingTests(_Case):
         self.assertFalse((self.home / "build" / f"{slug}.json").exists())
         self.assertEqual((state / "evidence").read_text(encoding="utf-8"), "kept")
 
-    def test_snapshots_are_not_build_records_and_rm_removes_them(self) -> None:
+    def test_list_shows_both_packages_and_rm_removes_only_exact_names(self) -> None:
         directory = self.home / "build"
         directory.mkdir(parents=True)
-        snap = directory / "pkg.sim.deployment.9.1.abcd.json"
-        legacy = directory / "pkg.sim.deployment.json"
-        snap.write_text('{"deployment": 1}\n', encoding="utf-8")
-        legacy.write_text("{}\n", encoding="utf-8")
-        self.assertEqual(list_environments(self.home), [])
+        shared = directory / "inputs" / ("ab" * 32 + ".json")
+        shared.parent.mkdir()
+        shared.write_text('{"deployment": 1}\n', encoding="utf-8")
+        tools = directory / "pkg.sim.deployment.tools.json"
+        tools.write_text("{}\n", encoding="utf-8")
+        (directory / "pkg.sim.deployment.tools.log").write_text("keep\n", encoding="utf-8")
         (directory / "pkg.json").write_text(json.dumps({
             "ok": True, "package": "pkg", "package_dir": str(self.pkg), "slug": "pkg",
             "record_digest": "sha256:" + "ab" * 32,
         }), encoding="utf-8")
-        self.assertEqual([row["slug"] for row in list_environments(self.home)], ["pkg"])
+        (directory / "pkg.log").write_text("log\n", encoding="utf-8")
+        (directory / "pkg.ros-serve.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        self.assertEqual(
+            sorted(row["slug"] for row in list_environments(self.home)),
+            ["pkg", "pkg.sim.deployment.tools"],
+        )
         lock = directory / "pkg.lock"
         lock.write_text("", encoding="utf-8")
-        remove(self.pkg, home=self.home)
-        self.assertFalse(snap.exists())
-        self.assertFalse(legacy.exists())
+        text = remove(self.pkg, home=self.home)
+        self.assertIn("inputs", text)
+        self.assertFalse((directory / "pkg.json").exists())
+        self.assertFalse((directory / "pkg.log").exists())
+        self.assertFalse((directory / "pkg.ros-serve.sh").exists())
+        self.assertEqual(tools.read_text(encoding="utf-8"), "{}\n")
+        self.assertEqual((directory / "pkg.sim.deployment.tools.log").read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual(shared.read_text(encoding="utf-8"), '{"deployment": 1}\n')
         self.assertTrue(lock.is_file())
+        self.assertEqual(
+            sorted(row["slug"] for row in list_environments(self.home)),
+            ["pkg.sim.deployment.tools"],
+        )
 
-    def test_rm_of_a_missing_package_removes_a_leftover_snapshot(self) -> None:
+    def test_rm_of_a_missing_package_does_not_glob_another_name(self) -> None:
         slug = "robots__not-a-real-package-xyz"
-        snap = self.home / "build" / f"{slug}.sim.deployment.1.2.abcd.json"
-        snap.parent.mkdir(parents=True)
-        snap.write_text("{}\n", encoding="utf-8")
+        directory = self.home / "build"
+        directory.mkdir(parents=True)
+        (self.home / "src" / slug).mkdir(parents=True)
+        (directory / f"{slug}.json").write_text("{}\n", encoding="utf-8")
+        lookalike = directory / f"{slug}.sim.deployment.tools.json"
+        lookalike.write_text("{}\n", encoding="utf-8")
+        shared = directory / "inputs" / ("cd" * 32 + ".sh")
+        shared.parent.mkdir()
+        shared.write_text("#!/bin/sh\n", encoding="utf-8")
         args = type("A", (), {})()
         args.sim_command = "rm"
         args.package = "robots/not-a-real-package-xyz"
@@ -1094,8 +1118,11 @@ class BookkeepingTests(_Case):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(execute(args), 0)
-        self.assertFalse(snap.exists())
-        self.assertIn(snap.name, out.getvalue())
+        self.assertFalse((self.home / "src" / slug).exists())
+        self.assertFalse((directory / f"{slug}.json").exists())
+        self.assertEqual(lookalike.read_text(encoding="utf-8"), "{}\n")
+        self.assertEqual(shared.read_text(encoding="utf-8"), "#!/bin/sh\n")
+        self.assertIn("inputs", out.getvalue())
 
     def test_list_json_of_an_empty_home(self) -> None:
         args = type("A", (), {})()

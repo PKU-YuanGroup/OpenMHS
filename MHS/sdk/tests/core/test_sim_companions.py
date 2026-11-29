@@ -96,10 +96,10 @@ class CompanionMountTests(unittest.TestCase):
         warnings: list[str] = []
         mounts = _companion_mounts(root, self._corpus("labs/../escaped"), warnings=warnings)
         self.assertEqual(mounts, [])
-        self.assertTrue(any("outside" in item and str(escaped.resolve()) in item for item in warnings), warnings)
+        self.assertTrue(any(".." in item and "labs/../escaped" in item for item in warnings), warnings)
         missing: list[str] = []
         self.assertEqual(_companion_mounts(root, self._corpus("labs/../missing"), warnings=missing), [])
-        self.assertEqual(missing, [])
+        self.assertTrue(any(".." in item and "labs/../missing" in item for item in missing), missing)
 
     def test_a_corpus_symlink_that_leaves_labs_is_not_mounted(self) -> None:
         root = self.tmp / "root"
@@ -127,12 +127,24 @@ class CompanionMountTests(unittest.TestCase):
             self.assertEqual(_companion_mounts(root, card, warnings=warnings), [], local_path)
             self.assertTrue(any("companion not mounted:" in item and "local_path" in item for item in warnings),
                             (local_path, warnings))
-        # labs/foo/.. is a directory equal to the labs root, which is not inside it.
+        # ``..`` is refused as written, before the path is resolved.
         labs = root / "labs"
         labs.mkdir()
         warnings = []
         self.assertEqual(_companion_mounts(root, self._corpus("labs/foo/.."), warnings=warnings), [])
-        self.assertTrue(any("outside" in item for item in warnings), warnings)
+        self.assertTrue(any(".." in item and "labs/foo/.." in item for item in warnings), warnings)
+
+    def test_a_dotdot_path_that_resolves_inside_labs_is_not_mounted(self) -> None:
+        root = self.tmp / "root"
+        real = root / "labs" / "owner" / "repo"
+        real.mkdir(parents=True)
+        alias = root / "alias"
+        alias.symlink_to(real)
+        warnings: list[str] = []
+        mounts = _companion_mounts(root, self._corpus("labs/../alias"), warnings=warnings)
+        self.assertEqual(mounts, [])
+        self.assertTrue(alias.resolve() == real.resolve())
+        self.assertTrue(any(".." in item and "labs/../alias" in item for item in warnings), warnings)
 
     def test_a_lock_clone_symlink_that_leaves_the_companions_root_is_not_mounted(self) -> None:
         root = self.tmp / "proj"

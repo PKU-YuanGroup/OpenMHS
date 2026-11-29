@@ -333,7 +333,7 @@
                     { "not": { "pattern": "(^|\\s)-i(\\s|=|$)" } },
                     { "not": { "pattern": "(^|\\s)(-r|--requirement|-e|--editable|-c|--constraint|--no-binary|--only-binary)\\s*$" } },
                     { "not": { "pattern": "(^|[\\s=])['\"]?(?:/|~)" } },
-                    { "not": { "pattern": "(^|[\\s/])\\.\\.(?:/|\\s|$)" } },
+                    { "not": { "pattern": "(^|[\\s/=])['\"]?\\.\\.(?:/|['\"]|\\s|$)" } },
                     { "not": { "pattern": "(^|\\s)-(?!r(?:\\s|=|$))(?!e(?:\\s|=|$))(?!c(?:\\s|=|$))(?!-requirement(?:\\s|=|$))(?!-editable(?:\\s|=|$))(?!-constraint(?:\\s|=|$))(?!-no-build-isolation(?:\\s|=|$))(?!-no-deps(?:\\s|=|$))(?!-pre(?:\\s|=|$))(?!-no-binary(?:\\s|=|$))(?!-only-binary(?:\\s|=|$))\\S" } },
                     { "pattern": "^([^']*'[^']*')*[^']*$" },
                     { "pattern": "^([^\"]*\"[^\"]*\")*[^\"]*$" }
