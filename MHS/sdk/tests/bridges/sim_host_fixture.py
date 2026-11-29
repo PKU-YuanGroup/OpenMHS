@@ -73,8 +73,8 @@ class Conn:
 class _Held:
     """A cyclic object whose finalizer waits for ``<hold>/finalizer-release`` and then moves the world."""
 
-    def __init__(self, env, hold):
-        self.cycle = self
+    def __init__(self, env, hold, cyclic=True):
+        self.cycle = self if cyclic else None      # without the cycle it dies with its last reference
         self.env = env
         self.hold = hold
 
@@ -100,6 +100,20 @@ class Env:
             # environment itself is unreachable can finalize it.
             self.owned = _Cycle(options["log"], "owned")
             self.owned.owner = self
+        self._collect_armed = None
+        if options.get("collect") == "raise_once":
+            # The collection that ends the first step fails once (a collector cannot be made to fail otherwise).
+            import gc
+            real, armed = gc.collect, [False]
+
+            def collect(*args, **kwargs):
+                if armed[0]:
+                    armed[0] = False
+                    raise RuntimeError("the collector failed")
+                return real(*args, **kwargs)
+
+            gc.collect = collect
+            self._collect_armed = armed
         self.position = [0.0, 0.0]
         self.steps = 0
         self.action_space = Box([-1.0, -1.0], [1.0, 1.0])
@@ -185,7 +199,13 @@ class Env:
             _Held(self, self.options["finalizer_hold"])     # unreachable at once; the next collection finds it
         if what == "bad_result":
             observation = object()
-        return observation, -abs(self.position[0]), False, False, {"steps": self.steps, "object": object()}
+        info = {"steps": self.steps, "object": object()}
+        if self.options.get("info_hold"):
+            # Owned by the returned info: it dies when the host drops the step's native result.
+            info["held"] = _Held(self, self.options["info_hold"], cyclic=False)
+        if self._collect_armed is not None and self.steps == 1:
+            self._collect_armed[0] = True
+        return observation, -abs(self.position[0]), False, False, info
 
     def close(self):
         self.log("close")

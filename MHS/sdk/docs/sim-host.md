@@ -106,14 +106,19 @@ settle wait bounds that, and the read-back confirms only after the step has retu
 e-stop is the same unreached safe state a declared stop reports when a world call does not settle (the bridge raises
 `MHS.OUTCOME.UNKNOWN` and reports `safe_state_achieved` false; an endpoint's receipt for it is
 `MHS.SAFETY.SAFE_STATE_UNREACHED` with the latch engaged). A direct read-back during that step returns false and does
-not confirm. A world call includes the collection that follows it: while a finalizer of that call still runs, the
-call counts as running and the read-back stays false.
+not confirm. A world call ends in one place, in a fixed order: the environment's native results and the frames of a
+raised exception are dropped, the collection runs on the world lane, and only then is the call reported idle. While
+a finalizer of that call still runs (garbage the step left behind, or an object its `info` owned), the call counts
+as running and the read-back stays false. A collection that itself fails is reported as the outcome of that call
+(the call took effect, its result is unknown) and the lane is idle again.
 
 Two budgets apply and they are separate. `settle_timeout_s` bounds how long the host waits for a world call in
-flight. The endpoint's e-stop receipt has its own deadline (the stop capability's declared latency, one second
-unless the driver states another): when a step in flight outlasts that deadline the receipt reports the safe state
-as not reached, with the latch engaged, even if the host confirms the halt a moment later. That is the conservative
-answer; a later `mhs.safety.reset` succeeds once the read-back confirms.
+flight. The endpoint's e-stop receipt has its own deadline: the manifest's `safety.estop.latency_ms` (one second
+unless the driver states another), further bounded by the request's deadline. When a step in flight outlasts that
+deadline the receipt reports the safe state as not reached, with the latch engaged, even if the child's read-back
+turns true a moment later. That is the conservative answer. The endpoint keeps confirming in the background;
+`mhs.safety.reset` is refused (`MHS.SAFETY.RESET_REFUSED`) until the endpoint itself has confirmed the stop, so an
+operator waits for that confirmation and does not go by the child's read-back alone.
 
 `mhs.safety.reset` is the release, the same `unfence` an attribute-path host uses. It clears the halt flag and the
 fence. World calls are accepted again and the read-back is no longer `True`. The simulation is not rewound. There is
@@ -123,8 +128,8 @@ Only a built-in halt profile changes how the child is threaded. The environment 
 Automatic garbage collection is off in the child, and that lane runs `gc.collect()` after construction and after each
 world call (`step`, `reset`, `close`), so a finalizer of an object dropped on that lane runs there before the call's
 reply. `close` drops the child's own references to the environment before that last collection, so what the
-environment owns (a render context held through a reference cycle) is finalized on the world lane too; after `close`
-the child refuses further world calls. Two limits are outside this confinement: a library thread that enables or runs collection itself, and an
+environment owns (a render context held through a reference cycle) is finalized on the world lane too, also when
+`close` raises or asks the interpreter to exit; after `close` the child refuses further world calls. Two limits are outside this confinement: a library thread that enables or runs collection itself, and an
 abnormal exit (SIGKILL) that skips finalizers. A factory that registers a signal handler fails construction, because
 the world lane is not the main thread; the same factory still runs on an attribute-path profile, which constructs on
 the main thread. An attribute-path profile keeps the main branch's construction thread, lanes, garbage collection and

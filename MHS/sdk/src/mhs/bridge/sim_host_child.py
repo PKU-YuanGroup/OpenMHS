@@ -55,6 +55,7 @@ import json  # noqa: E402
 import queue  # noqa: E402
 import signal  # noqa: E402
 import threading  # noqa: E402
+import traceback  # noqa: E402
 import types  # noqa: E402
 
 PROTOCOL = "mhs-sim-host/1"
@@ -95,6 +96,21 @@ def describe_error(exc):
         code = getattr(exc, "code", None)
         out["code"] = code if isinstance(code, (int, str)) or code is None else repr(code)[:100]
     return out
+
+
+def released(exc):
+    """``exc`` without the frames it and its causes hold, so that their locals end here and not later."""
+    pending, seen = [exc], set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if current.__traceback__ is not None:
+            traceback.clear_frames(current.__traceback__)     # a frame still running is left alone
+            current.__traceback__ = None
+        pending.extend((current.__cause__, current.__context__))
+    return exc
 
 
 # -- values --------------------------------------------------------------------------------------------------------
@@ -468,9 +484,10 @@ class Host(object):
             try:
                 self._construct_box["result"] = self._construct(request)
             except BaseException as exc:  # noqa: BLE001 - construction failure is delivered to the main thread
-                self._construct_box["error"] = exc
-            finally:
+                self._construct_box["error"] = released(exc)
+            try:
                 gc.collect()
+            finally:
                 self._construct_done.set()
             return None
         with self.lock:
@@ -484,6 +501,41 @@ class Host(object):
             if self.builtin and self.closed and op != "close":
                 raise Refused("invalid", "the environment is closed")
             self.world_active = True
+        if self.builtin:
+            return self._confined(op, request)
+        try:
+            return self._world_body(op, request)
+        finally:
+            with self.lock:
+                self.world_active = False
+
+    def _confined(self, op, request):
+        """One world call of the built-in profile, ended in one place.
+
+        The order is fixed for every way the call can end: first nothing native is left (the environment's
+        results and bound methods die with the body's frame, a raised exception gives up its frames), then the
+        collection runs on this lane, and only then is the call reported idle.  A finalizer of this call
+        therefore runs here and before a read-back can confirm the halt.
+        """
+        reply = error = None
+        try:
+            reply = self._world_body(op, request)
+        except BaseException as exc:  # noqa: BLE001 - raised again below, once its frames are released
+            error = released(exc)
+        try:
+            gc.collect()
+        except BaseException as exc:  # noqa: BLE001 - a failed collection is an outcome, never a lane left active
+            if error is None:
+                error = AfterEffect("the %s call ran, but the collection that ends it failed: %s: %s"
+                                    % (op, type(exc).__name__, str(exc)[:300]))
+        finally:
+            with self.lock:
+                self.world_active = False
+        if error is not None:
+            raise error
+        return reply
+
+    def _world_body(self, op, request):
         try:
             if op == "step":
                 action = to_native(request.get("action"), self.env.action_space)
@@ -522,13 +574,6 @@ class Host(object):
             with self.lock:
                 self.exit_requested = "%s(%r)" % (type(exc).__name__, getattr(exc, "code", None))
             raise
-        finally:
-            if self.builtin:
-                # The collection belongs to the world call: a finalizer can still change the world, so the
-                # read-back must not confirm the halt before it has run.
-                gc.collect()
-            with self.lock:
-                self.world_active = False
 
     def stop(self):
         with self.lock:

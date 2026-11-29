@@ -20,7 +20,8 @@ import unittest
 from pathlib import Path
 
 from mhs.bridge import sim_host
-from mhs.bridge.sim_host import HostFenced, HostUnavailable, ProcessProfile, ProcessProfileError
+from mhs.bridge.sim_host import (HostAfterEffect, HostFenced, HostUnavailable, ProcessProfile,
+                                 ProcessProfileError)
 from mhs.driver.families import GymnasiumDriver
 from mhs.driver.spec import DriverDefinitionError
 
@@ -35,6 +36,8 @@ HALT = {
     "stop": {"builtin": "halt"}, "readback": {"builtin": "halt"},
     "stop_timeout_s": 1.0, "settle_timeout_s": 2.0,
 }
+# A test that holds a step waits on events, not on time: its bounds only have to outlast a loaded machine.
+HELD = {**HALT, "step_timeout_s": 60.0, "settle_timeout_s": 60.0, "stop_timeout_s": 20.0}
 SEED = "cap.world.seed.v1"
 # The main branch before the built-in halt, and what its attribute-path profile published for ``PROFILE``.
 MAIN_COMMIT = "79c20f81f674c66ec2b22689b69b8c335f1a0d93"
@@ -217,7 +220,7 @@ class BuiltinHostTests(unittest.TestCase):
 
     def test_readback_stays_false_until_the_step_in_flight_returns(self) -> None:
         hold = _hold(self)
-        created = host(self, profile=HALT, hold=str(hold))
+        created = host(self, profile=HELD, hold=str(hold))
         created.reset()
         errors: list[BaseException] = []
 
@@ -243,7 +246,7 @@ class BuiltinHostTests(unittest.TestCase):
 
     def test_readback_waits_for_the_step_in_flight_and_confirms_inside_the_budget(self) -> None:
         hold = _hold(self)
-        made, created = bridge(self, profile=HALT, hold=str(hold))
+        made, created = bridge(self, profile=HELD, hold=str(hold))
         made.call(RESET, {})
         errors: list[BaseException] = []
 
@@ -277,7 +280,7 @@ class BuiltinHostTests(unittest.TestCase):
 
     def test_a_step_past_the_settle_budget_is_an_unreached_safe_state(self) -> None:
         hold = _hold(self)
-        profile = {**HALT, "settle_timeout_s": 0.3}
+        profile = {**HELD, "settle_timeout_s": 0.3}
         made, created = bridge(self, profile=profile, hold=str(hold))
         made.call(RESET, {})
         worker = threading.Thread(target=lambda: made.call(STEP, {"ticks": 1, "action": {"values": [0.0, 0.0]}}),
@@ -338,30 +341,56 @@ class BuiltinHostTests(unittest.TestCase):
             self.assertIn(line, text, text)
 
     def test_readback_stays_false_while_a_finalizer_of_the_step_still_runs(self) -> None:
-        hold = _hold(self)
-        created = host(self, profile=HALT, finalizer_hold=str(hold))
+        # Two owners of a finalizer that changes the world after env.step returned: cyclic garbage the step
+        # left behind (the collection finds it) and the step's own info (it dies when the host drops the
+        # native result).  Either way the world call is not over, so the halt is not confirmed.
+        for option in ("finalizer_hold", "info_hold"):
+            with self.subTest(owner=option):
+                hold = _hold(self)
+                created = host(self, profile=HELD, **{option: str(hold)})
+                created.reset()
+                results: list = []
+                errors: list[BaseException] = []
+
+                def run() -> None:
+                    try:
+                        results.append(created.step([1.0, 0.0]))
+                    except BaseException as exc:  # noqa: BLE001
+                        errors.append(exc)
+
+                worker = threading.Thread(target=run, daemon=True)
+                worker.start()
+                self.assertTrue(wait_for(lambda: (hold / "finalizer-entered").is_file(), 30.0))
+                self.assertEqual(created.stop(), {"world_active": True})
+                self.assertIs(created.readback(), False)
+                (hold / "finalizer-release").write_text("go\n", encoding="utf-8")
+                self.assertTrue(created.wait_world_idle(30.0))
+                worker.join(30.0)
+                self.assertEqual(errors, [])
+                self.assertEqual(len(results), 1)
+                self.assertIs(created.readback(), True)      # only now: nothing of that step can change the world
+                created.close()
+
+    def test_a_collection_that_fails_is_an_outcome_and_the_lane_is_idle_again(self) -> None:
+        created = host(self, profile=HALT, collect="raise_once")
         created.reset()
-        results: list = []
-        errors: list[BaseException] = []
+        with self.assertRaises(HostAfterEffect) as caught:
+            created.step([1.0, 0.0])                     # the step ran; the collection that ends it failed
+        self.assertIn("collection", str(caught.exception))
+        self.assertIs(created.ping()["world_active"], False)
+        self.assertEqual(created.stop(), {"world_active": False})
+        self.assertIs(created.readback(), True)
+        created.unfence()
+        self.assertEqual(created.step([1.0, 0.0])[0][2], 2.0)    # the first step did take effect
 
-        def run() -> None:
-            try:
-                results.append(created.step([1.0, 0.0]))
-            except BaseException as exc:  # noqa: BLE001
-                errors.append(exc)
-
-        worker = threading.Thread(target=run, daemon=True)
-        worker.start()
-        # env.step has returned; the collection that ends the world call is inside the finalizer.
-        self.assertTrue(wait_for(lambda: (hold / "finalizer-entered").is_file(), 5.0))
-        self.assertEqual(created.stop(), {"world_active": True})
-        self.assertIs(created.readback(), False)
-        (hold / "finalizer-release").write_text("go\n", encoding="utf-8")
-        self.assertTrue(created.wait_world_idle(5.0))
-        worker.join(5.0)
-        self.assertEqual(errors, [])
-        self.assertEqual(len(results), 1)
-        self.assertIs(created.readback(), True)      # only now: nothing of that step can change the world
+    def test_an_exit_from_close_still_finalizes_what_the_environment_owns(self) -> None:
+        log = _log(self)
+        created = host(self, profile=HALT, log=str(log), own_cycle=True, close="exit")
+        created.reset()
+        created.close()
+        text = log.read_text(encoding="utf-8")
+        self.assertIn(f"finalizer owned {WORLD}", text, text)
+        self.assertEqual(text.count("finalizer owned"), 1, text)
 
     def test_close_finalizes_what_the_environment_owns_on_the_world_lane(self) -> None:
         log = _log(self)
