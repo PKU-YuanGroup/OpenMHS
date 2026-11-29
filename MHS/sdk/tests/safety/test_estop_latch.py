@@ -36,6 +36,7 @@ from ._support import (
     ulid,
     wait_until,
 )
+from tests.timing import seconds
 
 
 class HungEstopTests(unittest.TestCase):
@@ -378,7 +379,7 @@ class ResetHoldTests(unittest.TestCase):
         state = server._estop_state[device.device_id]
         self.assertTrue(wait_until(lambda: not _stop_path_running(state), timeout=2.0))
         thread, holder = in_thread(lambda: rpc("mhs.safety.reset", session_id=session, deadline_ms=5000))
-        self.assertTrue(entered.wait(2.0), f"the reset never reached bridge.reset(): {holder}")
+        self.assertTrue(entered.wait(seconds()), f"the reset never reached bridge.reset(): {holder}")
         second = rpc("mhs.safety.estop", session_id=session, reason="second", deadline_ms=1000)
         self.assertEqual(second["status"], "failed", second)
         calls = bridge.count("estop")
@@ -431,7 +432,7 @@ class ReassertPendingAttemptTests(unittest.TestCase):
         self.assertEqual(rpc("mhs.safety.estop", session_id=session, reason="first",
                              deadline_ms=1000)["status"], "completed")
         thread, holder = in_thread(lambda: rpc("mhs.safety.reset", session_id=session, deadline_ms=5000))
-        self.assertTrue(in_reset.wait(2.0))
+        self.assertTrue(in_reset.wait(seconds()))
         second = rpc("mhs.safety.estop", session_id=session, reason="second", deadline_ms=1000)
         self.assertEqual(second["status"], "failed", second)   # its native stop hangs
         release_reset.set()
@@ -694,7 +695,7 @@ class LatchScopeTests(unittest.TestCase):
         bridge.restore = recording_restore
         thread, holder = in_thread(lambda: rpc(
             "mhs.restore", session_id=session, snapshot=snapshot, deadline_ms=3000))
-        self.assertTrue(entered.wait(2.0), "the restore never read its rollback snapshot")
+        self.assertTrue(entered.wait(seconds()), "the restore never read its rollback snapshot")
         estop = rpc("mhs.safety.estop", session_id=session, reason="x", deadline_ms=1000)
         self.assertTrue(estop["output"]["latched"])
         thread.join(3.0)
@@ -735,7 +736,7 @@ class LatchScopeTests(unittest.TestCase):
         bridge.estop = recording_estop
         thread, _holder = in_thread(lambda: rpc.raw(
             "mhs.restore", session_id=session, snapshot=snapshot, deadline_ms=3000))
-        self.assertTrue(entered.wait(2.0))
+        self.assertTrue(entered.wait(seconds()))
         try:
             estop = rpc("mhs.safety.estop", session_id=session, reason="x", deadline_ms=1000)
             self.assertTrue(estop["output"]["latched"])

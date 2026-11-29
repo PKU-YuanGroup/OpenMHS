@@ -7,6 +7,7 @@ import unittest
 
 from mhs.driver import Driver, FAKE_FIDELITY, Field, action, close_server, estop, read, write
 from tests.driver import support
+from tests.timing import seconds
 
 SET = "x-cap.test.unbound-hardware-set.v1"
 STOP = "x-cap.test.unbound-hardware-stop.v1"
@@ -65,7 +66,7 @@ class UnboundHardwareSafetyTests(unittest.TestCase):
                             break
                         time.sleep(0.002)
                 self.addCleanup(retire)
-                self.assertTrue(peer.started.wait(1))
+                self.assertTrue(peer.started.wait(seconds()))
                 if not pending:
                     self.assertEqual(receipt["status"], "completed", receipt)
                 stop = client.estop()

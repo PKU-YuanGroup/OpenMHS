@@ -17,6 +17,7 @@ from mhs.bridge.ros import RosBridge
 from tests.bridges.test_ros_action_safety import (
     FrankaPeer, MOVE, READ, STOP_NAME, config,
 )
+from tests.timing import seconds
 
 
 class _ReaderLifecycle:
@@ -92,7 +93,7 @@ class _ReaderLifecycle:
         with patch.object(threading.Thread, "start", start):
             owner, result = self.worker(lambda: bridge.safe_state(BridgeContext(deadline_ms=1200)))
             try:
-                self.assertTrue(entered.wait(1))
+                self.assertTrue(entered.wait(seconds()))
                 self.assertIs(bridge._reader, starts[0], "startup ownership must be retained")
                 sent_count = len(peer.transport.sent)
                 closer, close_result, elapsed = self.close_bounded(bridge)
@@ -149,9 +150,9 @@ class _ReaderLifecycle:
         with patch.object(threading.Thread, "start", start):
             first, first_result = self.worker(bridge._start_reader)
             try:
-                self.assertTrue(entered.wait(1))
+                self.assertTrue(entered.wait(seconds()))
                 second, second_result = self.worker(another_start)
-                self.assertTrue(second_entered.wait(1))
+                self.assertTrue(second_entered.wait(seconds()))
                 if close_while_starting:
                     closer, close_result, elapsed = self.close_bounded(bridge)
                     self.assertFalse(closer.is_alive())
@@ -198,7 +199,7 @@ class _ReaderLifecycle:
             starts.append(thread)
             if after_real_start:
                 native_start(thread)
-                if not received.wait(1):
+                if not received.wait(seconds()):
                     raise AssertionError("partial startup did not enter production receive loop")
             raise fault
         call = (lambda: bridge.safe_state(BridgeContext(deadline_ms=200))) if operation == "safe" else (

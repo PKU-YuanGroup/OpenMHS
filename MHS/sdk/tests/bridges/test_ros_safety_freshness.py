@@ -7,6 +7,7 @@ from mhs.bridge.base import BridgeContext
 from tests.bridges import test_ros_actions as action_cases
 from tests.bridges.test_ros_actions import (config, CAP, RESUME, PROFILES,
                                           is_goal, is_cancel, ident, result, service_response)
+from tests.timing import seconds
 
 SAFE='x-cap.test.safe.v1'
 
@@ -37,7 +38,7 @@ class SafetyFreshnessTests(unittest.TestCase):
                 self.addCleanup(terminal.set);self.addCleanup(release.set)
                 running=client.command(CAP,{'target':'home'},deadline_ms=10)
                 # A running receipt does not prove that its worker has sent the goal.
-                self.assertTrue(started.wait(1))
+                self.assertTrue(started.wait(seconds()))
                 stop=client.estop()
                 self.assertTrue(cancelled.wait(1))
                 self.assertFalse(stop['output']['safe_state_achieved'],stop)
@@ -67,7 +68,7 @@ class SafetyFreshnessTests(unittest.TestCase):
         bridge,transport=self.bridge(cfg=cfg,handler=handler,
             capability_schemas={SAFE:{"output_schema":{"type":"object","additionalProperties":False}}})
         thread,outcome=self.worker(lambda:bridge.call(CAP,{'target':'home'}))
-        self.assertTrue(started.wait(1))
+        self.assertTrue(started.wait(seconds()))
         with self.assertRaises(signals.DriverFailed):bridge.call(SAFE,{})
         self.assertTrue(any(m.get('service')=='/stop' for m in transport.sent))
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
@@ -110,7 +111,7 @@ class SafetyFreshnessTests(unittest.TestCase):
                 return service_response(message)
         bridge,transport=self.bridge(handler=handler)
         thread,outcome=self.worker(lambda:bridge.call(CAP,{'target':'home'}))
-        self.assertTrue(started.wait(1))
+        self.assertTrue(started.wait(seconds()))
         self.assertFalse(bridge.safe_state()['achieved'])
         thread.join(1)
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])

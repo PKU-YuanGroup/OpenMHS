@@ -7,6 +7,7 @@ from unittest.mock import patch
 from mhs import signals
 from mhs.bridge.pymmcore_camera import PymmcoreCameraBridge
 from tests.bridges import test_pymmcore_camera as camera_tests
+from tests.timing import seconds
 
 
 class CameraOwnerBoundaryTests(unittest.TestCase):
@@ -22,7 +23,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
         scenario, bridge, store = self.make()
         entered, release = self.hold(scenario, "start")
         owner, result = self.worker(lambda: self.capture(bridge, store, deadline_ms=30))
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         self.joined(owner)
         self.assertIn("error", result)
         retained = bridge._jobs["acquisition"]

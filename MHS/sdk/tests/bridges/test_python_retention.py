@@ -10,6 +10,7 @@ from mhs import signals
 from mhs.bridge.base import BridgeContext
 from mhs.driver import Action, Field, PythonObjectDriver, close_server
 from tests.driver.support import serve
+from tests.timing import seconds
 
 CAP = "x-cap.retention.set.v1"
 FIDELITY = {"engine": "controlled Python native", "fidelity_level": "F0",
@@ -166,7 +167,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
             except BaseException as exc: errors.append(exc)
         worker = threading.Thread(target=call); worker.start()
         try:
-            self.assertTrue(raw.parameter.entered.wait(1))
+            self.assertTrue(raw.parameter.entered.wait(seconds()))
             event.set(); worker.join(1)
             self.assertIsInstance(errors[0], signals.Cancelled)
             with self.assertRaises(Exception): bridge.estop()
@@ -238,7 +239,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
             except BaseException as exc: results.append(exc)
         worker = threading.Thread(target=invoke)
         worker.start()
-        self.assertTrue(raw.parameter.entered.wait(1))
+        self.assertTrue(raw.parameter.entered.wait(seconds()))
         with self.assertRaises(Exception):
             bridge.write("main", {"value": 8.})
         worker.join(1)
@@ -285,7 +286,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
         thread = threading.Thread(target=reset)
         thread.start()
         try:
-            self.assertTrue(raw.reset_entered.wait(1))
+            self.assertTrue(raw.reset_entered.wait(seconds()))
             with self.assertRaises(Exception): bridge.estop()
         finally:
             raw.reset_release.set()
@@ -361,7 +362,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
         worker = threading.Thread(target=lambda: self._capture_restore(bridge))
         worker.start()
         try:
-            self.assertTrue(raw.parameter.entered.wait(1))
+            self.assertTrue(raw.parameter.entered.wait(seconds()))
             with self.assertRaises(Exception): bridge.estop()
             with self.assertRaises(Exception): bridge.reset()
         finally:

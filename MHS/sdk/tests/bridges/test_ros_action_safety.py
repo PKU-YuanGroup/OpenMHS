@@ -19,6 +19,7 @@ from mhs.bridge.ros import RecordingRosTransport, RosBridge
 from mhs.driver import Action, Field, RosDriver, close_server
 from mhs.errors import MHSError
 from tests.driver import support
+from tests.timing import seconds
 
 MOVE = "x-cap.test.action-safety-move.v1"
 SAFE = "x-cap.test.action-safety-stop.v1"
@@ -455,7 +456,7 @@ class RosActionSafetyTests(unittest.TestCase):
                 bridge = self.bridge(peer)
                 thread, outcome = self.worker(lambda: bridge.safe_state(BridgeContext(deadline_ms=500)))
                 self.addCleanup(release.set)
-                self.assertTrue(entered.wait(1))
+                self.assertTrue(entered.wait(seconds()))
                 bridge.close()
                 release.set()
                 self.joined(thread, outcome)

@@ -9,6 +9,7 @@ from mhs.bridge.base import BridgeContext
 from mhs.bridge.sila2 import PeerLease, Sila2Bridge
 from mhs.bridge.sila2_replay import RecordingSila2Peer, Sila2ReplayPeer
 from tests.driver.sila2_support import PhenixPeer, bridge, compiled, connect, fixture, until
+from tests.timing import seconds
 
 RUN = fixture.CAPS['RunAcquisitionProtocol']
 ARGS = fixture.EXAMPLES['RunAcquisitionProtocol']
@@ -50,7 +51,7 @@ class SilaRaceTests(unittest.TestCase):
             observed, release_observation = peer.block('after:observe')
             stop = None
             try:
-                self.assertTrue(entered.wait(1)); normal.join(.2); self.assertTrue(failures)
+                self.assertTrue(entered.wait(seconds())); normal.join(.2); self.assertTrue(failures)
                 stop, results, errors = launch(driver.safe_state)
                 self.assertTrue(observed.wait(1))
                 self.assertFalse(peer.active, 'first stop observed no effect before delayed invocation')
@@ -238,14 +239,14 @@ class SilaConstructionTests(unittest.TestCase):
                 if thread.name == 'mhs-sila2-normal':
                     if partial:
                         original(thread)
-                        if not entered.wait(1): raise AssertionError('real worker did not enter owned RPC')
+                        if not entered.wait(seconds()): raise AssertionError('real worker did not enter owned RPC')
                     raise RuntimeError('controlled thread startup failure')
                 return original(thread)
             try:
                 with patch.object(threading.Thread, 'start', start):
                     with self.assertRaises(Exception): connect(driver)
                 if partial:
-                    self.assertTrue(entered.wait(1)); self.assertIsNotNone(driver._normal)
+                    self.assertTrue(entered.wait(seconds())); self.assertIsNotNone(driver._normal)
                 else:
                     self.assertIsNone(driver._normal); self.assertFalse(peer.requests)
                 driver.close(); release.set()
@@ -264,7 +265,7 @@ class SilaConstructionTests(unittest.TestCase):
         try:
             with patch.object(threading.Thread, 'start', start):
                 worker, _, errors = launch(lambda: connect(driver))
-                self.assertTrue(entered.wait(1)); start_at = time.monotonic(); driver.close()
+                self.assertTrue(entered.wait(seconds())); start_at = time.monotonic(); driver.close()
                 self.assertLess(time.monotonic() - start_at, .1)
                 release.set(); worker.join(1)
                 self.assertTrue(errors); self.assertFalse(worker.is_alive())

@@ -14,6 +14,7 @@ from mhs.errors import MHSError
 from mhs.reference import build_endpoint, build_server
 from mhs.reference.replay import build as build_replay, build_replay_bundle
 from mhs.schema import SchemaStore
+from tests.timing import seconds
 
 REPO = Path(__file__).resolve().parents[5]
 STORE = SchemaStore()
@@ -305,7 +306,7 @@ class ReplayContractTests(unittest.TestCase):
 
             thread = threading.Thread(target=run_first, daemon=True)
             thread.start()
-            self.assertTrue(entered.wait(5), "first client did not reach the barrier")
+            self.assertTrue(entered.wait(seconds()), "first client did not reach the barrier")
             for action in (lambda: read(second, sessions[1], high),
                            lambda: read(second, sessions[1]),
                            lambda: second.snapshot(device_id)):

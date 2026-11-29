@@ -13,6 +13,7 @@ from mhs.bridge.base import BridgeContext
 from mhs.bridge.camera_pixels import detach_pixels
 from mhs.bridge.pymmcore_camera import CAPTURE, CameraFactory, PymmcoreCameraBridge
 from tests.bridges.pymmcore_fixture import CameraScenario, CameraCore, CameraManager
+from tests.timing import seconds
 
 
 class CameraPixelsTests(unittest.TestCase):
@@ -229,7 +230,7 @@ class CameraLifecycleTests(unittest.TestCase):
         scenario, bridge, store = self.make()
         entered, release = self.hold(scenario, "start")
         owner, result = self.worker(lambda: self.capture(bridge, store, deadline_ms=30))
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         self.joined(owner)
         self.assertIsInstance(result["error"], signals.OutcomeUnknown)
         retained = bridge._jobs["acquisition"]
@@ -248,7 +249,7 @@ class CameraLifecycleTests(unittest.TestCase):
         scenario, bridge, store = self.make()
         entered, release = self.hold(scenario, "start")
         owner, result = self.worker(lambda: self.capture(bridge, store))
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         with self.assertRaises(Exception): bridge.estop("controlled race")
         self.assertFalse(bridge.safety_status()["safe_state"]["achieved"])
         with self.assertRaises(Exception): bridge.reset()
@@ -294,7 +295,7 @@ class CameraLifecycleTests(unittest.TestCase):
         scenario, bridge, store = self.make()
         entered, release = self.hold(scenario, "initialize")
         owner, result = self.worker(lambda: self.capture(bridge, store, deadline_ms=30))
-        self.assertTrue(entered.wait(1)); self.joined(owner)
+        self.assertTrue(entered.wait(seconds())); self.joined(owner)
         self.assertIs(bridge.lease.core, scenario.core)
         before = time.monotonic(); bridge.close()
         self.assertLess(time.monotonic() - before, .3)
@@ -325,7 +326,7 @@ class CameraLifecycleTests(unittest.TestCase):
         scenario, bridge, store = self.make()
         entered, release = self.hold(scenario, "pop")
         owner, result = self.worker(lambda: self.capture(bridge, store))
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         bridge.close()
         self.assertFalse(bridge.safety_status()["closed"])
         release.set(); self.joined(owner); self.settle(bridge)

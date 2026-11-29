@@ -11,6 +11,7 @@ from mhs.schema import validate
 from mhs.schema.store import default_store
 from tests.bridges.test_gymnasium_timing import ClockEnv, STEP, ACTION, CHECKPOINT
 from tests.driver.test_gymnasium_timing import timed_driver
+from tests.timing import seconds
 
 NS = "openmhs_simulation_timing"
 
@@ -99,7 +100,7 @@ class SimulationTimingReceiptTests(unittest.TestCase):
             first_result["receipt"] = self.invoke(client, device, 15, command_id=first_id, deadline_ms=120)
         first_thread = threading.Thread(target=first)
         first_thread.start()
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         started = time.monotonic()
         first_thread.join(1)
         self.assertFalse(first_thread.is_alive())
@@ -119,7 +120,7 @@ class SimulationTimingReceiptTests(unittest.TestCase):
             second_result["receipt"] = self.invoke(client, device, 10, command_id=second_id, deadline_ms=2500)
         second_thread = threading.Thread(target=second)
         second_thread.start()
-        self.assertTrue(queued.wait(1))
+        self.assertTrue(queued.wait(seconds()))
         self.assertEqual(env.calls, 1)
         release.set()
         first_op = server._operations[unknown["operation_id"]]

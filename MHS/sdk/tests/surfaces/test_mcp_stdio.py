@@ -26,6 +26,7 @@ from mhs.mcp import MCPProjection, serve_stdio
 
 from tests.endpoints import support as endpoint_support
 from tests.surfaces import _support as s
+from tests.timing import seconds
 
 STEP = "mhs__lab_conveyor_workcell__world_step"
 
@@ -108,7 +109,7 @@ class InProcessPriorityTests(unittest.TestCase):
             _send(writer, 1, "initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "t"}})
             responses.wait(1)
             _send(writer, 2, "tools/call", {"name": STEP, "arguments": {"ticks": 1}})
-            self.assertTrue(client.entered.wait(5))
+            self.assertTrue(client.entered.wait(seconds()))
             sent = _send(writer, 3, "tools/call", {"name": "mhs__estop",
                                                    "arguments": {"device_id": endpoint_support.simple_manifest()
                                                                  ["device_id"]}})
@@ -160,7 +161,7 @@ class InProcessPriorityTests(unittest.TestCase):
             _send(writer, 1, "initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "t"}})
             responses.wait(1)
             _send(writer, 2, "tools/call", {"name": STEP, "arguments": {"ticks": 1}})
-            self.assertTrue(client.entered.wait(5))
+            self.assertTrue(client.entered.wait(seconds()))
             _send(writer, 3, "tools/call", {"name": STEP, "arguments": {"ticks": 1}})
             _send(writer, None, "notifications/cancelled", {"requestId": 3, "reason": "user aborted"})
             time.sleep(0.3)  # the cancel thread records request 3 before the worker reaches it

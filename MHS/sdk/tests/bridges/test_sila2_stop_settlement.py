@@ -6,6 +6,7 @@ import unittest
 from mhs.bridge.base import BridgeContext
 from tests.bridges.test_sila2_races import HookPeer, launch
 from tests.driver.sila2_support import bridge, connect, until
+from tests.timing import seconds
 
 
 def stops(peer):
@@ -20,7 +21,7 @@ class SilaStopSettlementTests(unittest.TestCase):
         entered, release = peer.block('after:property:DeviceState')
         reader, values, errors = launch(lambda: driver.read('main', ['DeviceState']))
         self.addCleanup(release.set)
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         invoked = threading.Event()
 
         def observe_stop(message, reply):
@@ -64,7 +65,7 @@ class SilaStopSettlementTests(unittest.TestCase):
         stopper, results, failures = launch(driver.safe_state)
         timer = threading.Timer(.12, release.set)
         try:
-            self.assertTrue(invoked.wait(1))
+            self.assertTrue(invoked.wait(seconds()))
             timer.start()
             stopper.join(1)
             reader.join(1)
