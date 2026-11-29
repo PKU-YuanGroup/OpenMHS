@@ -46,7 +46,12 @@ Facts about the package's own surface cite the pinned clone at commit `3f8627ebd
 | The drone plugin connects its Update to the world-update begin event. | upstream_code | sjtu_drone_description/src/plugin_drone.cpp:134-135 |
 | Update returns at once when no simulation time passed, and otherwise runs UpdateState and UpdateDynamics. | upstream_code | sjtu_drone_description/src/plugin_drone.cpp:143-154 |
 | In position control, while flying, UpdateDynamics feeds the cmd_vel linear fields to the position controllers as targets. | upstream_code | sjtu_drone_description/src/plugin_drone_private.cpp:492-520 |
+| The root README says the package is tested with ROS 2 on Ubuntu 22.04 and Gazebo 11. | vendor_doc | README.md:9-11 |
+| The description README says the plugin is for Gazebo 11 and ROS 2 Humble. | vendor_doc | sjtu_drone_description/README.md:3 |
 | The gazebo launch includes gazebo_ros's gzserver.launch.py with the drone world. | upstream_code | sjtu_drone_bringup/launch/sjtu_drone_gazebo.launch.py:98-105 |
+| The gazebo launch returns the gzclient include only when use_gui is true; with use_gui false it starts no GUI client. | upstream_code | sjtu_drone_bringup/launch/sjtu_drone_gazebo.launch.py:67-75 |
+| The gazebo launch starts robot_state_publisher, joint_state_publisher, the spawn_drone node and a static transform; it does not start RViz, a teleop node or the joystick node. | upstream_code | sjtu_drone_bringup/launch/sjtu_drone_gazebo.launch.py:80-121 |
+| The playground world uses ODE physics with a 0.001 s maximum step, a real-time factor of 1 and a 1000 Hz real-time update rate. | upstream_code | sjtu_drone_description/worlds/playground.world:71-75 |
 | The bringup launch starts the teleop_joystick node or the keyboard teleop node in the model namespace. | upstream_code | sjtu_drone_bringup/launch/sjtu_drone_bringup.launch.py:27-48 |
 | The gazebo_ros init plugin's /reset_world handler resets the world's model entities. | upstream_code | companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_init.cpp:321-326 |
 | gzserver.launch.py adds the init and factory gazebo_ros system plugins to the server command. | upstream_code | companion:gazebo_ros_pkgs/gazebo_ros/launch/gzserver.launch.py:55-56 |
@@ -72,9 +77,14 @@ Facts about the package's own surface cite the pinned clone at commit `3f8627ebd
 ## Scope
 
 The package covers the primary control surface of the pinned Gazebo model plugin: the six command
-publications and the `state`, `gt_pose` and `cmd_mode` observations under the shipped `/simple_drone`
-namespace. `cmd_vel` is a rosbridge publication and its receipt is only `published: true`,
+publications and the continuously published `state` and `gt_pose` observations under the shipped
+`/simple_drone` namespace. `cmd_vel` is a rosbridge publication and its receipt is only `published: true`,
 `confirmed: false`; no topic callback acknowledges takeoff, landing, motion or a control-mode switch.
+`cmd_mode` is published only from `SwitchModeCallback` (the `dronevel_mode` callback), and `cmd_vel` carries only
+client publications, so neither is a read capability: a live read opened between messages would time out. The
+`cmd_vel` receipt reports the six values handed to rosbridge.
+The device resource reads no topic: state and gt_pose are explicit read capabilities, not state fields, so
+`volatile_fields` is empty and nothing is sampled into the state hash.
 
 The plugin has no service or action endpoint for flight control. The shipped `reset_sim.sh` calls the
 `/reset_world` `std_srvs/srv/Empty` service, which `gazebo_ros` provides, not this repository. It is not a
@@ -96,14 +106,25 @@ the Python control nodes themselves. The fake claims only the declared topic wir
 
 ## Fidelity contract
 
-`driver.py` describes the deployed fake: engine `analytic:ROS-free scripted contract fake (no Gazebo,
+`driver.py` describes the fake backend: engine `analytic:ROS-free scripted contract fake (no Gazebo,
 no physics, no captured traffic)`, level F0, determinism `none`, `timestep_ms: 0`, `realtime_factor: 0`,
-reset `none`, and no snapshot/restore. The task card prefers the upstream Gazebo simulator, but this
-environment cannot build or launch ROS 2 and Gazebo, so the package uses a scripted contract fake and
-records the deviation. The fake's state, pose and mode values are placeholders; it records publications
-and updates a label, with no takeoff, landing or flight dynamics. It keeps a paused flag that
+reset `none`, and no snapshot/restore. The fake's state, pose and mode values are placeholders; it records
+publications and updates a label, with no takeoff, landing or flight dynamics. It keeps a paused flag that
 `/pause_physics` sets and a placeholder simulation time that `/get_model_list` reports and that advances
 on every answer unless paused, and silences `state` and `gt_pose` while paused.
+
+The sim deployment (`sim.deployment.json`) describes the real upstream graph: the upstream
+`sjtu_drone_bringup` Gazebo launch with `use_gui:=false`, which includes gazebo_ros's `gzserver.launch.py`,
+starts robot_state_publisher, joint_state_publisher, the upstream `spawn_drone` node and a static transform.
+It starts no gzclient, RViz, teleop or joystick node. The deployment passes the launch's `world` argument
+gazebo_ros's `empty.world` instead of the upstream `playground.world`; the empty world has the sun and ground
+plane and leaves Gazebo's default ODE step and real-time factor, while the upstream playground world explicitly
+sets 0.001 s, real-time factor 1 and 1000 Hz. The deployment is F1, free-running, with a partial
+`/reset_world` reset and no snapshot. It is recorded on `linux/amd64`, because Gazebo Classic 11 and
+gazebo_ros have no arm64 binaries; the orchestrator runs that image under emulation, so the 250 ms stall
+interval and the read timeouts are not native timing. Its gaps record that the deployment does not prove the
+apt Gazebo/gazebo_ros versions are the pinned companion releases, that the playground's model-database scenery
+is absent from the pinned tree and is not fetched, and that the paused world silences `state` and `gt_pose`.
 
 ## Safety
 
@@ -126,8 +147,9 @@ exceeds the default 1000 ms e-stop budget, so the package declares `estop_latenc
 arithmetic). It is a frozen simulation time, not a measured standstill: any ROS 2 client of `/unpause_physics`, the
 Gazebo GUI or a WorldControl message can advance or unpause the world, and MHS does not watch it after the e-stop.
 While paused, the topics published from world updates (and `/clock`) are silent, so their reads fail `NOT_READY`
-after their timeouts; the device resource reads no topic. The deployment's gazebo_ros, Gazebo and Gazebo 11.15.1 (the clone also builds on Iron and Rolling; this package is pinned to Humble) must be the
-pinned releases the companion citations name; rosbridge cannot read their versions. The pause also stops the drone: its plugin runs
+after their timeouts; the device resource reads no topic. The companion citations name gazebo_ros 3.9.0 and Gazebo
+11.15.1 (the clone also builds on Iron and Rolling; this package is pinned to Humble); the recorded apt image does
+not prove those versions, and rosbridge cannot read them. The pause also stops the drone: its plugin runs
 `UpdateState` and `UpdateDynamics` only from the world-update event (`plugin_drone.cpp:134-135, 143-154`).
 
 No unpause is offered (the orchestrator's SAFE-042 condition). The plugin keeps its flight state and stored command:
@@ -137,9 +159,10 @@ Twist is a flight to the world origin; a take-off in progress continues with 1.5
 command (`plugin_drone_private.cpp:227-254`); and the bringup's teleop publishes on the same topics
 (`sjtu_drone_bringup.launch.py:27-48`). After `mhs.safety.reset` the world stays paused and the commands still
 publish (stored for the next unpause); the operator lands or re-commands the drone and unpauses outside MHS (the
-Gazebo GUI play button or `ros2 service call /unpause_physics std_srvs/srv/Empty`). The last cmd_vel left the device
-resource (it carries only client publications); it is the explicit read `x-cap.novog93.last_cmd_vel.v1`, and the
-cmd_vel receipt reports the six values it sent. The clone exposes no hardware stop path.
+Gazebo GUI play button or `ros2 service call /unpause_physics std_srvs/srv/Empty`). `cmd_vel` is not a read
+capability (it carries only client publications); the cmd_vel receipt reports the six values it sent, not a measured
+motion. `cmd_mode` is likewise not exposed because the plugin publishes it only from `SwitchModeCallback`. The clone
+exposes no hardware stop path.
 
 ## Tags
 

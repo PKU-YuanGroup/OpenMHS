@@ -10,11 +10,27 @@ not import, launch or install the upstream code.
 The plugin takes all flight commands as ROS 2 publications, not services or
 actions: ``takeoff``, ``land``, ``reset``, ``posctrl``, ``dronevel_mode`` and
 ``cmd_vel`` under the ``/simple_drone`` namespace configured by the shipped
-SDF.  It publishes ``state`` (Int8), ``gt_pose`` (Pose), ``gt_vel`` and
-``gt_acc`` (Twist) and ``cmd_mode`` (String).  A rosbridge publication is a
-transmission only: the receipt reports ``published: true`` and
-``confirmed: false``, never that the simulated drone took off, landed, moved
-or stopped.
+SDF.  It publishes ``state`` (Int8) and ``gt_pose`` (Pose) on every world
+update; ``gt_vel``, ``gt_acc`` and ``cmd_mode`` are also published upstream but
+are not bound.  ``cmd_mode`` is published only from ``SwitchModeCallback``
+(the ``dronevel_mode`` callback), so a read opened between mode switches would
+time out; ``cmd_vel`` carries only what clients publish and has no publisher.
+The live contract therefore exposes the two continuously published
+observations (``state`` and ``gt_pose``) and reports the values a ``cmd_vel``
+publication sent in its receipt.  A rosbridge publication is a transmission
+only: the receipt reports ``published: true`` and ``confirmed: false``, never
+that the simulated drone took off, landed, moved or stopped.
+
+The sim deployment starts the upstream
+``sjtu_drone_bringup`` Gazebo launch with ``use_gui:=false`` on
+``linux/amd64`` (Gazebo Classic 11 has no arm64 package): gzserver,
+robot_state_publisher, joint_state_publisher, the upstream ``spawn_drone``
+node and a static transform.  No gzclient, RViz, teleop or joystick node is
+started.  The deployment passes the launch's ``world`` argument gazebo_ros's
+``empty.world`` instead of the upstream ``playground.world``: the
+playground's decorative ``model://`` scenery is not in the pinned tree, and
+the empty world keeps the offline amd64 server small.  The orchestrator runs
+the amd64 image under emulation, so its wall-clock timing is not native.
 
 The clone contains no service or action server for flight control.  The
 shipped ``reset_sim.sh`` script calls the ``/reset_world`` service, which
@@ -179,7 +195,6 @@ _VEL_MODE_BIND_REF = "sjtu_drone_description/include/sjtu_drone_description/plug
 _POSE_BIND_REF = "sjtu_drone_description/include/sjtu_drone_description/plugin_drone_private.h:66"
 _VEL_BIND_REF = "sjtu_drone_description/include/sjtu_drone_description/plugin_drone_private.h:66"
 _ACC_BIND_REF = "sjtu_drone_description/include/sjtu_drone_description/plugin_drone_private.h:66"
-_MODE_BIND_REF = "sjtu_drone_description/include/sjtu_drone_description/plugin_drone_private.h:67"
 _STATE_BIND_REF = "sjtu_drone_description/include/sjtu_drone_description/plugin_drone_private.h:68"
 
 #: The subscription and publication sites in the plugin implementation.
@@ -225,6 +240,14 @@ _README_GROUND_TRUTH_REF = "README.md:46-50"
 
 #: The shipped helper script calls Gazebo's acknowledged world-reset service.
 _RESET_WORLD_REF = "sjtu_drone_bringup/scripts/reset_sim.sh:3"
+
+#: The upstream Gazebo launch and the world's fixed physics settings (the real deployment record).
+_GAZEBO_SERVER_LAUNCH_REF = "sjtu_drone_bringup/launch/sjtu_drone_gazebo.launch.py:98-105"
+_GAZEBO_GUI_BRANCH_REF = "sjtu_drone_bringup/launch/sjtu_drone_gazebo.launch.py:67-75"
+_GAZEBO_NODES_REF = "sjtu_drone_bringup/launch/sjtu_drone_gazebo.launch.py:80-121"
+_WORLD_PHYSICS_REF = "sjtu_drone_description/worlds/playground.world:71-75"
+_DESCRIPTION_README_REF = "sjtu_drone_description/README.md:3"
+_ROOT_README_REF = "README.md:9-11"
 
 #: The clone exposes only topic publication and subscription for flight control.
 _ROS_SETUP_REF = "sjtu_drone_description/src/plugin_drone_private.cpp:59-174"
@@ -272,39 +295,6 @@ _POSE = Field(
         "orientation_x": Field("number", unit="1", description="orientation.x quaternion component"),
         "orientation_y": Field("number", unit="1", description="orientation.y quaternion component"),
         "orientation_z": Field("number", unit="1", description="orientation.z quaternion component"),
-    },
-)
-
-_MODE = Field(
-    "string",
-    description=(
-        "Last value on cmd_mode. The plugin publishes the String 'velocity' or 'position' only from the "
-        "dronevel_mode callback; it does not publish a mode on posctrl changes."
-    ),
-)
-
-_TWIST = Field(
-    "object",
-    description="Last geometry_msgs/Twist observed on the cmd_vel topic",
-    properties={
-        "linear": Field(
-            "object",
-            description="Twist linear components",
-            properties={
-                "x": Field("number", unit="1", description="linear.x as most recently published"),
-                "y": Field("number", unit="1", description="linear.y as most recently published"),
-                "z": Field("number", unit="1", description="linear.z as most recently published"),
-            },
-        ),
-        "angular": Field(
-            "object",
-            description="Twist angular components",
-            properties={
-                "x": Field("number", unit="1", description="angular.x as most recently published"),
-                "y": Field("number", unit="1", description="angular.y as most recently published"),
-                "z": Field("number", unit="1", description="angular.z as most recently published"),
-            },
-        ),
     },
 )
 
@@ -418,17 +408,6 @@ _POSE_READ = {
     }},
 }
 
-_MODE_READ = {
-    "topic": "/simple_drone/cmd_mode",
-    "type": "std_msgs/msg/String",
-    "operation": "subscribe",
-    "source_name": "cmd_mode",
-    "source_ref": _MODE_BIND_REF,
-    "type_ref": _TYPE_INCLUDES_REF,
-    "result": {"map": {"mode": "output.data"}},
-}
-
-
 class SjtuDrone(RosDriver):
     device_id = "sjtu-drone"
     device_kind = "world.sim"
@@ -538,8 +517,19 @@ class SjtuDrone(RosDriver):
         Fact("In position control, while flying, UpdateDynamics feeds the cmd_vel linear fields to the position "
              "controllers as targets.", source="upstream_code",
              ref="sjtu_drone_description/src/plugin_drone_private.cpp:492-520"),
+        Fact("The root README says the package is tested with ROS 2 on Ubuntu 22.04 and Gazebo 11.",
+             source="vendor_doc", ref=_ROOT_README_REF),
+        Fact("The description README says the plugin is for Gazebo 11 and ROS 2 Humble.",
+             source="vendor_doc", ref=_DESCRIPTION_README_REF),
         Fact("The gazebo launch includes gazebo_ros's gzserver.launch.py with the drone world.",
-             source="upstream_code", ref="sjtu_drone_bringup/launch/sjtu_drone_gazebo.launch.py:98-105"),
+             source="upstream_code", ref=_GAZEBO_SERVER_LAUNCH_REF),
+        Fact("The gazebo launch returns the gzclient include only when use_gui is true; with use_gui false it "
+             "starts no GUI client.", source="upstream_code", ref=_GAZEBO_GUI_BRANCH_REF),
+        Fact("The gazebo launch starts robot_state_publisher, joint_state_publisher, the spawn_drone node and a "
+             "static transform; it does not start RViz, a teleop node or the joystick node.",
+             source="upstream_code", ref=_GAZEBO_NODES_REF),
+        Fact("The playground world uses ODE physics with a 0.001 s maximum step, a real-time factor of 1 and a "
+             "1000 Hz real-time update rate.", source="upstream_code", ref=_WORLD_PHYSICS_REF),
         Fact("The bringup launch starts the teleop_joystick node or the keyboard teleop node in the model "
              "namespace.", source="upstream_code", ref="sjtu_drone_bringup/launch/sjtu_drone_bringup.launch.py:27-48"),
         Fact("The gazebo_ros init plugin's /reset_world handler resets the world's model entities.",
@@ -566,8 +556,10 @@ class SjtuDrone(RosDriver):
         "gaps": [
             "the fake is a ROS-free scripted transport: it answers the declared endpoints with placeholder "
             "messages and runs no Gazebo, plugin, PID controller, physics, sensor or rosbridge process",
-            "the preference in the task card is the upstream Gazebo simulator; it cannot be started here, so "
-            "this package uses an F0 contract fake instead of the upstream simulator",
+            "the preference in the task card is the upstream Gazebo simulator; the fake backend runs none of it, "
+            "while the recorded sim deployment starts the upstream launch with gazebo_ros's empty.world on "
+            "linux/amd64 (Gazebo Classic 11 has no arm64 package), so the fake is an F0 contract stand-in, not "
+            "the simulator",
             "the fake does not model takeoff, landing or flight dynamics; it only records the publication "
             "and updates a placeholder state label",
             "the fake's state, pose, mode and message values are test data, not measurements and not captured "
@@ -597,34 +589,29 @@ class SjtuDrone(RosDriver):
             "a live world can be unpaused or stepped by the Gazebo GUI, a WorldControl message or any ROS 2 client "
             "of /unpause_physics; MHS does not watch the sim time after the e-stop (safety_status re-reads it only "
             "on request)",
-            "the deployment's gazebo_ros and Gazebo must be the pinned 3.9.0 (Humble) and 11.15.1 releases the "
-            "companion citations name (the clone also builds on Iron and Rolling; this package is pinned to "
-            "Humble); rosbridge cannot read their versions",
+            "the companion citations name gazebo_ros 3.9.0 (Humble) and Gazebo 11.15.1 (the clone also builds on "
+            "Iron and Rolling; this package is pinned to Humble); the live deployment's apt versions are not "
+            "proven and rosbridge cannot read them",
             "the fake acknowledges /reset_world and records the reset publication without changing its state "
             "label or stored command, as the plugin's Reset() does; it does not model what the Gazebo world "
             "reset does to the model pose",
-            "the fake answers every cmd_mode and cmd_vel subscription at once with its last value; live, the "
-            "plugin publishes cmd_mode only from SwitchModeCallback and cmd_vel carries only what clients "
-            "publish, so those reads return only when a message arrives while they wait; the last_cmd_vel read is an "
-            "explicit capability, not the device resource, so no command waits for it",
+            "the fake could answer a cmd_mode or cmd_vel subscription at once with its last value, but the driver "
+            "does not declare those reads: live, the plugin publishes cmd_mode only from SwitchModeCallback and "
+            "cmd_vel carries only what clients publish, so a read opened between messages would time out; the "
+            "cmd_vel receipt reports what the publication sent",
         ],
     }
 
-    # The device resource reads no topic: cmd_vel carries only what clients publish and the plugin's outputs are
-    # silent while the e-stop holds the world paused.  The last cmd_vel is an explicit read capability below.
+    # The device resource reads no topic: the plugin's outputs are silent while the e-stop holds the world paused,
+    # and cmd_vel carries only client publications.  cmd_mode and cmd_vel are not read capabilities: the plugin
+    # publishes cmd_mode only from the dronevel_mode callback and cmd_vel has no publisher, so a read opened between
+    # messages would time out (the live gate requires every declared read to complete).
     estop_latency_ms = 1500
+    # The device resource reads no topic: state and gt_pose are explicit read capabilities, not state fields, so
+    # there is no continuously sampled field to exclude from the state hash.  The resource stays readable while
+    # the e-stop has the world paused.
+    volatile_fields = ()
     commands = {
-        "x-cap.novog93.last_cmd_vel.v1": {
-            "topic": "/simple_drone/cmd_vel",
-            "type": "geometry_msgs/msg/Twist",
-            "operation": "subscribe",
-            "source_name": "cmd_vel",
-            "source_ref": _CMD_BIND_REF,
-            "type_ref": _TYPE_INCLUDES_REF,
-            "path": "$",
-            "timeout_ms": 2000,
-            "result": {"map": {"linear": "linear", "angular": "angular"}},
-        },
         "x-cap.novog93.takeoff.v1": _TAKEOFF,
         "x-cap.novog93.land.v1": _LAND,
         "x-cap.novog93.reset.v1": _RESET,
@@ -633,7 +620,6 @@ class SjtuDrone(RosDriver):
         "x-cap.novog93.vel_mode.v1": _VEL_MODE,
         "x-cap.novog93.state.v1": _STATE_READ,
         "x-cap.novog93.pose.v1": _POSE_READ,
-        "x-cap.novog93.mode.v1": _MODE_READ,
         "x-cap.novog93.reset_world.v1": _RESET_WORLD,
     }
     actions = {
@@ -677,32 +663,32 @@ class SjtuDrone(RosDriver):
             input={
                 "linear_x": Field(
                     "number", unit="1",
-                    description="Twist linear.x (m target or m/s velocity, mode-dependent)",
+                    description="Twist linear.x: m target or m/s velocity",
                     limit=Limit.operator_required(_CMD_REASON),
                 ),
                 "linear_y": Field(
                     "number", unit="1",
-                    description="Twist linear.y (m target or m/s velocity, mode-dependent)",
+                    description="Twist linear.y: m target or m/s velocity",
                     limit=Limit.operator_required(_CMD_REASON),
                 ),
                 "linear_z": Field(
                     "number", unit="1",
-                    description="Twist linear.z (m target or m/s velocity, mode-dependent)",
+                    description="Twist linear.z: m target or m/s velocity",
                     limit=Limit.operator_required(_CMD_REASON),
                 ),
                 "angular_x": Field(
                     "number", unit="1",
-                    description="Twist angular.x (roll tilt or rate, mode-dependent)",
+                    description="Twist angular.x: roll tilt or rate",
                     limit=Limit.operator_required(_CMD_REASON),
                 ),
                 "angular_y": Field(
                     "number", unit="1",
-                    description="Twist angular.y (pitch tilt or rate, mode-dependent)",
+                    description="Twist angular.y: pitch tilt or rate",
                     limit=Limit.operator_required(_CMD_REASON),
                 ),
                 "angular_z": Field(
                     "number", unit="1",
-                    description="Twist angular.z (yaw rate)",
+                    description="Twist angular.z: yaw rate",
                     limit=Limit.operator_required(_CMD_REASON),
                 ),
             },
@@ -713,14 +699,6 @@ class SjtuDrone(RosDriver):
             examples=[{"linear_x": 0.0, "linear_y": 0.0, "linear_z": 0.0,
                        "angular_x": 0.0, "angular_y": 0.0, "angular_z": 0.0}],
             risk="R2",
-        ),
-        "x-cap.novog93.last_cmd_vel.v1": Action(
-            name="read_last_cmd_vel",
-            verb="read",
-            description="Read the next geometry_msgs/Twist any client publishes on /simple_drone/cmd_vel (it carries "
-                        "only client publications; NOT_READY when none arrives in 2 s)",
-            output={"linear": _TWIST.properties["linear"], "angular": _TWIST.properties["angular"]},
-            risk="R0",
         ),
         "x-cap.novog93.posctrl.v1": Action(
             name="set_position_control",
@@ -762,13 +740,6 @@ class SjtuDrone(RosDriver):
                 "orientation_y": _POSE.properties["orientation_y"],
                 "orientation_z": _POSE.properties["orientation_z"],
             },
-            risk="R0",
-        ),
-        "x-cap.novog93.mode.v1": Action(
-            name="read_mode",
-            verb="read",
-            description="Read one std_msgs/String cmd_mode sample published by the plugin",
-            output={"mode": _MODE},
             risk="R0",
         ),
         "x-cap.novog93.reset_world.v1": Action(
