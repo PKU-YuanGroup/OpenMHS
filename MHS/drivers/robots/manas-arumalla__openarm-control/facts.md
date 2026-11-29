@@ -29,11 +29,12 @@ driver, not from this page.
 
 The driver declares no explicit `Limit`; the served model is the source of the one bound the bridge publishes.
 `cap.world.step.v1` takes `{ticks, action: {ctrl: [17 numbers]}}`.  Each `ctrl` element is bounded by the matching
-actuator's `ctrlrange` in the flattened scene: the left arm ranges at lines 350-357, the right arm ranges at lines
-358-365 of `v2/openarm_mujoco_v2/openarm_v20_bimanual.xml`, and the cap lift range `0 0.12` at line 82 of
-`v2/openarm_mujoco_v2/unscrew_scene.xml`.  The bridge derives these per-actuator bounds from the loaded model and
-publishes them with the model reference; no number is written into this package.  `ticks` is bounded by the family at
-1 to 10000.
+actuator's `ctrlrange` in MuJoCo's compile order for this scene: index 0 is the cap lift (`0 0.12` at line 82 of
+`v2/openarm_mujoco_v2/unscrew_scene.xml`), then the left arm ranges at lines 350-357 and the right arm ranges at
+lines 358-365 of `v2/openarm_mujoco_v2/openarm_v20_bimanual.xml`.  The reader parses a file's `<actuator>` section
+before `<worldbody>`, and each `<attach>` appends the child model's actuators, so the scene actuator precedes the
+arms.  The bridge derives these per-actuator bounds from the loaded model and publishes them with the model
+reference; no number is written into this package.  `ticks` is bounded by the family at 1 to 10000.
 
 The device is simulated (R0), so no limit is `operator_required` and there is no site-limits overlay.
 
@@ -42,11 +43,10 @@ The device is simulated (R0), so no limit is `operator_required` and there is no
 `driver.py` `fidelity = {...}`: engine `mujoco:openarm_v20_unscrew`, level F1 (a rigid-body MJCF scene, no rendering
 or sensor publication), determinism `exact` with seed control `none`, timestep 2 ms (`unscrew_scene.xml:18`),
 `realtime_factor` 0, clock `lockstep`, reset `full`, snapshot and restore supported through the bridge's integration
-state.  The gaps say that the fake backend is not the engine, that it inserts the attached-model actuators before the
-scene's own actuator and that the engine's ctrl order was not available to confirm, that the meshes are not loaded,
-that reset does not apply the ready keyframe, that nothing paces wall-clock time, that no rendering or camera stream
-is served, that the upstream task logic is not served, that the stand-in snapshot is a reduced integration state, and
-that no physical arm is modelled.
+state.  The gaps say that the fake backend is not the engine (it does follow MuJoCo 3.8.1's actuator compile order:
+`cap_lift_drive`, then the 16 arm actuators), that the meshes are not loaded, that reset does not apply the ready
+keyframe, that nothing paces wall-clock time, that no rendering or camera stream is served, that the upstream task
+logic is not served, that the stand-in snapshot is a reduced integration state, and that no physical arm is modelled.
 
 ## Safety
 

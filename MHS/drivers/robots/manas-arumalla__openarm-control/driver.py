@@ -3,8 +3,9 @@
 A ``MujocoDriver`` is configuration only.  ``model_path`` names the card's primary model,
 ``v2/openarm_mujoco_v2/unscrew_scene.xml``, which attaches ``openarm_pedestal.xml`` and, through it,
 ``openarm_v20_bimanual.xml``.  The bridge loads the flattened scene with the MuJoCo engine, derives
-``cap.world.step.v1``'s ``action.ctrl`` from each actuator's ``ctrlrange`` (the 16 arm position actuators plus the cap
-lift actuator), writes ``data.ctrl``, runs ``mj_step`` for ``ticks`` and serves ``cap.world.reset.v1`` with
+``cap.world.step.v1``'s ``action.ctrl`` from each actuator's ``ctrlrange`` in MuJoCo's compile order (the scene's
+``cap_lift_drive``, then the 16 arm position actuators copied from the attach), writes ``data.ctrl``, runs
+``mj_step`` for ``ticks`` and serves ``cap.world.reset.v1`` with
 ``mj_resetData`` + ``mj_forward``.  The world state is the bridge's integration state (``time_ms``, ``qpos``,
 ``qvel``, ``ctrl``, ``tick``, ``timestep_ms``, ``seed``).
 
@@ -109,11 +110,10 @@ class OpenArmUnscrew(MujocoDriver):
             "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the scene, follows the "
             "attachable models openarm_pedestal.xml and openarm_v20_bimanual.xml, and takes the 2 ms step, the 20 "
             "qpos coordinates, the 20 dof coordinates and the 17 actuator ctrlranges from that tree, then moves "
-            "each actuated joint toward its control target; it computes no inertias, contacts, tendons, finger "
-            "equalities or actuator dynamics, so no trajectory here is a MuJoCo result",
-            "the stand-in inserts an attached model's actuators at the attach element in document order (the 16 "
-            "arm actuators, then the scene's cap_lift actuator); MuJoCo was not installed where the gate runs, so "
-            "the engine's ctrl index order was not confirmed against this stand-in",
+            "each actuated joint toward its control target; ctrl index order is MuJoCo 3.8.1's compile order for "
+            "this scene (cap_lift_drive from unscrew_scene.xml:82, then the 16 arm actuators from "
+            "openarm_v20_bimanual.xml:349-365); it computes no inertias, contacts, tendons, finger equalities or "
+            "actuator dynamics, so no trajectory here is a MuJoCo result",
             "the meshes and textures under v2/openarm_mujoco_v2/assets are not loaded by the stand-in; a real "
             "engine load needs them beside the scene, which the pinned clone provides",
             "the bridge's reset calls mj_resetData and starts from the model defaults (zero qpos in the stand-in), "

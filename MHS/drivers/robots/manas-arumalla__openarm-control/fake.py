@@ -9,7 +9,12 @@ The model shape is read from the pinned clone's MJCF text, never invented: ``_lo
 ``<include>`` elements, follows ``<asset><model>`` and ``<attach>`` references, resolves the inherited ``<default>``
 classes and takes the integration step, the coordinate counts and each actuator's ``ctrlrange`` from that tree.  The
 served scene is ``v2/openarm_mujoco_v2/unscrew_scene.xml``: it attaches ``openarm_pedestal.xml``, which attaches
-``openarm_v20_bimanual.xml``, and adds the cap turn and lift joints plus the cap lift actuator.
+``openarm_v20_bimanual.xml``, and adds the cap turn and lift joints plus the cap lift actuator.  Joints stay in
+kinematic-tree order (an attach inserts the child where the element sits, which is the ready keyframe's qpos order).
+Actuators follow MuJoCo 3.8.1's compile order, not that tree order: the file's own ``<actuator>`` elements come first
+(``mjXReader::Parse`` reads ``<actuator>`` before ``<worldbody>``), and each ``<attach>`` then appends the child
+model's already-compiled actuator list (``mjCModel::operator+=`` push_backs it).  For this scene that is
+``cap_lift_drive`` and then the 16 arm actuators.
 
 What this is not: MuJoCo.  It loads no mesh or texture, resolves no contact, tendon or equality constraint, and its
 integration is a placeholder first-order motion of each actuated joint toward its control target.  The driver's
@@ -168,29 +173,60 @@ def _walk_joints(doc: _Doc, node: ET.Element, collector: _Collector, ancestors: 
             _walk_joints(doc, child, collector, ancestors)
 
 
-def _walk_actuators(doc: _Doc, node: ET.Element, collector: _Collector, ancestors: tuple[Path, ...]) -> None:
+def _add_own_actuators(doc: _Doc, collector: _Collector) -> None:
+    """Actuators this file declares, in document order.
+
+    MuJoCo 3.8.1's ``mjXReader::Parse`` reads every ``<actuator>`` section before ``<worldbody>``, so a model's own
+    actuators precede anything an ``<attach>`` copies in.  A ``<default>`` child of ``<actuator>`` is a class, not an
+    actuator.
+    """
+    for section in doc.root:
+        if section.tag != "actuator":
+            continue
+        for element in section:
+            if element.tag != "default":
+                collector.add_actuator(doc, element)
+
+
+def _append_attached_actuators(doc: _Doc, node: ET.Element, collector: _Collector,
+                               ancestors: tuple[Path, ...]) -> None:
+    """Append each ``<attach>`` child's actuator list, in body-tree order.
+
+    The worldbody walk resolves ``<attach>`` after the parent's actuator section.  ``mjs_attach`` copies the child,
+    and ``mjCModel::operator+=`` push_backs that child's actuator list.  The child file was parsed completely when
+    its ``<asset><model>`` was read, so its list is already its own actuators followed by its nested attaches.
+    """
     for child in node:
         if child.tag == "attach":
             attached = doc.child(child.get("model"))
             if attached.path in ancestors:
                 raise ValueError(f"the MJCF attach graph loops through {attached.path}")
-            _walk_doc(attached, collector, "actuators", ancestors + (attached.path,))
+            _collect_actuators(attached, collector, ancestors + (attached.path,))
         else:
-            _walk_actuators(doc, child, collector, ancestors)
+            _append_attached_actuators(doc, child, collector, ancestors)
+
+
+def _collect_actuators(doc: _Doc, collector: _Collector, ancestors: tuple[Path, ...]) -> None:
+    """One model's actuators as MuJoCo compiles them: its own, then each attached model's."""
+    _add_own_actuators(doc, collector)
+    for section in doc.root:
+        if section.tag == "worldbody":
+            _append_attached_actuators(doc, section, collector, ancestors)
 
 
 def _walk_doc(doc: _Doc, collector: _Collector, mode: str, ancestors: tuple[Path, ...]) -> None:
-    """Walk a model in document order: an ``<attach>`` inserts the attached model at its element."""
+    """Walk a model.
+
+    Joints follow the kinematic tree: an ``<attach>`` inserts the attached model's joints at that element, which is
+    the unscrew keyframe's qpos order (arms, then the cap).  Actuators do not: MuJoCo compiles the file's own
+    actuator section first and appends attached actuators during the later worldbody walk.
+    """
+    if mode == "actuators":
+        _collect_actuators(doc, collector, ancestors)
+        return
     for section in doc.root:
         if section.tag == "worldbody":
-            if mode == "joints":
-                _walk_joints(doc, section, collector, ancestors)
-            else:
-                _walk_actuators(doc, section, collector, ancestors)
-        elif mode == "actuators" and section.tag == "actuator":
-            for element in section:
-                if element.tag != "default":
-                    collector.add_actuator(doc, element)
+            _walk_joints(doc, section, collector, ancestors)
 
 
 class _Opt:
