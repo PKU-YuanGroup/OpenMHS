@@ -676,6 +676,7 @@ def _rows(raw: bytes, shape: tuple[int, ...]) -> Any:
 # not a string, so no served name can be it, and it is found by identity.
 _CARRIED = object()
 _ENDED = object()       # what reading past the last pair of a Tuple returns
+_PLAIN_KEYS = {str}     # the types of a mapping's keys when every key is a plain string
 
 
 class _Kind:
@@ -910,7 +911,22 @@ def _settle(encoded: Any, plan: _Plan, direct: _Direct) -> Any:
             return
         keys = named.keys
         if keys:
-            found: dict[str, list] | None = None
+            # Two keys can have one spelling only when one of them is not a plain string. Those
+            # spellings are counted first; a spelling that occurs twice is no field's position.
+            # Nothing is kept per matching name: each child is followed as it is met.
+            counts: dict[str, int] | None = None
+            if set(map(type, node)) != _PLAIN_KEYS:
+                counts = {}
+                for key in node:
+                    if type(key) is not str and isinstance(key, str):
+                        counts[_exact_str(key)] = 0
+                if counts:
+                    for key in node:
+                        if type(key) is str:
+                            if key in counts:
+                                counts[key] += 1
+                        elif isinstance(key, str):
+                            counts[_exact_str(key)] += 1
             for key, child in node.items():
                 if type(key) is str:
                     spelling = key
@@ -918,14 +934,12 @@ def _settle(encoded: Any, plan: _Plan, direct: _Direct) -> Any:
                     spelling = _exact_str(key)
                 else:
                     continue
-                if spelling in keys:
-                    if found is None:
-                        found = {}
-                    found.setdefault(spelling, []).append(child)
-            if found is not None:
-                for spelling, children in found.items():
-                    if len(children) == 1:              # two keys with one spelling: neither is the field
-                        follow(children[0], keys[spelling])
+                below = keys.get(spelling)
+                if below is None:
+                    continue
+                if counts and counts.get(spelling, 1) != 1:
+                    continue                            # two keys with one spelling: neither is the field
+                follow(child, below)
         if named.indexes:
             wrapped, items = _only_entry(node, "items")
             if wrapped and type(items) is list:
@@ -984,40 +998,45 @@ def _settle(encoded: Any, plan: _Plan, direct: _Direct) -> Any:
     return encoded
 
 
+def _values_into(buffer: bytearray, item: Any, dims: tuple[int, ...], seen: set[int]) -> bool:
+    """Append the bytes of nested lists of ints 0..255 with shape ``dims``; False when they are not that."""
+
+    if not dims:
+        if type(item) is not int or item < 0 or item > 255:
+            return False
+        buffer.append(item)
+        return True
+    if type(item) is not list or len(item) != dims[0]:
+        return False
+    ident = id(item)
+    if ident in seen:
+        return False
+    seen.add(ident)
+    try:
+        rest = dims[1:]
+        for child in item:
+            if not _values_into(buffer, child, rest, seen):
+                return False
+        return True
+    finally:
+        seen.discard(ident)
+
+
 def _values_bytes(values: Any, shape: tuple[int, ...]) -> bytes | None:
     """C-order bytes when ``values`` is nested lists of ints 0..255 with ``shape``.
 
     A bool is excluded (``type(item) is int``). A cycle, a tuple, a wrong
-    length or any other leaf is not a well-formed frame.
+    length or any other leaf is not a well-formed frame. A value that is not
+    a list is refused before anything is allocated for it.
     """
 
+    if type(values) is not list:
+        return None
     expected = _element_count(shape)
     if expected < 1:
         return None
     buffer = bytearray()
-
-    def walk(item: Any, dims: tuple[int, ...], seen: set[int]) -> bool:
-        if not dims:
-            if type(item) is not int or item < 0 or item > 255:
-                return False
-            buffer.append(item)
-            return True
-        if type(item) is not list or len(item) != dims[0]:
-            return False
-        ident = id(item)
-        if ident in seen:
-            return False
-        seen.add(ident)
-        try:
-            rest = dims[1:]
-            for child in item:
-                if not walk(child, rest, seen):
-                    return False
-            return True
-        finally:
-            seen.discard(ident)
-
-    if not walk(values, shape, set()) or len(buffer) != expected:
+    if not _values_into(buffer, values, shape, set()) or len(buffer) != expected:
         return None
     return bytes(buffer)
 
@@ -1428,7 +1447,8 @@ class GymnasiumBridge(Bridge):
         self._restored_observation: dict[str, Any] | None = None
         #: Frame classification, frozen by :meth:`_decide_frame_world`.
         self._frame_world: bool | None = None
-        self._frame_fields_frozen: list[_FrameField] | None = None
+        # The frozen frame fields and what they mean for publishing (``_Plan``) are one object, stored by
+        # one assignment, so a reader never sees the fields of one discovery with the plan of another.
         self._frame_plan: _Plan | None = None
         self._checkpoint = None
         self._checkpoint_fault: str | None = None
@@ -1531,7 +1551,7 @@ class GymnasiumBridge(Bridge):
         # environment is classified at the end of ``_ensure_env``.
         if self._process is not None:
             self._frame_world = False
-            self._frame_fields_frozen = []
+            self._frame_plan = None
         elif self._env is not None:
             self._decide_frame_world()
         self._gym: Any = None
@@ -2479,7 +2499,7 @@ class GymnasiumBridge(Bridge):
             return self._frame_world
         if self._process is not None:
             self._frame_world = False
-            self._frame_fields_frozen = []
+            self._frame_plan = None
             return False
         env = self._env
         if env is None:
@@ -2491,7 +2511,6 @@ class GymnasiumBridge(Bridge):
             # builds it on its first reset): this is not a frame world, and
             # everything it publishes is the main branch's.
             fields = []
-        self._frame_fields_frozen = fields
         self._frame_plan = _Plan(fields) if fields else None
         self._frame_world = bool(fields)
         if self._frame_world:
@@ -2523,18 +2542,20 @@ class GymnasiumBridge(Bridge):
 
         if self._frame_world is None and (self._env is not None or self._process is not None):
             self._decide_frame_world()
-        if not self._frame_world:
+        plan = self._frame_plan
+        if not self._frame_world or plan is None:
             return ()
-        return self._frame_fields_frozen or ()
+        return plan.fields
 
     def _plan(self) -> _Plan | None:
-        """The plan for the frozen frame fields. It is made when discovery freezes them, not by a publication."""
+        """The frozen frame fields with their plan, or None when this is not a frame world.
 
-        frozen = self._frozen_fields()          # decides the frame world if that is still open
-        plan = self._frame_plan
-        if frozen and (plan is None or plan.fields is not frozen):
-            plan = self._frame_plan = _Plan(frozen)
-        return plan
+        Discovery makes it, once, when it freezes the fields. A publication only reads it.
+        """
+
+        if self._frame_world is None and (self._env is not None or self._process is not None):
+            self._decide_frame_world()
+        return self._frame_plan if self._frame_world else None
 
     def _tuple_runs(self, pairs: Any, where: _Kind, direct: _Direct) -> Any:
         """The encodings of a Tuple's items, as a few iterables for one comprehension to collect.
@@ -2833,7 +2854,7 @@ class GymnasiumBridge(Bridge):
         """
 
         self._ensure_env()
-        return [field.name for field in self._frame_fields() if field.publishable]
+        return [field.name for field in self._frozen_fields() if field.publishable]
 
     def _published_camera_names(self) -> list[str]:
         """Cameras a call may name. The published schema has no enum."""
@@ -2903,7 +2924,7 @@ class GymnasiumBridge(Bridge):
             elif camera not in names:
                 raise make_mhs_error("MHS.CAPABILITY.INPUT_INVALID", f"camera must be one of {names}",
                                      {"retryable": False})
-            field = next((item for item in self._frame_fields() if item.name == camera), None)
+            field = next((item for item in self._frozen_fields() if item.name == camera), None)
             raw = None
             if field is not None and self._restored_observation is None:
                 # One encoding of the observation the bridge holds now gives both
@@ -2985,7 +3006,7 @@ class GymnasiumBridge(Bridge):
         except MappingError:
             info = {}
         else:
-            fields = self._frame_fields()
+            fields = self._frozen_fields()
             if fields:
                 info = descriptorize_info(info, fields)
         return {

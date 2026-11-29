@@ -2675,18 +2675,46 @@ class RoundTwentyFiveReviewTests(unittest.TestCase):
         space = Tuple(tuple(Box(0, 255, (1, 1), "uint8") for _ in range(declared)))
         pixel = numpy.full((1, 1), 9, "uint8")
         bridge = bridge_for(self, FrameEnv(space, [(pixel,)]), frame_min_samples=1)
-        bridge.call(RESET, {})
         plan = bridge._frame_plan
         self.assertIsNotNone(plan)                          # made by discovery, before any publication
+        self.assertIs(bridge._frozen_fields(), plan.fields)     # the fields and their plan are one object
+        bridge.call(RESET, {})                              # publishes the observation for the first time
+        self.assertIs(bridge._frame_plan, plan)             # ... and that built nothing
+        self.assertIs(bridge._plan(), plan)
         tracemalloc.start()
         try:
-            published = bridge.observation_json()           # the first one
+            published = bridge.observation_json()
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
-        self.assertIs(bridge._plan(), plan)
+        self.assertIs(bridge._frame_plan, plan)
         self.assertEqual(len(published["items"]), 1)
         self.assertLess(peak, 16 * 1024)
+
+    def test_settling_a_mapping_keeps_nothing_per_declared_name(self) -> None:
+        import tracemalloc
+
+        import mhs.bridge.gymnasium as module
+
+        declared = 5000
+        names = ["c%d" % index for index in range(declared)]
+        space = Dict({name: Box(0, 255, (1, 1), "uint8") for name in names})
+        value = {name: None for name in names}              # every key is a camera's name; none holds a frame
+        bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
+        bridge.call(RESET, {})
+        plan = bridge._plan()
+        self.assertEqual(len(plan.named.keys), declared)
+        direct = module._Direct()
+        encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct, plan.kind)
+        expected = copy.deepcopy(encoded)
+        tracemalloc.start()
+        try:
+            settled = module._settle(encoded, plan, direct)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(settled, expected)                 # nothing to describe: the document is unchanged
+        self.assertLess(peak, 8 * 1024)
 
     def test_settling_a_complete_tuple_of_cameras_keeps_nothing_beside_the_result(self) -> None:
         try:
