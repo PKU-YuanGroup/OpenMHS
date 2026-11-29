@@ -59,6 +59,10 @@ def _command_maps(cls):
     return result
 
 
+#: What the server waits for an e-stop when the manifest declares no latency (mhs/server.py).
+_SERVER_STOP_WAIT_MS = 1000
+
+
 class McpClientDriver(_FamilyDriver):
     """Finite MCP tool declarations over an injected controlled transport.
 
@@ -132,20 +136,23 @@ class McpClientDriver(_FamilyDriver):
                 _nullable_enums(binding.input_schema)
                 _nullable_enums(binding.output_schema)
                 binding.schema_digest = extension_digest(binding.input_schema, binding.output_schema)
-        # The server waits safety.estop.latency_ms, or 1000 ms when that key is
-        # absent. The protective transaction runs inside stop_timeout_ms. Publish
-        # at least that number so the server waits out the stop this driver
-        # declared. A longer class estop_latency_ms is kept. With no safety
-        # transaction the 1000 ms default stays: the wait for a device that
-        # declares nothing. A config the bridge already refused is a problem
-        # recorded above; it has no stop budget to publish.
+        # The server waits safety.estop.latency_ms, or 1000 ms when no positive
+        # latency is declared. The protective transaction runs inside
+        # stop_timeout_ms. When that is longer than what the server would wait,
+        # publish it, so the server waits out the stop this driver declared.
+        # The wait is never shortened: a stop shorter than the declared latency,
+        # or than the 1000 ms default when none is declared, changes nothing.
+        # A config the bridge already refused is a problem recorded above; it
+        # has no stop budget to publish.
         try:
             config = McpClientDriver.bridge_config.__func__(cls, model.resource_id)
         except DriverDefinitionError:
             return
         stop = config.get('stop_timeout_ms') if isinstance(config, dict) else None
         if isinstance(config, dict) and config.get('safety') and type(stop) is int and stop > 0:
-            model.estop_latency_ms = max(int(model.estop_latency_ms or 0), stop)
+            declared = int(model.estop_latency_ms or 0)
+            if stop > (declared if declared > 0 else _SERVER_STOP_WAIT_MS):
+                model.estop_latency_ms = stop
 
     @classmethod
     def driver_model(cls):

@@ -75,10 +75,11 @@ a declared prerequisite and its effect. A separate protective lane never waits
 for that ordinary mutex. A declared protective command plus fresh observation
 can establish only the controlled peer's state after older requests retire.
 There is at most one bounded protective retry after a superseded observation.
-The server waits the manifest's `safety.estop.latency_ms` for this transaction (1000 ms when the manifest states
-none). A class that declares a protective transaction publishes a latency at least as long as its `stop_timeout_ms`;
-a longer class `estop_latency_ms` is kept, and a device with no protective transaction keeps the default. Without
-this the server could report a timeout for a stop that was still inside its own declared budget.
+The server waits the manifest's `safety.estop.latency_ms` for this transaction, or 1000 ms when no positive latency
+is declared. When a class's `stop_timeout_ms` is longer than what the server would wait (its declared
+`estop_latency_ms`, or that default), the class publishes `stop_timeout_ms` as the latency; otherwise nothing changes,
+so the server's wait is never shortened. Without this the server could report a timeout for a stop that was still
+inside its own declared budget.
 
 The proof's generation and pending owners are checked and committed together;
 reset revalidates the exact current proof. A later contrary observation revokes

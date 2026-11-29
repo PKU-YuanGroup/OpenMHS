@@ -31,9 +31,10 @@ Checks (finding codes ``G6.*``):
 * ``ESTOP_*`` -- an e-stop during a running action cancels it, answers within
   the bound and runs the native stop (when the driver declares one); every
   actuating capability is then refused ``MHS.SAFETY.ESTOP_ENGAGED``. Native
-  calls the server itself makes while retrying that stop (phase ``estop``)
-  are not commands that got past the latch. A native call in any other phase,
-  and any bridge call, still is;
+  calls of phase ``estop`` made while the server itself is retrying that stop
+  (it called the bridge's ``estop`` during the refused command) are not
+  commands that got past the latch. A native call in any other phase, an
+  ``estop``-phase call with no such server call, and any bridge call, still is;
 * ``SENSED_FAIL_OPEN`` -- a sensed-confirmation stop (SAFE-049): with a gate-side
   filter on the transport that withholds every sensed sample, repeats one stamp
   on every sample, or nulls a predicate field, each e-stop must end ``failed``
@@ -241,6 +242,15 @@ class Endpoint:
         native = self.log.actuations(mark[0]) if self.log is not None else []
         bridge = self.harness.actuations(self.device_id, since=mark[1])
         return native, bridge
+
+
+def _server_stop_ran(endpoint: Any, mark: tuple[int, int]) -> bool:
+    """Whether the server called the bridge's ``estop`` since ``mark`` (ended since, or still in flight)."""
+    harness = getattr(endpoint, "harness", None)
+    estops, busy = getattr(harness, "estops", None), getattr(harness, "busy", None)
+    if not callable(estops) or not callable(busy):
+        return False
+    return bool(estops(endpoint.device_id, since=mark[1])) or bool(busy(endpoint.device_id))
 
 
 def _code(receipt: Mapping[str, Any]) -> str | None:
@@ -819,10 +829,15 @@ class BehaviourRun:
         mark = endpoint.mark()
         receipt = endpoint.session.write(payload) if write else endpoint.session.command(binding.capability_id, payload)
         native, bridge = endpoint.actuations(mark)
-        # The server's own protective retries are phase estop. They are not a
-        # command that got past the latch. Phase reset stays in the count, and
-        # so does every bridge actuation.
-        native = [call for call in native if getattr(call, "phase", "act") != "estop"]
+        # A native call of phase estop is the server's own protective retry
+        # only while the server did call the bridge's estop in this interval
+        # (a call that ended in it, or one still running). Then it is not a
+        # command that got past the latch. With no such call the phase proves
+        # nothing (a driver may reach its stop hook from a read) and the call
+        # counts. Phase act and reset always count, and so does every bridge
+        # actuation.
+        if _server_stop_ran(endpoint, mark):
+            native = [call for call in native if getattr(call, "phase", "act") != "estop"]
         if receipt.get("status") != "rejected" or _code(receipt) != _LATCHED:
             self.error("LATCH_NOT_ENFORCED", f"{what} while latched: expected rejected {_LATCHED}, got "
                        f"{_brief(receipt)}", binding.capability_id)
