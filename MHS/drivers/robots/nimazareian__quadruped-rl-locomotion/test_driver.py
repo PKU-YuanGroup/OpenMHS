@@ -1,7 +1,8 @@
 """Acceptance run of the Quadruped-RL-Locomotion package: the gate, plus cases specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): MuJoCo itself is not
-installed where the gate runs, so nothing here compares the fake with the real engine.
+Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py) and therefore assert the
+fake's F0 fidelity contract; the real MuJoCo model's F1 contract is in driver.py ``fidelity_by_backend["sim"]`` and is
+selected only by the sim gate.
 """
 
 import unittest
@@ -106,7 +107,7 @@ class QuadrupedCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:go1 scene", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:go1 scene", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (2.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))

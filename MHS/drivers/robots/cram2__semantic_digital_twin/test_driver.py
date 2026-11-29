@@ -1,7 +1,8 @@
 """Acceptance run of the Semantic Digital Twin package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): MuJoCo itself is not
-installed where the gate runs, so nothing here compares the stand-in with the real engine.
+Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py), whose F0 contract is
+honest about its placeholder physics; the sim backend's F1 contract is declared in driver.py and is not exercised
+here.
 """
 
 import unittest
@@ -110,7 +111,8 @@ class SemanticDigitalTwinCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:mjx_single_cube_no_mesh", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:MuJoCo API stand-in (no MuJoCo engine)", "F0"))
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"]), (5.0, 0))
         self.assertEqual((fidelity["clock"], fidelity["reset"]), ("lockstep", "full"))
         self.assertEqual(fidelity["snapshot_restore"], True)

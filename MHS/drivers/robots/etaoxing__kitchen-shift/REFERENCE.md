@@ -115,6 +115,13 @@ Outputs:
 - The MuJoCo model timestep is 0.002 s (upstream_code: kitchen_shift/assets/kitchen.xml:16)
 - The default frame_skip is 40 (upstream_code: kitchen_shift/kitchen_v0.py:44)
 - kitchen-v0 is registered as a gym environment with max_episode_steps=280 (upstream_code: kitchen_shift/__init__.py:6-10)
+- Importing kitchen_shift runs the register(...) call for kitchen-v0 before it imports worldgen (upstream_code: kitchen_shift/__init__.py:1-26)
+- The constructor derives its assets directory from __file__ and takes no model path argument (upstream_code: kitchen_shift/kitchen_v0.py:40-49)
+- The constructor reads assets/kitchen.xml next to kitchen_v0.py (upstream_code: kitchen_shift/kitchen_v0.py:72-74)
+- load_sim writes a temporary MJCF into that assets directory and loads it with dm_control (upstream_code: kitchen_shift/kitchen_v0.py:139-143)
+- reset restores the simulator, then reset_model restores init_qpos/init_qvel and integrates 10 physics steps (upstream_code: kitchen_shift/kitchen_v0.py:293-318)
+- The constructor creates a DMRenderer for the default camera 6 (upstream_code: kitchen_shift/kitchen_v0.py:147-151)
+- The upstream requirements name dm-control, gym, lxml, matplotlib, numpy, opencv-python and tqdm (upstream_code: requirements.txt:1-7)
 
 Tags: kitchen, manipulation, mujoco, franka, reinforcement-learning, simulation, gym.
 

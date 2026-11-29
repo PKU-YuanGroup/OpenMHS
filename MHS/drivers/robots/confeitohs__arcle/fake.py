@@ -6,8 +6,9 @@ Why a fake: the acceptance gate runs without the upstream package (it needs gymn
 observation shapes.  Every structural number below is either the upstream constructor default or synthetic test
 data; the synthetic grids are marked ``# placeholder`` and are never used as evidence in a Fact or a Limit.
 
-What this is not: the upstream environment.  The upstream ``reset`` asks ``ARCLoader`` for a problem and its
-``np_random`` picks the sub-problem; this fake uses a small synthetic table selected by ``random.Random``.  There is
+What this is not: the upstream environment.  The upstream ``reset`` asks ``ARCLoader`` for a problem and
+NumPy's global random generator picks the problem and the sub-problem; this fake uses a small synthetic table
+selected by ``random.Random``.  There is
 no numpy array, no pygame window, no ANSI renderer and no ``PassiveEnvChecker`` or ``OrderEnforcing`` wrapper.
 """
 
