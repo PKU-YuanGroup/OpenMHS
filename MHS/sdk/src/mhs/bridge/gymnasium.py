@@ -675,6 +675,7 @@ def _rows(raw: bytes, shape: tuple[int, ...]) -> Any:
 # is settled: its value holds that array's bytes and shape. It is an object,
 # not a string, so no served name can be it, and it is found by identity.
 _CARRIED = object()
+_ENDED = object()       # what reading past the last pair of a Tuple returns
 
 
 def _place(path: tuple) -> tuple:
@@ -690,25 +691,19 @@ def _place(path: tuple) -> tuple:
     return tuple("key" if kind == "key" else ident for kind, ident in path)
 
 
-class _Direct:
-    """What one encoding keeps for the array shortcut.
+class _Plan:
+    """What the frozen frame fields mean for the array shortcut. Made once, when the fields are frozen.
 
     ``places`` are the kinds of position, with the shape, at which a frame
     field is. ``steps`` says, for each position on the way to one, whether a
     key can follow it and which Tuple indexes can: everything else is encoded
-    by main's own expressions, without the shortcut. ``live`` is how many
-    carried arrays the document holds and ``made`` how many were ever made.
-    ``holds`` are the identities of the containers under which one was made,
-    so that settling can pass by every other part of the document. They are
-    numbers, not references: a container a later key replaced is released
-    when it is replaced, and a reused identity only makes settling look at
-    one container it did not need to. ``rest`` are the fields whose node
-    ``_settle`` did not turn into a descriptor.
+    by main's own expressions, without the shortcut.
     """
 
-    __slots__ = ("places", "steps", "live", "made", "holds", "rest")
+    __slots__ = ("fields", "places", "steps")
 
     def __init__(self, fields: Sequence[_FrameField]) -> None:
+        self.fields = fields
         self.places = frozenset((_place(field.path), tuple(field.shape)) for field in fields)
         keys: set[tuple] = set()
         indexes: dict[tuple, set[int]] = {}
@@ -722,10 +717,29 @@ class _Direct:
         self.steps: dict[tuple, tuple[bool, tuple[int, ...]]] = {
             prefix: (prefix in keys, tuple(sorted(indexes.get(prefix, ()))))
             for prefix in keys | set(indexes)}
+
+
+class _Direct:
+    """What one encoding keeps for the array shortcut, beside the plan.
+
+    ``live`` is how many carried arrays the document holds and ``made`` how
+    many were ever made. ``holds`` are the identities of the containers under
+    which one was made, so that settling can pass by every other part of the
+    document. They are numbers, not references: a container a later key
+    replaced is released when it is replaced, and a reused identity only makes
+    settling look at one container it did not need to. ``settled`` are the
+    identities of the fields whose node ``_settle`` turned into a descriptor.
+    """
+
+    __slots__ = ("places", "steps", "live", "made", "holds", "settled")
+
+    def __init__(self, plan: _Plan) -> None:
+        self.places = plan.places
+        self.steps = plan.steps
         self.live = 0
         self.made = 0
         self.holds: set[int] = set()
-        self.rest: list[_FrameField] = list(fields)
+        self.settled: set[int] = set()
 
 
 class _Carried:
@@ -813,17 +827,14 @@ def _settle(encoded: Any, fields: Sequence[_FrameField], direct: _Direct) -> Any
     left = direct.live
     if left < 1:
         return encoded
-    rest = []
     for field in fields:
         node = _node_at(encoded, field.path)
         carried = _carried(node)
         if carried is not None and carried.shape == tuple(field.shape):
             node.clear()
             node.update(frame_descriptor(carried.raw, carried.shape))
+            direct.settled.add(id(field))
             left -= 1
-        else:
-            rest.append(field)
-    direct.rest = rest
     if left < 1 or type(encoded) is not dict:
         return encoded
     holds = direct.holds
@@ -871,16 +882,19 @@ def _settle(encoded: Any, fields: Sequence[_FrameField], direct: _Direct) -> Any
     return encoded
 
 
-def _describe_rest(encoded: Any, fields: Sequence[_FrameField]) -> Any:
+def _describe_rest(encoded: Any, fields: Sequence[_FrameField], settled: set[int]) -> Any:
     """``descriptorize`` for a document the caller has just built and owns: the same nodes, changed in place.
 
     ``descriptorize`` copies what it changes, so it has to assign the new node
     under its key, and that hashes the key's name once more than main does.
     Here the ``{"values": rows}`` node itself becomes the descriptor, so no
-    key of the document is hashed, compared or copied.
+    key of the document is hashed, compared or copied. A field ``_settle``
+    already turned into a descriptor (``settled``) is not looked up again.
     """
 
     for field in fields:
+        if id(field) in settled:
+            continue
         node = _node_at(encoded, field.path)
         raw = _node_frame_bytes(node, field.shape) if node is not None else None
         if raw is not None:
@@ -1334,6 +1348,7 @@ class GymnasiumBridge(Bridge):
         #: Frame classification, frozen by :meth:`_decide_frame_world`.
         self._frame_world: bool | None = None
         self._frame_fields_frozen: list[_FrameField] | None = None
+        self._frame_plan: _Plan | None = None
         self._checkpoint = None
         self._checkpoint_fault: str | None = None
         self._restore_admission_epoch: int | None = None
@@ -2419,11 +2434,49 @@ class GymnasiumBridge(Bridge):
         reset classify at the end of ``_ensure_env``, before they encode.
         """
 
+        return list(self._frozen_fields())
+
+    def _frozen_fields(self) -> Sequence[_FrameField]:
+        """The frozen list itself, for this module's own read-only use: a publication does not copy it."""
+
         if self._frame_world is None and (self._env is not None or self._process is not None):
             self._decide_frame_world()
         if not self._frame_world:
-            return []
-        return list(self._frame_fields_frozen or [])
+            return ()
+        return self._frame_fields_frozen or ()
+
+    def _plan(self) -> _Plan:
+        """The shortcut's plan for the frozen frame fields, made once for that list."""
+
+        frozen = self._frozen_fields()          # decides the frame world if that is still open
+        plan = self._frame_plan
+        if plan is None or plan.fields is not frozen:
+            plan = self._frame_plan = _Plan(frozen)
+        return plan
+
+    def _tuple_runs(self, pairs: Any, indexes: tuple[int, ...], direct: _Direct, place: tuple) -> Any:
+        """The encodings of a Tuple's items, as a few iterables for one comprehension to collect.
+
+        ``pairs`` reads main's ``zip`` once and remembers its end. The run of
+        items before the next index that can lead to a frame field is main's
+        two-argument call, applied by ``starmap``. The item at such an index
+        is the same call with the shortcut. Nothing is prepared for an index
+        the pairs do not reach: when they have ended, this ends. No pair
+        stays bound here while later items are read.
+        """
+
+        position = 0
+        for index in indexes:
+            if index > position:
+                yield starmap(self._observation_json, islice(pairs, index - position))
+            pair = next(pairs, _ENDED)
+            if pair is _ENDED:
+                return
+            encoded = self._observation_json(pair[0], pair[1], direct, place + (index,))
+            del pair
+            yield (encoded,)
+            position = index + 1
+        yield starmap(self._observation_json, pairs)
 
     # -- JSON <-> native ---------------------------------------------------
     def _observation_json(self, value: Any, space: Any, direct: _Direct | None = None,
@@ -2472,19 +2525,12 @@ class GymnasiumBridge(Bridge):
             if indexes:
                 # Main's comprehension, with the shortcut for the items whose index can lead to a
                 # frame field. The same pairs are read once and in order (a chain remembers that
-                # its source has ended, so a sequence is asked for its end once, as on main); each
-                # pair is handed to the encoder by starmap and held by no name here; and the list
-                # is filled entry by entry by one comprehension, so it is allocated as main's is.
+                # its source has ended, so a sequence is asked for its end once, as on main), and
+                # the list is filled entry by entry by one comprehension, so it is allocated as
+                # main's is. ``_tuple_runs`` hands over the encodings run by run.
                 pairs = chain(zip(value, space.spaces))
-                runs: list[Any] = []
-                position = 0
-                for index in indexes:
-                    runs.append(starmap(self._observation_json, islice(pairs, index - position)))
-                    runs.append(starmap(partial(self._observation_json, direct=direct, place=place + (index,)),
-                                        islice(pairs, 1)))
-                    position = index + 1
-                runs.append(starmap(self._observation_json, pairs))
-                out = {"items": [encoded for encoded in chain.from_iterable(runs)]}
+                out = {"items": [encoded for encoded in
+                                 chain.from_iterable(self._tuple_runs(pairs, indexes, direct, place))]}
             else:
                 out = {"items": [self._observation_json(item, sub) for item, sub in zip(value, space.spaces)]}
         elif space is not None and kind is None and isinstance(value, Mapping):
@@ -2513,15 +2559,15 @@ class GymnasiumBridge(Bridge):
             return copy.deepcopy(self._restored_observation)
         if self._last_observation is None:
             return {}
-        fields = self._frame_fields()
+        fields = self._frozen_fields()
         if not fields:
             return self._observation_json(self._last_observation, self.observation_space)
-        direct = _Direct(fields)
+        direct = _Direct(self._plan())
         encoded = self._observation_json(self._last_observation, self.observation_space, direct)
         # A field whose node was settled as a descriptor needs no second look. The others are read
         # exactly as descriptorize reads main's document; the document is this call's own, so a
         # well-formed frame among them becomes its descriptor in place.
-        return _describe_rest(_settle(encoded, fields, direct), direct.rest)
+        return _describe_rest(_settle(encoded, fields, direct), fields, direct.settled)
 
     def _main_native_field(self, value: Any, space: Any) -> Any:
         """Convert one field the way an undescribed Tuple action is converted."""
@@ -2786,7 +2832,7 @@ class GymnasiumBridge(Bridge):
                 # camera's shape, or the bytes of main's own {"values": ...}
                 # node. Nothing is sampled twice.
                 node = _node_at(self._observation_json(
-                    self._last_observation, self.observation_space, _Direct(self._frame_fields())), field.path)
+                    self._last_observation, self.observation_space, _Direct(self._plan())), field.path)
                 carried = _carried(node)
                 if carried is not None:
                     # An array of another shape is not this camera's frame: main's rows

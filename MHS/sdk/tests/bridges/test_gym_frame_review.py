@@ -2227,7 +2227,7 @@ class RoundNineteenReviewTests(unittest.TestCase):
         bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
         bridge.call(RESET, {})
         fields = bridge._frame_fields()
-        direct = module._Direct(fields)
+        direct = module._Direct(bridge._plan())
         encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
         return module, fields, direct, encoded
 
@@ -2331,7 +2331,7 @@ class RoundTwentyReviewTests(unittest.TestCase):
                 bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
                 bridge.call(RESET, {})
                 fields = bridge._frame_fields()
-                direct = module._Direct(fields)
+                direct = module._Direct(bridge._plan())
                 encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
                 self.assertEqual((direct.made, direct.live), (1, 1))        # the camera and nothing else
                 self.assertEqual(direct.holds, {id(encoded)})
@@ -2592,6 +2592,60 @@ class RoundTwentyThreeReviewTests(unittest.TestCase):
         self.assertEqual(different, [])
 
 
+class RoundTwentyFourReviewTests(unittest.TestCase):
+    """Nothing is prepared for a camera index the observation does not reach."""
+
+    def test_a_tuple_of_many_cameras_costs_what_the_observation_holds(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import tracemalloc
+
+        import mhs.bridge.gymnasium as module
+
+        declared = 20000
+        space = Tuple(tuple(Box(0, 255, (1, 1), "uint8") for _ in range(declared)))
+        pixel = numpy.full((1, 1), 9, "uint8")
+        bridge = bridge_for(self, FrameEnv(space, [(pixel,)]), frame_min_samples=1)
+        bridge.call(RESET, {})
+        self.assertEqual(len(bridge._frame_fields()), declared)
+        plan = bridge._plan()
+        self.assertIs(bridge._plan(), plan)                 # made once for the frozen fields
+        direct = module._Direct(plan)
+        tracemalloc.start()
+        try:
+            encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(len(encoded["items"]), 1)          # the observation ends after its first item
+        self.assertEqual(direct.made, 1)
+        self.assertLess(peak, 16 * 1024)                    # ... and so does the work
+        published = bridge.observation_json()
+        self.assertEqual(published, {"items": [{"frame": {"shape": [1, 1], "dtype": "uint8",
+                                                          "digest": digest_of(bytes([9]))}}]})
+
+    def test_a_complete_tuple_of_cameras_is_described_item_by_item(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import mhs.bridge.gymnasium as module
+
+        count = 300
+        space = Tuple(tuple(Box(0, 255, (1, 1), "uint8") for _ in range(count)))
+        value = tuple(numpy.full((1, 1), index % 251, "uint8") for index in range(count))
+        parent = _parent_bridge_class()(env=FrameEnv(space, [value]))
+        self.addCleanup(parent.close)
+        expected = parent.call(RESET, {})["observation"]
+        bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
+        bridge.call(RESET, {})
+        fields = bridge._frame_fields()
+        self.assertEqual(len(fields), count)
+        self.assertEqual(bridge.observation_json(), module.descriptorize(expected, fields))
+
+
 class MultiBinary:
     """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
 
@@ -2706,7 +2760,7 @@ class RoundEighteenReviewTests(unittest.TestCase):
         bridge = bridge_for(self, FrameEnv(Dict(spaces), [value]), frame_min_samples=1)
         bridge.call(RESET, {})
         fields = bridge._frame_fields()
-        direct = module._Direct(fields)
+        direct = module._Direct(bridge._plan())
         encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
         self.assertEqual(direct.live, 2)
         tracemalloc.start()
