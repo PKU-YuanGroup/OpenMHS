@@ -151,6 +151,69 @@ class PlannerTests(_Case):
         self.assertNotIn("-x11-", planned["image"]["tag"])
         self.assertEqual(len(planned["image"]["tag"].rsplit("-", 1)[-1]), 12)
 
+    def test_planning_a_fetched_companion_does_not_run_git(self) -> None:
+        commit = "c" * 40
+        name = "owner__repo@" + ("c" * 12)
+        clone = self.root / "work" / "companions" / name
+        clone.mkdir(parents=True)
+        (clone / ".git").mkdir()
+        (clone.parent / "LOCK.json").write_text("{}\n", encoding="utf-8")
+        card = json.loads((self.pkg / "task.json").read_text(encoding="utf-8"))
+        card["companions"] = [{
+            "alias": "gz_sim",
+            "package_id": "gh.example/helper",
+            "commit": commit,
+            "profile": "ros2-humble-gzsim6",
+            "local_path": f"work/companions/{name}",
+            "lock": "owner__repo@main",
+            "ref": "main",
+            "version_evidence": [{"side": "companion", "ref": "README.md:1", "token": "x"}],
+        }]
+        (self.pkg / "task.json").write_text(json.dumps(card), encoding="utf-8")
+
+        def explode(*args: Any, **_kwargs: Any) -> None:
+            raise AssertionError(f"plan ran a process: {args[:1]}")
+
+        with patch("mhs.driver.upstream.subprocess.run", explode), \
+             patch("mhs.driver.upstream.tempfile.mkdtemp", explode), \
+             patch("mhs.simenv.start_process", explode):
+            planned = plan(self.pkg, home=self.home)
+        self.assertFalse(self.home.exists())
+        resolved = clone.resolve()
+        self.assertIn(f"{resolved}:{resolved}:ro", planned["gate"]["argv"])
+        self.assertNotIn(f"{resolved}:{resolved}:ro", planned["serve"]["argv"])
+
+    def test_a_companion_outside_its_source_root_is_a_warning(self) -> None:
+        escaped = self.root / "escaped"
+        escaped.mkdir()
+        card = json.loads((self.pkg / "task.json").read_text(encoding="utf-8"))
+        card["companions"] = [{
+            "alias": "helper",
+            "package_id": "gh.example/helper",
+            "commit": "c" * 40,
+            "profile": "ros2-humble-gzsim6",
+            "local_path": "labs/../escaped",
+            "version_evidence": [{"side": "companion", "ref": "README.md:1", "token": "x"}],
+        }]
+        (self.pkg / "task.json").write_text(json.dumps(card), encoding="utf-8")
+        planned = plan(self.pkg, home=self.home)
+        self.assertFalse(self.home.exists())
+        resolved = escaped.resolve()
+        self.assertNotIn(f"{resolved}:{resolved}:ro", planned["gate"]["argv"])
+        self.assertTrue(any("outside" in item and str(resolved) in item for item in planned["warnings"]),
+                        planned["warnings"])
+
+    def test_companions_root_is_a_gate_argument_only_when_given(self) -> None:
+        plain = self._plan()
+        self.assertNotIn("--companions-root", plain["gate"]["argv"])
+        root = self.root / "companions"
+        given = plan(self.pkg, home=self.home, companions_root=root)
+        self.assertIn("--companions-root", given["gate"]["argv"])
+        self.assertIn(str(root.resolve()), given["gate"]["argv"])
+        self.assertNotIn("--companions-root", given["serve"]["argv"])
+        self.assertFalse(root.exists())
+        self.assertFalse(self.home.exists())
+
     def test_a_plain_record(self) -> None:
         planned = self._plan()
         dockerfile = planned["image"]["dockerfile"]
@@ -998,6 +1061,41 @@ class BookkeepingTests(_Case):
         self.assertFalse((self.home / "src" / slug).exists())
         self.assertFalse((self.home / "build" / f"{slug}.json").exists())
         self.assertEqual((state / "evidence").read_text(encoding="utf-8"), "kept")
+
+    def test_snapshots_are_not_build_records_and_rm_removes_them(self) -> None:
+        directory = self.home / "build"
+        directory.mkdir(parents=True)
+        snap = directory / "pkg.sim.deployment.9.1.abcd.json"
+        legacy = directory / "pkg.sim.deployment.json"
+        snap.write_text('{"deployment": 1}\n', encoding="utf-8")
+        legacy.write_text("{}\n", encoding="utf-8")
+        self.assertEqual(list_environments(self.home), [])
+        (directory / "pkg.json").write_text(json.dumps({
+            "ok": True, "package": "pkg", "package_dir": str(self.pkg), "slug": "pkg",
+            "record_digest": "sha256:" + "ab" * 32,
+        }), encoding="utf-8")
+        self.assertEqual([row["slug"] for row in list_environments(self.home)], ["pkg"])
+        lock = directory / "pkg.lock"
+        lock.write_text("", encoding="utf-8")
+        remove(self.pkg, home=self.home)
+        self.assertFalse(snap.exists())
+        self.assertFalse(legacy.exists())
+        self.assertTrue(lock.is_file())
+
+    def test_rm_of_a_missing_package_removes_a_leftover_snapshot(self) -> None:
+        slug = "robots__not-a-real-package-xyz"
+        snap = self.home / "build" / f"{slug}.sim.deployment.1.2.abcd.json"
+        snap.parent.mkdir(parents=True)
+        snap.write_text("{}\n", encoding="utf-8")
+        args = type("A", (), {})()
+        args.sim_command = "rm"
+        args.package = "robots/not-a-real-package-xyz"
+        args.home = str(self.home)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(execute(args), 0)
+        self.assertFalse(snap.exists())
+        self.assertIn(snap.name, out.getvalue())
 
     def test_list_json_of_an_empty_home(self) -> None:
         args = type("A", (), {})()
