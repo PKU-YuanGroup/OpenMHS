@@ -143,6 +143,11 @@ def _trailing_len(space: Any, depth: int, prefix: str) -> int:
             segment = "." + alias
             extra = max(extra, len(segment) + _trailing_len(child, depth + 1, prefix + segment))
         return extra
+    if prefix.endswith("]") and kind in ("box", "multidiscrete"):
+        # A non-uniform vector on an indexed path publishes one rule per element: ``<prefix>[<element>]``.
+        form, lows, _highs = _indexed_vector_form(space)
+        if form == "elements":
+            return len(f"[{len(lows) - 1}]")
     return 0
 
 

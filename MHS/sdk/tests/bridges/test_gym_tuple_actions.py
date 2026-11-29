@@ -666,6 +666,23 @@ class TupleActionTests(unittest.TestCase):
         self.assertEqual(env.actions, [({native: 1},)])
         self.assertIsInstance(env.actions[0][0][native], int)
 
+    def test_a_dict_key_counts_the_element_index_of_a_non_uniform_vector(self) -> None:
+        # ``action.<key>[0]`` fits the path limit with a 246-character key, but a non-uniform Box at that
+        # position publishes one rule per element, ``action.<key>[0][1]``: three more characters. The key is
+        # aliased so that every emitted path compiles and the action stays usable (it stepped on the main branch).
+        native = "k" * 246
+        self.assertLessEqual(len(f"action.{native}[0]"), _limits._PATH_MAX)
+        self.assertGreater(len(f"action.{native}[0][1]"), _limits._PATH_MAX)
+        bridge, env = self.bridge(support.Dict({native: Tuple([support.Box([-1.0, -2.0], [1.0, 2.0])])}))
+        self.assertEqual(sorted(bridge.action_limits()), ["action.mhs_key_0[0][0]", "action.mhs_key_0[0][1]"])
+        _limits.compile_limits(bridge.step_input_schema(), [_limits.LimitSource("bridge", bridge.action_limits())])
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"mhs_key_0": [[0.0, 0.0]]}})
+        self.assertEqual(len(env.actions), 1)
+        self.assertEqual(list(env.actions[0]), [native])
+        # A uniform Box at the same position needs no element index, so the same key is kept.
+        kept, _env = self.bridge(support.Dict({native: Tuple([support.Box([-1.0, -1.0], [1.0, 1.0])])}))
+        self.assertEqual(list(kept.action_limits()), [f"action.{native}[0]"])
+
     def test_identical_dict_elements_are_printed_once(self) -> None:
         bridge, env = self.bridge(Tuple([
             support.Dict({"x": support.Discrete(2)}),
