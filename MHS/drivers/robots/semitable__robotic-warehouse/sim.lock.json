@@ -44,16 +44,16 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:682307b3cbd21208bcc47882e8cae3774d91bb318e0da2d4a2733c454d0cd738",
+  "digest": "sha256:cd795790388c8db790fc420045a7aa77724cd6875646cdce238598391f19be7d",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
+   "G5.FIDELITY_SHARED",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
-   "G8.NO_UNIT",
-   "G8.SAFE014_NOT_APPLICABLE"
+   "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:18e827f9e995cc86406e4cb3f74ee7624e146310488b18180f4883c183dbddfc",
+ "fake_gate_digest": "sha256:79c7654c8343d8ae94be05db352f95669ec52b6e676584f30bf66d6badd7e5f8",
  "checked_at": "2026-11-28"
 }

@@ -116,6 +116,7 @@ from . import upstream as _upstream
 from .loader import LOCK_FILE, driver_class, read_lock
 from .ref_numeric import ones_box_bounds
 from .package import REFERENCE_JSON, REFERENCE_MD, TASK_FILE, find_root, read_json, reference_documents, relative_to_root
+from ..sim_deployment import SIM_DEPLOYMENT_FILE, SIM_DEPLOYMENT_SCHEMA, coverage_problems
 from ..sim_lock import SIM_LOCK_FILE, SIM_LOCK_SCHEMA
 from .spec import DriverDefinitionError
 
@@ -706,7 +707,8 @@ class _Context:
     """What the gates share: the package, its card and lock, the driver class and model, the upstream tree."""
 
     def __init__(self, directory: Path, backend: str, root: Path | None, clone: Path | None, inner: bool,
-                 companions_root: Path | None = None):
+                 companions_root: Path | None = None, simulation_deployment: Mapping[str, Any] | None = None,
+                 simulation_document: Mapping[str, Any] | None = None):
         self.dir = directory
         self.backend = backend
         self.root = root
@@ -755,7 +757,13 @@ class _Context:
         if (directory / EXAMPLE_OVERLAY).is_file():
             document, _problem = read_json(directory / EXAMPLE_OVERLAY)
             self.example_overlay = document if isinstance(document, Mapping) else None
+        #: the loader mapping for a live ROS deployment, or None when the gate runs the declared backend
+        self.simulation_deployment = simulation_deployment
+        #: the sim.deployment.json document that mapping was loaded from, provenance included
+        self.simulation_document = simulation_document
         self._load()
+        if simulation_deployment is not None:
+            self._apply_live()
         from . import prerequisites
 
         self.prerequisites = None
@@ -823,6 +831,57 @@ class _Context:
             raise
         except BaseException as exc:  # noqa: BLE001
             self.model_error = DriverDefinitionError(f"the driver cannot be built: {_crash_text(exc)}")
+
+    def _apply_live(self) -> None:
+        """Construct the live RosDriver and point the example overlay at its device id.
+
+        A class that did not import is left to G3. A class that is not a simulated RosDriver, or that declares
+        its own sim factory, is a usage error: the loader would refuse the same mapping. Construction performs
+        no network I/O. The example overlay is remapped in memory so G6 and G8 fill the live device id; the
+        file on disk is not changed.
+        """
+        if self.cls is None:
+            return
+        from .families import RosDriver
+
+        if not issubclass(self.cls, RosDriver):
+            raise CheckUsageError("a simulation deployment is only used with a RosDriver")
+        if "sim" in dict(getattr(self.cls, "backends", {}) or {}):
+            raise CheckUsageError(
+                "a simulation deployment cannot be combined with a declared sim backend factory"
+            )
+        if getattr(self.cls, "mode", None) != "simulated":
+            raise CheckUsageError("a simulation deployment requires a mode='simulated' RosDriver")
+        try:
+            self.instance = self.cls(backend="sim", base_dir=self.dir,
+                                     simulation_deployment=self.simulation_deployment)
+            self.model = self.instance._model
+            self.model_error = None
+        except DriverDefinitionError as exc:
+            self.model_error = exc
+            self.instance = None
+            return
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - the loader's refusal is a G3 finding
+            self.model_error = DriverDefinitionError(f"the driver cannot be built: {_crash_text(exc)}")
+            self.instance = None
+            return
+        self._remap_live_overlay()
+
+    def _remap_live_overlay(self) -> None:
+        if not isinstance(self.example_overlay, Mapping) or self.model is None or self.cls is None:
+            return
+        from .build import DEFAULT_HOST, hardware_device_id, remap_overlay
+
+        declared = getattr(self.cls, "device_id", None)
+        if not isinstance(declared, str) or not declared:
+            return
+        source = declared if declared.startswith("mhs://") else f"{DEFAULT_HOST}/{declared}"
+        target = hardware_device_id(self.model)
+        if source == target:
+            return
+        self.example_overlay = remap_overlay(self.example_overlay, {source: target})
 
     @property
     def mode(self) -> str:
@@ -961,7 +1020,10 @@ class _Context:
             # fake transport and the bridge.
             recorder = wrap
             wrap = (lambda native: native_filter(recorder(native))) if recorder is not None else native_filter
-        driver = load_driver(self.dir, self.backend, native_wrapper=wrap)
+        extra: dict[str, Any] = {}
+        if self.simulation_deployment is not None:
+            extra["simulation_deployment"] = self.simulation_deployment
+        driver = load_driver(self.dir, self.backend, native_wrapper=wrap, **extra)
         log = self.last_log(driver)
         if log is not None:
             _open_windows(driver, log)
@@ -1407,11 +1469,13 @@ def _g1(ctx: _Context, gate: Gate) -> None:
             gate.warning("BYTECODE", f"{relative.as_posix()}/ holds bytecode; delete it (never commit __pycache__)",
                          relative.as_posix())
     for name, schema in (("RESULT.json", "driver-result.schema.json"), (EXAMPLE_OVERLAY, "site-limits.schema.json"),
-                         (SIM_LOCK_FILE, SIM_LOCK_SCHEMA)):
+                         (SIM_LOCK_FILE, SIM_LOCK_SCHEMA), (SIM_DEPLOYMENT_FILE, SIM_DEPLOYMENT_SCHEMA)):
         if not (ctx.dir / name).is_file():
             continue
         document, problem = read_json(ctx.dir / name)
         problems = [problem] if problem else default_store().validate(document, schema)
+        if name == SIM_DEPLOYMENT_FILE and isinstance(document, dict) and not problem:
+            problems.extend(coverage_problems(document))
         for item in problems[:5]:
             gate.error("INVALID_FILE", f"{name}: {item}", name)
     problem = ctx.fixtures_problem
@@ -2177,6 +2241,8 @@ def _g4(ctx: _Context, gate: Gate) -> None:
         # The definition already refuses it (families.py); refused here too, so the scope rule has one place.
         refs.append(("space", "action_space_ref", space_ref, None))
     label = _git_status_label(tree)
+    for where, text in _deployment_citations(ctx.dir, getattr(ctx, "simulation_document", None)):
+        refs.append(("deployment", where, text, None))
     for kind, where, text, rule in refs:
         if _upstream.is_companion_ref(text):
             # A companion source (user decision 2026-11-05) is citable by facts only here; a bound, the physical
@@ -2210,6 +2276,53 @@ def _g4(ctx: _Context, gate: Gate) -> None:
             gate.error("REF_FORMAT", f"{where}: ref {text!r} must be 'path/in/clone:LINE'", where, str(text))
             continue
         _g4_resolve(gate, tree, ref, kind, where, text, rule, label)
+
+
+def _deployment_citations(directory: Path, document: Mapping[str, Any] | None = None) -> list[tuple[str, Any]]:
+    """``(where, ref)`` for vendor_doc and upstream_code citations in ``sim.deployment.json``.
+
+    ``document`` is the file the loader used. When it is absent, the package file is read, which is the same
+    file on a fake run and the snapshot mounted over the package file inside the gate container.
+    ``operator_required`` carries a reason, not a path, and is skipped. A missing or unreadable file returns
+    nothing: G1 already reports that file. A deployment citation is not a limit, so the cited line is not
+    required to show a number.
+    """
+    if document is None:
+        path = directory / "sim.deployment.json"
+        if not path.is_file():
+            return []
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+    if not isinstance(document, Mapping):
+        return []
+    provenance = document.get("provenance")
+    if not isinstance(provenance, Mapping):
+        return []
+    found: list[tuple[str, Any]] = []
+
+    def take(citation: Any, where: str) -> None:
+        if not isinstance(citation, Mapping):
+            return
+        source = citation.get("source")
+        if source in ("vendor_doc", "upstream_code"):
+            found.append((where, citation.get("ref")))
+
+    fidelity = provenance.get("fidelity")
+    if isinstance(fidelity, Mapping):
+        for key, citation in fidelity.items():
+            take(citation, f"sim.deployment.json fidelity.{key}")
+    for group in ("thresholds", "history"):
+        cited = provenance.get(group)
+        if isinstance(cited, Mapping):
+            for key, citation in cited.items():
+                take(citation, f"sim.deployment.json {group}.{key}")
+    bounds = provenance.get("bounds")
+    if isinstance(bounds, Mapping):
+        for key, citation in bounds.items():
+            take(citation, f"sim.deployment.json bounds.{key}")
+    return found
 
 
 def _g4_resolve(gate: Gate, tree: Any, ref: Any, kind: str, where: str, text: Any, rule: Any, label: str, *,
@@ -2299,10 +2412,12 @@ def _g5(ctx: _Context, gate: Gate) -> None:
             gate.error("STALE", f"{name} is stale (it differs from the generated file); {hint}", name)
     live: bytes | None = None
     live_error: BaseException | None = None
-    if own is None and ctx.instance is not None and getattr(ctx.cls, "_needs_instance", False):
+    if own is None and ctx.instance is not None and (
+            getattr(ctx.cls, "_needs_instance", False)
+            or getattr(ctx, "simulation_deployment", None) is not None):
         # Parity signal: the live backend derives the surface (spaces, limits) from the real simulator.
         try:
-            live, _ = reference_documents(ctx.dir, cls=ctx.cls, instance=ctx.instance)
+            live, _ = reference_documents(ctx.dir, cls=ctx.cls, instance=ctx.instance, live=True)
         except KeyboardInterrupt:
             raise
         except BaseException as exc:  # noqa: BLE001
@@ -2546,7 +2661,8 @@ def _g6(ctx: _Context, gate: Gate) -> None:
                        hardware_id=hardware_device_id(ctx.model),
                        recorded=ctx.records_native, has_prerequisites=ctx.prerequisites is not None,
                        sensed=_sensed_sources(ctx), stall=_stall_source(ctx), fresh=_fresh_source(ctx),
-                       hosted=bool(_hosted_api(ctx)))
+                       hosted=bool(_hosted_api(ctx)),
+                       live=getattr(ctx, "simulation_deployment", None) is not None)
     try:
         findings = run.run()
     except KeyboardInterrupt:
@@ -3259,7 +3375,9 @@ def run_check(directory: str | os.PathLike[str], backend: str = "fake", *, root:
               clone: str | os.PathLike[str] | None = None, write_report: bool = True, gates: Iterable[str] | None = None,
               inner: bool = False, timeout_s: float = REPO_TEST_TIMEOUT_S,
               progress: Callable[[dict[str, Any]], None] | None = None,
-              companions_root: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+              companions_root: str | os.PathLike[str] | None = None,
+              simulation_endpoint: str | None = None,
+              allow_remote_sim: bool = False) -> dict[str, Any]:
     """Run the gates in this process on a driver directory and return the check report (``check-report.schema.json``).
 
     ``root`` is the project root (default: found above ``directory``) that
@@ -3279,6 +3397,17 @@ def run_check(directory: str | os.PathLike[str], backend: str = "fake", *, root:
     if backend not in _GATE_BACKENDS:
         raise CheckUsageError(f"the gate runs on the {' or '.join(_GATE_BACKENDS)} backend only; a hardware check is "
                               "an operator procedure outside the gate (0.9)")
+    if allow_remote_sim:
+        raise CheckUsageError("the acceptance gate is loopback-only; --allow-remote-sim is not a gate option "
+                              "(mhs serve and mhs conform accept it)")
+    from ..sim_deployment import DeploymentUsage, open_deployment
+
+    try:
+        deployment, deployment_document = open_deployment(
+            path, simulation_endpoint, backend=backend, allow_remote=False, remote_option=False,
+        )
+    except DeploymentUsage as exc:
+        raise CheckUsageError(str(exc)) from exc
     if inner:
         root = root or os.environ.get(_ROOT_ENV) or None
         clone = clone or os.environ.get(_CLONE_ENV) or None
@@ -3316,7 +3445,8 @@ def run_check(directory: str | os.PathLike[str], backend: str = "fake", *, root:
             emit(progress, {"tampered": new})  # the parent of the CLI run enforces these too
 
     emit(progress, {"stage": "load"})
-    ctx = _Context(directory_path, backend, root_path, clone_path, inner, companions_path)
+    ctx = _Context(directory_path, backend, root_path, clone_path, inner, companions_path,
+                   simulation_deployment=deployment, simulation_document=deployment_document)
     audit()
     try:
         # G3 first: the other gates read what it resolves.
@@ -3620,7 +3750,9 @@ def _enforce(report: dict[str, Any], card: Any, directory_path: Path, root_path:
 def run_check_isolated(directory: str | os.PathLike[str], backend: str = "fake", *,
                        root: str | os.PathLike[str] | None = None, clone: str | os.PathLike[str] | None = None,
                        write_report: bool = True, timeout_s: float = GATE_TIMEOUT_S,
-                       companions_root: str | os.PathLike[str] | None = None) -> tuple[dict[str, Any], str]:
+                       companions_root: str | os.PathLike[str] | None = None,
+                       simulation_endpoint: str | None = None,
+                       allow_remote_sim: bool = False) -> tuple[dict[str, Any], str]:
     """Run the gate in a child process and return ``(check report, the child's stderr)`` (the command line).
 
     This process never imports package code.  The child
@@ -3644,6 +3776,9 @@ def run_check_isolated(directory: str | os.PathLike[str], backend: str = "fake",
     if backend not in _GATE_BACKENDS:
         raise CheckUsageError(f"the gate runs on the {' or '.join(_GATE_BACKENDS)} backend only; a hardware check is "
                               "an operator procedure outside the gate (0.9)")
+    if allow_remote_sim:
+        raise CheckUsageError("the acceptance gate is loopback-only; --allow-remote-sim is not a gate option "
+                              "(mhs serve and mhs conform accept it)")
     directory_path = path.resolve()
     root_path = Path(root).expanduser().resolve() if root is not None else find_root(directory_path)
     clone_path = Path(clone).expanduser().resolve() if clone is not None else None
@@ -3667,6 +3802,8 @@ def run_check_isolated(directory: str | os.PathLike[str], backend: str = "fake",
             command += ["--clone", str(clone_path)]
         if companions_path is not None:
             command += ["--companions-root", str(companions_path)]
+        if simulation_endpoint is not None:
+            command += ["--simulation-endpoint", simulation_endpoint]
         command.append(str(directory_path))
         timed_out = False
         try:

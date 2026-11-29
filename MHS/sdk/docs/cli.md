@@ -49,12 +49,12 @@ change between versions.
 | `estop [REASON]` | engage the e-stop; no session and no mode needed; every device unless `--device` |
 | `status` | e-stop latch and interlocks, one line per device |
 | `reset --operator-token-file FILE` | release a latched e-stop; an operator at an interactive terminal only |
-| `evidence [--verify] [--ledger FILE]` | export the evidence bundle, verify it, and check a code-file ledger against it |
+| `evidence [--verify] [--ledger FILE] [--endpoint-verdict]` | export the evidence bundle; `--verify` checks it in this process; `--endpoint-verdict` also asks the endpoint about its own log |
 | `run script.py [args]` | run a code file and write its ledger (see [code-files.md](code-files.md)) |
 | `discover` | list endpoints from `MHS_ENDPOINTS` and `~/.mhs/endpoints.json` and probe them |
 | `conform <dir>` / `conform -e URL [--token-file FILE]` | run the conformance suite; prints the failing and the capping test ids |
 | `registry` | query a local registry index |
-| `sim plan` / `sim build` / `sim serve` / `sim list` / `sim rm` | build and serve a simulator package on the upstream its `sim.lock.json` records ([sim-environments.md](sim-environments.md)) |
+| `sim plan` / `sim build` / `sim serve` / `sim list` / `sim rm` / `sim record` | build and serve a simulator package on the upstream its `sim.lock.json` records, including a ROS 2 graph ([sim-environments.md](sim-environments.md)) |
 | `version` | SDK, specification and protocol versions |
 
 `safety` is the deprecated spelling of `status`, `estop` and `reset`.
@@ -62,6 +62,41 @@ change between versions.
 `--device` takes a full device id or a unique part of it (`--device
 sample-mover`). Without it, a command addresses the endpoint's only device, or
 the one that serves the named resource or capability.
+
+## Evidence
+
+`mhs evidence` prints the bundle from `mhs.evidence.export`. `--verify` checks
+that bundle in this process with `verify_bundle` (chain, digests, genesis and
+the signature rules of that function) and sets `verified_by` to `"client"`.
+The ledger check is the same as before: its `valid` is combined into the
+report's `valid`. `--endpoint-verdict` adds the endpoint's own report as
+`endpoint_verdict`. That call is `mhs.evidence.verify` with no bundle, so the
+bundle is not sent back. It does not replace the local report. The flag on
+its own still verifies locally.
+
+An endpoint refuses a request larger than `hello.limits.max_request_bytes`
+(1 MiB on the reference endpoint) with `MHS.LIMIT.PAYLOAD_TOO_LARGE`. The SDK
+client does not report that code reliably. On stdio it reports the refusal
+only when the request times out (`MHS.OUTCOME.TIMEOUT`). On HTTP the client
+raises `MHS.LIMIT.PAYLOAD_TOO_LARGE` when the endpoint's 413 answer reaches
+it, and `MHS.TRANSPORT.UNAVAILABLE` when the endpoint closes the connection
+before the client has finished sending. Do not give
+`MHSClient.verify_evidence(bundle)` a bundle above the limit. Its docstring
+says so and points to `verify_bundle`. The limits are not raised.
+
+The client's read bound is 16 MiB (`MAX_MESSAGE_BYTES`). On HTTP a longer
+response, including an export of a larger log, fails with
+`MHS.LIMIT.PAYLOAD_TOO_LARGE`. On stdio the reader stops, and that call fails
+with `MHS.TRANSPORT.CLOSED` when the request cannot have had an effect, or
+`MHS.OUTCOME.UNKNOWN` when it can. The reference endpoint returns the whole
+log and ignores `since_receipt`; it does not advertise an export-size limit,
+so it does not return `MHS.EVIDENCE.EXPORT_TOO_LARGE`. For an endpoint that was
+started with a state directory, a log past the client's read bound is the file
+`<state-dir>/evidence.jsonl`: `EvidenceLog(endpoint_id, path)` loads it (the
+endpoint id is the one `mhs hello` prints), its `export()` gives the bundle and
+`verify_bundle` checks that bundle in the same process. An endpoint without a
+state directory keeps its log in memory only, and such a log cannot be fetched
+past the read bound.
 
 ## Exit codes
 
@@ -113,6 +148,8 @@ python3 -m mhs serve lab --port 7401                                # a referenc
 | `--arm` | operator decision: arm hardware actuation; without it hardware commands are refused with `MHS.AUTH.HARDWARE_DISABLED` |
 | `--state-dir DIR` | keep the e-stop latch, the evidence chain and the command journal across restarts |
 | `--site-limits FILE` | the operator overlay; it can only narrow limits |
+| `--simulation-endpoint URL` | rosbridge WebSocket URL (`ws://HOST:PORT`) of the package's `sim.deployment.json`, with `--backend sim`; on `serve` and `conform`, a host that is not loopback needs `--allow-remote-sim` |
+| `--allow-remote-sim` | `serve` and `conform` only: allow a simulation endpoint whose host is not loopback. The acceptance gate does not take this flag |
 | `--stdio` / `--port N` / `--mcp` | the transport (default: HTTP on port 7400; `--port 0` picks a free port) |
 | `--host H` | HTTP bind address; anything but loopback needs `--token-file` |
 | `--token-file FILE` | HTTP: clients must present this bearer token (principal kind `agent`) |
@@ -128,7 +165,7 @@ to stderr for `--stdio`. SIGTERM and Ctrl-C close the endpoint cleanly.
 
 ## Serving a recorded simulator
 
-`mhs sim` rebuilds the environment in a package's `sim.lock.json` and serves that package on the real upstream. `plan` only prints the container arguments. `build` installs with a network and runs the gate with none. `serve` is the endpoint, on stdio or as an MCP server, and it publishes no port. The full account of images, mounts and run settings is [sim-environments.md](sim-environments.md). A record may also name software Vulkan (`graphics`), git-lfs objects (`lfs`) and remote files (`assets`); `build` downloads those on the host, and `build --max-lfs-bytes` / `build --max-asset-bytes` cap the totals before any download.
+`mhs sim` rebuilds the environment in a package's `sim.lock.json` and serves that package on the real upstream. `plan` only prints the container arguments (`--lock FILE` plans a draft or another record). `build` installs with a network and runs the gate with none. `serve` is the endpoint, on stdio or as an MCP server, and it publishes no port. `record --draft FILE` writes the first `sim.lock.json` and only after the gate passes. A record with `environment.ros` builds a ROS 2 Humble or Jazzy graph (ROS 1 Noetic is out of scope: Python 3.8) and checks it through rosbridge on `127.0.0.1`. The full account of images, mounts and run settings is [sim-environments.md](sim-environments.md). A record may also name software Vulkan (`graphics`), git-lfs objects (`lfs`) and remote files (`assets`); `build` downloads those on the host, and `build --max-lfs-bytes` / `build --max-asset-bytes` cap the totals before any download.
 
 ```bash
 python3 -m mhs sim build robots/huggingface__gym-pusht
@@ -193,9 +230,18 @@ python3 -m mhs conform MHS/sdk/examples/thermostat --level CL3
 python3 -m mhs conform MHS/sdk/examples/thermostat --level CL4    # exit 5: capped at CL3 by FID-016, FID-025
 ```
 
-`conform` runs a driver directory in process on its fake backend (`--backend
-sim` for a simulator); `-e URL`, `--command CMD` and `--reference NAME` are
-the other subjects. It prints the failing tests and the tests that cap the
+`mhs conform` takes `--simulation-endpoint` and `--allow-remote-sim` as `serve`
+does, with `--backend sim` and a driver directory, and it takes `--site-limits FILE`
+with the same meaning (an operator overlay, which can only narrow limits). The
+deployment is always `<directory>/sim.deployment.json`. `mhs driver check` takes
+the endpoint with `--backend sim`, and it is loopback-only: it does not accept
+`--allow-remote-sim`. A non-loopback host on the gate says the gate is
+loopback-only. An empty `--simulation-endpoint` is a usage error, on `serve`,
+on `conform` of a driver directory, and on `conform --reference`.
+`conform` runs a driver directory in
+process on its fake backend (`--backend sim` for a simulator); `-e URL`,
+`--command CMD` and `--reference NAME` are the other subjects. The endpoint
+applies to the directory subject. `conform` prints the failing tests and the tests that cap the
 level; `-o report.json` saves the report. On hardware or hybrid devices,
 actuating tests need the operator's `--allow-actuation`. Over `-e` or
 `--command` the negative tests (commands the endpoint must refuse) are also

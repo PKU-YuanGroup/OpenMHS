@@ -54,6 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--no-report", action="store_true", help="do not write check-report.json")
     check.add_argument("--verbose", action="store_true",
                        help="print warnings of passing gates and the gate process's own output too")
+    check.add_argument("--simulation-endpoint", default=None, metavar="URL",
+                       help="rosbridge WebSocket URL (ws://HOST:PORT) of the package's sim.deployment.json; "
+                            "the acceptance gate is loopback-only")
 
     reference = commands.add_parser("reference", help="write reference.json and REFERENCE.md",
                                     description="Generate the reference file of a driver directory from driver.py "
@@ -95,12 +98,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _check(args: argparse.Namespace) -> int:
+    from ..sim_deployment import DeploymentUsage, require_pair
     from .check import CheckUsageError, format_report, run_check_isolated
 
     try:
+        require_pair(args.directory, getattr(args, "simulation_endpoint", None),
+                     backend=args.backend, allow_remote=False, remote_option=False)
+    except DeploymentUsage as exc:
+        print(f"usage error: {exc}", file=sys.stderr)
+        return 2
+    try:
         report, output = run_check_isolated(Path(args.directory), backend=args.backend, root=args.root,
                                             clone=args.clone, write_report=not args.no_report,
-                                            companions_root=args.companions_root)
+                                            companions_root=args.companions_root,
+                                            simulation_endpoint=getattr(args, "simulation_endpoint", None))
     except CheckUsageError as exc:
         print(f"usage error: {exc}", file=sys.stderr)
         return 2

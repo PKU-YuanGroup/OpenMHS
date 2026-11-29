@@ -24,13 +24,20 @@ from typing import Any
 
 
 def _parse(argv: list[str]) -> dict[str, Any] | None:
-    options: dict[str, Any] = {"root": None, "clone": None, "backend": "fake", "companions_root": None}
+    options: dict[str, Any] = {
+        "root": None, "clone": None, "backend": "fake", "companions_root": None,
+        "simulation_endpoint": None,
+    }
     positional: list[str] = []
     keys = {"--result": "result", "--progress": "progress", "--backend": "backend", "--root": "root",
-            "--clone": "clone", "--companions-root": "companions_root"}
+            "--clone": "clone", "--companions-root": "companions_root",
+            "--simulation-endpoint": "simulation_endpoint"}
     index = 0
     while index < len(argv):
         item = argv[index]
+        if item == "--allow-remote-sim":
+            # The acceptance gate's socket guard is loopback-only. The flag is not a gate option.
+            return None
         if item in keys:
             if index + 1 >= len(argv):
                 return None
@@ -56,7 +63,9 @@ def main(argv: list[str] | None = None) -> int:
     options = _parse(list(sys.argv[1:] if argv is None else argv))
     if options is None:
         print("usage: python -m mhs.driver._gate --result <file> --progress <file> [--backend fake|sim] "
-              "[--root <dir>] [--clone <dir>] [--companions-root <dir>] <driver dir>", file=sys.stderr)
+              "[--root <dir>] [--clone <dir>] [--companions-root <dir>] "
+              "[--simulation-endpoint <url>] "
+              "<driver dir>", file=sys.stderr)
         return 2
     from ._repotests import guard_process
 
@@ -74,7 +83,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             report = run_check(options["directory"], backend=options["backend"], root=options["root"],
                                clone=options["clone"], write_report=False, progress=progress,
-                               companions_root=options["companions_root"])
+                               companions_root=options["companions_root"],
+                               simulation_endpoint=options["simulation_endpoint"])
         except CheckUsageError as exc:
             _write(options["result"], {"usage_error": str(exc)})
         else:

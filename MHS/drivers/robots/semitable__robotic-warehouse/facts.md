@@ -33,11 +33,11 @@ entry point, `rware/__init__.py:24-26`), builds it with those registration argum
 (`rware/warehouse.py:946`) to the one scalar the Gymnasium bridge carries. The served tiny layout is built with
 `n_agents=1` (`driver.py:77`, matching `rware/__init__.py:19,25,31`), so element 0 is the whole reward.
 
-Limits: the driver declares none. This is a simulated R0 device. The action space is a Tuple of one
-`Discrete(5)` per agent; the Gymnasium bridge publishes a Tuple's structure but no per-element bounds (the bridge
-docstring calls this a simulation-only residual), so the fake validates the action itself and an action outside
-0..4 fails instead of being refused with `MHS.SAFETY.ENVELOPE_VIOLATION`. The `ticks` input keeps the bridge's
-schema bound 1..10000. No bound is `operator_required`.
+Limits: the driver declares none of its own. This is a simulated R0 device. The action space is a Tuple of one
+`Discrete(5)` per agent. The Gymnasium bridge types that element as an integer and publishes a limit at
+`action.items[0]` (0..4) from the fake's action space. An action outside that range is refused with
+`MHS.SAFETY.ENVELOPE_VIOLATION` before the environment steps. The `ticks` input keeps the bridge's schema bound
+1..10000. No bound is `operator_required`.
 
 Fidelity contract (`driver.py`): the class-level `fidelity` is the **fake** backend's own contract. Engine
 `analytic:FakeWarehouse` is a pure Python stand-in that never calls `Warehouse.step` (`rware/warehouse.py:804-946`);

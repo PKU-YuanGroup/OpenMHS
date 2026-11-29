@@ -82,6 +82,11 @@ class TinyBridge(Bridge):
             time.sleep(float(args.get("ms", 300)) / 1000.0)
             return {"output": {"blocked_ms": int(args.get("ms", 300))},
                     "state": {"world": copy.deepcopy(self.state)}}
+        if capability_id == "x-cap.test.clock.v1":
+            # Touches only the excluded clock. The revision must stay put (PROTO-023).
+            self.state["mono_ms"] += 1
+            return {"output": {"mono_ms": self.state["mono_ms"]},
+                    "state": {"world": copy.deepcopy(self.state)}}
         if capability_id == "x-cap.test.long.v1":
             duration = int(args.get("ms", 500))
             slept = 0
@@ -196,6 +201,11 @@ def build_server() -> MHSServer:
             "cap.test.block.v1", "world", title="Slow exclusive action",
             input_schema={"type": "object", "properties": {"ms": {"type": "integer"}}},
             exclusive=True, constraints={"max_duration_ms": 2000},
+        ),
+        Capability(
+            "x-cap.test.clock.v1", "world", title="Advance only the excluded clock",
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            exclusive=False, determinism="exact",
         ),
         Capability(
             "x-cap.test.long.v1", "world", title="Long cancellable exclusive action",

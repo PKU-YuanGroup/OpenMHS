@@ -108,8 +108,8 @@ class DartEnvCopy(GymnasiumDriver):
             "no rendering, PassiveEnvChecker or OrderEnforcing wrapper is modelled; the bridge serves the raw "
             "environment API",
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
-            "the bridge derives the action schema from a Tuple space without per-element limits, so the three "
-            "action elements are checked by the environment's own assertion, not by the runtime envelope",
+            "the published action limits are taken from the fake's Tuple of Discrete spaces (movement 0..1, write "
+            "flag 0..1, character 0..4); their provenance names that fake, not an upstream_code citation",
             "autoreset is enabled: after terminated or truncated, the next step starts a new episode, while the "
             "output still reports the terminal flags of the last tick",
         ],

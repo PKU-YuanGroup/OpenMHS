@@ -21,11 +21,12 @@ the reference file is generated from the driver, not from this page.
 | AlgorithmicEnv.seed seeds the environment from gym.utils.seeding | upstream_code | gym/envs/algorithmic/algorithmic_env.py:91-93 |
 | CopyEnv's constructor defaults are base=5 and chars=True | upstream_code | gym/envs/algorithmic/copy_.py:9 |
 
-Limits: the driver declares none. The Copy-v0 environment is simulated (R0) and its input bounds are the Tuple
-action space, which the Gymnasium bridge publishes only as a three-element array without per-element limits. The
-fake checks the tuple element by element exactly as the upstream `step` does (`algorithmic_env.py:163`), so an
-invalid element is a device fault, not a runtime envelope refusal. This is listed in the fidelity `gaps` and in
-`RESULT.json` notes.
+Limits: the driver declares none of its own. The Copy-v0 environment is simulated (R0). Its action is a Tuple of
+three `Discrete` spaces. The Gymnasium bridge types each element and publishes limits at `action.items[0]`
+(movement, 0..1), `action.items[1]` (write flag, 0..1) and `action.items[2]` (character, 0..4) from the fake's
+action space. A value outside those ranges is refused with `MHS.SAFETY.ENVELOPE_VIOLATION` before `env.step`.
+The fake still asserts `action_space.contains` as upstream `step` does (`algorithmic_env.py:163`) for a value
+that has already passed the envelope.
 
 Fidelity contracts (`driver.py`): the class-level `fidelity` is the FAKE backend's contract: engine
 `analytic:FakeCopyEnv` (a pure Python tape and write head with no gym or numpy), level F0 (an event-driven analytic

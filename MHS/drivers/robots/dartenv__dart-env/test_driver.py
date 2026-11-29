@@ -12,7 +12,7 @@ from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
-FAULT = "MHS.DEVICE.FAULTED"
+ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 
 
 class DriverGate(unittest.TestCase):
@@ -40,11 +40,11 @@ class CopyCases(unittest.TestCase):
     def state(self, client):
         return client.read("world", **self.ids)["state"]
 
-    def test_the_action_tuple_is_checked_by_the_environment(self) -> None:
+    def test_an_action_outside_a_discrete_element_is_refused(self) -> None:
         client = self.serve()
         refused = self.step(client, [5, 0, 0])                 # a movement outside Discrete(2)
-        self.assertEqual(refused["status"], "failed")
-        self.assertEqual(refused["error"]["mhs_code"], FAULT)  # the upstream asserts, it does not clamp
+        # The bridge refuses the element before AlgorithmicEnv.step's assert.
+        self.assertEqual((refused["status"], refused["error"]["mhs_code"]), ("rejected", ENVELOPE))
         self.assertEqual(self.state(client)["tick"], 0)
 
     def test_the_read_head_moves_and_off_tape_is_the_blank(self) -> None:
