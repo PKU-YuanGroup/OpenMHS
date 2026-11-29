@@ -327,10 +327,14 @@
               "install": {
                 "items": {
                   "allOf": [
-                    { "pattern": "^pip\\s+install\\s+\\S" },
+                    { "pattern": "^\\s*pip\\s+install\\s+\\S" },
                     { "not": { "pattern": "://" } },
                     { "not": { "pattern": "(^|\\s)--index-url(\\s|=|$)" } },
                     { "not": { "pattern": "(^|\\s)-i(\\s|=|$)" } },
+                    { "not": { "pattern": "(^|\\s)(-r|--requirement|-e|--editable|-c|--constraint|--no-binary|--only-binary)\\s*$" } },
+                    { "not": { "pattern": "(^|\\s|(?:^|\\s)--[a-z-]+=)['\"]?(?:/|~)" } },
+                    { "not": { "pattern": "(^|[\\s/]|(?:^|\\s)--[a-z-]+=)['\"]?\\.\\.(?:/|['\"]|\\s|$)" } },
+                    { "not": { "pattern": "(^|\\s)-(?!r(?:\\s|=|$))(?!e(?:\\s|=|$))(?!c(?:\\s|=|$))(?!-requirement(?:\\s|=|$))(?!-editable(?:\\s|=|$))(?!-constraint(?:\\s|=|$))(?!-no-build-isolation(?:\\s|=|$))(?!-no-deps(?:\\s|=|$))(?!-pre(?:\\s|=|$))(?!-no-binary(?:\\s|=|$))(?!-only-binary(?:\\s|=|$))\\S" } },
                     { "pattern": "^([^']*'[^']*')*[^']*$" },
                     { "pattern": "^([^\"]*\"[^\"]*\")*[^\"]*$" }
                   ]

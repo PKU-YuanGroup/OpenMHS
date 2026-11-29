@@ -49,7 +49,7 @@ change between versions.
 | `estop [REASON]` | engage the e-stop; no session and no mode needed; every device unless `--device` |
 | `status` | e-stop latch and interlocks, one line per device |
 | `reset --operator-token-file FILE` | release a latched e-stop; an operator at an interactive terminal only |
-| `evidence [--verify] [--ledger FILE]` | export the evidence bundle, verify it, and check a code-file ledger against it |
+| `evidence [--verify] [--ledger FILE] [--endpoint-verdict]` | export the evidence bundle; `--verify` checks it in this process; `--endpoint-verdict` also asks the endpoint about its own log |
 | `run script.py [args]` | run a code file and write its ledger (see [code-files.md](code-files.md)) |
 | `discover` | list endpoints from `MHS_ENDPOINTS` and `~/.mhs/endpoints.json` and probe them |
 | `conform <dir>` / `conform -e URL [--token-file FILE]` | run the conformance suite; prints the failing and the capping test ids |
@@ -62,6 +62,41 @@ change between versions.
 `--device` takes a full device id or a unique part of it (`--device
 sample-mover`). Without it, a command addresses the endpoint's only device, or
 the one that serves the named resource or capability.
+
+## Evidence
+
+`mhs evidence` prints the bundle from `mhs.evidence.export`. `--verify` checks
+that bundle in this process with `verify_bundle` (chain, digests, genesis and
+the signature rules of that function) and sets `verified_by` to `"client"`.
+The ledger check is the same as before: its `valid` is combined into the
+report's `valid`. `--endpoint-verdict` adds the endpoint's own report as
+`endpoint_verdict`. That call is `mhs.evidence.verify` with no bundle, so the
+bundle is not sent back. It does not replace the local report. The flag on
+its own still verifies locally.
+
+An endpoint refuses a request larger than `hello.limits.max_request_bytes`
+(1 MiB on the reference endpoint) with `MHS.LIMIT.PAYLOAD_TOO_LARGE`. The SDK
+client does not report that code reliably. On stdio it reports the refusal
+only when the request times out (`MHS.OUTCOME.TIMEOUT`). On HTTP the client
+raises `MHS.LIMIT.PAYLOAD_TOO_LARGE` when the endpoint's 413 answer reaches
+it, and `MHS.TRANSPORT.UNAVAILABLE` when the endpoint closes the connection
+before the client has finished sending. Do not give
+`MHSClient.verify_evidence(bundle)` a bundle above the limit. Its docstring
+says so and points to `verify_bundle`. The limits are not raised.
+
+The client's read bound is 16 MiB (`MAX_MESSAGE_BYTES`). On HTTP a longer
+response, including an export of a larger log, fails with
+`MHS.LIMIT.PAYLOAD_TOO_LARGE`. On stdio the reader stops, and that call fails
+with `MHS.TRANSPORT.CLOSED` when the request cannot have had an effect, or
+`MHS.OUTCOME.UNKNOWN` when it can. The reference endpoint returns the whole
+log and ignores `since_receipt`; it does not advertise an export-size limit,
+so it does not return `MHS.EVIDENCE.EXPORT_TOO_LARGE`. For an endpoint that was
+started with a state directory, a log past the client's read bound is the file
+`<state-dir>/evidence.jsonl`: `EvidenceLog(endpoint_id, path)` loads it (the
+endpoint id is the one `mhs hello` prints), its `export()` gives the bundle and
+`verify_bundle` checks that bundle in the same process. An endpoint without a
+state directory keeps its log in memory only, and such a log cannot be fetched
+past the read bound.
 
 ## Exit codes
 

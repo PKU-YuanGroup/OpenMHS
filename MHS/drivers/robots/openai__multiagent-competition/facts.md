@@ -20,9 +20,11 @@ Every fact cites its source at commit `b2e081a192429913b7d21a89525901d59c85e7f3`
 | MultiAgentEnv.reset_model resets the scene and every agent and returns the per-agent observations | upstream_code | gym-compete/gym_compete/new_envs/multi_agent_env.py:186-191 |
 | The tested stack is gym 0.9.1 with MuJoCo 1.31 and mujoco-py 0.5.7 on Python 3.6 | vendor_doc | README.md:9-11 |
 
-Limits: the driver declares none. The action bounds are the environment's own Tuple of per-ant Box spaces, which the
-bridge derives from the fake's action space; the step input's `ticks` is bounded by the bridge (1 to 10000 by
-default). The device is simulated (R0), so no limit is `operator_required` and no site overlay exists.
+Limits: the driver declares none of its own. The action is a Tuple of two per-ant Boxes (eight values, -1.0 to 1.0).
+The Gymnasium bridge types each element and publishes a vector limit at `action.items[0]` and `action.items[1]`
+from the fake's action space; the provenance names that fake, not an `upstream_code` citation. The step input's
+`ticks` is bounded by the bridge (1 to 10000 by default). The device is simulated (R0), so no limit is
+`operator_required` and no site overlay exists.
 
 Fidelity contract (`driver.py`, `fidelity = {...}`): engine `gym-compete:run-to-goal-ants-v0`, level F0 (the fake is
 kinematic: no rigid-body dynamics, contacts, actuators, sensors or noise), determinism `seeded` with `seed_control`
