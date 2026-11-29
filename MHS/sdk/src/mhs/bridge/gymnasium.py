@@ -677,6 +677,65 @@ def _undescribe(idents: Sequence[int], capture: dict | None) -> None:
         descriptor["values"] = _rows(raw, shape)
 
 
+def _described_in(node: Any, capture: dict) -> list[int]:
+    """Identities of the shortcut's descriptor objects inside one encoded node.
+
+    Only what can hold a frame is walked: mappings and the list of a Tuple
+    wrapper. The rows of a ``{"values": ...}`` node are never walked.
+    """
+
+    found: list[int] = []
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if type(current) is not dict:
+            continue
+        entry = capture.get(id(current))
+        if entry is not None and entry[0] is current:
+            found.append(id(current))
+            continue
+        for key, child in current.items():
+            if type(child) is dict:
+                stack.append(child)
+            elif type(child) is list and _names(key, "items"):
+                stack.extend(item for item in child if type(item) is dict)
+    return found
+
+
+def _keep_published(out: dict, described: Mapping[str, Sequence[int]], capture: dict | None) -> None:
+    """Keep a descriptor of the shortcut only where the finished mapping publishes it under its own name.
+
+    The shortcut described each array by the spelling its key was converted
+    to. Which entries a mapping ends up with is decided by its keys' own
+    equality, which this code never calls: a later key may have replaced the
+    value under an earlier key of another spelling, or two keys of one
+    spelling may both be there. So the result is read back: a descriptor
+    stays when it sits under the one key of the finished mapping that has its
+    spelling. One that sits under another name, or under a spelling two keys
+    share, becomes main's ``{"values": rows}`` node again, in place. One that
+    is no longer in the mapping is forgotten.
+    """
+
+    if capture is None:
+        return
+    spellings: dict[str, int] = {}
+    where: dict[int, str | None] = {}
+    for key, node in out.items():
+        spelling = _exact_str(key) if isinstance(key, str) else None
+        if spelling is not None:
+            spellings[spelling] = spellings.get(spelling, 0) + 1
+        for ident in _described_in(node, capture):
+            where[ident] = spelling
+    for plain, idents in described.items():
+        for ident in idents:
+            if ident not in capture:
+                continue
+            if ident not in where:
+                capture.pop(ident, None)
+            elif where[ident] != plain or spellings.get(plain) != 1:
+                _undescribe((ident,), capture)
+
+
 def _values_bytes(values: Any, shape: tuple[int, ...]) -> bytes | None:
     """C-order bytes when ``values`` is nested lists of ints 0..255 with ``shape``.
 
@@ -2238,40 +2297,22 @@ class GymnasiumBridge(Bridge):
             # ``str`` copy of that name, so no key object (or a ``str``
             # subclass a key's ``__str__`` returned) is ever compared.
             out: dict[str, Any] = {}
-            first: dict[str, tuple[int, bool]] = {}
             described: dict[str, list[int]] = {}
-            mixed: set[str] = set()
             for key in value:
                 name = str(key)
                 plain = _exact_str(name)
-                # ``first`` remembers, per spelling, the first published name
-                # by identity and whether it was an exact ``str``. It keeps no
-                # name object: that first name is the key ``out`` holds, so
-                # its identity stays valid for this loop. A later name is the
-                # same document key when it is that very object or when both
-                # are exact strings; anything else may be a second entry.
-                exact = type(name) is str
-                earlier = first.get(plain)
-                if earlier is None:
-                    first[plain] = (id(name), exact)
-                if (plain not in mixed and earlier is not None
-                        and id(name) != earlier[0] and not (earlier[1] and exact)):
-                    # A spelling shared by published keys that are not all
-                    # exact strings may stand for two entries of the document.
-                    # No node under it is a frame field's: what was described
-                    # under it so far becomes main's encoding again, in place.
-                    mixed.add(plain)
-                    _undescribe(described.pop(plain, ()), capture)
-                step = None if path is None or plain in mixed else path + (("key", plain),)
+                step = None if path is None else path + (("key", plain),)
                 mark = len(capture) if capture is not None else 0
                 out[name] = self._observation_json(
                     value[key], space.spaces.get(key), step, describe=describe, capture=capture)
                 # Like the comprehension on main, hold no reference to the
                 # converted name past its insertion: a name the dict did not
                 # keep is released here, before the next entry is evaluated.
-                del name, earlier
+                del name
                 if capture is not None and len(capture) > mark:
                     described.setdefault(plain, []).extend(list(capture)[mark:])
+            if described:
+                _keep_published(out, described, capture)
             return out
         if kind == "tuple" and isinstance(value, (list, tuple)):
             return {"items": [self._observation_json(

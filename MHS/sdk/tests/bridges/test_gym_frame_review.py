@@ -2019,6 +2019,69 @@ class RoundFifteenReviewTests(unittest.TestCase):
         self.assertEqual(calls["n"], 0)                                 # the array was described directly
 
 
+class RoundSixteenReviewTests(unittest.TestCase):
+    def test_a_descriptor_stays_only_under_the_key_that_spells_its_name(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+
+        class FoldedName(str):
+            """A name that compares and hashes without regard to case: "CAM" and "cam" are one dict key."""
+
+            def __hash__(self) -> int:
+                return hash(str.lower(self))
+
+            def __eq__(self, other: Any) -> bool:
+                return isinstance(other, str) and str.lower(self) == str.lower(other)
+
+            def __ne__(self, other: Any) -> bool:
+                return not self.__eq__(other)
+
+        shared = FoldedName("cam")
+        names = [FoldedName("CAM"), shared, shared]
+
+        class _Key:
+            def __init__(self, index: int) -> None:
+                self.index = index
+
+            def __hash__(self) -> int:
+                return self.index
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+            def __str__(self) -> str:
+                return names[self.index]
+
+        def factory() -> FrameEnv:
+            keys = [_Key(0), _Key(1), _Key(2)]
+            space = Dict({"placeholder": Discrete(2)})
+            space.spaces.clear()
+            space.spaces[keys[0]] = frame_box((2, 8))
+            space.spaces[keys[1]] = Discrete(2)
+            space.spaces[keys[2]] = frame_box((4, 4))
+            wide = numpy.full((2, 8), 1, "uint8")
+            square = numpy.arange(16, dtype="uint8").reshape(4, 4)
+            return FrameEnv(space, [{keys[0]: wide, keys[1]: 0, keys[2]: square}], render_mode="rgb_array")
+
+        parent = _parent_bridge_class()(env=factory())
+        self.addCleanup(parent.close)
+        expected = parent.call(RESET, {})["observation"]
+        self.assertEqual([str.__str__(key) for key in expected], ["CAM"])            # main keeps the first key
+        (published,) = expected.values()        # read by iteration: the key hashes without regard to case
+        self.assertEqual(len(published["values"]), 4)                                # ... with the later 4x4 rows
+        driver, server, client, device = serve(factory(), samples=1)
+        self.addCleanup(close_server, server)
+        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+        current = driver.inner.observation_json()
+        self.assertEqual([(str.__str__(key), value) for key, value in current.items()],
+                         [(str.__str__(key), value) for key, value in expected.items()])
+        for camera in ("observation.CAM", "observation.cam"):
+            receipt = client.invoke(RENDER, {"width": 8, "height": 2, "camera": camera}, device_id=device)
+            self.assertNotEqual(receipt["status"], "completed", receipt)             # no frame is published there
+
+
 class RenderBindingTests(unittest.TestCase):
     def test_only_this_bridges_frame_render_is_recognised(self) -> None:
         frame = {
