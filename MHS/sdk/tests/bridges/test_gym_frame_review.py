@@ -1618,6 +1618,107 @@ class RoundEightReviewTests(unittest.TestCase):
         self.assertFalse(current.serves_frames())
 
 
+class RoundNineReviewTests(unittest.TestCase):
+    """Paths are the served ones, a Tuple wrapper is exact, and a render reads one sample."""
+
+    def test_a_native_key_served_under_another_name_is_not_the_frame_field(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        pixels = numpy.full((4, 4), 3, "uint8")
+
+        # True equals 1 as a Python key and is served as "True": main publishes it inline there.
+        def boolean_key() -> FrameEnv:
+            return FrameEnv(Dict({1: frame_box((4, 4))}), [{True: pixels.copy()}])
+
+        parent = _parent_bridge_class()(env=boolean_key())
+        self.addCleanup(parent.close)
+        current = bridge_for(self, boolean_key(), frame_min_samples=1)
+        self.assertTrue(current.serves_frames())
+        expected = parent.call(RESET, {})["observation"]
+        self.assertEqual(expected, {"True": {"values": pixels.tolist()}})
+        self.assertEqual(current.call(RESET, {})["observation"], expected)
+        self.assertEqual(current.read("world")["observation"], parent.read("world")["observation"])
+
+        # A sibling key whose comparison raises is never compared: the reset completes as on main.
+        class _Key:
+            def __hash__(self) -> int:
+                return 7
+
+            def __eq__(self, other: Any) -> bool:
+                if other is self:
+                    return True
+                raise RuntimeError("this key is not comparable")
+
+            def __str__(self) -> str:
+                return "odd"
+
+        odd = _Key()
+        space = Dict({"cam": frame_box((4, 4)), odd: Box(0.0, 1.0, (2,), "float32")})
+        bridge = bridge_for(self, FrameEnv(space, [{"cam": pixels.copy(), odd: [0.25, 0.5]}]), frame_min_samples=1)
+        observation = bridge.call(RESET, {})["observation"]
+        self.assertEqual(observation["cam"]["frame"]["digest"], digest_of(pixels.tobytes()))
+        self.assertEqual(observation["odd"], {"values": [0.25, 0.5]})
+
+    def test_a_mapping_that_only_contains_items_is_the_tuple_wrapper(self) -> None:
+        rows = grid((4, 4), fill=3)
+        other = SimpleNamespace()      # a space of no recognised kind: main publishes its value as plain JSON
+
+        def factory() -> FrameEnv:
+            space = Dict({1: Tuple((frame_box((4, 4)),)), "1": other})
+            return FrameEnv(space, [{"1": {"items": [{"values": copy.deepcopy(rows)}], "marker": "non tuple"}}])
+
+        parent = _parent_bridge_class()(env=factory())
+        self.addCleanup(parent.close)
+        current = bridge_for(self, factory(), frame_min_samples=1)
+        self.assertTrue(current.serves_frames())
+        expected = parent.call(RESET, {})["observation"]
+        self.assertEqual(expected["1"]["marker"], "non tuple")
+        self.assertEqual(current.call(RESET, {})["observation"], expected)
+
+    def test_render_reads_one_sample_and_needs_no_indexing(self) -> None:
+        first, second = grid((4, 4), fill=3), grid((4, 4), fill=9)
+
+        class _Alternating:
+            """A retained frame whose samples alternate between two valid pictures."""
+
+            shape, dtype = (4, 4), "uint8"
+
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def tolist(self) -> Any:
+                self.calls += 1
+                return copy.deepcopy(first if self.calls % 2 else second)
+
+        env = FrameEnv(frame_box((4, 4)), [_Alternating()], render_mode="rgb_array")
+        driver, server, client, device = serve(env, samples=1)
+        self.addCleanup(close_server, server)
+        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+        receipt = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        blob = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
+        flat = [bytes(value for row in sample for value in row) for sample in (first, second)]
+        self.assertTrue(any(png_matches(blob, data, (4, 4)) for data in flat))   # one whole sample, not a mixture
+
+        class _NoIndex(list):
+            """A Tuple value that can be iterated and refuses indexing."""
+
+            def __getitem__(self, index: Any) -> Any:
+                raise RuntimeError("this sequence is not indexable")
+
+        frame = grid((4, 4), fill=5)
+        env = FrameEnv(Tuple((frame_box((4, 4)),)), [_NoIndex([frame])], render_mode="rgb_array")
+        driver, server, client, device = serve(env, samples=1)
+        self.addCleanup(close_server, server)
+        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+        receipt = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        blob = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
+        self.assertTrue(png_matches(blob, bytes(value for row in frame for value in row), (4, 4)))
+
+
 class RenderBindingTests(unittest.TestCase):
     def test_only_this_bridges_frame_render_is_recognised(self) -> None:
         frame = {
