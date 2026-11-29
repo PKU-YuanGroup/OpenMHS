@@ -2001,26 +2001,22 @@ class RoundFifteenReviewTests(unittest.TestCase):
         space.spaces[second] = frame_box((4, 4))
         pixels = numpy.full((4, 4), 9, "uint8")
         calls = {"n": 0}
-        real_tolist = numpy.ndarray.tolist
-
-        class _Counted(numpy.ndarray):      # not used as the value: only to make sure rows are never built
-            pass
-
         bridge = bridge_for(self, FrameEnv(space, [{first: 0, second: pixels}]), frame_min_samples=1)
         self.assertTrue(bridge.serves_frames())
         import mhs.bridge.gymnasium as module
-        original = module._rows
+        original = module._values_bytes
 
-        def counted(raw: bytes, shape: Any) -> Any:
+        def counted(values: Any, shape: Any) -> Any:
             calls["n"] += 1
-            return original(raw, shape)
+            return original(values, shape)
 
-        module._rows = counted
-        self.addCleanup(setattr, module, "_rows", original)
+        # The slow route walks the frame's rows through _values_bytes; the direct route never has rows.
+        module._values_bytes = counted
+        self.addCleanup(setattr, module, "_values_bytes", original)
         observation = bridge.call(RESET, {})["observation"]
         self.assertEqual(list(observation), ["cam"])                    # one document key, the later value
         self.assertEqual(observation["cam"]["frame"]["digest"], digest_of(pixels.tobytes()))
-        self.assertEqual(calls["n"], 0)                                 # the descriptor was never turned into rows
+        self.assertEqual(calls["n"], 0)                                 # the array was described directly
 
 
 class RenderBindingTests(unittest.TestCase):
