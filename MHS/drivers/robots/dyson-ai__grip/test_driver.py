@@ -141,7 +141,16 @@ class GripCases(unittest.TestCase):
         self.assertEqual(robot["joint_names"], ["panda_joint{}".format(index) for index in range(1, 8)])
         self.assertEqual(len(robot["positions"]), 7)
         self.assertAlmostEqual(robot["positions"][0], 0.05, places=7)   # 0.25 * (0.2 - 0.0)
-        self.assertAlmostEqual(robot["gripper_state"]["displacement"], 0.03, places=7)
+        # panda_robot.py:78-82, bullet_robot.py:668-684, panda_gripper.py:34
+        gripper = robot["gripper_state"]
+        self.assertEqual(gripper["joint_names"], ["panda_finger_joint1", "panda_finger_joint2"])
+        self.assertEqual(len(gripper["positions"]), 2)
+        self.assertAlmostEqual(gripper["positions"][0], 0.03, places=7)
+        self.assertAlmostEqual(gripper["positions"][1], 0.03, places=7)
+        self.assertEqual(gripper["velocities"], [0.0, 0.0])
+        self.assertEqual(gripper["efforts"], [0.0, 0.0])
+        self.assertEqual([len(part) for part in gripper["ee_pose"]], [3, 4])
+        self.assertNotIn("entity", gripper)
         frame = output["observation"]["shoulder_camera"]["rgb"]["frame"]
         # camera.py:18-19 and :201, served for camera_mode on_shoulder (template_env.py:51, :127-128)
         self.assertEqual((frame["shape"], frame["dtype"]), ([512, 512, 3], "uint8"))

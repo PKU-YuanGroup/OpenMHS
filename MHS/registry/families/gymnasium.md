@@ -40,7 +40,7 @@ The code registers gym or gymnasium environments and needs no external simulator
 | `env.step(action)` | cap.world.step.v1 {ticks, action} | Discrete, Box, Dict, MultiDiscrete and Tuple spaces become the input schema; Box low/high become per-element limits |
 | `env.render()` | cap.world.render.v1 | not served. A render does not call `env.render()`; the endpoint reads state around every invocation as for any other capability. The capability is bound only for a publishable observation frame and reads that retained frame as a lossless PNG; refused MHS.CAPABILITY.NOT_BOUND without an artifact store |
 | `env.close()` | lifecycle: teardown | never cap.world.restore.v1 |
-| `get_state()` / `set_state()` | mhs.snapshot / mhs.restore | only when the environment restores its complete state |
+| `get_state()` / `set_state()` | mhs.snapshot / mhs.restore | only when the environment restores its complete state and the observation has no descriptor frame; a descriptor frame publishes fidelity.snapshot_restore false, and both methods are refused MHS.PROTOCOL.UNSUPPORTED_FEATURE |
 
 Class ids come from `python3 -m mhs.driver catalog search <words>`. The deprecated classes cap.device.describe.v1, cap.world.state.v1, cap.world.snapshot.v1 and cap.world.restore.v1 are replaced by the protocol methods mhs.devices.get, mhs.resource.read, mhs.snapshot and mhs.restore.
 

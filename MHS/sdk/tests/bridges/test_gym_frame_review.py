@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import copy
 import subprocess
 import threading
 import time
@@ -19,13 +18,14 @@ from typing import Any
 from mhs import canonical
 from mhs.artifacts import CONTEXT_KEY, ArtifactPublisher, ArtifactScope, LocalArtifactStore
 from mhs.bridge.base import BridgeContext
-from mhs.bridge.gymnasium import GymnasiumBridge, _MAX_FRAME_DEPTH
+from mhs.bridge.gymnasium import GymnasiumBridge
 from mhs.bridge.sim_host import ProcessHost, decode_host_value, space_from
 from mhs.bridge import sim_host_child
 from mhs.client import MHSClient
-from mhs.driver import DriverDefinitionError, GymnasiumDriver, build_server, close_server
+from mhs.driver import DriverDefinitionError, GymnasiumDriver, build_manifest, build_server, close_server
 from mhs.driver.check import TOOL_LIMIT_BYTES
 from mhs.errors import MHSError
+from mhs.evidence import verify_bundle
 from mhs.mcp import MCPPolicy, MCPProjection
 from tests.bridges.test_gym_frames import (
     RESET, RENDER, STEP, Box, Dict, Discrete, FrameEnv, Screen, Tuple, code, digest_of,
@@ -146,33 +146,50 @@ class ObservationFaultTests(unittest.TestCase):
         self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
         self.assertEqual(bridge._episode, 0)
 
-    def test_a_frame_nine_levels_down_is_a_descriptor_and_a_deeper_space_is_invalid(self) -> None:
-        screen = Screen((4, 4, 3), fill=5)
-        space, value = _nested(9, screen)
-        bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
-        observation = bridge.call(RESET, {})["observation"]
-        leaf = observation
-        for index in range(8, -1, -1):
-            leaf = leaf[f"n{index}"]
-        self.assertEqual(leaf["frame"]["digest"], digest_of(screen.data))
-        self.assertEqual(leaf["frame"]["shape"], [4, 4, 3])
-        # Round 3 failed checkpoint readback from a Dict of depth 29.  That
-        # depth is past the one budget every shape must fit.
-        deep, _value = _nested(29, screen)
-        bridge = bridge_for(self, FrameEnv(deep, [_value]), frame_min_samples=1)
-        with self.assertRaises(MHSError) as caught:
-            bridge.capabilities()
-        self.assertEqual(code(caught.exception), "MHS.ADAPTER.MANIFEST_INVALID")
-        self.assertIn("deeper than %d" % _MAX_FRAME_DEPTH, caught.exception.message)
+    def test_a_frame_is_a_descriptor_only_within_two_containers(self) -> None:
+        shape = (4, 4, 3)
+        screen = Screen(shape, fill=5)
+        pixels = grid(shape, fill=5)
+        cases = (
+            ("top", frame_box(shape), screen, (), {"frame": {"digest": digest_of(screen.data), "shape": [4, 4, 3]}}),
+            ("dict", Dict({"image": frame_box(shape)}), {"image": screen}, ("image",),
+             {"frame": {"digest": digest_of(screen.data)}}),
+            ("tuple", Tuple((frame_box(shape), Discrete(2))), (screen, 1), ("items", 0),
+             {"frame": {"digest": digest_of(screen.data)}}),
+            ("dict-in-dict", Dict({"pixels": Dict({"top": frame_box(shape)})}),
+             {"pixels": {"top": screen}}, ("pixels", "top"),
+             {"frame": {"digest": digest_of(screen.data)}}),
+            ("tuple-in-dict", Dict({"view": Tuple((frame_box(shape),))}),
+             {"view": (screen,)}, ("view", "items", 0),
+             {"frame": {"digest": digest_of(screen.data)}}),
+            ("dict-in-tuple", Tuple((Dict({"cam": frame_box(shape)}),)),
+             ({"cam": screen},), ("items", 0, "cam"),
+             {"frame": {"digest": digest_of(screen.data)}}),
+        )
+        for name, space, value, path, expect in cases:
+            with self.subTest(name=name):
+                bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
+                bridge.capabilities()
+                leaf = _at(bridge.call(RESET, {})["observation"], path)
+                self.assertEqual(leaf["frame"]["digest"], expect["frame"]["digest"])
+                self.assertNotIn("values", leaf)
+        # One container past the recognised depth is the parent's inline box.
+        deep_space, deep_value = _wrapped(3, frame_box(shape), pixels)
+        bridge = bridge_for(self, FrameEnv(deep_space, [deep_value]), frame_min_samples=1)
+        listed = [item["capability_id"] for item in bridge.capabilities()]
+        self.assertNotIn(RENDER, listed)
+        leaf = _at(bridge.call(RESET, {})["observation"], _dict_path(3))
+        self.assertEqual(leaf, {"values": pixels})
+        self.assertNotIn("frame", leaf)
 
-    def test_a_cyclic_observation_space_is_invalid_at_definition(self) -> None:
+    def test_a_cyclic_observation_space_is_not_refused(self) -> None:
         space = Dict({})
         space.spaces["loop"] = space
         bridge = bridge_for(self, FrameEnv(space, [{}]))
-        with self.assertRaises(MHSError) as caught:
-            bridge.capabilities()
-        self.assertEqual(code(caught.exception), "MHS.ADAPTER.MANIFEST_INVALID")
-        self.assertIn("cycle", caught.exception.message)
+        listed = [item["capability_id"] for item in bridge.capabilities()]
+        self.assertIn(STEP, listed)
+        self.assertNotIn(RENDER, listed)
+        self.assertEqual(bridge.call(RESET, {})["observation"], {})
 
     def test_a_same_shape_int8_frame_faults_and_a_second_reset_rereads(self) -> None:
         shape = (4, 4, 3)
@@ -303,18 +320,22 @@ class HostFrameTests(unittest.TestCase):
         self.assertEqual(code(caught.exception), "MHS.ADAPTER.MANIFEST_INVALID")
         self.assertIn("too large for the isolated host", caught.exception.message)
 
-    def test_a_level_nine_frame_survives_the_host_space_description(self) -> None:
-        screen = Screen((4, 4, 3), fill=6)
-        space, value = _nested(9, screen)
-        described = sim_host_child.describe_space(space)
-        rebuilt = space_from(described)
+    def test_a_level_nine_image_is_inline_after_the_host_describes_it(self) -> None:
+        shape = (4, 4, 3)
+        screen = Screen(shape, fill=6)
+        pixels = grid(shape, fill=6)
+        # The same box at the root is still a descriptor after the host round-trip.
+        # Nine Dict levels down it is the parent's inline values, and the space is accepted.
+        shallow = space_from(sim_host_child.describe_space(frame_box(shape)))
+        top = bridge_for(self, FrameEnv(shallow, [screen]), frame_min_samples=1)
+        self.assertEqual(top.call(RESET, {})["observation"]["frame"]["digest"], digest_of(screen.data))
+        space, value = _wrapped(9, frame_box(shape), pixels)
+        rebuilt = space_from(sim_host_child.describe_space(space))
         bridge = bridge_for(self, FrameEnv(rebuilt, [value]), frame_min_samples=1)
-        observation = bridge.call(RESET, {})["observation"]
-        leaf = observation
-        for index in range(8, -1, -1):
-            leaf = leaf[f"n{index}"]
-        self.assertEqual(leaf["frame"]["digest"], digest_of(screen.data))
-        deeper, _value = _nested(33, screen)
+        bridge.capabilities()
+        leaf = _at(bridge.call(RESET, {})["observation"], _dict_path(9))
+        self.assertEqual(leaf, {"values": pixels})
+        deeper, _pixels = _wrapped(33, frame_box(shape), pixels)
         with self.assertRaises(sim_host_child.Refused):
             sim_host_child.describe_space(deeper)
 
@@ -366,37 +387,42 @@ class InfoAndRestoreTests(unittest.TestCase):
         info = bridge.read("world")["info"]
         self.assertEqual(info, {"final_observation": [0.25, -0.5]})
 
-    def test_an_inline_frame_snapshot_is_refused_and_the_setter_does_not_run(self) -> None:
+    def test_a_frame_world_refuses_snapshot_and_restore_before_the_setter(self) -> None:
         shape = (4, 4, 3)
         screen = Screen(shape, fill=3)
         env = FrameEnv(frame_box(shape), [screen])
         _count_setter(env)
-        bridge = bridge_for(self, env, frame_min_samples=1, checkpoint={
-            "profile": "json_state_v1", "getter": "get_state", "setter": "set_state"})
+        gets = _count_getter(env)
+        bridge = bridge_for(self, env, frame_min_samples=1, checkpoint=dict(_CHECKPOINT))
         bridge.call(RESET, {})
         held = bridge.read("world")["observation"]
-        snapshot = bridge.snapshot()
-        inline = _inline_values(screen.data, shape)
-        snapshot["world"]["observation"] = {"values": inline}
-        snapshot["world"]["info"] = {"final_observation": inline, "flag": True}
+        self.assertEqual(held["frame"]["digest"], digest_of(screen.data))
+        gets["n"] = 0
         env.setters = 0  # type: ignore[attr-defined]
+        stuffed = {"world": {"observation": {"values": _inline_values(screen.data, shape)}}}
+        for label, call in (
+            ("snapshot", lambda: bridge.snapshot()),
+            ("restore-pixels", lambda: bridge.restore(stuffed)),
+            ("restore-list", lambda: bridge.restore(["pixels", *screen.data])),
+            ("validate", lambda: bridge.validate_restore({"not": "a checkpoint"})),
+        ):
+            with self.subTest(label=label):
+                with self.assertRaises(MHSError) as caught:
+                    call()
+                self.assertEqual(code(caught.exception), _NO_RESTORE)
+                self.assertEqual(caught.exception.message, _NO_RESTORE_MESSAGE)
+                self.assertEqual(_frame_leaks(
+                    {"message": caught.exception.message, "data": getattr(caught.exception, "data", None)},
+                    len(screen.data), [screen.data]), [])
+        bridge.estop("halt")
         with self.assertRaises(MHSError) as caught:
-            bridge.restore(snapshot)
-        self.assertEqual(code(caught.exception), "MHS.CONFLICT.SNAPSHOT_MISMATCH")
-        self.assertIn("inline frame", caught.exception.message)
-        self.assertIn("retake", caught.exception.message)
+            bridge.restore(stuffed)
+        self.assertEqual(code(caught.exception), _NO_RESTORE)
         self.assertEqual(env.setters, 0)  # type: ignore[attr-defined]
-        self.assertEqual(env.index, 0)
+        self.assertEqual(gets["n"], 0)
         self.assertEqual(bridge.read("world")["observation"], held)
-        bad = bridge.snapshot()
-        bad["world"]["observation"] = {"values": [1, 2, 3]}
-        with self.assertRaises(MHSError) as caught:
-            bridge.restore(bad)
-        self.assertEqual(code(caught.exception), "MHS.CONFLICT.SNAPSHOT_MISMATCH")
-        self.assertIn("inline frame", caught.exception.message)
-        self.assertEqual(env.setters, 0)  # type: ignore[attr-defined]
 
-    def test_the_native_checkpoint_keeps_its_bytes_and_a_descriptor_restore_cannot_render(self) -> None:
+    def test_the_native_checkpoint_keeps_its_bytes_and_the_frame_still_renders(self) -> None:
         shape = (4, 4)
         screen = Screen(shape, fill=8)
         env = FrameEnv(frame_box(shape), [screen])
@@ -405,22 +431,23 @@ class InfoAndRestoreTests(unittest.TestCase):
             return {"index": env.index, "pixels": list(screen.data[:8])}
 
         env.get_state = get_state  # type: ignore[method-assign]
-        bridge = bridge_for(self, env, frame_min_samples=1, checkpoint={
-            "profile": "json_state_v1", "getter": "get_state", "setter": "set_state"})
+        bridge = bridge_for(self, env, frame_min_samples=1, checkpoint=dict(_CHECKPOINT))
         bridge.call(RESET, {})
         world = bridge.read("world")
         self.assertEqual(world["native_checkpoint"]["native_state"]["pixels"], list(screen.data[:8]))
         self.assertNotIn("values", world["observation"])
-        snapshot = bridge.snapshot()
-        bridge.restore(snapshot)
+        self.assertEqual(world["observation"]["frame"]["digest"], digest_of(screen.data))
+        with self.assertRaises(MHSError) as caught:
+            bridge.snapshot()
+        self.assertEqual(code(caught.exception), _NO_RESTORE)
         store = LocalArtifactStore()
         self.addCleanup(store.close)
         store.bind("mhs://localhost/frames")
-        with self.assertRaises(MHSError) as caught:
-            bridge.call(RENDER, {"width": 4, "height": 4, "camera": "observation"},
-                        publisher_context(store, "restored"))
-        self.assertEqual(code(caught.exception), "MHS.DEVICE.PRECONDITION_UNMET")
-        self.assertIn("not retained", caught.exception.message)
+        rendered = bridge.call(RENDER, {"width": 4, "height": 4, "camera": "observation"},
+                               publisher_context(store, "kept"))
+        self.assertEqual(rendered["media_type"], "image/png")
+        self.assertTrue(png_matches(_staged_png(store, rendered["image_ref"]), screen.data, shape))
+        self.assertEqual(env.renders, 0)
 
 
 class OmissionAndCheckpointRenderTests(unittest.TestCase):
@@ -758,13 +785,47 @@ def _camera_names(bridge: Any) -> list[str]:
     return list(target._published_camera_names())
 
 
-def _nested(levels: int, screen: Screen) -> tuple[Any, Any]:
-    space: Any = frame_box(screen.shape)
-    value: Any = screen
+_CHECKPOINT = {"profile": "json_state_v1", "getter": "get_state", "setter": "set_state"}
+_NO_RESTORE = "MHS.PROTOCOL.UNSUPPORTED_FEATURE"
+_NO_RESTORE_MESSAGE = "device declares fidelity.snapshot_restore=false"
+_PARENT_PIN = "ac0cb375"
+
+
+def _wrapped(levels: int, leaf_space: Any, leaf_value: Any, key: str = "n") -> tuple[Any, Any]:
+    """``levels`` Dict wrappers around one leaf.  The leaf sits at container depth ``levels``."""
+
+    space: Any = leaf_space
+    value: Any = leaf_value
     for index in range(levels):
-        space = Dict({f"n{index}": space})
-        value = {f"n{index}": value}
+        space = Dict({f"{key}{index}": space})
+        value = {f"{key}{index}": value}
     return space, value
+
+
+def _tuple_wraps(levels: int, leaf_space: Any, leaf_value: Any) -> tuple[Any, Any]:
+    space: Any = leaf_space
+    value: Any = leaf_value
+    for _ in range(levels):
+        space = Tuple((space,))
+        value = (value,)
+    return space, value
+
+
+def _at(document: Any, path: Any) -> Any:
+    node = document
+    for key in path:
+        node = node[key]
+    return node
+
+
+def _dict_path(levels: int, *prefix: Any, key: str = "n") -> list:
+    """Outer-to-inner keys of a chain :func:`_wrapped` built from index 0."""
+
+    return [*prefix, *[f"{key}{index}" for index in range(levels - 1, -1, -1)]]
+
+
+def _nested(levels: int, screen: Screen) -> tuple[Any, Any]:
+    return _wrapped(levels, frame_box(screen.shape), screen)
 
 
 def _grid(shape: tuple[int, ...], fill: int) -> Any:
@@ -843,13 +904,6 @@ def _large_arrays(value: Any, minimum: int) -> list[list]:
     return found
 
 
-def _rehash(snapshot: dict[str, Any]) -> dict[str, Any]:
-    snapshot["snapshot"] = copy.deepcopy(snapshot["state"])
-    snapshot["snapshot_digest"] = canonical.digest(snapshot["state"])
-    snapshot["state_hash"] = canonical.state_hash(snapshot["state"]["world"])
-    return snapshot
-
-
 def _serve_checkpoint(test: unittest.TestCase, env: FrameEnv, *, samples: int = 1):
     class ScreenSim(GymnasiumDriver):
         device_id = "frames/checkpoint"
@@ -922,27 +976,42 @@ def _frame_leaks(value: Any, minimum: int, frames: list[bytes]) -> list[str]:
     return found
 
 
-def _tuple_chain(depth: int, screen: Screen) -> tuple[Any, Any]:
-    """``depth`` Tuple wrappers around one frame.  The classifier counts each wrapper."""
-
-    space: Any = frame_box(screen.shape)
-    value: Any = screen
-    for _ in range(depth):
-        space = Tuple((space,))
-        value = (value,)
-    return space, value
-
-
 def _parent_bridge_class() -> type:
-    """The Gymnasium bridge at the parent commit, loaded beside this one."""
+    """The Gymnasium bridge at ``ac0cb375``, loaded beside this one.
 
-    source = subprocess.check_output(
-        ["git", "show", "ac0cb375:MHS/sdk/src/mhs/bridge/gymnasium.py"], text=True)
+    The pin is an ancestor of this branch.  A checkout that does not have it
+    skips the differential instead of failing the suite.
+    """
+
+    cached = getattr(_parent_bridge_class, "cached", None)
+    if cached is not None:
+        return cached
+    try:
+        source = subprocess.check_output(
+            ["git", "show", f"{_PARENT_PIN}:MHS/sdk/src/mhs/bridge/gymnasium.py"],
+            text=True, stderr=subprocess.DEVNULL)
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        raise unittest.SkipTest(
+            f"parent pin {_PARENT_PIN} is absent; the non-frame snapshot differential needs that commit"
+        ) from exc
     source = source.replace("from .", "from mhs.bridge.")
     module = types.ModuleType("mhs.bridge._gymnasium_parent_ac0cb375")
     module.__package__ = "mhs.bridge"
     exec(compile(source, "gymnasium_ac0cb375.py", "exec"), module.__dict__)
+    _parent_bridge_class.cached = module.GymnasiumBridge  # type: ignore[attr-defined]
     return module.GymnasiumBridge
+
+
+def _count_getter(env: FrameEnv) -> dict[str, int]:
+    counter = {"n": 0}
+    original = env.get_state
+
+    def counting() -> dict[str, int]:
+        counter["n"] += 1
+        return original()
+
+    env.get_state = counting  # type: ignore[method-assign]
+    return counter
 
 
 def _count_setter(env: FrameEnv) -> None:
@@ -954,6 +1023,51 @@ def _count_setter(env: FrameEnv) -> None:
         original(state)
 
     env.set_state = counting  # type: ignore[method-assign]
+
+
+def _outcome(fn: Any) -> tuple:
+    """``("ok", value)`` or ``("err", code, message)`` for one bridge call."""
+
+    try:
+        return ("ok", fn())
+    except MHSError as exc:
+        return ("err", code(exc), exc.message)
+
+
+def _published_leaf(fn: Any, path: Any) -> tuple:
+    result = _outcome(fn)
+    if result[0] != "ok":
+        return result
+    return ("ok", _at(result[1]["observation"], path))
+
+
+def _bridges(test: unittest.TestCase, factory: Any, *, checkpoint: dict[str, Any] | None) -> tuple[Any, Any]:
+    """A parent bridge and this branch's bridge over two environments from ``factory``."""
+
+    kwargs: dict[str, Any] = {}
+    if checkpoint is not None:
+        kwargs["checkpoint"] = dict(checkpoint)
+    parent = _parent_bridge_class()(env=factory(), **kwargs)
+    current = GymnasiumBridge(env=factory(), **kwargs)
+    test.addCleanup(parent.close)
+    test.addCleanup(current.close)
+    return parent, current
+
+
+def _publication_driver(env: FrameEnv, *, checkpoint: bool, samples: int, device_id: str,
+                        claim: bool | None = None) -> GymnasiumDriver:
+    class Sim(GymnasiumDriver):
+        pass
+
+    Sim.device_id = device_id
+    Sim.backends = {"fake": lambda: env}
+    Sim.safe_state = "the synthetic screen stays readable and the world does not advance without a step"
+    Sim.frame_min_samples = samples
+    if checkpoint:
+        Sim.checkpoint_by_backend = {"fake": dict(_CHECKPOINT)}
+    if claim is not None:
+        Sim.fidelity = {"snapshot_restore": claim}
+    return Sim(backend="fake")
 
 
 def _gap_server(test: unittest.TestCase, env: FrameEnv):
@@ -985,9 +1099,11 @@ def _tools(projection: MCPProjection) -> list[dict[str, Any]]:
 
 
 class PromiseTests(unittest.TestCase):
-    def test_no_descriptor_sized_array_is_inline_in_a_step_world_snapshot_or_evidence(self) -> None:
-        screen = Screen((8, 8, 3), fill=4)
-        space, value = _nested(9, screen)
+    def test_no_descriptor_sized_array_is_inline_in_a_step_world_or_evidence(self) -> None:
+        shape = (8, 8, 3)
+        screen = Screen(shape, fill=4)
+        space = Dict({"pixels": Dict({"top": frame_box(shape)})})
+        value = {"pixels": {"top": screen}}
         env = FrameEnv(space, [value])
         minimum = 64
 
@@ -1001,49 +1117,95 @@ class PromiseTests(unittest.TestCase):
             return value, 0.0, False, False, info
 
         env.step = step  # type: ignore[method-assign]
-        _driver, server, client, device = _serve_checkpoint(self, env, samples=minimum)
+        _count_setter(env)
+        driver, _server, client, device = _serve_checkpoint(self, env, samples=minimum)
+        manifest = build_manifest(driver)
+        self.assertFalse(manifest["fidelity"]["snapshot_restore"])
         reset = client.invoke(RESET, {}, device_id=device)
         self.assertEqual(reset["status"], "completed", reset)
         stepped = client.invoke(STEP, {"action": {"index": 0}}, device_id=device)
         self.assertEqual(stepped["status"], "completed", stepped)
         world = client.read("world", device_id=device)
-        snapshot = client.snapshot(device)
-        restored = client.restore(snapshot, device)
-        self.assertEqual(restored["status"], "completed", restored)
-        self.assertEqual(restored["output"]["state_hash"],
-                         canonical.state_hash(restored["output"]["state"]["world"]))
+        with self.assertRaises(MHSError) as caught:
+            client.snapshot(device)
+        self.assertEqual(code(caught.exception), _NO_RESTORE)
+        self.assertEqual(caught.exception.message, _NO_RESTORE_MESSAGE)
+        planted = {"state": {"world": {"observation": {"values": list(screen.data)}}}}
+        other = {"state": {"world": {"observation": {"values": list(bytes([9]) * len(screen.data))}}}}
+        env.setters = 0  # type: ignore[attr-defined]
+        restored = client.restore(planted, device)
+        again = client.restore(other, device)
+        self.assertEqual(restored["status"], "rejected", restored)
+        self.assertEqual(restored["error"]["mhs_code"], _NO_RESTORE)
+        self.assertEqual(restored["error"]["message"], _NO_RESTORE_MESSAGE)
+        self.assertEqual(again["error"]["mhs_code"], _NO_RESTORE)
+        self.assertEqual(restored["input_digest"], again["input_digest"])
+        self.assertEqual(env.setters, 0)  # type: ignore[attr-defined]
         evidence = client.export_evidence()
-        self.assertTrue(__import__("mhs.evidence", fromlist=["verify_bundle"]).verify_bundle(evidence).valid)
+        self.assertTrue(verify_bundle(evidence).valid)
         frames = [screen.data]
-        planted = {
+        probe = {
             "nums": list(screen.data),
             "b64": base64.b64encode(screen.data).decode("ascii"),
             "hex": screen.data.hex(),
         }
-        self.assertEqual(len(_frame_leaks(planted, minimum, frames)), 3)
+        self.assertEqual(len(_frame_leaks(probe, minimum, frames)), 3)
         for label, document in (
             ("reset", reset),
             ("step", stepped),
             ("restore", restored),
             ("world", world),
-            ("snapshot", snapshot),
             ("evidence", evidence),
         ):
             with self.subTest(label=label):
                 self.assertEqual(_frame_leaks(document, minimum, frames), [])
         self.assertEqual(world["state"]["info"]["note"], [1, 2, 3])
-        leaf = world["state"]["observation"]
-        for index in range(8, -1, -1):
-            leaf = leaf[f"n{index}"]
+        leaf = world["state"]["observation"]["pixels"]["top"]
         self.assertEqual(leaf["frame"]["digest"], digest_of(screen.data))
-        copied = world["state"]["info"]["terminal_observation"]
-        for index in range(8, -1, -1):
-            copied = copied[f"n{index}"]
+        copied = world["state"]["info"]["terminal_observation"]["pixels"]["top"]
         self.assertEqual(copied["frame"]["digest"], digest_of(screen.data))
+        nested = world["state"]["info"]["final_info"]["terminal_observation"]["pixels"]["top"]
+        self.assertEqual(nested["frame"]["digest"], digest_of(screen.data))
 
 
-class ProtocolRestoreTests(unittest.TestCase):
-    def test_an_inline_frame_snapshot_is_refused_by_the_endpoint(self) -> None:
+class FrameWorldPublicationTests(unittest.TestCase):
+    def test_a_frame_world_is_published_as_a_driver_without_a_setter(self) -> None:
+        frame = _publication_driver(
+            FrameEnv(frame_box((8, 8)), [Screen((8, 8), fill=1)]),
+            checkpoint=True, samples=1, device_id="frames/frame-fid")
+        plain = _publication_driver(
+            FrameEnv(Discrete(2), [0]), checkpoint=False, samples=1, device_id="frames/plain-fid")
+        kept = _publication_driver(
+            FrameEnv(Discrete(3), [1]), checkpoint=True, samples=1, device_id="frames/kept-fid")
+        for driver in (frame, plain, kept):
+            self.addCleanup(driver.close)
+        frame_manifest = build_manifest(frame)
+        plain_manifest = build_manifest(plain)
+        kept_manifest = build_manifest(kept)
+        self.assertFalse(frame_manifest["fidelity"]["snapshot_restore"])
+        self.assertFalse(plain_manifest["fidelity"]["snapshot_restore"])
+        self.assertEqual(frame_manifest["fidelity"], plain_manifest["fidelity"])
+        self.assertTrue(kept_manifest["fidelity"]["snapshot_restore"])
+        frame_ids = [item["capability_id"] for item in frame_manifest["capabilities"]]
+        plain_ids = [item["capability_id"] for item in plain_manifest["capabilities"]]
+        self.assertEqual([item for item in frame_ids if item != RENDER], plain_ids)
+        self.assertIn(RENDER, frame_ids)
+        self.assertNotIn(RENDER, plain_ids)
+        self.assertIn("native_checkpoint", frame_manifest["resources"][0]["state_schema"]["properties"])
+        self.assertNotIn("native_checkpoint", plain_manifest["resources"][0]["state_schema"]["properties"])
+        self.assertTrue(frame.inner.describe()["snapshot_supported"])
+        self.assertFalse(plain.inner.describe()["snapshot_supported"])
+        claimed = _publication_driver(
+            FrameEnv(frame_box((4, 4)), [Screen((4, 4), fill=2)]),
+            checkpoint=True, claim=True, samples=1, device_id="frames/claim-fid")
+        self.addCleanup(claimed.close)
+        self.assertFalse(build_manifest(claimed)["fidelity"]["snapshot_restore"])
+        with self.assertRaises(DriverDefinitionError):
+            _publication_driver(
+                FrameEnv(frame_box((4, 4)), [Screen((4, 4), fill=3)]),
+                checkpoint=False, claim=True, samples=1, device_id="frames/claim-none")
+
+    def test_the_endpoint_refuses_a_frame_world_before_it_validates_the_snapshot(self) -> None:
         shape = (4, 4, 3)
         screen = Screen(shape, fill=3)
         env = FrameEnv(frame_box(shape), [screen])
@@ -1051,153 +1213,152 @@ class ProtocolRestoreTests(unittest.TestCase):
         _driver, _server, client, device = _serve_checkpoint(self, env, samples=1)
         self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
         held = client.read("world", device_id=device)["state"]["observation"]
-        snapshot = client.snapshot(device)
-        inline = _inline_values(screen.data, shape)
-        snapshot["state"]["world"]["observation"] = {"values": inline}
-        snapshot["state"]["world"]["info"] = {"terminal_observation": inline, "flag": True}
-        _rehash(snapshot)
+        with self.assertRaises(MHSError) as caught:
+            client.snapshot(device)
+        self.assertEqual(code(caught.exception), _NO_RESTORE)
+        self.assertEqual(caught.exception.message, _NO_RESTORE_MESSAGE)
+        pixels = _inline_values(screen.data, shape)
+        stuffed = {"state": {"world": {"observation": {"values": pixels}, "alias": pixels}}}
+        other = {"observation": {"values": [1, 2, 3]}}
         env.setters = 0  # type: ignore[attr-defined]
-        restored = client.restore(snapshot, device)
+        restored = client.restore(stuffed, device)
+        again = client.restore(other, device)
         self.assertEqual(restored["status"], "rejected", restored)
-        self.assertEqual(restored["error"]["mhs_code"], "MHS.CONFLICT.SNAPSHOT_MISMATCH")
-        self.assertIn("inline frame", restored["error"]["message"])
-        self.assertIn("retake", restored["error"]["message"])
-        self.assertEqual(env.setters, 0)  # type: ignore[attr-defined]
-        self.assertEqual(env.index, 0)
+        self.assertEqual(again["status"], "rejected", again)
+        self.assertEqual(restored["error"]["mhs_code"], _NO_RESTORE)
+        self.assertEqual(again["error"]["mhs_code"], _NO_RESTORE)
+        self.assertEqual(restored["error"]["message"], _NO_RESTORE_MESSAGE)
+        self.assertEqual(restored["input_digest"], again["input_digest"])
         self.assertEqual(_frame_leaks(restored, len(screen.data), [screen.data]), [])
         self.assertNotIn(b'"values"', canonical.jcs(restored))
+        self.assertEqual(env.setters, 0)  # type: ignore[attr-defined]
+        not_an_object = client.restore(["pixels", *list(screen.data)], device)
+        self.assertEqual(not_an_object["status"], "rejected", not_an_object)
+        self.assertEqual(not_an_object["error"]["mhs_code"], "MHS.RESOURCE.STATE_INVALID")
+        self.assertEqual(not_an_object["error"]["message"], "snapshot must be an object")
+        self.assertEqual(_frame_leaks(not_an_object, len(screen.data), [screen.data]), [])
+        self.assertEqual(env.setters, 0)  # type: ignore[attr-defined]
         state = client.read("world", device_id=device)["state"]
         self.assertEqual(state["observation"], held)
-        evidence = client.export_evidence()
-        self.assertTrue(__import__("mhs.evidence", fromlist=["verify_bundle"]).verify_bundle(evidence).valid)
-        self.assertEqual(_frame_leaks(evidence, len(screen.data), [screen.data]), [])
-
-    def test_a_malformed_descriptor_is_refused_before_the_setter(self) -> None:
-        shape = (4, 4, 3)
-        screen = Screen(shape, fill=2)
-        env = FrameEnv(frame_box(shape), [screen])
-        _count_setter(env)
-        _driver, _server, client, device = _serve_checkpoint(self, env, samples=1)
-        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
-        snapshot = client.snapshot(device)
-        snapshot["state"]["world"]["observation"] = {
-            "frame": {"shape": [4, 4, 3], "dtype": "uint8", "digest": "not-a-digest"},
-        }
-        _rehash(snapshot)
-        env.setters = 0  # type: ignore[attr-defined]
-        restored = client.restore(snapshot, device)
-        self.assertEqual(restored["status"], "rejected", restored)
-        self.assertEqual(restored["error"]["mhs_code"], "MHS.CONFLICT.SNAPSHOT_MISMATCH")
-        self.assertEqual(env.setters, 0)  # type: ignore[attr-defined]
-        self.assertEqual(env.index, 0)
-        held = Dict({"image": frame_box(shape), "mode": Discrete(4)})
-        paired = FrameEnv(held, [{"image": screen, "mode": 1}])
-        _count_setter(paired)
-        _driver, _server, client, device = _serve_checkpoint(self, paired, samples=1)
-        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
-        snapshot = client.snapshot(device)
-        del snapshot["state"]["world"]["observation"]["image"]
-        _rehash(snapshot)
-        paired.setters = 0  # type: ignore[attr-defined]
-        restored = client.restore(snapshot, device)
-        self.assertEqual(restored["status"], "rejected", restored)
-        self.assertEqual(restored["error"]["mhs_code"], "MHS.CONFLICT.SNAPSHOT_MISMATCH")
-        self.assertEqual(paired.setters, 0)  # type: ignore[attr-defined]
-
-    def test_a_well_formed_wrong_digest_is_recorded_and_cannot_be_rendered(self) -> None:
-        shape = (4, 4, 3)
-        screen = Screen(shape, fill=8)
-        env = FrameEnv(frame_box(shape), [screen])
-        _count_setter(env)
-        _driver, _server, client, device = _serve_checkpoint(self, env, samples=1)
-        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
-        snapshot = client.snapshot(device)
-        recorded = digest_of(bytes([1]) * (4 * 4 * 3))
-        snapshot["state"]["world"]["observation"]["frame"]["digest"] = recorded
-        _rehash(snapshot)
-        env.setters = 0  # type: ignore[attr-defined]
-        restored = client.restore(snapshot, device)
-        self.assertEqual(restored["status"], "completed", restored)
-        self.assertEqual(restored["output"]["state_hash"],
-                         canonical.state_hash(restored["output"]["state"]["world"]))
-        self.assertEqual(restored["output"]["state_hash"],
-                         client.read("world", device_id=device)["state_hash"])
-        state = client.read("world", device_id=device)["state"]
-        self.assertEqual(state["observation"]["frame"]["digest"], recorded)
-        self.assertEqual(env.setters, 1)  # type: ignore[attr-defined]
-        refused = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
-        self.assertEqual(refused["error"]["mhs_code"], "MHS.DEVICE.PRECONDITION_UNMET")
-
-    def test_an_empty_observation_from_before_reset_restores(self) -> None:
-        shape = (4, 4, 3)
-        env = FrameEnv(frame_box(shape), [Screen(shape, fill=1)])
-        _count_setter(env)
-        _driver, _server, client, device = _serve_checkpoint(self, env, samples=1)
-        snapshot = client.snapshot(device)
-        self.assertEqual(snapshot["state"]["world"]["observation"], {})
-        restored = client.restore(snapshot, device)
-        self.assertEqual(restored["status"], "completed", restored)
-        state = client.read("world", device_id=device)["state"]
-        self.assertEqual(state["observation"], {})
-        self.assertEqual(env.setters, 1)  # type: ignore[attr-defined]
-        self.assertEqual(env.index, 0)
-        self.assertEqual(restored["output"]["state_hash"],
-                         canonical.state_hash(restored["output"]["state"]["world"]))
+        rendered = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
+        self.assertEqual(rendered["status"], "completed", rendered)
+        self.assertEqual(env.renders, 0)
 
 
-class PublishedObservationTests(unittest.TestCase):
-    def test_an_extra_field_cannot_enter_world(self) -> None:
-        shape = (4, 4, 3)
-        screen = Screen(shape, fill=9)
-        space = Dict({"image": frame_box(shape)})
-        env = FrameEnv(space, [{"image": screen}])
-        _count_setter(env)
-        _driver, _server, client, device = _serve_checkpoint(self, env, samples=1)
-        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
-        snapshot = client.snapshot(device)
-        snapshot["state"]["world"]["observation"]["alias"] = _inline_values(screen.data, shape)
-        _rehash(snapshot)
-        env.setters = 0  # type: ignore[attr-defined]
-        restored = client.restore(snapshot, device)
-        self.assertEqual(restored["status"], "rejected", restored)
-        self.assertEqual(restored["error"]["mhs_code"], "MHS.CONFLICT.SNAPSHOT_MISMATCH")
-        self.assertEqual(env.setters, 0)  # type: ignore[attr-defined]
-        world = client.read("world", device_id=device)["state"]
-        self.assertNotIn("alias", world["observation"])
-        self.assertEqual(_frame_leaks(restored, len(screen.data), [screen.data]), [])
+class DeepLeafTests(unittest.TestCase):
+    def test_a_non_frame_leaf_beside_a_camera_matches_the_parent(self) -> None:
+        """A uint8 image past two containers stays the parent's leaf.
 
-    def test_a_dict_field_named_frame_restores_its_own_snapshot(self) -> None:
-        shape = (4, 4, 3)
-        screen = Screen(shape, fill=4)
-        checkpoint = {"profile": "json_state_v1", "getter": "get_state", "setter": "set_state"}
-        discrete = FrameEnv(Dict({"frame": Discrete(2)}), [{"frame": 1}])
-        bridge = bridge_for(self, discrete, frame_min_samples=1, checkpoint=checkpoint)
-        bridge.call(RESET, {})
-        restored = bridge.restore(bridge.snapshot())
-        self.assertEqual(restored["world"]["observation"], {"frame": {"index": 1}})
-        camera = FrameEnv(Dict({"frame": frame_box(shape)}), [{"frame": screen}])
-        bridge = bridge_for(self, camera, frame_min_samples=1, checkpoint=checkpoint)
-        bridge.call(RESET, {})
-        restored = bridge.restore(bridge.snapshot())
-        self.assertEqual(restored["world"]["observation"]["frame"]["frame"]["digest"], digest_of(screen.data))
+        The camera beside it is a descriptor.  Round 4's example is a float
+        ``Box`` of shape ``(1, 1, 2)`` under 14 ``Tuple`` levels, plus a
+        32-level ``Discrete``.  A checkpoint error is the parent's error.
+        """
 
-    def test_the_accepted_tuple_depth_round_trips_a_checkpoint(self) -> None:
-        screen = Screen((4, 4, 3), fill=2)
-        space, value = _tuple_chain(_MAX_FRAME_DEPTH, screen)
-        env = FrameEnv(space, [value])
-        bridge = bridge_for(self, env, frame_min_samples=1, checkpoint={
-            "profile": "json_state_v1", "getter": "get_state", "setter": "set_state"})
-        bridge.capabilities()
-        bridge.call(RESET, {})
-        world = bridge.world_state()
-        self.assertIn("native_checkpoint", world)
-        bridge.call(STEP, {"action": {"index": 0}})
-        bridge.snapshot()
-        deeper, nested = _tuple_chain(_MAX_FRAME_DEPTH + 1, screen)
-        refused = bridge_for(self, FrameEnv(deeper, [nested]), frame_min_samples=1)
-        with self.assertRaises(MHSError) as caught:
-            refused.capabilities()
-        self.assertEqual(code(caught.exception), "MHS.ADAPTER.MANIFEST_INVALID")
+        camera = grid((128, 128), fill=1)
+        camera_space = frame_box((128, 128))
+        float_space, float_value = _tuple_wraps(
+            14, Box(-1.0, 1.0, (1, 1, 2), "float32"), [[[0.25, -0.5]]])
+        chain_space, chain_value = _wrapped(32, Discrete(2), 1)
+        cases = (
+            ("tuple-14", Dict({"camera": camera_space, "deep": float_space}),
+             {"camera": camera, "deep": float_value},
+             ["deep", *("items", 0) * 14], {"values": [[[0.25, -0.5]]]}),
+            ("dict-32", Dict({"camera": camera_space, "leaf": chain_space}),
+             {"camera": camera, "leaf": chain_value},
+             _dict_path(32, "leaf"), {"index": 1}),
+        )
+        for name, space, value, path, expect in cases:
+            with self.subTest(name=name):
+                for checkpoint in (None, dict(_CHECKPOINT)):
+                    parent, current = _bridges(self, lambda space=space, value=value: FrameEnv(space, [value]),
+                                               checkpoint=checkpoint)
+                    self.assertIn(STEP, [item["capability_id"] for item in parent.capabilities()])
+                    self.assertIn(STEP, [item["capability_id"] for item in current.capabilities()])
+                    if checkpoint is not None:
+                        self.assertEqual(_camera_names(current), ["observation.camera"])
+                        with self.assertRaises(MHSError) as caught:
+                            current.snapshot()
+                        self.assertEqual(code(caught.exception), _NO_RESTORE)
+                    parent_reset = _outcome(lambda: parent.call(RESET, {}))
+                    current_reset = _outcome(lambda: current.call(RESET, {}))
+                    self.assertEqual(parent_reset[0], current_reset[0])
+                    if parent_reset[0] == "ok":
+                        self.assertEqual(_at(parent_reset[1]["observation"], path), expect)
+                        self.assertEqual(_at(current_reset[1]["observation"], path), expect)
+                    else:
+                        self.assertEqual(parent_reset, current_reset)
+                    for label, call in (
+                        ("world", lambda bridge: bridge.world_state()),
+                        ("step", lambda bridge: bridge.call(STEP, {"action": {"index": 0}})),
+                    ):
+                        parent_leaf = _published_leaf(lambda bridge=parent, call=call: call(bridge), path)
+                        current_leaf = _published_leaf(lambda bridge=current, call=call: call(bridge), path)
+                        self.assertEqual(parent_leaf, current_leaf, label)
+                        if parent_leaf[0] == "ok":
+                            self.assertEqual(parent_leaf[1], expect)
+
+    def test_fifteen_dict_levels_of_discrete_match_the_parent(self) -> None:
+        space, value = _wrapped(15, Discrete(4), 2)
+        parent, current = _bridges(self, lambda: FrameEnv(space, [value]), checkpoint=dict(_CHECKPOINT))
+        parent_caps = {item["capability_id"]: item.get("input_schema") for item in parent.capabilities()}
+        current_caps = {item["capability_id"]: item.get("input_schema") for item in current.capabilities()}
+        self.assertEqual(canonical.jcs(parent_caps), canonical.jcs(current_caps))
+        for label, call in (
+            ("reset", lambda bridge: bridge.call(RESET, {})),
+            ("world", lambda bridge: bridge.world_state()),
+            ("snapshot", lambda bridge: bridge.snapshot()),
+            ("restore", lambda bridge: bridge.restore(bridge.snapshot())),
+        ):
+            with self.subTest(label=label):
+                fresh_parent, fresh_current = _bridges(
+                    self, lambda: FrameEnv(space, [value]), checkpoint=dict(_CHECKPOINT))
+                if label in ("world", "snapshot", "restore"):
+                    fresh_parent.call(RESET, {})
+                    fresh_current.call(RESET, {})
+                self.assertEqual(
+                    _outcome(lambda: call(fresh_parent)), _outcome(lambda: call(fresh_current)))
+
+
+class ParentSnapshotTests(unittest.TestCase):
+    def test_non_frame_snapshot_and_restore_match_the_parent(self) -> None:
+        cases = (
+            ("discrete", lambda: FrameEnv(Discrete(3), [1])),
+            ("box", lambda: FrameEnv(Box(-1.0, 1.0, (2,), "float32"), [[0.25, -0.5]])),
+            ("dict", lambda: FrameEnv(
+                Dict({"speed": Box(-1.0, 1.0, (1,), "float32"), "frame": Discrete(2)}),
+                [{"speed": [0.25], "frame": 1}])),
+        )
+
+        def normal(bridge: Any) -> Any:
+            bridge.call(RESET, {})
+            snapshot = bridge.snapshot()
+            restored = bridge.restore(snapshot)
+            return canonical.jcs({"snapshot": snapshot, "restored": restored})
+
+        def before_reset(bridge: Any) -> Any:
+            snapshot = bridge.snapshot()
+            restored = bridge.restore(snapshot)
+            return canonical.jcs({
+                "observation": snapshot["world"]["observation"],
+                "restored": restored,
+            })
+
+        def tampered(bridge: Any) -> Any:
+            bridge.call(RESET, {})
+            snapshot = bridge.snapshot()
+            snapshot["world"]["observation"]["extra"] = "rewritten"
+            restored = bridge.restore(snapshot)
+            return canonical.jcs({
+                "restored": restored,
+                "extra": restored["world"]["observation"]["extra"],
+                "digest_matches": canonical.digest(restored["world"]) == canonical.digest(snapshot["world"]),
+            })
+
+        for name, factory in cases:
+            for label, run in (("normal", normal), ("before-reset", before_reset), ("tampered", tampered)):
+                with self.subTest(name=name, label=label):
+                    parent, current = _bridges(self, factory, checkpoint=dict(_CHECKPOINT))
+                    self.assertEqual(_outcome(lambda: run(parent)), _outcome(lambda: run(current)))
 
 
 class ParentInfoTests(unittest.TestCase):

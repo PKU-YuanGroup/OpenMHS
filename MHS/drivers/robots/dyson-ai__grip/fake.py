@@ -27,8 +27,10 @@ from collections.abc import Mapping
 JOINT_COUNT = 7                                                    # placeholder
 #: Start joint angles of the stand-in, in radians.
 START_JOINTS = [0.0] * JOINT_COUNT                                 # placeholder
-#: Start gripper finger displacement, in metres.
+#: Start gripper finger displacement, in metres. Both fingers share it.
 START_GRIPPER = 0.04                                              # placeholder
+#: Default Panda gripper joint names (panda_gripper.py:34).
+GRIPPER_JOINTS = ("panda_finger_joint1", "panda_finger_joint2")
 #: Lower and upper finger displacement limits of the stand-in, in metres.
 GRIPPER_LOW = 0.0                                                 # placeholder
 GRIPPER_HIGH = 0.04                                               # placeholder
@@ -159,7 +161,17 @@ class FakePickAndPlaceEnvironment:
                 "velocities": list(self._velocities),
                 "efforts": [0.0] * JOINT_COUNT,                   # placeholder
                 "ee_pose": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]],  # placeholder
-                "gripper_state": {"displacement": self._gripper},
+                # panda_robot.py:78-82 copies gripper.state() into gripper_state.
+                # BulletRobot.state (bullet_robot.py:668-684) publishes these keys.
+                # The entity pointer is omitted, as the driver does. Both finger
+                # positions repeat the stand-in scalar.
+                "gripper_state": {
+                    "joint_names": list(GRIPPER_JOINTS),
+                    "positions": [self._gripper, self._gripper],  # placeholder
+                    "velocities": [0.0, 0.0],                    # placeholder
+                    "efforts": [0.0, 0.0],                       # placeholder
+                    "ee_pose": [[0.0, 0.0, 0.0], list(_IDENTITY)],  # placeholder
+                },
             },
             "table": {"pose": [list(START_TABLE), list(_IDENTITY)]},  # placeholder
             "tray": {"pose": [list(self._tray), list(_IDENTITY)]},   # placeholder

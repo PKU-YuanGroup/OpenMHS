@@ -288,29 +288,29 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
 - `Discrete(n)` is `{"index": i}`. `Box` is `{"values": [...]}`, with per-element limits from `low`/`high`.
   `MultiDiscrete` and `MultiBinary` are `{"values": [ints]}` with element limits.
 - A frame space is a `uint8` `Box` with `low` 0 and `high` 255 and shape `(H, W)` or `(H, W, C)` for `C` in
-  1, 3, 4. At or above `frame_min_samples` elements (default 16384, a positive integer not above 16384; a
-  `GymnasiumBridge` argument and a `GymnasiumDriver` class attribute) the observation is
-  `{"frame": {"shape", "dtype": "uint8", "digest"}}` wherever that `Box` sits (top level, a `Dict` field, a
-  `Tuple` item named `observation.items.<n>`). `digest` is `sha256:` plus the SHA-256 of the C-order bytes.
-  The state hash, the world resource and a snapshot use the same descriptor. A smaller frame, including a
-  symbolic grid such as MiniGrid's 7×7×3, stays `{"values": [...]}`. A picture in the observation is never
-  inline in a receipt, resource or snapshot. The only `info` values the bridge re-encodes are copies of the
-  observation under `final_observation`, `final_obs` and `terminal_observation`, and the same keys inside
-  `final_info`: a frame in those copies is a descriptor, and every other leaf stays the JSON the parent bridge
-  published. What an environment puts into `info` under its own keys is published as it always was, and the
-  size limits of receipts still apply. A camera name longer than 64
-  characters, or a side outside 1..8192, is `{"unavailable": {reason, shape, dtype, digest, caller}}` and is
-  not a camera. The digest is the SHA-256 of the C-order bytes, so the state hash still commits to a picture
-  the endpoint cannot publish. Two fields that would share a camera name keep the first spelling; each later
-  field gains `#2`, `#3`. An observation whose container does not match its space is `MHS.DEVICE.FAULTED`
-  before anything is published. The depth accepted when the bridge is built is 14, the deepest all-tuple
-  frame the checkpoint can read back (`2*N + 4` against a checkpoint depth of 32), so a frame nine levels down
-  is a descriptor and a deeper space or a cycle is `MHS.ADAPTER.MANIFEST_INVALID`. An accepted space does not
-  fail later in world, snapshot or step. An
-  isolated-process host sends a numeric array as dtype, shape and C-order bytes of a known fixed-width dtype
-  in native byte order. A declared frame, or a space description, that cannot fit one host reply (16 MiB) is
-  refused at definition (`MHS.ADAPTER.MANIFEST_INVALID`). A reply lost after the call ran is
-  `MHS.OUTCOME.UNKNOWN`.
+  1, 3, 4. The bridge recognises it when it is the observation itself, a field of a top-level `Dict`, an item
+  of a top-level `Tuple` (`observation.items.<n>`), or one container below those (a `Dict` inside a `Dict`, as
+  `{"pixels": {"top": frame}}`, and the same nesting with the containers swapped). At or above
+  `frame_min_samples` elements (default 16384, a positive integer not above 16384; a `GymnasiumBridge`
+  argument and a `GymnasiumDriver` class attribute) that box is
+  `{"frame": {"shape", "dtype": "uint8", "digest"}}`. `digest` is `sha256:` plus the SHA-256 of the C-order
+  bytes. A recognised frame is that descriptor in a reset or step receipt, in the world resource and in an
+  `info` copy of the observation. A smaller frame, including a symbolic grid such as MiniGrid's 7×7×3, stays
+  `{"values": [...]}`. A uint8 image `Box` deeper than two containers stays `{"values": [...]}`, and the space
+  is accepted. A cycle is left in place and the bridge still opens. The only `info` values the bridge
+  re-encodes are copies of the observation under `final_observation`, `final_obs` and `terminal_observation`,
+  and the same keys inside `final_info`. A copy uses the same depth rule, and every other leaf stays the JSON
+  the parent bridge published. What an environment puts into `info` under its own keys is published as it
+  always was, and the size limits of receipts still apply. A camera name longer than 64 characters, or a side
+  outside 1..8192, is `{"unavailable": {reason, shape, dtype, digest, caller}}` and is not a camera. The
+  digest is the SHA-256 of the C-order bytes, so the state hash still commits to a picture the endpoint cannot
+  publish. Two fields that would share a camera name keep the first spelling; each later field gains `#2`,
+  `#3`. When the observation contains a recognised frame, a container that does not match its space is
+  `MHS.DEVICE.FAULTED` before anything is published. An environment with no recognised frame encodes its
+  observation as the parent bridge does. An isolated-process host sends a numeric array as dtype, shape and
+  C-order bytes of a known fixed-width dtype in native byte order. A declared frame, or a space description,
+  that cannot fit one host reply (16 MiB) is refused at definition (`MHS.ADAPTER.MANIFEST_INVALID`). A reply
+  lost after the call ran is `MHS.OUTCOME.UNKNOWN`.
 - `cap.world.render.v1` is bound only when a publishable frame is in the observation. It reads the frame the
   bridge already retained for the last observation. A render does not call `env.render()`; the endpoint reads
   state around every invocation as for any other capability. A renderer may advance or mutate native state,
@@ -325,10 +325,9 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   `MHS.CAPABILITY.INPUT_INVALID`. The call does not advance the tick, the revision or the state hash. The
   binding effect is `measurement.capture`, determinism `exact`, MCP concurrency `shared`. With no store the
   capability stays advertised and the call is refused `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an
-  endpoint artifact store`), the same outcome as a ROS image capture. Before the first reset, and after a
-  restore, an observation camera is a rejected `MHS.DEVICE.PRECONDITION_UNMET`: the snapshot keeps the
-  descriptor and the pixels are gone. The world document has no field that says the observation was recorded
-  rather than observed. The bridge e-stop latch does not cover a render (it is not in the effectful calls).
+  endpoint artifact store`), the same outcome as a ROS image capture. Before the first reset an observation
+  camera is a rejected `MHS.DEVICE.PRECONDITION_UNMET`. The bridge e-stop latch does not cover a render (it is
+  not in the effectful calls).
   The endpoint still refuses the call while its latch is engaged, because the catalogue verb is `invoke`.
 - The derived limits say where the space came from. They are `upstream_code` (`ref` `<env_id>:action_space`) when
   the bridge built the environment itself (`gym.make(env_id)`, `env_spec`). A pre-built `env=` (a driver's fake
@@ -339,8 +338,12 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   `{"items": [...]}`, with structure but no element limits (a simulation-only residual).
 - A step input is `{"ticks", "action"}`. The bridge steps `ticks` times, stops at a terminal state unless
   `autoreset`, and returns `{observation, reward, terminated, truncated, tick, state_hash}`. The seed and reset
-  classes are `cap.world.seed.v1` (`{seed}` -> `{seed, accepted}`) and `cap.world.reset.v1`. Snapshots are offered
-  only when the environment has `get_state`/`set_state`.
+  classes are `cap.world.seed.v1` (`{seed}` -> `{seed, accepted}`) and `cap.world.reset.v1`. Protocol snapshot
+  and restore are offered when a checkpoint profile is configured and the observation has no descriptor frame.
+  A world whose observation contains a descriptor frame publishes `fidelity.snapshot_restore` false, the same
+  publication as a driver with no native state setter, and `mhs.snapshot` and `mhs.restore` are refused
+  `MHS.PROTOCOL.UNSUPPORTED_FEATURE` (`device declares fidelity.snapshot_restore=false`) before the snapshot
+  is validated or echoed. An environment with no recognised frame keeps the parent's snapshot and restore.
 - Per-backend profiles: physics timing ([simulation-timing.md](simulation-timing.md), including resets that
   integrate physics), JSON checkpoints and their explicit opt-out ([gym-checkpoints.md](gym-checkpoints.md)),
   asynchronous environments and dm_env environments ([gym-live-routes.md](gym-live-routes.md)), and environments

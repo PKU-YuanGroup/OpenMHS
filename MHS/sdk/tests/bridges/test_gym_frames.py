@@ -314,27 +314,34 @@ class DescriptorTests(unittest.TestCase):
         self.assertEqual(world["observation"]["frame"]["digest"], step["observation"]["frame"]["digest"])
         self.assertLess(len(canonical.jcs(world)), 2048)
 
-    def test_snapshot_embeds_the_descriptor_and_restore_drops_the_pixels(self) -> None:
+    def test_a_frame_world_refuses_snapshot_and_still_renders(self) -> None:
         screen = Screen((8, 8, 3), fill=6)
         env = FrameEnv(frame_box((8, 8, 3)), [screen])
         bridge = self.bridge(env, frame_min_samples=1, checkpoint={
             "profile": "json_state_v1", "getter": "get_state", "setter": "set_state"})
-        bridge.call(RESET, {})
-        snapshot = bridge.snapshot()
-        frame = snapshot["world"]["observation"]["frame"]
+        reset = bridge.call(RESET, {})
+        frame = reset["observation"]["frame"]
         self.assertEqual(frame["digest"], digest_of(screen.data))
-        self.assertNotIn("values", snapshot["world"]["observation"])
-        self.assertLess(len(canonical.jcs(snapshot)), 4096)
+        self.assertNotIn("values", reset["observation"])
+        self.assertLess(len(canonical.jcs(reset)), 2048)
+        world = bridge.read("world")
+        self.assertEqual(world["observation"]["frame"]["digest"], frame["digest"])
+        self.assertLess(len(canonical.jcs(world["observation"])), 2048)
+        with self.assertRaises(MHSError) as caught:
+            bridge.snapshot()
+        self.assertEqual(code(caught.exception), "MHS.PROTOCOL.UNSUPPORTED_FEATURE")
+        self.assertEqual(caught.exception.message, "device declares fidelity.snapshot_restore=false")
+        with self.assertRaises(MHSError) as caught:
+            bridge.restore({"world": {"observation": {"values": list(screen.data)}}})
+        self.assertEqual(code(caught.exception), "MHS.PROTOCOL.UNSUPPORTED_FEATURE")
         screen.data = bytes([2]) * len(screen.data)
-        bridge.restore(snapshot)
         self.assertEqual(bridge.observation_json()["frame"]["digest"], frame["digest"])
         store = LocalArtifactStore()
         self.addCleanup(store.close)
         store.bind("mhs://localhost/frames")
-        with self.assertRaises(MHSError) as caught:
-            bridge.call(RENDER, {"width": 8, "height": 8, "camera": "observation"},
-                        publisher_context(store, "restored"))
-        self.assertEqual(code(caught.exception), "MHS.DEVICE.PRECONDITION_UNMET")
+        rendered = bridge.call(RENDER, {"width": 8, "height": 8, "camera": "observation"},
+                               publisher_context(store, "kept"))
+        self.assertEqual(rendered["media_type"], "image/png")
         self.assertEqual(env.renders, 0)
 
     def test_a_camera_name_longer_than_64_is_omitted_and_is_not_a_camera(self) -> None:

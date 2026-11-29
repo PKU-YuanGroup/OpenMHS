@@ -225,7 +225,9 @@ FAMILY = {
              "MHS.CAPABILITY.NOT_BOUND without an artifact store"),
             ("`env.close()`", "lifecycle: teardown", "never cap.world.restore.v1"),
             ("`get_state()` / `set_state()`", "mhs.snapshot / mhs.restore",
-             "only when the environment restores its complete state"),
+             "only when the environment restores its complete state and the observation has no descriptor "
+             "frame; a descriptor frame publishes fidelity.snapshot_restore false, and both methods are refused "
+             "MHS.PROTOCOL.UNSUPPORTED_FEATURE"),
         ),
         hazards=("An environment's motion and manipulation classes keep their catalogue risk classes for the agent "
                  "contract even in simulation. `terminated` is not task success."),

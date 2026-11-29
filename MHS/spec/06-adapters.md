@@ -549,42 +549,41 @@ pitfalls: reset returns (obs, info) — map tuple explicitly; action space discr
           env.render() is not served (a renderer may advance or mutate native state).
 ```
 
-For a Gymnasium-family device the observation encoding of a frame space is normative.
-A frame space is a `Box` of dtype `uint8` whose `low` is 0 and whose `high` is 255
-everywhere, and whose shape is `(H, W)` or `(H, W, C)` with `C` one of 1, 3, 4.
-`frame_min_samples` is a positive integer not above 16384 (the element count `H*W*C`).
-A driver MAY lower it. A value outside that range is `MHS.ADAPTER.MANIFEST_INVALID`
-at definition. When a frame space has at least that many elements,
-`cap.world.reset.v1`, `cap.world.step.v1`, the world resource and any snapshot that
-embeds the observation MUST carry a descriptor in place of `{"values": [...]}`.
-The digest is the SHA-256 of the frame bytes in C order, so the state hash still
-commits to the pixels. A smaller frame space, including a symbolic grid, keeps
-`{"values": [...]}`.
+For a Gymnasium-family device the observation encoding of a frame near the top
+of the space is normative. A frame space is a `Box` of dtype `uint8` whose
+`low` is 0 and whose `high` is 255 everywhere, and whose shape is `(H, W)` or
+`(H, W, C)` with `C` one of 1, 3, 4. The bridge recognises that box when it is
+the observation itself, a field of a top-level `Dict`, an item of a top-level
+`Tuple`, or one container below those. One container below a top-level field
+or item includes a `Dict` inside a `Dict` (`{"pixels": {"top": frame}}`) and
+the same nesting with the two container kinds swapped. `frame_min_samples` is
+a positive integer not above 16384 (the element count `H*W*C`). A driver MAY
+lower it. A value outside that range is `MHS.ADAPTER.MANIFEST_INVALID` at
+definition. When a recognised frame space has at least that many elements,
+`cap.world.reset.v1`, `cap.world.step.v1` and the world resource MUST carry a
+descriptor in place of `{"values": [...]}`.
 
 ```json
 {"frame": {"shape": [240, 256, 3], "dtype": "uint8", "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
 ```
 
-A frame-sized uint8 picture of the observation is never inline in a receipt, a
-resource, evidence or a snapshot observation. The only `info` values the bridge
-re-encodes are copies of the observation under `final_observation`, `final_obs`
-and `terminal_observation`, and the same keys inside `final_info`. A frame in
-those copies is a descriptor. Every other leaf of a copy, and every other `info`
-value, is the JSON the parent bridge published. What an environment puts into
-`info` under its own keys is published as it always was, and the size limits of
-receipts apply. An observation whose container does not match its space (a list
-where the space is a `Dict`, a missing key, a wrong length) is the environment's
-error. The bridge reports it as `MHS.DEVICE.FAULTED`, the same way it reports an
-observation outside its space, before anything is published. The depth at which
-a space is accepted is 14. That is the smallest depth later stages can carry:
-the world document places the observation one level down, a tuple is encoded as
-`{"items": [child]}` (two JSON levels) and a frame descriptor's shape integer
-sits three levels under that node, so an all-tuple frame is `2*N + 4` levels
-deep, and checkpoint JSON refuses a node past depth 32. A frame nine levels
-down is a descriptor. A deeper space, or a cycle, is
-`MHS.ADAPTER.MANIFEST_INVALID` when the bridge is built, so an accepted space
-does not fail later in world, snapshot or step. A camera name longer than 64
-characters is an omission, not a tighter depth.
+The digest is the SHA-256 of the frame bytes in C order, so the state hash
+still commits to the pixels. A smaller frame space, including a symbolic
+grid, keeps `{"values": [...]}`. A recognised frame is a descriptor in a
+receipt, in the world resource and in an `info` copy of the observation. The only `info` values the bridge
+re-encodes are copies of the observation under `final_observation`,
+`final_obs` and `terminal_observation`, and the same keys inside `final_info`.
+A copy uses the same depth rule. Every other leaf of a copy, and every other
+`info` value, is the JSON the parent bridge published. What an environment
+puts into `info` under its own keys is published as it always was, and the
+size limits of receipts apply. A uint8 image `Box` deeper than two
+containers is published as `{"values": [...]}`. The space is accepted. A cycle
+in the observation space is left in place, and the bridge still opens. Every
+other leaf, at any depth, is the JSON the parent bridge publishes. When the
+observation contains a recognised frame, a container that does not match its
+space (a list where the space is a `Dict`, a missing key, a wrong length) is
+`MHS.DEVICE.FAULTED` before anything is published. An environment with no
+recognised frame encodes its observation as the parent bridge does.
 
 A camera name is `observation` for a top-level frame, `observation.<field>` for a
 `Dict` field (the served alias; an integer key keeps `str(key)`), and
@@ -598,28 +597,19 @@ hash still commits to a picture the endpoint cannot publish. The caller can use 
 frame whose sides are at most 8192 and whose camera name is at most 64 characters,
 or read the environment outside this endpoint.
 
-A snapshot is an envelope the endpoint already trusts by its hashes. Before the
-native setter runs, the submitted observation is accepted only when it is exactly
-the document this bridge publishes for its space: every declared field present,
-no field the space does not declare, a descriptor only at a frame position (a
-`Dict` field named `frame` is an ordinary field), and every other position of
-the type the encoder writes. A frame position is a descriptor whose `shape`,
-`dtype` (`uint8`) and `sha256:` digest agree with the space, or an `unavailable`
-omission when that frame is not a camera. The digest is the recorded value; the
-bridge does not recompute it from pixels the snapshot does not hold. Anything
-else is `MHS.CONFLICT.SNAPSHOT_MISMATCH`, the setter does not run, and the
-refusal's receipt does not echo the submitted state. A snapshot holding an
-inline frame cannot be restored by this version and must be retaken. A snapshot
-of an environment without frames restores as it did before this encoding, and
-so does a snapshot taken before the first reset, whose observation is empty. A
-completed restore's receipt reports the state just read back and a `state_hash`
-of that state. After a restore
-the retained pixels are gone, so an observation camera is
-`MHS.DEVICE.PRECONDITION_UNMET` until the next reset or step. The world document
-has no field that says the observation was recorded rather than observed; that
-limit sits beside this convention. The native checkpoint stays the opaque JSON
-the setter needs, inside its size bound (default 256 KiB, from 1 KiB to 1 MiB).
-Those bytes are not a served picture.
+A world whose observation contains a descriptor frame does not support
+restore. The driver publishes that world as it publishes a Gymnasium driver
+without a native state setter: `fidelity.snapshot_restore` is false. The
+endpoint then refuses `mhs.snapshot` and `mhs.restore` with
+`MHS.PROTOCOL.UNSUPPORTED_FEATURE` and the message `device declares
+fidelity.snapshot_restore=false`, before it validates the snapshot or echoes
+it. An environment with no recognised frame keeps the parent's snapshot and
+restore, including a snapshot taken before the first reset and a snapshot
+whose observation carries a field the space does not declare. When a
+checkpoint profile is configured, the served world still carries the opaque
+`native_checkpoint` the setter needs, inside its size bound (default 256 KiB,
+from 1 KiB to 1 MiB). Those bytes are not a served picture. Protocol snapshot
+and restore stay refused while the observation contains a descriptor frame.
 
 `cap.world.render.v1` is bound only when a publishable frame is in the
 observation. The call reads the frame the bridge already retained for the last
@@ -645,9 +635,9 @@ time, the tick or the state hash. The binding's effect is `measurement.capture`,
 its determinism is `exact` and its MCP concurrency is `shared`. With no artifact
 store the capability stays advertised and the call is refused
 `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an endpoint artifact store`).
-Before the first reset, and after a restore, every camera is refused
-`MHS.DEVICE.PRECONDITION_UNMET`, and the endpoint records the before-reset
-refusal as a rejected receipt. The bridge e-stop latch does not cover this call.
+Before the first reset every camera is refused
+`MHS.DEVICE.PRECONDITION_UNMET`, and the endpoint records that refusal as a
+rejected receipt. The bridge e-stop latch does not cover this call.
 The endpoint latch still refuses it, because the catalogue verb is `invoke`.
 
 ### 12.2 MuJoCo model → MHS-Sim (tier B, E2, target CL2–CL4)

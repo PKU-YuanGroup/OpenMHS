@@ -390,14 +390,17 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
   into a `Fact`, a `Limit` or the reference. The one exception is the action space of a Gymnasium fake: the reference shows
   the bounds derived from it, marked as the fake's (section 5); when they are placeholders, say so in `RESULT.json` notes and
   the fidelity `gaps`. A uint8 image `Box` (low 0, high 255, shape `(H, W)` or `(H, W, C)` with `C` in 1, 3, 4)
-  of at least `frame_min_samples` elements (default 16384; a positive integer not above 16384) is served as a frame descriptor, so the fake uses the
-  upstream shape, dtype and bounds; shrinking it changes the served contract. A smaller symbolic grid stays inline.
-  A frame whose camera name is longer than 64 characters, or whose width or height is outside 1..8192, is omitted
-  (`unavailable`) and is not a camera. Tuple item cameras are `observation.items.<n>`. `cap.world.render.v1` is
-  bound only when that observation has a publishable frame. It reads the frame the bridge already retained.
-  A render does not call `env.render()`; the endpoint reads state around every invocation as for any other
-  capability. A renderer may advance or mutate native state, and the bridge cannot prove that it does not.
-  An environment with no descriptor-sized observation frame does not bind the capability.
+  of at least `frame_min_samples` elements (default 16384; a positive integer not above 16384) is a frame
+  descriptor when it sits near the top of the observation: the space itself, a field of a top-level `Dict`, an
+  item of a top-level `Tuple`, or one container below those. The fake uses the upstream shape, dtype and bounds;
+  shrinking it changes the served contract. A smaller symbolic grid, and a uint8 image deeper than two containers,
+  stay inline. A frame whose camera name is longer than 64 characters, or whose width or height is outside
+  1..8192, is omitted (`unavailable`) and is not a camera. Tuple item cameras are `observation.items.<n>`.
+  `cap.world.render.v1` is bound only when that observation has a publishable frame. It reads the frame the bridge
+  already retained from the last observation. A render does not call `env.render()`; the endpoint reads state
+  around every invocation as for any other capability. A world whose observation contains a descriptor frame
+  publishes `fidelity.snapshot_restore` false, the same publication as a driver with no native state setter. An
+  environment with no descriptor-sized observation frame does not bind the capability.
   A fake may still return a smaller array for data that is not a frame space (a scan, a float depth image) to keep
   receipts small and the gate under its time bound (a 480 x 640 x 3 number array cost 3.4 MB and 3.7 s per step); the real size
   goes into `RESULT.json` notes and, for a simulator, into the fidelity `gaps`. If the large data is what the device is for,

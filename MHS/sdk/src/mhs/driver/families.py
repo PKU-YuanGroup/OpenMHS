@@ -1788,13 +1788,18 @@ class GymnasiumDriver(_SimDriver):
 
     A uint8 image ``Box`` (low 0, high 255, shape ``(H, W)`` or ``(H, W, C)``
     with ``C`` in 1, 3, 4) of at least ``frame_min_samples`` elements is served
-    as a frame descriptor.  ``frame_min_samples`` defaults to 16384 and must be
-    a positive integer not above 16384.  ``cap.world.render.v1`` is bound only
-    when a publishable frame is in the observation.  It serves that retained
-    frame.  ``env.render()`` is not a camera: a renderer may advance or mutate
-    native state, and the bridge cannot prove that it does neither.  A frame
-    the schema cannot name (camera longer than 64 characters, or a side outside
-    1..8192) is omitted, not inlined.
+    as a frame descriptor when it sits near the top of the observation: the
+    space itself, a field of a top-level ``Dict``, an item of a top-level
+    ``Tuple``, or one container below those.  A deeper uint8 image stays inline.
+    ``frame_min_samples`` defaults to 16384 and must be a positive integer not
+    above 16384.  ``cap.world.render.v1`` is bound only when a publishable frame
+    is in the observation.  It serves that retained frame as a lossless PNG.
+    ``env.render()`` is not a camera: a renderer may advance or mutate native
+    state, and the bridge cannot prove that it does neither.  A frame the schema
+    cannot name (camera longer than 64 characters, or a side outside 1..8192)
+    is omitted, not inlined.  An observation that contains a descriptor frame
+    does not advertise snapshot restore: ``fidelity.snapshot_restore`` is false,
+    the same publication as a driver with no native state setter.
 
     The limits derived from the space of a ``backends`` environment (the
     package's fake) carry no ``source``, only a ``ref`` naming that backend;
@@ -1988,6 +1993,21 @@ class GymnasiumDriver(_SimDriver):
         if selected != self.backend and (selected in configs or self.backend in configs):
             raise DriverDefinitionError("timed backends require a manifest from their own constructed instance")
 
+    def _observation_uses_frame_descriptor(self) -> bool:
+        """True when a recognised observation frame makes snapshot restore unsupported."""
+
+        probe = getattr(self.inner, "_frame_fields", None)
+        if not callable(probe):
+            return False
+        try:
+            return bool(probe())
+        except Exception as exc:
+            # A space that cannot be read does not invent a frame.  An adapter
+            # error (the environment will not open) still fails the manifest.
+            if getattr(exc, "mhs_code", None):
+                raise
+            return False
+
     def fidelity_for(self, backend: str | None) -> dict[str, Any]:
         self._validate_backend_projection(backend)
         out = super().fidelity_for(backend)
@@ -1996,6 +2016,9 @@ class GymnasiumDriver(_SimDriver):
                 "snapshot_restore=True requires checkpoint_by_backend for the selected backend; "
                 "configure source-backed json_state_v1 methods covering native/wrapper/RNG state, "
                 "or declare snapshot_restore=False and remove unsupported snapshot claims")
+        if self._observation_uses_frame_descriptor():
+            # Same publication as a Gymnasium driver with no native state setter.
+            out["snapshot_restore"] = False
         opt_out = self.inner.checkpoint_opt_out_reason()
         if opt_out is not None:
             out["gaps"] = list(out.get("gaps") or [])
