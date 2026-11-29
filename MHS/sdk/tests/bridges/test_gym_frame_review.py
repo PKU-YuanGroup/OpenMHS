@@ -2519,6 +2519,79 @@ class RoundTwentyTwoReviewTests(unittest.TestCase):
                 self.assertLess(peaks[1], peaks[0] + 64 * 1024)
 
 
+class RoundTwentyThreeReviewTests(unittest.TestCase):
+    """A Tuple that holds a camera keeps no item longer than main does and returns a list allocated like main's."""
+
+    def test_a_camera_item_is_released_before_the_items_after_it_are_produced(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import weakref
+
+        seen: dict[str, Any] = {}
+
+        class _Lazy(list):
+            """Yields a small view of a large array, then two more items; notes whether the large array still lives."""
+
+            def __iter__(self) -> Any:
+                base = numpy.zeros((512, 512), "uint8")
+                alive = weakref.ref(base)
+                view = base[:4, :4]
+                del base
+                yield view
+                del view
+                yield 0
+                seen["alive"] = alive() is not None
+                yield numpy.zeros((2, 2), "uint8")[:1, :1]
+
+        space = Tuple((frame_box((4, 4)), Discrete(2), Box(low=0, high=200, shape=(1, 1), dtype="uint8")))
+        parent = _parent_bridge_class()(env=FrameEnv(space, [_Lazy([None, None, None])]))
+        self.addCleanup(parent.close)
+        parent.call(RESET, {})
+        seen.clear()
+        expected = parent.observation_json()
+        self.assertEqual(seen, {"alive": False})                # main holds the first item no longer
+        bridge = bridge_for(self, FrameEnv(space, [_Lazy([None, None, None])]), frame_min_samples=1)
+        bridge.call(RESET, {})
+        self.assertTrue(bridge.serves_frames())
+        seen.clear()
+        published = bridge.observation_json()
+        self.assertEqual(seen, {"alive": False})                # ... and neither does this branch
+        self.assertEqual(published["items"][0]["frame"]["digest"], digest_of(bytes(16)))
+        self.assertEqual(published["items"][1:], expected["items"][1:])
+
+    def test_the_list_of_a_camera_tuple_is_allocated_like_main_s(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import sys
+
+        camera = numpy.full((4, 4), 9, "uint8")
+        different = []
+        for count in range(0, 160):
+            for camera_first in (False, True):
+                zeros = tuple(0 for _ in range(count))
+                discretes = tuple(Discrete(2) for _ in range(count))
+                if camera_first:
+                    space, value = Tuple((frame_box((4, 4)),) + discretes), (camera,) + zeros
+                else:
+                    space, value = Tuple(discretes + (frame_box((4, 4)),)), zeros + (camera,)
+                parent = _parent_bridge_class()(env=FrameEnv(space, [value]))
+                bridge = GymnasiumBridge(env=FrameEnv(space, [value]), frame_min_samples=1)
+                try:
+                    parent.call(RESET, {})
+                    bridge.call(RESET, {})
+                    expected = sys.getsizeof(parent.observation_json()["items"])
+                    if sys.getsizeof(bridge.observation_json()["items"]) != expected:
+                        different.append((count, camera_first))
+                finally:
+                    parent.close()
+                    bridge.close()
+        self.assertEqual(different, [])
+
+
 class MultiBinary:
     """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
 
