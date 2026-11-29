@@ -1467,6 +1467,15 @@ class MHSClient:
         return dict(self.request(Method.EVIDENCE_EXPORT, params) or {})
 
     def verify_evidence(self, bundle: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Ask the endpoint to verify ``bundle``, or its own log when ``bundle`` is omitted.
+
+        Do not pass a bundle above the endpoint's request limit. The endpoint
+        refuses that request with ``MHS.LIMIT.PAYLOAD_TOO_LARGE``, and this
+        client does not report that code: on stdio the call ends only when it
+        times out, and on HTTP the connection reset is
+        ``MHS.TRANSPORT.UNAVAILABLE``. Check a bundle already in hand with
+        :func:`mhs.evidence.verify_bundle`.
+        """
         params: dict[str, Any] = {}
         if bundle is not None:
             params["bundle"] = dict(bundle)

@@ -163,9 +163,10 @@ not completed or the script raised, 3 transport error, 4 authentication
 error (also a receipt refused with `MHS.AUTH.*`), the script's own
 `sys.exit` code otherwise.
 
-The ledger is checked against the endpoint's own evidence: the hash chain of
-the exported bundle is verified, and every ledger receipt of that endpoint
-must be in it with the same command id, device, capability and status. The
+The ledger is checked against the endpoint's own evidence: the client verifies
+the hash chain of the exported bundle (`verified_by: "client"`), and every
+ledger receipt of that endpoint must be in it with the same command id, device,
+capability and status. The
 check fails (`valid: false`, exit 1) with its `reasons`: `chain_invalid`,
 `missing_receipts`, `mismatched_receipts`, `endpoint_not_in_ledger` (the
 endpoint is not among the ledger's `endpoints`) or `no_receipts_for_endpoint`
