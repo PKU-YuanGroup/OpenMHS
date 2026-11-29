@@ -2380,16 +2380,9 @@ def serve_stdio(projection: MCPProjection, *, stdin: Any = None, stdout: Any = N
             if not raw:
                 break
             if len(raw) > MAX_FRAME_BYTES:
-                prefix = raw
                 while raw and not raw.endswith(b"\n"):  # discard the rest of the oversized line
                     raw = input_stream.readline(MAX_FRAME_BYTES + 1)
-                try:
-                    from .protocol import request_id_from_prefix
-
-                    recovered = request_id_from_prefix(prefix)
-                except Exception:  # noqa: BLE001 - a prefix scan must not kill the reader
-                    recovered = None
-                write(_error(recovered, -32700, "JSON-RPC frame exceeds 4 MiB"))
+                write(_error(None, -32700, "JSON-RPC frame exceeds 4 MiB"))
                 continue
             line = raw.strip()
             if not line:

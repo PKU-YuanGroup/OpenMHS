@@ -36,12 +36,7 @@ actuation unless its policy document sets `allow_hardware: true`.
 | `--token-file PATH` | bearer token for `--endpoint`; the endpoint binds the session principal to it |
 
 stdout carries one JSON-RPC object per line (at most 4 MiB); diagnostics go to
-stderr. A longer inbound line is refused and is not dispatched. When a bounded
-prefix of that line contains a complete top-level string or integer `id`, the
-error echoes it. `mhs.mcp --command` and `--endpoint` use the SDK stdio and
-HTTP clients, so an over-limit MHS request fails with
-`MHS.LIMIT.PAYLOAD_TOO_LARGE` rather than waiting out the caller's deadline.
-Both launchers describe every input property (type, unit, enforced
+stderr. Both launchers describe every input property (type, unit, enforced
 limit).
 
 ## Host policy

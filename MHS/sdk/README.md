@@ -195,10 +195,13 @@ so the CLI can launch a local endpoint without a server.
 
 `mhs evidence --verify` checks the exported bundle in the client
 (`verified_by: "client"`). `verify_bundle` is the same check for a bundle
-already in hand. `verify_evidence(bundle)` asks the endpoint and is refused
-with `MHS.LIMIT.PAYLOAD_TOO_LARGE` when the bundle exceeds the endpoint's
-request limit (1 MiB). `--endpoint-verdict` asks the endpoint to verify its
-own log and prints that report beside the local one.
+already in hand. Do not pass a bundle above the endpoint's request limit to
+`verify_evidence(bundle)`: the endpoint refuses it with
+`MHS.LIMIT.PAYLOAD_TOO_LARGE`, and the client reports that refusal only when
+the request times out on stdio (on HTTP the reset connection is
+`MHS.TRANSPORT.UNAVAILABLE`). The method's docstring says so and points to
+`verify_bundle`. `--endpoint-verdict` asks the endpoint to verify its own log
+and prints that report beside the local one.
 
 ## Registry
 

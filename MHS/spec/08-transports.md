@@ -88,12 +88,7 @@ failure because it corrupts the protocol stream
 
 **TPT-006.** The maximum line length MUST be at least 1 MiB and MUST be enforced
 by both sides; a sender exceeding it MUST fail with
-`MHS.LIMIT.PAYLOAD_TOO_LARGE` rather than truncate. An over-long request is
-refused without reading the rest of the line. The reference endpoint echoes
-`id` when the first 8192 bytes contain a complete top-level string or integer
-id; otherwise `id` is null. An over-long response is the same code on the
-client. The client's read bound is 16 MiB, and after that refusal the client
-closes its side of the stream.
+`MHS.LIMIT.PAYLOAD_TOO_LARGE` rather than truncate.
 
 ### 2.2 Lifecycle
 
@@ -149,10 +144,6 @@ that returns a JSON-RPC error still returns HTTP 200 with the error object. HTTP
 4xx/5xx are reserved for: malformed HTTP, unsupported content type (415), body too
 large (413), authentication failure (401/403), rate limiting (429), and server
 failure before a JSON-RPC response exists (5xx). A client MUST surface both layers.
-A body whose `Content-Length` exceeds `max_request_bytes` is HTTP 413 with a
-JSON-RPC error body of `MHS.LIMIT.PAYLOAD_TOO_LARGE` and `id` null (the body was
-not read). The client reports that `mhs_code`, including when the response
-arrives before the body has been uploaded.
 
 **TPT-013.** TLS is REQUIRED for every non-loopback HTTP endpoint; plain HTTP on a
 non-loopback address MUST be refused by conformant clients. mTLS is RECOMMENDED
@@ -215,9 +206,7 @@ unbounded buffering ([MHS-002](02-wire-protocol.md) EVT-006).
 (default 1 MiB), `max_batch` (default 64), a request rate per principal and a
 concurrent-connection limit. Requests over the limits MUST return the
 corresponding `MHS.LIMIT.*`/`MHS.PROTOCOL.*` code with `Retry-After` where
-applicable. A request over `max_request_bytes` is `MHS.LIMIT.PAYLOAD_TOO_LARGE`
-as soon as the endpoint has seen the length (stdio: the line; HTTP: the
-`Content-Length`), and the client surfaces that code. Latency targets for `hello`, `resource.read` and `safety.status` are in
+applicable. Latency targets for `hello`, `resource.read` and `safety.status` are in
 [MHS-001](01-conformance.md) §6.6; exceeding them is reported as `warn`, not as a
 functional failure.
 

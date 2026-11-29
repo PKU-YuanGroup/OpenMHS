@@ -34,7 +34,6 @@ from __future__ import annotations
 import http.client
 import json
 import os
-import select
 import socket
 import subprocess
 import threading
@@ -42,7 +41,7 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any, Callable, Mapping, Sequence
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from . import _ids, canonical, protocol
 from .errors import MHSError, error_from_json
@@ -51,8 +50,6 @@ from .protocol import Method
 DEFAULT_TIMEOUT_S = 60.0
 #: Hard bound on one framed JSON message read from an endpoint (bytes).
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
-#: Body bytes written per chunk so an early HTTP refusal can be read before the rest is sent.
-_HTTP_SEND_CHUNK = 64 * 1024
 #: Stderr lines, and stdout lines that are not frames, kept for ``stderr_tail``.
 _DIAGNOSTIC_LINES = 500
 #: Client identity sent in ``mhs.hello`` and ``mhs.session.open``.
@@ -253,12 +250,6 @@ class StdioTransport:
         self._stderr: list[str] = []
         self._closed = False
         self._failure: str | None = None
-        self._failure_code: str | None = None
-        #: Request ids written and not yet answered. A null-id error is the
-        #: answer only for the single id in this set at the moment it arrives.
-        self._inflight: set[Any] = set()
-        #: Id sets of batches written and not yet answered.
-        self._batches: list[frozenset[Any]] = []
         child_env = dict(os.environ) if inherit_env else {}
         child_env.update(dict(env or {}))
         try:
@@ -291,11 +282,8 @@ class StdioTransport:
             if not line:
                 break
             if len(line) > MAX_MESSAGE_BYTES and not line.endswith(b"\n"):
-                # The line is not a frame. Stop: reading further would treat
-                # the remainder as the next message.
                 with self._condition:
-                    self._failure_code = "MHS.LIMIT.PAYLOAD_TOO_LARGE"
-                    self._failure = "endpoint response exceeded the size limit"
+                    self._failure = "endpoint message exceeded the size limit"
                     self._condition.notify_all()
                 break
             text = line.strip()
@@ -331,17 +319,7 @@ class StdioTransport:
             return False
         if "id" in message and ("result" in message or "error" in message):
             with self._condition:
-                key = message.get("id")
-                # An error whose id is null was refused before the id could be
-                # read. On this one-request pipe it answers the single request
-                # in flight. A response that carries some other id stays under
-                # that id and is never delivered as this request's answer.
-                if key is None and isinstance(message.get("error"), Mapping):
-                    attributed = self._attribute_null_error(dict(message))
-                    if not attributed:
-                        self._responses[None] = dict(message)
-                else:
-                    self._responses[key] = dict(message)
+                self._responses[message.get("id")] = dict(message)
                 self._condition.notify_all()
             return True
         if message.get("method"):
@@ -349,36 +327,6 @@ class StdioTransport:
                 self._notifications.append(dict(message))
                 self._condition.notify_all()
         return True
-
-    def _attribute_null_error(self, message: dict[str, Any]) -> bool:
-        """Store a null-id error against the one request, or the one batch, in flight.
-
-        Called with ``self._condition`` held. Returns whether the error was
-        delivered. A frame left under ``None`` is not an answer to a later request.
-        """
-        if len(self._inflight) == 1:
-            self._responses[next(iter(self._inflight))] = message
-            return True
-        for group in self._batches:
-            if group and group == self._inflight:
-                for request_id in group:
-                    self._responses[request_id] = message
-                return True
-        return False
-
-    def _raise_failure(self, message: Any) -> None:
-        """The reader stopped before this request's response arrived."""
-        if self._failure_code == "MHS.LIMIT.PAYLOAD_TOO_LARGE":
-            raise TransportError(
-                "MHS.LIMIT.PAYLOAD_TOO_LARGE",
-                "endpoint response exceeded the size limit",
-                {"may_have_effect": False},
-            )
-        raise _lost_response(
-            "MHS.OUTCOME.UNKNOWN" if _request_context(message)["may_have_effect"] else "MHS.TRANSPORT.CLOSED",
-            f"{self._failure} before the response arrived",
-            message,
-        )
 
     def _note_non_frame(self, raw: bytes) -> None:
         self._remember_diagnostic(raw.decode("utf-8", "replace"))
@@ -414,25 +362,21 @@ class StdioTransport:
             raise TransportError("MHS.TRANSPORT.CLOSED", "transport is closed", {"may_have_effect": False})
         request_id = message.get("id")
         payload = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
-        # Register before the write so a refusal that arrives during the write
-        # is still this request's answer.
+        self._write(payload)
+        deadline = time.time() + float(timeout or self.timeout)
         with self._condition:
-            self._inflight.add(request_id)
-        try:
-            self._write(payload)
-            deadline = time.time() + float(timeout or self.timeout)
-            with self._condition:
-                while request_id not in self._responses:
-                    remaining = deadline - time.time()
-                    if remaining <= 0:
-                        raise _lost_response("MHS.OUTCOME.TIMEOUT", "request deadline exceeded", message)
-                    if self._failure:
-                        self._raise_failure(message)
-                    self._condition.wait(min(remaining, 0.25))
-                return self._responses.pop(request_id)
-        finally:
-            with self._condition:
-                self._inflight.discard(request_id)
+            while request_id not in self._responses:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    raise _lost_response("MHS.OUTCOME.TIMEOUT", "request deadline exceeded", message)
+                if self._failure and request_id not in self._responses:
+                    raise _lost_response(
+                        "MHS.OUTCOME.UNKNOWN" if _request_context(message)["may_have_effect"]
+                        else "MHS.TRANSPORT.CLOSED",
+                        f"{self._failure} before the response arrived", message,
+                    )
+                self._condition.wait(min(remaining, 0.25))
+            return self._responses.pop(request_id)
 
     def request_batch(
         self, messages: Sequence[Mapping[str, Any]], *, timeout: float | None = None
@@ -443,30 +387,22 @@ class StdioTransport:
         if not messages:
             raise MHSError("MHS.PROTOCOL.INVALID_REQUEST", "empty JSON-RPC batch")
         payload = json.dumps(list(messages), separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
+        self._write(payload)
         ids = [message.get("id") for message in messages]
-        group = frozenset(request_id for request_id in ids if request_id is not None)
+        deadline = time.time() + float(timeout or self.timeout)
         with self._condition:
-            self._inflight.update(group)
-            self._batches.append(group)
-        try:
-            self._write(payload)
-            deadline = time.time() + float(timeout or self.timeout)
-            with self._condition:
-                while any(request_id not in self._responses for request_id in ids):
-                    remaining = deadline - time.time()
-                    if remaining <= 0:
-                        raise _lost_response("MHS.OUTCOME.TIMEOUT", "batch deadline exceeded", messages)
-                    if self._failure:
-                        self._raise_failure(messages)
-                    self._condition.wait(min(remaining, 0.25))
-                return [self._responses.pop(request_id) for request_id in ids]
-        finally:
-            with self._condition:
-                self._inflight.difference_update(group)
-                try:
-                    self._batches.remove(group)
-                except ValueError:
-                    pass
+            while any(request_id not in self._responses for request_id in ids):
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    raise _lost_response("MHS.OUTCOME.TIMEOUT", "batch deadline exceeded", messages)
+                if self._failure:
+                    raise _lost_response(
+                        "MHS.OUTCOME.UNKNOWN" if _request_context(messages)["may_have_effect"]
+                        else "MHS.TRANSPORT.CLOSED",
+                        f"{self._failure} before the batch response arrived", messages,
+                    )
+                self._condition.wait(min(remaining, 0.25))
+            return [self._responses.pop(request_id) for request_id in ids]
 
     def notify(self, message: Mapping[str, Any]) -> None:
         payload = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
@@ -581,115 +517,50 @@ class HttpTransport:
             headers["Authorization"] = f"Bearer {self.token}"
         return headers
 
-    def _post(self, data: bytes, message: Any, timeout: float | None) -> tuple[int, bytes]:
-        """POST one body and return ``(status, body)``.
-
-        The body is sent in chunks. When the endpoint answers early (HTTP 413
-        for a Content-Length over its limit, before it reads the body), the
-        response is read instead of raising the broken-pipe from the rest of
-        the upload. A connection that never opens is ``MHS.TRANSPORT.UNAVAILABLE``.
-        """
+    def _post(self, data: bytes, message: Any, timeout: float | None) -> bytes:
+        request = urllib.request.Request(self.rpc_url, data=data, headers=self._headers(), method="POST")
         deadline = float(timeout or self.timeout)
-        parts = urlsplit(self.rpc_url)
-        if parts.scheme not in ("http", "https"):
-            raise TransportError(
-                "MHS.TRANSPORT.PROTOCOL_ERROR", f"unsupported URL scheme {parts.scheme!r}",
-                {"may_have_effect": False},
-            )
-        path = parts.path or "/"
-        if parts.query:
-            path = f"{path}?{parts.query}"
-        host = parts.hostname or ""
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-        connection: http.client.HTTPConnection | None = None
-        sent = 0
         try:
-            try:
-                if parts.scheme == "https":
-                    connection = http.client.HTTPSConnection(host, port, timeout=deadline)
-                else:
-                    connection = http.client.HTTPConnection(host, port, timeout=deadline)
-                connection.connect()
-            except (TimeoutError, socket.timeout, OSError) as exc:
-                raise _unavailable(self.rpc_url, exc) from exc
-            connection.putrequest("POST", path)
-            for key, value in self._headers().items():
-                connection.putheader(key, value)
-            connection.putheader("Content-Length", str(len(data)))
-            connection.endheaders()
-            sock = connection.sock
-            if sock is None:
-                raise _unavailable(self.rpc_url, "HTTP connection has no socket")
-            view = memoryview(data)
-            while sent < len(view):
-                if select.select([sock], [], [], 0)[0]:
-                    break
-                try:
-                    written = sock.send(view[sent:sent + _HTTP_SEND_CHUNK])
-                except (TimeoutError, socket.timeout) as exc:
-                    if sent == 0:
-                        raise _unavailable(self.rpc_url, exc) from exc
-                    raise _lost_response(
-                        "MHS.OUTCOME.TIMEOUT", f"no response within {deadline:g} s: {exc}", message,
-                    ) from exc
-                except OSError:
-                    break
-                if not written:
-                    break
-                sent += written
-            try:
-                response = connection.getresponse()
-            except (TimeoutError, socket.timeout) as exc:
-                if sent < len(data):
-                    raise _unavailable(self.rpc_url, exc) from exc
-                raise _lost_response(
-                    "MHS.OUTCOME.TIMEOUT", f"no response within {deadline:g} s: {exc}", message,
-                ) from exc
-            except (http.client.HTTPException, OSError) as exc:
-                if sent == 0:
-                    raise _unavailable(self.rpc_url, exc) from exc
-                raise _lost_response(
-                    "MHS.OUTCOME.UNKNOWN", f"connection lost before the response: {exc}", message,
-                ) from exc
-            return response.status, response.read(MAX_MESSAGE_BYTES + 1)
-        finally:
-            if connection is not None:
-                try:
-                    connection.close()
-                except OSError:
-                    pass
-
-    def _decode_http_payload(self, status: int, body: bytes) -> Any:
-        if len(body) > MAX_MESSAGE_BYTES:
-            raise TransportError(
-                "MHS.LIMIT.PAYLOAD_TOO_LARGE", "endpoint response exceeded the size limit",
-            )
-        try:
-            payload = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            if status >= 400:
-                raise TransportError(
-                    "MHS.TRANSPORT.PROTOCOL_ERROR", f"HTTP {status} from endpoint: {body[:200]!r}",
-                ) from exc
-            raise TransportError("MHS.PROTOCOL.PARSE_ERROR", "endpoint returned non-JSON") from exc
-        if status >= 400 and not (
-            (isinstance(payload, Mapping) and ("result" in payload or "error" in payload))
-            or isinstance(payload, list)
-        ):
-            raise TransportError(
-                "MHS.TRANSPORT.PROTOCOL_ERROR", f"HTTP {status} from endpoint: {body[:200]!r}",
-            )
-        return payload
+            with urllib.request.urlopen(request, timeout=deadline) as response:
+                return response.read(MAX_MESSAGE_BYTES + 1)
+        except urllib.error.HTTPError:
+            raise
+        except urllib.error.URLError as exc:
+            # urllib wraps every failure before the request was fully sent
+            # (refused, DNS, unreachable, connect timeout): no effect possible.
+            raise _unavailable(self.rpc_url, getattr(exc, "reason", exc)) from exc
+        except (TimeoutError, socket.timeout) as exc:
+            raise _lost_response("MHS.OUTCOME.TIMEOUT", f"no response within {deadline:g} s: {exc}",
+                                 message) from exc
+        except (http.client.HTTPException, OSError) as exc:
+            raise _lost_response("MHS.OUTCOME.UNKNOWN", f"connection lost before the response: {exc}",
+                                 message) from exc
 
     def request(self, message: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         if self._closed:
             raise TransportError("MHS.TRANSPORT.CLOSED", "transport is closed", {"may_have_effect": False})
         data = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        status, body = self._post(data, message, timeout)
-        payload = self._decode_http_payload(status, body)
-        if not isinstance(payload, Mapping):
-            raise TransportError("MHS.PROTOCOL.INVALID_REQUEST", "response is not a JSON object")
-        return dict(payload)
+        try:
+            body = self._post(data, message, timeout)
+        except urllib.error.HTTPError as exc:
+            body = exc.read(MAX_MESSAGE_BYTES + 1) or b""
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                payload = {}
+            if isinstance(payload, Mapping) and ("result" in payload or "error" in payload):
+                return dict(payload)
+            raise TransportError(
+                "MHS.TRANSPORT.PROTOCOL_ERROR", f"HTTP {exc.code} from endpoint: {body[:200]!r}"
+            ) from exc
+        if len(body) > MAX_MESSAGE_BYTES:
+            raise TransportError(
+                "MHS.LIMIT.PAYLOAD_TOO_LARGE", "endpoint response exceeded the size limit"
+            )
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise TransportError("MHS.PROTOCOL.PARSE_ERROR", "endpoint returned non-JSON") from exc
 
     def request_batch(
         self, messages: Sequence[Mapping[str, Any]], *, timeout: float | None = None
@@ -700,11 +571,19 @@ class HttpTransport:
         if not messages:
             raise MHSError("MHS.PROTOCOL.INVALID_REQUEST", "empty JSON-RPC batch")
         data = json.dumps(list(messages), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        status, body = self._post(data, messages, timeout)
-        payload = self._decode_http_payload(status, body)
-        # An over-long batch is one JSON-RPC error (id null, HTTP 413), not an array.
-        if isinstance(payload, Mapping) and isinstance(payload.get("error"), Mapping):
-            raise error_from_json(payload["error"])
+        try:
+            body = self._post(data, messages, timeout)
+        except urllib.error.HTTPError as exc:
+            body = exc.read(MAX_MESSAGE_BYTES + 1) or b""
+            raise TransportError(
+                "MHS.TRANSPORT.PROTOCOL_ERROR", f"HTTP {exc.code} from endpoint: {body[:200]!r}"
+            ) from exc
+        if len(body) > MAX_MESSAGE_BYTES:
+            raise TransportError("MHS.LIMIT.PAYLOAD_TOO_LARGE", "endpoint response exceeded the size limit")
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise TransportError("MHS.PROTOCOL.PARSE_ERROR", "endpoint returned non-JSON") from exc
         if not isinstance(payload, list):
             raise TransportError("MHS.PROTOCOL.INVALID_REQUEST", "batch response is not an array")
         by_id = {
@@ -1590,9 +1469,11 @@ class MHSClient:
     def verify_evidence(self, bundle: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Ask the endpoint to verify ``bundle``, or its own log when ``bundle`` is omitted.
 
-        The bundle is sent as the request. A bundle larger than the endpoint's
-        request limit is refused with ``MHS.LIMIT.PAYLOAD_TOO_LARGE``. A caller
-        that already holds the bundle checks it locally with
+        Do not pass a bundle above the endpoint's request limit. The endpoint
+        refuses that request with ``MHS.LIMIT.PAYLOAD_TOO_LARGE``, and this
+        client does not report that code: on stdio the call ends only when it
+        times out, and on HTTP the connection reset is
+        ``MHS.TRANSPORT.UNAVAILABLE``. Check a bundle already in hand with
         :func:`mhs.evidence.verify_bundle`.
         """
         params: dict[str, Any] = {}

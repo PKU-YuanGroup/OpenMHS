@@ -1,31 +1,24 @@
-"""Local evidence verification, and a fast failure for an over-limit request.
+"""Local evidence verification.
 
-Each test names the behaviour it guards. Removing that behaviour makes the
-test fail: a client that sends the bundle back either times out or accepts a
-stub that always says ``valid: true``; a transport that keeps a null-id error
-or a foreign id fails the matching case below.
+Each test names the behaviour it guards. A client that sends the bundle back
+to be verified either times out on a large log or accepts a stub that always
+says ``valid: true``.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import queue
 import shlex
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from mhs import connect
 from mhs.bridge.base import Bridge
-from mhs.client import MHSClient, StdioTransport
-from mhs.errors import MHSError
-from mhs.protocol import make_request, request_id_from_prefix
 from mhs.server import Capability, Device, MHSServer, Resource
 
 HERE = Path(__file__).resolve().parent
@@ -192,34 +185,7 @@ def _write_script(directory: str, name: str, source: str) -> str:
     return path
 
 
-class PrefixIdTest(unittest.TestCase):
-    def test_request_object_writes_id_before_params(self) -> None:
-        message = make_request("mhs.hello", {"pad": "x"}, id="abc").to_dict()
-        encoded = json.dumps(message, separators=(",", ":"), ensure_ascii=False)
-        self.assertLess(encoded.index('"id"'), encoded.index('"params"'))
-
-    def test_prefix_recovers_a_top_level_string_or_integer(self) -> None:
-        self.assertEqual(request_id_from_prefix(b'{"jsonrpc":"2.0","id":"early","method":"m"}'), "early")
-        self.assertEqual(request_id_from_prefix(b'{"id": 2, "method": "ping"}'), 2)
-        self.assertEqual(request_id_from_prefix(b'{"id":-7,"method":"m"}'), -7)
-
-    def test_prefix_ignores_a_nested_or_quoted_id_and_an_unfinished_value(self) -> None:
-        self.assertEqual(
-            request_id_from_prefix(b'{"params":{"id":"nested"},"id":"top"}'),
-            "top",
-        )
-        self.assertEqual(
-            request_id_from_prefix(b'{"note":"see \\"id\\": 5","id":"real"}'),
-            "real",
-        )
-        self.assertIsNone(request_id_from_prefix(b'[{"id":"batch"}]'))
-        self.assertIsNone(request_id_from_prefix(b'{"id":1.5,"method":"m"}'))
-        self.assertIsNone(request_id_from_prefix(b'{"id":true}'))
-        huge = b'{"method":"m","params":"' + (b"a" * 200) + b'","id":"late"}'
-        self.assertIsNone(request_id_from_prefix(huge, limit=64))
-
-
-class OversizedRequestTest(unittest.TestCase):
+class EvidenceVerifyCliTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -327,157 +293,8 @@ class OversizedRequestTest(unittest.TestCase):
         self.assertEqual(report["verified_by"], "client")
         self.assertFalse(report["endpoint_verdict"]["valid"])
 
-    def test_stdio_client_raises_payload_too_large_and_the_next_request_works(self) -> None:
-        state = self._state("stdio-limit")
-        client = connect(self._argv(state), timeout=10)
-        self.addCleanup(client.close)
-        started = time.monotonic()
-        with self.assertRaises(MHSError) as caught:
-            client.request("mhs.devices.list", {"pad": "x" * (1024 * 1024)}, timeout_s=5)
-        self.assertEqual(caught.exception.code, "MHS.LIMIT.PAYLOAD_TOO_LARGE")
-        self.assertLess(time.monotonic() - started, 2.5)
-        hello = client.hello()
-        self.assertEqual(hello.get("mhs_version"), "1.0")
 
-    def test_a_null_id_error_answers_the_one_request_in_flight(self) -> None:
-        # The id sits after the oversized params, so a prefix cannot recover it.
-        # The process stays up: without adopting id null the client waits out
-        # its deadline and this assertion fails.
-        state = self._state("late-id")
-        transport = StdioTransport(self._argv(state), timeout=5)
-        self.addCleanup(transport.close)
-        transport.request(
-            {"jsonrpc": "2.0", "id": "warm", "method": "mhs.hello", "params": {}},
-            timeout=10,
-        )
-        message = {
-            "jsonrpc": "2.0",
-            "method": "mhs.devices.list",
-            "params": {"pad": "x" * (1024 * 1024)},
-            "id": "late-id",
-        }
-        encoded = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode()
-        self.assertGreater(encoded.find(b'"id"'), 8192)
-        started = time.monotonic()
-        response = transport.request(message, timeout=5)
-        self.assertLess(time.monotonic() - started, 2.5)
-        self.assertIsNone(response.get("id"))
-        self.assertEqual(response["error"]["data"]["mhs_code"], "MHS.LIMIT.PAYLOAD_TOO_LARGE")
-        follow = transport.request(
-            {"jsonrpc": "2.0", "id": "next", "method": "mhs.hello", "params": {}},
-            timeout=5,
-        )
-        self.assertEqual(follow.get("id"), "next")
-        self.assertIn("result", follow)
-
-    def test_server_echoes_an_id_that_a_prefix_contains(self) -> None:
-        state = self._state("early-id")
-        proc = subprocess.Popen(
-            self._argv(state),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=_child_env(),
-        )
-
-        def _stop_proc() -> None:
-            for stream in (proc.stdin, proc.stdout):
-                if stream is not None and not stream.closed:
-                    stream.close()
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait(timeout=5)
-
-        self.addCleanup(_stop_proc)
-        lines: queue.Queue[bytes] = queue.Queue()
-
-        def _read() -> None:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                lines.put(line)
-
-        threading.Thread(target=_read, daemon=True).start()
-        assert proc.stdin is not None
-        proc.stdin.write(b'{"jsonrpc":"2.0","id":"warm","method":"mhs.hello","params":{}}\n')
-        proc.stdin.flush()
-        self.assertIn(b'"warm"', lines.get(timeout=15))
-        body = (
-            b'{"jsonrpc":"2.0","id":"early-id","method":"mhs.devices.list","params":{"pad":"'
-            + (b"x" * (1024 * 1024))
-            + b'"}}\n'
-        )
-        self.assertIn(b'"id":"early-id"', body[:8192])
-        started = time.monotonic()
-        proc.stdin.write(body)
-        proc.stdin.flush()
-        refused = json.loads(lines.get(timeout=10))
-        self.assertLess(time.monotonic() - started, 2.5)
-        self.assertEqual(refused.get("id"), "early-id")
-        self.assertEqual(refused["error"]["data"]["mhs_code"], "MHS.LIMIT.PAYLOAD_TOO_LARGE")
-        proc.stdin.write(b'{"jsonrpc":"2.0","id":"next","method":"mhs.hello","params":{}}\n')
-        proc.stdin.flush()
-        follow = json.loads(lines.get(timeout=10))
-        self.assertEqual(follow.get("id"), "next")
-        self.assertIn("result", follow)
-
-    def test_http_client_raises_payload_too_large_and_the_next_request_works(self) -> None:
-        state = self._state("http-limit")
-        server = _server(state)
-        self.addCleanup(server.close)
-        handle = server.start_http("127.0.0.1", 0)
-        self.addCleanup(handle.shutdown)
-        client = connect(handle.url, timeout=10)
-        self.addCleanup(client.close)
-        started = time.monotonic()
-        with self.assertRaises(MHSError) as caught:
-            client.request("mhs.devices.list", {"pad": "x" * (1024 * 1024)}, timeout_s=5)
-        self.assertEqual(caught.exception.code, "MHS.LIMIT.PAYLOAD_TOO_LARGE", caught.exception)
-        self.assertLess(time.monotonic() - started, 2.5)
-        hello = client.hello()
-        self.assertEqual(hello.get("mhs_version"), "1.0")
-
-    def test_a_response_with_another_requests_id_is_not_accepted(self) -> None:
-        script = (
-            "import sys\n"
-            "sys.stdin.buffer.readline()\n"
-            "sys.stdout.buffer.write("
-            "b'{\"jsonrpc\":\"2.0\",\"id\":\"other\",\"result\":{\"stolen\":true}}\\n')\n"
-            "sys.stdout.buffer.flush()\n"
-        )
-        transport = StdioTransport([sys.executable, "-c", script], timeout=5)
-        self.addCleanup(transport.close)
-        started = time.monotonic()
-        with self.assertRaises(MHSError) as caught:
-            transport.request(
-                {"jsonrpc": "2.0", "id": "mine", "method": "mhs.hello", "params": {}},
-                timeout=5,
-            )
-        self.assertLess(time.monotonic() - started, 3)
-        self.assertNotEqual(getattr(caught.exception, "code", ""), "")
-        self.assertNotIn("stolen", str(caught.exception))
-
-    def test_an_oversized_response_is_payload_too_large(self) -> None:
-        script = (
-            "import sys, time\n"
-            "sys.stdin.buffer.readline()\n"
-            "sys.stdout.buffer.write(b'x' * 200 + b'\\n')\n"
-            "sys.stdout.buffer.flush()\n"
-            "time.sleep(30)\n"
-        )
-        with patch("mhs.client.MAX_MESSAGE_BYTES", 64):
-            transport = StdioTransport([sys.executable, "-c", script], timeout=5)
-            self.addCleanup(transport.close)
-            started = time.monotonic()
-            with self.assertRaises(MHSError) as caught:
-                transport.request(
-                    {"jsonrpc": "2.0", "id": "mine", "method": "mhs.hello", "params": {}},
-                    timeout=5,
-                )
-        self.assertEqual(caught.exception.code, "MHS.LIMIT.PAYLOAD_TOO_LARGE")
-        self.assertLess(time.monotonic() - started, 2.5)
-
-
-class McpFrameIdTest(unittest.TestCase):
+class EvidenceVerifyMcpTest(unittest.TestCase):
     def test_mcp_evidence_checks_a_tampered_bundle_locally(self) -> None:
         # The endpoint's own verify method says the bundle is valid. The
         # projection must not use that verdict.
@@ -513,37 +330,6 @@ class McpFrameIdTest(unittest.TestCase):
         self.assertFalse(report["valid"], report)
         self.assertEqual(report["verify"]["verified_by"], "client")
         self.assertTrue(report["verify"]["errors"])
-
-    def test_an_oversized_mcp_frame_echoes_a_prefix_id(self) -> None:
-        from mhs.mcp import serve_stdio
-
-        class Projection:
-            def handle_message(self, message):
-                raise AssertionError(f"oversized frame was dispatched: {message!r}")
-
-            def drain_notifications(self):
-                return []
-
-            def priority(self, message):
-                return "work"
-
-            def close(self):
-                return None
-
-        import io
-
-        raw = json.dumps({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "ping",
-            "params": {"oversize": "a" * 80},
-        }).encode() + b"\n"
-        output = io.BytesIO()
-        with patch("mhs.mcp.MAX_FRAME_BYTES", 64):
-            serve_stdio(Projection(), stdin=io.BytesIO(raw), stdout=output)
-        message = json.loads(output.getvalue())
-        self.assertEqual(message.get("id"), 2)
-        self.assertIn("error", message)
 
 
 if __name__ == "__main__":

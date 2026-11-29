@@ -10888,7 +10888,7 @@
     "TPT-007": {
       "id": "TPT-007",
       "doc": "MHS/spec/08-transports.md",
-      "line": 100,
+      "line": 95,
       "text": "**TPT-007.** A stdio endpoint is launched by its host as a child process",
       "area": "TPT",
       "profiles": [
@@ -10909,7 +10909,7 @@
     "TPT-008": {
       "id": "TPT-008",
       "doc": "MHS/spec/08-transports.md",
-      "line": 105,
+      "line": 100,
       "text": "**TPT-008.** When stdin reaches EOF, the endpoint MUST stop accepting commands,",
       "area": "TPT",
       "profiles": [
@@ -10930,7 +10930,7 @@
     "TPT-009": {
       "id": "TPT-009",
       "doc": "MHS/spec/08-transports.md",
-      "line": 111,
+      "line": 106,
       "text": "**TPT-009.** The host MUST send SIGTERM and wait `grace_s` before force-killing;",
       "area": "TPT",
       "profiles": [
@@ -10951,7 +10951,7 @@
     "TPT-010": {
       "id": "TPT-010",
       "doc": "MHS/spec/08-transports.md",
-      "line": 122,
+      "line": 117,
       "text": "**TPT-010.** An HTTP endpoint MUST serve:",
       "area": "TPT",
       "profiles": [
@@ -10972,7 +10972,7 @@
     "TPT-011": {
       "id": "TPT-011",
       "doc": "MHS/spec/08-transports.md",
-      "line": 140,
+      "line": 135,
       "text": "**TPT-011.** `POST /mhs/v1/rpc` MUST require `Content-Type: application/json`",
       "area": "TPT",
       "profiles": [
@@ -10993,7 +10993,7 @@
     "TPT-012": {
       "id": "TPT-012",
       "doc": "MHS/spec/08-transports.md",
-      "line": 147,
+      "line": 142,
       "text": "**TPT-012.** HTTP status codes are transport-level; a well-formed JSON-RPC request",
       "area": "TPT",
       "profiles": [
@@ -11014,7 +11014,7 @@
     "TPT-013": {
       "id": "TPT-013",
       "doc": "MHS/spec/08-transports.md",
-      "line": 157,
+      "line": 148,
       "text": "**TPT-013.** TLS is REQUIRED for every non-loopback HTTP endpoint; plain HTTP on a",
       "area": "TPT",
       "profiles": [
@@ -11035,7 +11035,7 @@
     "TPT-014": {
       "id": "TPT-014",
       "doc": "MHS/spec/08-transports.md",
-      "line": 161,
+      "line": 152,
       "text": "**TPT-014.** Authentication failures MUST return `401` `MHS.AUTH.UNAUTHENTICATED`",
       "area": "TPT",
       "profiles": [
@@ -11056,7 +11056,7 @@
     "TPT-015": {
       "id": "TPT-015",
       "doc": "MHS/spec/08-transports.md",
-      "line": 170,
+      "line": 161,
       "text": "**TPT-015.** Batch requests are accepted on `/mhs/v1/rpc`; the response is a JSON",
       "area": "TPT",
       "profiles": [
@@ -11077,7 +11077,7 @@
     "TPT-016": {
       "id": "TPT-016",
       "doc": "MHS/spec/08-transports.md",
-      "line": 176,
+      "line": 167,
       "text": "**TPT-016.** `GET /mhs/v1/events` (with `Accept: text/event-stream`) MUST deliver",
       "area": "TPT",
       "profiles": [
@@ -11098,7 +11098,7 @@
     "TPT-017": {
       "id": "TPT-017",
       "doc": "MHS/spec/08-transports.md",
-      "line": 190,
+      "line": 181,
       "text": "**TPT-017.** A subscription over SSE MUST be opened by `mhs.subscribe` on",
       "area": "TPT",
       "profiles": [
@@ -11119,7 +11119,7 @@
     "TPT-018": {
       "id": "TPT-018",
       "doc": "MHS/spec/08-transports.md",
-      "line": 201,
+      "line": 192,
       "text": "**TPT-018.** `Last-Event-ID` resumption: on reconnect, the client MAY send",
       "area": "TPT",
       "profiles": [
@@ -11140,7 +11140,7 @@
     "TPT-019": {
       "id": "TPT-019",
       "doc": "MHS/spec/08-transports.md",
-      "line": 207,
+      "line": 198,
       "text": "**TPT-019.** SSE responses MUST NOT be buffered by intermediaries in a way that",
       "area": "TPT",
       "profiles": [
@@ -11161,7 +11161,7 @@
     "TPT-020": {
       "id": "TPT-020",
       "doc": "MHS/spec/08-transports.md",
-      "line": 214,
+      "line": 205,
       "text": "**TPT-020.** The endpoint MUST enforce and advertise `max_request_bytes`",
       "area": "TPT",
       "profiles": [
@@ -11182,7 +11182,7 @@
     "TPT-021": {
       "id": "TPT-021",
       "doc": "MHS/spec/08-transports.md",
-      "line": 228,
+      "line": 217,
       "text": "**TPT-021.** The WebSocket binding is `GET /mhs/v1/ws` upgraded to WebSocket with",
       "area": "TPT",
       "profiles": [
@@ -11203,7 +11203,7 @@
     "TPT-022": {
       "id": "TPT-022",
       "doc": "MHS/spec/08-transports.md",
-      "line": 233,
+      "line": 222,
       "text": "**TPT-022.** The endpoint MUST implement ping/pong keepalive and MUST close with a",
       "area": "TPT",
       "profiles": [
@@ -11224,7 +11224,7 @@
     "TPT-023": {
       "id": "TPT-023",
       "doc": "MHS/spec/08-transports.md",
-      "line": 238,
+      "line": 227,
       "text": "**TPT-023.** Authentication for WebSocket MUST use the same bearer/mTLS scheme as",
       "area": "TPT",
       "profiles": [
@@ -11245,7 +11245,7 @@
     "TPT-024": {
       "id": "TPT-024",
       "doc": "MHS/spec/08-transports.md",
-      "line": 242,
+      "line": 231,
       "text": "**TPT-024.** WebSocket subscriptions use the same `mhs.subscribe` methods; the",
       "area": "TPT",
       "profiles": [
@@ -11266,7 +11266,7 @@
     "TPT-030": {
       "id": "TPT-030",
       "doc": "MHS/spec/08-transports.md",
-      "line": 259,
+      "line": 248,
       "text": "**TPT-030.** Each bound capability MUST be exposed as an MCP tool named:",
       "area": "TPT",
       "profiles": [
@@ -11287,7 +11287,7 @@
     "TPT-031": {
       "id": "TPT-031",
       "doc": "MHS/spec/08-transports.md",
-      "line": 283,
+      "line": 272,
       "text": "**TPT-031.** Protocol-internal classes (`cap.internal.*`) MUST NOT be projected,",
       "area": "TPT",
       "profiles": [
@@ -11308,7 +11308,7 @@
     "TPT-032": {
       "id": "TPT-032",
       "doc": "MHS/spec/08-transports.md",
-      "line": 288,
+      "line": 277,
       "text": "**TPT-032.** Tool names MUST be stable across endpoint restarts and sessions for",
       "area": "TPT",
       "profiles": [
@@ -11329,7 +11329,7 @@
     "TPT-033": {
       "id": "TPT-033",
       "doc": "MHS/spec/08-transports.md",
-      "line": 294,
+      "line": 283,
       "text": "**TPT-033.** The tool `inputSchema` MUST be the capability's binding input schema",
       "area": "TPT",
       "profiles": [
@@ -11350,7 +11350,7 @@
     "TPT-034": {
       "id": "TPT-034",
       "doc": "MHS/spec/08-transports.md",
-      "line": 308,
+      "line": 297,
       "text": "**TPT-034.** Each tool MUST carry a description that contains, at minimum: the",
       "area": "TPT",
       "profiles": [
@@ -11371,7 +11371,7 @@
     "TPT-035": {
       "id": "TPT-035",
       "doc": "MHS/spec/08-transports.md",
-      "line": 322,
+      "line": 311,
       "text": "**TPT-035.** The projection MUST annotate tool metadata with the risk class and",
       "area": "TPT",
       "profiles": [
@@ -11392,7 +11392,7 @@
     "TPT-036": {
       "id": "TPT-036",
       "doc": "MHS/spec/08-transports.md",
-      "line": 329,
+      "line": 318,
       "text": "**TPT-036.** `tools/call` MUST map to exactly one `mhs.command`:",
       "area": "TPT",
       "profiles": [
@@ -11413,7 +11413,7 @@
     "TPT-037": {
       "id": "TPT-037",
       "doc": "MHS/spec/08-transports.md",
-      "line": 349,
+      "line": 338,
       "text": "**TPT-037.** The MCP result MUST be:",
       "area": "TPT",
       "profiles": [
@@ -11434,7 +11434,7 @@
     "TPT-038": {
       "id": "TPT-038",
       "doc": "MHS/spec/08-transports.md",
-      "line": 367,
+      "line": 356,
       "text": "**TPT-038.** `isError` MUST be true only when no MHS receipt exists \u2014 transport,",
       "area": "TPT",
       "profiles": [
@@ -11455,7 +11455,7 @@
     "TPT-039": {
       "id": "TPT-039",
       "doc": "MHS/spec/08-transports.md",
-      "line": 380,
+      "line": 369,
       "text": "**TPT-039.** When `isError` is true, `structuredContent` MUST contain",
       "area": "TPT",
       "profiles": [
@@ -11476,7 +11476,7 @@
     "TPT-040": {
       "id": "TPT-040",
       "doc": "MHS/spec/08-transports.md",
-      "line": 388,
+      "line": 377,
       "text": "**TPT-040.** When the MCP request carries `_meta.progressToken`, the projection",
       "area": "TPT",
       "profiles": [
@@ -11497,7 +11497,7 @@
     "TPT-041": {
       "id": "TPT-041",
       "doc": "MHS/spec/08-transports.md",
-      "line": 394,
+      "line": 383,
       "text": "**TPT-041.** MCP `notifications/cancelled` for an in-flight `tools/call` MUST map",
       "area": "TPT",
       "profiles": [
@@ -11518,7 +11518,7 @@
     "TPT-042": {
       "id": "TPT-042",
       "doc": "MHS/spec/08-transports.md",
-      "line": 404,
+      "line": 393,
       "text": "**TPT-042.** The projection MUST honour MHS `deadline_ms` from the MCP request",
       "area": "TPT",
       "profiles": [
@@ -11539,7 +11539,7 @@
     "TPT-043": {
       "id": "TPT-043",
       "doc": "MHS/spec/08-transports.md",
-      "line": 410,
+      "line": 399,
       "text": "**TPT-043.** The projection SHOULD expose MCP resources with `mhs://` URIs:",
       "area": "TPT",
       "profiles": [
@@ -11560,7 +11560,7 @@
     "TPT-044": {
       "id": "TPT-044",
       "doc": "MHS/spec/08-transports.md",
-      "line": 422,
+      "line": 411,
       "text": "**TPT-044.** Besides the capability tools, the projection exposes the following",
       "area": "TPT",
       "profiles": [
@@ -11581,7 +11581,7 @@
     "TPT-045": {
       "id": "TPT-045",
       "doc": "MHS/spec/08-transports.md",
-      "line": 443,
+      "line": 432,
       "text": "**TPT-045.** MCP `initialize` MUST negotiate an MCP protocol version the shim",
       "area": "TPT",
       "profiles": [
@@ -11602,7 +11602,7 @@
     "TPT-046": {
       "id": "TPT-046",
       "doc": "MHS/spec/08-transports.md",
-      "line": 454,
+      "line": 443,
       "text": "**TPT-046.** The MCP projection is an authority-bearing shim: it holds the MHS",
       "area": "TPT",
       "profiles": [
@@ -11623,7 +11623,7 @@
     "TPT-047": {
       "id": "TPT-047",
       "doc": "MHS/spec/08-transports.md",
-      "line": 460,
+      "line": 449,
       "text": "**TPT-047.** The projection MUST enforce MCP frame limits",
       "area": "TPT",
       "profiles": [
@@ -11644,7 +11644,7 @@
     "TPT-048": {
       "id": "TPT-048",
       "doc": "MHS/spec/08-transports.md",
-      "line": 464,
+      "line": 453,
       "text": "**TPT-048.** The projection MUST NOT trust the model's `session_id` to elevate",
       "area": "TPT",
       "profiles": [
@@ -11665,7 +11665,7 @@
     "TPT-050": {
       "id": "TPT-050",
       "doc": "MHS/spec/08-transports.md",
-      "line": 475,
+      "line": 464,
       "text": "**TPT-050.** The `mhs` CLI (`python3 -m mhs`, `mhs`, `openmhs`) MUST provide these",
       "area": "TPT",
       "profiles": [
@@ -11686,7 +11686,7 @@
     "TPT-051": {
       "id": "TPT-051",
       "doc": "MHS/spec/08-transports.md",
-      "line": 503,
+      "line": 492,
       "text": "**TPT-051.** Every command MUST support `--json` returning machine-readable",
       "area": "TPT",
       "profiles": [
@@ -11707,7 +11707,7 @@
     "TPT-052": {
       "id": "TPT-052",
       "doc": "MHS/spec/08-transports.md",
-      "line": 508,
+      "line": 497,
       "text": "**TPT-052.** Exit codes MUST be one table for every command: `0` success (a",
       "area": "TPT",
       "profiles": [
@@ -11728,7 +11728,7 @@
     "TPT-053": {
       "id": "TPT-053",
       "doc": "MHS/spec/08-transports.md",
-      "line": 528,
+      "line": 517,
       "text": "**TPT-053.** `mhs serve --mcp` MUST start the MCP projection (\u00a75) on stdio, with the",
       "area": "TPT",
       "profiles": [
@@ -11749,7 +11749,7 @@
     "TPT-054": {
       "id": "TPT-054",
       "doc": "MHS/spec/08-transports.md",
-      "line": 542,
+      "line": 531,
       "text": "**TPT-054.** The reference Python API is `mhs` ([`../sdk/INTERFACE.md`](../sdk/INTERFACE.md)):",
       "area": "TPT",
       "profiles": [
@@ -11770,7 +11770,7 @@
     "TPT-055": {
       "id": "TPT-055",
       "doc": "MHS/spec/08-transports.md",
-      "line": 549,
+      "line": 538,
       "text": "**TPT-055.** The code API MUST NOT hide receipts, retry physical commands",
       "area": "TPT",
       "profiles": [
@@ -11791,7 +11791,7 @@
     "TPT-056": {
       "id": "TPT-056",
       "doc": "MHS/spec/08-transports.md",
-      "line": 558,
+      "line": 547,
       "text": "**TPT-056.** The code API MUST expose the negotiated `mhs_version`, the device",
       "area": "TPT",
       "profiles": [
@@ -11812,7 +11812,7 @@
     "TPT-057": {
       "id": "TPT-057",
       "doc": "MHS/spec/08-transports.md",
-      "line": 563,
+      "line": 552,
       "text": "**TPT-057.** A code API connection MUST be usable from a worker thread or async",
       "area": "TPT",
       "profiles": [
@@ -11833,7 +11833,7 @@
     "TPT-058": {
       "id": "TPT-058",
       "doc": "MHS/spec/08-transports.md",
-      "line": 571,
+      "line": 560,
       "text": "**TPT-058.** Transport authentication maps to an MHS principal",
       "area": "TPT",
       "profiles": [
@@ -11854,7 +11854,7 @@
     "TPT-059": {
       "id": "TPT-059",
       "doc": "MHS/spec/08-transports.md",
-      "line": 582,
+      "line": 571,
       "text": "**TPT-059.** Tokens MUST be rotatable without restarting the endpoint, MUST NOT",
       "area": "TPT",
       "profiles": [
@@ -11875,7 +11875,7 @@
     "TPT-060": {
       "id": "TPT-060",
       "doc": "MHS/spec/08-transports.md",
-      "line": 587,
+      "line": 576,
       "text": "**TPT-060.** Read-only projections (dashboards, monitors) MUST use a principal",
       "area": "TPT",
       "profiles": [
@@ -11896,7 +11896,7 @@
     "TPT-061": {
       "id": "TPT-061",
       "doc": "MHS/spec/08-transports.md",
-      "line": 595,
+      "line": 584,
       "text": "**TPT-061.** A transport disconnect MUST NOT close the MHS session immediately;",
       "area": "TPT",
       "profiles": [
@@ -11917,7 +11917,7 @@
     "TPT-062": {
       "id": "TPT-062",
       "doc": "MHS/spec/08-transports.md",
-      "line": 600,
+      "line": 589,
       "text": "**TPT-062.** Commands in flight at disconnect: the client MUST NOT assume",
       "area": "TPT",
       "profiles": [
@@ -11938,7 +11938,7 @@
     "TPT-063": {
       "id": "TPT-063",
       "doc": "MHS/spec/08-transports.md",
-      "line": 605,
+      "line": 594,
       "text": "**TPT-063.** Subscription continuity: on reconnect the client MUST re-subscribe or",
       "area": "TPT",
       "profiles": [
@@ -11959,7 +11959,7 @@
     "TPT-064": {
       "id": "TPT-064",
       "doc": "MHS/spec/08-transports.md",
-      "line": 611,
+      "line": 600,
       "text": "**TPT-064.** The client MUST apply exponential backoff with jitter to reconnect",
       "area": "TPT",
       "profiles": [

@@ -75,17 +75,22 @@ bundle is not sent back. It does not replace the local report. The flag on
 its own still verifies locally.
 
 An endpoint refuses a request larger than `hello.limits.max_request_bytes`
-(1 MiB on the reference endpoint) with `MHS.LIMIT.PAYLOAD_TOO_LARGE`. The
-client reports that code on stdio and on HTTP. The limits are not raised.
+(1 MiB on the reference endpoint) with `MHS.LIMIT.PAYLOAD_TOO_LARGE`. The SDK
+client does not report that code. On stdio it reports the refusal only when
+the request times out (`MHS.OUTCOME.TIMEOUT`). On HTTP the endpoint closes
+the connection and the client raises `MHS.TRANSPORT.UNAVAILABLE`. Do not give
+`MHSClient.verify_evidence(bundle)` a bundle above the limit. Its docstring
+says so and points to `verify_bundle`. The limits are not raised.
 
-The client's read bound is 16 MiB (`MAX_MESSAGE_BYTES`). A longer response,
-including an export of a larger log, fails with `MHS.LIMIT.PAYLOAD_TOO_LARGE`.
-On stdio the channel then stops, because the over-long line was not read as
-one frame. The reference endpoint returns the whole log and ignores
-`since_receipt`; it does not advertise an export-size limit, so it does not
-return `MHS.EVIDENCE.EXPORT_TOO_LARGE`. A log past the client's read bound is
-the file `<state-dir>/evidence.jsonl`. `EvidenceLog(path=...)` loads it and
-`verify_bundle` checks it in the same process.
+The client's read bound is 16 MiB (`MAX_MESSAGE_BYTES`). On HTTP a longer
+response, including an export of a larger log, fails with
+`MHS.LIMIT.PAYLOAD_TOO_LARGE`. On stdio the reader stops, and that call fails
+with `MHS.TRANSPORT.CLOSED` when the request cannot have had an effect, or
+`MHS.OUTCOME.UNKNOWN` when it can. The reference endpoint returns the whole
+log and ignores `since_receipt`; it does not advertise an export-size limit,
+so it does not return `MHS.EVIDENCE.EXPORT_TOO_LARGE`. A log past the client's
+read bound is the file `<state-dir>/evidence.jsonl`. `EvidenceLog(path=...)`
+loads it and `verify_bundle` checks it in the same process.
 
 ## Exit codes
 
