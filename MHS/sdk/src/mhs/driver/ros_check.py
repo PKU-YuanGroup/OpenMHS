@@ -708,6 +708,29 @@ def _allow_exclusion(ctx: Any, gate: Any, sensed: Mapping[str, Any],
         allowed.setdefault((op, topic), set()).add(parts)
 
 
+def ros_traffic_gap(ctx: Any, sent: int) -> tuple[str, str]:
+    """The G7 warning when no rosbridge ``send`` was recorded, or a placeholder the caller ignores.
+
+    A live deployment with no recorder has no evidence (``ROS_TRANSPORT_UNRECORDED``). A recorder that
+    exists and captured nothing is ``ROS_NO_MESSAGES``. ``sent`` above zero is not a gap; the returned
+    code is unused.
+    """
+    if sent:
+        return ("ROS_NO_MESSAGES", "")
+    live = getattr(ctx, "simulation_deployment", None) is not None
+    if live and not getattr(ctx, "logs", None):
+        return (
+            "ROS_TRANSPORT_UNRECORDED",
+            "the live rosbridge transport was not recorded: G7 cannot check publish, service or parameter "
+            "messages (no send calls were captured)",
+        )
+    return (
+        "ROS_NO_MESSAGES",
+        "no ROS send was recorded: only cited declarations were checked, not wire traffic "
+        "(G6 must exercise the fake transport)",
+    )
+
+
 def check_ros_surface(ctx: Any, gate: Any) -> None:
     """Check every declaration, then the messages actually observed by Recorder.
 
@@ -874,5 +897,5 @@ def check_ros_surface(ctx: Any, gate: Any) -> None:
                     gate.error("ROS_CANCEL_SCOPE", "action cancellation must match a goal sent on this transport "
                                "to this action", "send")
     if not sent:
-        gate.warning("ROS_NO_MESSAGES", "no ROS send was recorded: only cited declarations were checked, not wire "
-                     "traffic (G6 must exercise the fake transport)")
+        code, message = ros_traffic_gap(ctx, sent)
+        gate.warning(code, message)

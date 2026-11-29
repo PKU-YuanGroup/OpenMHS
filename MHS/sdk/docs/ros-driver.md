@@ -35,6 +35,9 @@ the declaration, reference or bridge does not open a connection. `timeout_s` def
 | `safety_bindings.estop`, `.safe_state` | Fixed, input-free service or action binding with an application `success` predicate |
 | `safety_bindings.reset` | Fixed service binding with an application `success` predicate; action reset is unsupported |
 | `safety_bindings.interlocks[]` | Read binding, `id`, `closed_when`, optional `description`, `blocks`, `source`, `reset_exempt` |
+| `volatile_fields` | State fields excluded from the state hash on every backend. A sequence names the main resource; a mapping `{resource_id: names}` names a declared resource. Each name becomes the JSON Pointer `/{name}` in that resource's `hash_exclusions`. A field that is not listed is hashed. A partial read still applies the exclusions (PROTO-023). The field cannot also be the target of a write binding |
+
+The pilot `robotis-git__turtlebot3_simulations` declares `odom_pose`, `odom_twist` and `wheel_velocity`. The fake node publishes `/odom` and `/joint_states` on every timer tick (`turtlebot3_fake_node.cpp:43`, `:44`, `:151-178`, odometry publish at `:165-166`), so those samples change between reads after a velocity command. They are sensed telemetry, not applied state.
 
 All bindings carry `source_ref: "path/in/clone:LINE"` (or a bounded line range). The cited text must show the endpoint
 and message/service type. If the type is declared elsewhere, add `type_ref`. If a node declares a relative or private
@@ -90,9 +93,12 @@ outside upstream Facts, and distinguish a component container's namespace from a
 An effectful service command requires the application predicate. Use `operation: "read"` only for an upstream service
 whose callback is observational; that declaration needs source review and does not make an effectful callback safe.
 
-Publishing only confirms that the client sent a message. Its raw output is `{"published": True, "confirmed": False}`;
-it does not establish execution, target attainment or stopping. Do not turn this into a completed-motion claim. Native
-actions use the separate lifecycle below. Action cancellation, zero-velocity
+Publishing only confirms that the client sent a message. With no `result` map the receipt is
+`{"published": True, "confirmed": False}`; it does not establish execution, target attainment or stopping. The bridge
+also keeps the transmitted payload as `message` so a `result` map can name fields of that payload (for example
+`message.linear.x`). That map is how a publication whose only effect is on volatile state stays observable: the
+receipt reports the request that was sent, not a measurement. Do not turn either form into a completed-motion claim.
+Native actions use the separate lifecycle below. Action cancellation, zero-velocity
 publication and node shutdown are not accepted as acknowledged stop bindings.
 
 The server owns limits, interlocks and the persistent latch. ROS stop bindings must call a source-backed
@@ -661,9 +667,65 @@ unchanged. Configuration is copied for the lifetime of the instance; changing it
 cannot be exported as a fake or hardware view. An adapter file whose single bridge points to the RosDriver forwards this
 configuration; raw adapter bridges and other driver families refuse it.
 
-Current SDK verification exercises the actual loader, strict server and WebSocket transport with controlled in-memory
-peers, including invalid configuration and fake/hardware refusal. It does not establish compatibility with a running ROS
-deployment. Package fake gates retain `contract_checked` evidence; actual ROS simulation and hardware runs are separate.
+A package may ship the same contract, without the endpoint, as `sim.deployment.json`
+(`MHS/schema/sim-deployment.schema.json`). The file has `openmhs`, `deployment_id`, `fidelity` and `provenance`, and
+`estop_confirmation` when the driver has a sensed stop. `provenance` cites every fidelity member and every threshold,
+history and bound the file sets (`vendor_doc` or `upstream_code` with `path:line`, or `operator_required` with a
+reason). The loader never sees `provenance`: it still requires exactly `endpoint`, `deployment_id`, `fidelity` and, for
+a sensed stop, `estop_confirmation`. ROS 1 Noetic is out of scope (Python 3.8).
+
+`mhs serve`, `mhs driver check` and `mhs conform` read `<dir>/sim.deployment.json` where a backend is chosen, and only with
+`--backend sim`:
+
+```bash
+python3 -m mhs serve <dir> --backend sim \
+  --simulation-endpoint ws://127.0.0.1:9090
+python3 -m mhs.driver check <dir> --backend sim \
+  --simulation-endpoint ws://127.0.0.1:9090
+python3 -m mhs conform <dir> --backend sim \
+  --simulation-endpoint ws://127.0.0.1:9090 \
+  --site-limits <dir>/site-limits.example.json
+```
+
+`--stdio`, `--mcp` and the HTTP form of `serve` all take the endpoint. There is no option that selects another file.
+An empty endpoint is a usage error, and so is `--allow-remote-sim` on its own. A missing `sim.deployment.json` is a
+usage error. A host other than loopback (`127.0.0.0/8`, `::1`, `localhost`, `ip6-localhost`) needs `--allow-remote-sim`
+on `mhs serve` and `mhs conform`. `0.0.0.0` is not loopback. The acceptance gate is loopback-only and does not accept
+`--allow-remote-sim`; a non-loopback host is refused before a child starts, and the message does not offer that flag.
+`mhs conform` takes `--site-limits FILE` with the same meaning as `serve` (an operator overlay). The reference
+endpoints (`conveyor`, `lab`, `arm`, `replay`) do not take the endpoint. An empty endpoint on
+`conform --reference <name>` is a usage error. Without the endpoint, nothing changes for any package. A declared
+`backends["sim"]` factory, an endpoint in options, a custom device id, and any family other than `RosDriver` are still
+refused by the loader. G4 checks the citations of this file, the one the endpoint and the gate use.
+
+When the endpoint is set, the gate runs G3 to G8 against that deployment. Construction does no network I/O; the first
+bridge operation opens the WebSocket. `open_native` returns the WebSocket transport for that endpoint so the gate's
+recorder sees the publish, service and parameter frames the bridge sends. G3 resolves the live model (the device id
+suffix, the deployed fidelity, the recomputed e-stop latency and the resolved thresholds) and still checks the fake
+fixture file. G4 checks citations, including every `vendor_doc` and `upstream_code` citation in `sim.deployment.json`
+(the path exists in the pinned clone and the line exists; `operator_required` has a reason and is not a path). G5
+checks reference freshness against the class view and warns `BACKEND_SURFACE` when the live instance's reference
+differs. G6 runs the stock reads, invokes, envelope, e-stop, operator-required and example-overlay checks. The
+example overlay is remapped in memory from the class device id to the live id; the file on disk is not changed. Two
+full reads that differ in a field not listed in `volatile_fields` warn `G6.VOLATILE_UNDECLARED` and name the fields.
+A completed write, invoke or e-stop whose live transport was not recorded warns `G6.LIVE_UNRECORDED` instead of
+passing or failing on an empty native-call list. G7's ROS surface check reads the clone and the recorded `send`
+calls. When the live transport was not recorded it warns `G7.ROS_TRANSPORT_UNRECORDED`; a recorder that captured no
+`send` still warns `G7.ROS_NO_MESSAGES`. G8 runs the in-process conformance suite. G9 is the package's own tests.
+
+A check that has to withhold samples, repeat a stamp, null a field, rewrite a stall or fresh read-back, kill an
+isolated host, or inject a native exception cannot do that on a live graph. Each one is a warning of its own, with
+the words "not applicable on a live deployment": `G6.SENSED_WITHHOLD_LIVE`, `G6.SENSED_STAMP_LIVE`,
+`G6.SENSED_NULL_LIVE`, and, when that check would have run, `G6.STALL_LIVE`, `G6.FRESH_FLIP_LIVE`,
+`G6.FRESH_SILENT_LIVE`, `G6.FRESH_REPLAY_LIVE`, `G6.HOST_READBACK_LIVE`, `G6.HOST_STOP_LIVE`, `G6.HOST_DEAD_LIVE`,
+and `G6.FAILURE_HIDDEN_LIVE` when native calls are recorded. None of these is a pass, and none is an error.
+
+`mhs sim` starts such a graph from `environment.ros` and passes the package's `sim.deployment.json` to the gate.
+That path is [sim-environments.md](sim-environments.md). The SDK tests of the loader still use an in-memory peer.
+A container run is what shows that rosbridge opens, that the ready topics appear, and that a sensed confirmation
+closes inside the driver's window.
+
+Package fake gates retain `contract_checked` evidence. A live ROS run and a hardware run stay separate evidence.
 
 A declared safe-state action also validates its entire mapped output against a
 copied, resolved capability output schema before committing an achieved stamp.

@@ -117,8 +117,38 @@ def _refuse_device(path: str) -> OSError:
                                          "backend never touches hardware)", path)
 
 
+#: Copies of the builtin opener that these modules bind at import.  A module imported before the guard keeps the
+#: original; one imported afterwards binds the guarded function and needs no rewrite.  gzip, lzma and zipfile look
+#: the builtin up when they open a path, so replacing ``builtins.open`` covers them.
+_CAPTURED_OPEN = (("tokenize", "_builtin_open"), ("bz2", "_builtin_open"), ("tarfile", "bltn_open"))
+
+
+def _rebind_captured_open(original: Any, guarded: Any) -> None:
+    """Point ``tokenize``, ``bz2`` and ``tarfile`` at ``guarded`` when they still hold ``original``."""
+    for module_name, attr in _CAPTURED_OPEN:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        if getattr(module, attr, None) is original:
+            setattr(module, attr, guarded)
+
+
 def disable_devices() -> None:
-    """Patch :func:`open` / :func:`io.open` / :func:`os.open` so device files under ``/dev`` cannot be opened."""
+    """Patch the openers that take a path so device files under ``/dev`` cannot be opened.
+
+    Replaces :func:`builtins.open`, :func:`io.open` and :func:`os.open`, and :mod:`pathlib`'s accessor when that
+    accessor still holds the original opener.  :mod:`tokenize`, :mod:`bz2` and :mod:`tarfile` each keep the builtin
+    they copied at import (``tokenize._builtin_open``, ``bz2._builtin_open``, ``tarfile.bltn_open``) and open by
+    path through that copy, so a copy that is still the original builtin is replaced too.  :mod:`gzip`, :mod:`lzma`
+    and :mod:`zipfile` do not keep a copy: they call the builtin when they open a path, and the replacement of
+    :func:`builtins.open` covers them.
+    """
+    # Python 3.10's pathlib binds io.open in a class body when it is imported (Path.open goes through that accessor).
+    # Import it BEFORE io.open is replaced: a process that first imports pathlib afterwards (the simulator host's
+    # child does) would bind the replacement, a plain function, which then receives the accessor as its first
+    # argument, and every Path.open() failed with "open() argument 'mode' must be str, not PosixPath".
+    import pathlib
+
     original_open = builtins.open
     original_os_open = os.open
 
@@ -137,12 +167,10 @@ def disable_devices() -> None:
     builtins.open = guarded_open  # type: ignore[assignment]
     io.open = guarded_open  # type: ignore[assignment]
     os.open = guarded_os_open  # type: ignore[assignment]
-    # Python 3.10's pathlib bound io.open when it was imported (Path.open goes through its accessor).
-    import pathlib
-
     accessor = getattr(pathlib, "_NormalAccessor", None)
     if accessor is not None and getattr(accessor, "open", None) is original_open:
         accessor.open = staticmethod(guarded_open)  # type: ignore[attr-defined]
+    _rebind_captured_open(original_open, guarded_open)
 
 
 #: True once :func:`guard_process` ran in this process.

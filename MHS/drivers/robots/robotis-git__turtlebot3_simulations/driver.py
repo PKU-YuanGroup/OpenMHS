@@ -101,6 +101,14 @@ _CMD_VEL = {
         "linear.x": {"from": "input.linear_velocity"},
         "angular.z": {"from": "input.angular_velocity"},
     },
+    # The transmitted Twist, not a measurement. The resource hash excludes the free-running odometry, so two
+    # different publications stay distinguishable only in this receipt (conformance TCAP-003).
+    "result": {"map": {
+        "published": "published",
+        "confirmed": "confirmed",
+        "sent_linear_velocity": "message.linear.x",
+        "sent_angular_velocity": "message.angular.z",
+    }},
 }
 
 _ODOM_COMMAND = {
@@ -128,7 +136,16 @@ _PUBLISHED = {
     "published": Field("boolean", description="True when the driver handed the Twist to rosbridge"),
     "confirmed": Field("boolean",
                        description="Always false: a rosbridge publication carries no execution confirmation"),
+    "sent_linear_velocity": Field(
+        "number", unit="m/s",
+        description="The linear.x handed to rosbridge (the transmitted request, not a measured speed)",
+    ),
+    "sent_angular_velocity": Field(
+        "number", unit="rad/s",
+        description="The angular.z handed to rosbridge (the transmitted request, not a measured rate)",
+    ),
 }
+
 
 _VECTOR3 = Field(
     "object",
@@ -405,6 +422,11 @@ class Turtlebot3Simulations(RosDriver):
         "odom_twist": _ODOM_TWIST,
         "wheel_velocity": _WHEEL_VELOCITY,
     }
+    # Free-running sensed values, sampled from topics the node publishes on every timer tick
+    # (turtlebot3_fake_node.cpp:151-178). odom_pose and odom_twist come from /odom
+    # (cpp:43, published at cpp:165-166). wheel_velocity comes from /joint_states (cpp:44).
+    # They are not applied state (ADPT-014): the state hash excludes them on every backend.
+    volatile_fields = ("odom_pose", "odom_twist", "wheel_velocity")
     reads = {
         "odom_pose": {
             "topic": "/odom",
@@ -450,7 +472,8 @@ class Turtlebot3Simulations(RosDriver):
             description=(
                 "Publish one geometry_msgs/Twist to the upstream /cmd_vel subscription; the fake node "
                 "consumes only linear.x and angular.z. The receipt confirms only that rosbridge accepted "
-                "the publication, not motion, arrival or stopping. /cmd_vel is also a physical TurtleBot3 "
+                "the publication, and it names the two values handed over (the transmitted request, not a "
+                "measurement of motion, arrival or stopping). /cmd_vel is also a physical TurtleBot3 "
                 "command topic, so this action is R2."
             ),
             input={

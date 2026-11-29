@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "title": "OpenMHS ROS simulation deployment (sim.deployment.json)",
+  "description": "The deployed fidelity and sensed-confirmation thresholds of one running ROS graph, as a package file sim.deployment.json. It has the meaning of RosDriver's simulation_deployment argument except the endpoint, which the operator passes beside the file. provenance cites every fidelity member and every threshold, history and bound the file sets; the loader never sees provenance. ROS 1 Noetic is out of scope: its interpreter is Python 3.8.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["openmhs", "deployment_id", "fidelity", "provenance"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "openmhs": { "$ref": "defs.schema.json#/$defs/specVersion" },
+    "deployment_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+      "description": "One path segment. The live device id is the declared id plus /sim/<deployment_id>."
+    },
+    "fidelity": {
+      "description": "The deployed fidelity contract. The same object RosDriver requires: the device fidelity schema, with the eight deployed members present and gaps non-empty.",
+      "allOf": [
+        { "$ref": "device.schema.json#/properties/fidelity" },
+        {
+          "type": "object",
+          "required": ["engine", "fidelity_level", "determinism", "timestep_ms", "realtime_factor", "reset", "snapshot_restore", "gaps"],
+          "properties": {
+            "gaps": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1, "pattern": ".*\\S.*" } }
+          }
+        }
+      ]
+    },
+    "estop_confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Thresholds, ROS 2 source histories and client bounds for a sensed-confirmation stop. Absent when the driver has no sensed stop. Values are narrow-only against a cited limit; the loader still applies that rule.",
+      "properties": {
+        "thresholds": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "number" }
+        },
+        "history": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["durability"],
+                "properties": { "durability": { "const": "volatile" } }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["durability", "depth"],
+                "properties": {
+                  "durability": { "const": "transient_local" },
+                  "depth": { "type": "integer", "minimum": 1 }
+                }
+              }
+            ]
+          }
+        },
+        "consecutive": { "type": "integer", "minimum": 1, "maximum": 600000 },
+        "min_span_ms": { "type": "integer", "minimum": 0, "maximum": 600000 },
+        "max_gap_ms": { "type": "integer", "minimum": 1, "maximum": 600000 },
+        "confirm_within_ms": { "type": "integer", "minimum": 1, "maximum": 600000 }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fidelity"],
+      "description": "A citation for every fidelity member and for every threshold, history and bound this file sets. vendor_doc and upstream_code cite path:LINE in the pinned clone. operator_required is a reason, used when the clone states no number.",
+      "properties": {
+        "fidelity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["engine", "fidelity_level", "determinism", "timestep_ms", "realtime_factor", "reset", "snapshot_restore", "gaps"],
+          "properties": {
+            "engine": { "$ref": "#/$defs/citation" },
+            "fidelity_level": { "$ref": "#/$defs/citation" },
+            "determinism": { "$ref": "#/$defs/citation" },
+            "timestep_ms": { "$ref": "#/$defs/citation" },
+            "realtime_factor": { "$ref": "#/$defs/citation" },
+            "reset": { "$ref": "#/$defs/citation" },
+            "snapshot_restore": { "$ref": "#/$defs/citation" },
+            "gaps": { "$ref": "#/$defs/citation" },
+            "clock": { "$ref": "#/$defs/citation" },
+            "authority": { "$ref": "#/$defs/citation" },
+            "validation": { "$ref": "#/$defs/citation" }
+          }
+        },
+        "thresholds": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/citation" }
+        },
+        "history": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/citation" }
+        },
+        "bounds": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "consecutive": { "$ref": "#/$defs/citation" },
+            "min_span_ms": { "$ref": "#/$defs/citation" },
+            "max_gap_ms": { "$ref": "#/$defs/citation" },
+            "confirm_within_ms": { "$ref": "#/$defs/citation" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "citation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "ref"],
+          "properties": {
+            "source": { "enum": ["vendor_doc", "upstream_code"] },
+            "ref": { "type": "string", "pattern": "^[^\\s:][^\\s]*:[0-9]+(-[0-9]+)?$" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "reason"],
+          "properties": {
+            "source": { "const": "operator_required" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 500 }
+          }
+        }
+      ]
+    }
+  }
+}

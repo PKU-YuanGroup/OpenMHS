@@ -46,16 +46,19 @@ fake image is 4 x 4 x 3 instead of the upstream 64 x 64 x 3 default, that the ob
 placeholders, and that the fake was never compared with upstream.
 
 The `sim` backend publishes its own contract through `fidelity_by_backend = {"sim": {...}}`: F1
-`mujoco:robodesk/assets/desk.xml`, the real upstream `RoboDesk` built by the lazy factory with the constructor
-defaults (robodesk/robodesk.py:19-20), the same statistical determinism and no seed control (the bridge's seed does
-not steer the environment, robodesk/robodesk.py:207-229), and gaps for the missing seed control, checkpoint and
+`mujoco:robodesk/assets/desk.xml`, the real upstream `RoboDesk` built by `.host:make_env` inside the SDK's isolated
+simulator host, with the constructor defaults (robodesk/robodesk.py:19-20). Upstream `reset()` takes no arguments
+(robodesk/robodesk.py:207), so the host profile's `reset_kwargs` is empty. The same statistical determinism and no
+seed control apply (robodesk/robodesk.py:207-229). The gaps cover the missing seed control, checkpoint and
 wall-clock pacing, the defaults-only construction, the dm_control Camera/Pillow rendering path
-(robodesk/robodesk.py:114-133) and the unchanged qpos_objects-from-qvel observation (robodesk/robodesk.py:385).
-The real backend also requires Pillow for the undeclared `PIL.Image` import (robodesk/robodesk.py:13,
+(robodesk/robodesk.py:114-133), the unchanged qpos_objects-from-qvel observation (robodesk/robodesk.py:385), and
+the host stop. The real backend also requires Pillow for the undeclared `PIL.Image` import (robodesk/robodesk.py:13,
 setup.py:29), with the `Image.ANTIALIAS` API used by the upstream resize (robodesk/robodesk.py:129-131).
 
-Safety: simulated R0 device. The e-stop is the runtime's software latch (the environment has no native stop); after
-it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No
-hardware backend is declared and no hardware run is claimed.
+Safety: simulated R0 device. On the sim backend the stop is the SDK's simulation host refusing to advance the
+simulation. That refusal is not an upstream function: RoboDesk has no simulator pause to call. After the halt, no
+step or reset reaches the environment until `mhs.safety.reset` clears the halt flag and the host fence, and the
+simulated state stays readable. The safety reset does not rewind the simulation. The fake backend is not hosted, so
+the fake gate's e-stop is the runtime latch. No hardware backend is declared and no hardware run is claimed.
 
 Tags: robodesk, mujoco, manipulation, robot-arm, reinforcement-learning, simulation, gymnasium

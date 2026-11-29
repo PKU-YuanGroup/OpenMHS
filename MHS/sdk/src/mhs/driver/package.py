@@ -176,14 +176,20 @@ def _lock_inputs(directory: Path) -> tuple[dict[str, Any] | None, dict[str, str]
 
 
 def reference_documents(directory: str | os.PathLike[str], *, cls: type | None = None,
-                        instance: Any = None) -> tuple[bytes, str]:
-    """``(reference.json bytes, REFERENCE.md text)`` the driver directory must contain (declared view)."""
+                        instance: Any = None, live: bool = False) -> tuple[bytes, str]:
+    """``(reference.json bytes, REFERENCE.md text)`` the driver directory must contain (declared view).
+
+    ``live=True`` renders ``instance`` even when the class does not need one. The committed-file check
+    stays on the class view. G5's parity warning is the caller that sets ``live``.
+    """
     path = Path(directory).resolve()
     klass = cls or driver_class(path)
     provenance, upstream = _lock_inputs(path)
     made = None
     subject: Any = klass
-    if getattr(klass, "_needs_instance", False):
+    if live and instance is not None:
+        subject = instance
+    elif getattr(klass, "_needs_instance", False):
         subject = instance if instance is not None else driver_instance(path, klass)
         made = subject if instance is None else None
     try:
