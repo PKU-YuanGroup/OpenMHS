@@ -42,10 +42,15 @@
    "websockets==16.1.1",
    "zipp==4.1.2"
   ],
-  "source_on_path": true
+  "source_on_path": true,
+  "lfs": {
+   "objects": 1,
+   "bytes": 55384382
+  }
  },
  "upstream": {
-  "commit": "161db49e9eafd34be31e5bdada72d8e2f796c16a"
+  "commit": "161db49e9eafd34be31e5bdada72d8e2f796c16a",
+  "repo_url": "https://github.com/ebim-benchmark/benchmark"
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
@@ -58,6 +63,6 @@
   ]
  },
  "fake_gate_digest": "sha256:fe2dc8e136553e6601cc950d27f4e3580ff11ead543b82305dda5582112c17fb",
- "checked_at": "2026-11-18",
- "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); mujoco added as the mujoco family runtime (the upstream does not declare it)"
+ "checked_at": "2026-11-28",
+ "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); mujoco added as the mujoco family runtime (the upstream does not declare it); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): newton, third_party/franka_description"
 }

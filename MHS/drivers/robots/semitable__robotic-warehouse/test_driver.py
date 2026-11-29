@@ -13,7 +13,7 @@ from mhs.testing import check_driver, client_for
 HERE = Path(__file__).resolve().parent
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 PRECONDITION = "MHS.DEVICE.PRECONDITION_UNMET"
-FAULTED = "MHS.DEVICE.FAULTED"
+ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 
 
 class DriverGate(unittest.TestCase):
@@ -110,13 +110,13 @@ class RwareCases(unittest.TestCase):
         ended = self.step(client, 0)
         self.assertEqual((ended["status"], ended["error"]["mhs_code"]), ("failed", PRECONDITION))
 
-    def test_an_action_outside_the_discrete_space_fails(self) -> None:
+    def test_an_action_outside_the_discrete_space_is_refused(self) -> None:
         client = self.serve()
         self.reset(client, seed=3)
         for index in (-1, 5):
             receipt = self.step(client, index)
-            self.assertEqual(receipt["status"], "failed", index)
-            self.assertEqual(receipt["error"]["mhs_code"], FAULTED, index)
+            # The bridge refuses the Discrete element before Warehouse.step.
+            self.assertEqual((receipt["status"], receipt["error"]["mhs_code"]), ("rejected", ENVELOPE), index)
 
     def test_the_fidelity_contract_is_published(self) -> None:
         client = self.serve()

@@ -541,5 +541,332 @@ class ManifestHelperTests(unittest.TestCase):
         self.assertEqual(sources, snapshot)
 
 
+
+class UnreachableVectorTests(unittest.TestCase):
+    def test_an_index_past_max_items_does_not_resolve(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "maxItems": 1,
+            "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+        }}}
+        # A vector on an index past maxItems is refused. The path itself resolves,
+        # so a scalar rule on that index still compiles.
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[1]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        scalar = compile_limits(schema, [("binding", {"a[1]": {"max": 1}})])
+        self.assertEqual(scalar.rules["a[1]"].max.value, 1)
+        # A list on an index is refused, including index 0 of a fixed numeric row.
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        # An index past prefixItems when items is false is already unreachable.
+        closed = {"type": "object", "properties": {"a": {
+            "type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": False,
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(closed, [("binding", {"a[2]": {"max": 1}})])
+        self.assertEqual(caught.exception.rule, "limit-path-resolves")
+
+    def test_allof_max_items_refuses_an_indexed_vector_past_the_combined_bound(self) -> None:
+        vector = {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "allOf": [{"maxItems": 1}, {"items": vector}],
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[1]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        # A looser maxItems on the node does not hide a tighter allOf branch.
+        looser = {"type": "object", "properties": {"a": {
+            "type": "array", "maxItems": 5, "allOf": [{"maxItems": 1}], "items": vector,
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(looser, [("binding", {"a[1]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+
+    def test_an_earlier_index_past_combined_max_items_refuses_the_vector(self) -> None:
+        # The index that is past maxItems is not the last token. The row it would
+        # address is a fixed array of one number, which a one-element list would fit.
+        row = {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}}
+        middle = {"type": "array", "minItems": 1, "maxItems": 1, "items": row}
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "allOf": [{"maxItems": 1}, {"items": middle}],
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[1][0]": {"max": [1]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        # Index 0 of the same shape is inside the combined bound, and a list on
+        # that index is still refused.
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0][0]": {"max": [1]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+
+    def test_prefix_items_longer_than_max_items_are_not_a_fixed_row(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+                "type": "array", "maxItems": 1,
+                "prefixItems": [{"type": "number"}, {"type": "number"}],
+                "items": False,
+            },
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+
+    def test_a_union_typed_position_is_not_an_indexed_vector(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+                "type": "array", "minItems": 2, "maxItems": 2,
+                "prefixItems": [{"type": ["number", "string"]}, {"type": "number"}],
+                "items": False,
+            },
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        # A one-element type list is still a union, and number|integer is too.
+        for declared in (["number"], ["number", "integer"]):
+            union = {"type": "object", "properties": {"a": {
+                "type": "array", "minItems": 1, "maxItems": 1,
+                "items": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": declared}},
+            }}}
+            with self.subTest(declared=declared):
+                with self.assertRaises(LimitConfigError) as caught:
+                    compile_limits(union, [("binding", {"a[0]": {"max": [1]}})])
+                self.assertEqual(caught.exception.rule, "array-bound-length")
+
+    def test_a_short_vector_does_not_walk_the_declared_positions(self) -> None:
+        wide = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 3000, "maxItems": 3000, "items": {"type": "number"},
+        }}}
+        calls = {"n": 0}
+        original = limits._Resolver.field
+
+        def counting(self, tokens):
+            calls["n"] += 1
+            return original(self, tokens)
+
+        limits._Resolver.field = counting
+        try:
+            with self.assertRaises(LimitConfigError) as caught:
+                compile_limits(wide, [("binding", {"a": {"max": [1]}})])
+            self.assertEqual(caught.exception.rule, "array-bound-length")
+            self.assertLess(calls["n"], 10)
+            calls["n"] = 0
+            indexed = {"type": "object", "properties": {"a": {
+                "type": "array", "minItems": 1, "maxItems": 1,
+                "items": {"type": "array", "minItems": 3000, "maxItems": 3000, "items": {"type": "number"}},
+            }}}
+            with self.assertRaises(LimitConfigError) as caught:
+                compile_limits(indexed, [("binding", {"a[0]": {"max": [1]}})])
+            self.assertEqual(caught.exception.rule, "array-bound-length")
+            self.assertLess(calls["n"], 10)
+        finally:
+            limits._Resolver.field = original
+
+    def test_a_whole_array_vector_on_untyped_items_compiles(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {},
+        }}}
+        effective = compile_limits(schema, [("binding", {"a": {"max": [1, 2]}})])
+        self.assertEqual(check({"a": [0, 1]}, effective), [])
+        self.assertEqual([item.path for item in check({"a": [3, 0]}, effective)], ["a[0]"])
+        mixed = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"type": "number"}, {"minimum": 0}], "items": False,
+        }}}
+        effective = compile_limits(mixed, [("binding", {"a": {"max": [1, 2]}})])
+        self.assertEqual([item.path for item in check({"a": [0, 4]}, effective)], ["a[1]"])
+
+    def test_a_flat_vector_needs_a_numeric_scalar_at_every_position(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+                "type": "array", "minItems": 2, "maxItems": 2,
+                "prefixItems": [{"type": "number"}, {"type": "array", "items": {"type": "number"}}],
+                "items": False,
+            },
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        numbers = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"type": "number"}, {"type": "integer"}], "items": False,
+        }}}
+        effective = compile_limits(numbers, [("binding", {"a": {"max": [1, 2]}})])
+        self.assertEqual(check({"a": [0, 1]}, effective), [])
+        self.assertTrue(check({"a": [3, 1]}, effective))
+
+    def test_a_terminal_wildcard_that_is_not_canonicalized_refuses_a_vector(self) -> None:
+        schema = {"type": "object", "properties": {"a": {
+            "type": "object",
+            "allOf": [{"type": "array", "minItems": 2, "maxItems": 2, "items": {
+                "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
+            }}],
+        }}}
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[*]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
+        # A scalar bound on the same path still compiles, as it did before the vector relaxation.
+        effective = compile_limits(schema, [("binding", {"a[*]": {"max": 1}})])
+        self.assertIn("a[*]", effective.rules)
+        self.assertEqual(effective.rules["a[*]"].max.value, 1)
+
+
+# Parent of the Tuple change. Never HEAD: a helper that loads HEAD compares the
+# working tree with itself once the change is committed.
+_PARENT_LIMITS = "ac0cb375da3fe1906e3e3c8fced5a46f749fbd27"
+
+
+def _load_head_limits():
+    """The limits engine at ``_PARENT_LIMITS``, executed from the git blob in memory."""
+    import subprocess
+    import sys
+    import types
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[4]
+    spec = f"{_PARENT_LIMITS}:MHS/sdk/src/mhs/limits.py"
+    probe = subprocess.run(["git", "-C", str(root), "cat-file", "-e", spec], capture_output=True)
+    if probe.returncode != 0:
+        raise unittest.SkipTest(
+            f"commit {_PARENT_LIMITS} is not in the object store (a shallow clone has no {spec}); "
+            "the parent limits comparison was skipped"
+        )
+    source = subprocess.check_output(["git", "-C", str(root), "show", spec])
+    name = "_mhs_limits_at_" + _PARENT_LIMITS[:12]
+    module = types.ModuleType(name)
+    module.__file__ = f"<git {spec}>"
+    sys.modules[name] = module  # Python 3.14 dataclasses look the module up while the class body runs
+    exec(compile(source, module.__file__, "exec"), module.__dict__)
+    return module
+
+
+def _bound_values(bound: Any) -> Any:
+    if bound is None:
+        return None
+    if isinstance(bound, tuple):
+        return [item.value for item in bound]
+    return bound.value
+
+
+def _rule_view(module: Any, schema: dict, rules: dict, samples: tuple) -> tuple:
+    try:
+        effective = module.compile_limits(schema, [("binding", rules)])
+    except module.LimitConfigError as exc:
+        return ("refuse", exc.rule)
+    summarized = []
+    for path in sorted(effective.rules):
+        rule = effective.rules[path]
+        summarized.append((path, _bound_values(rule.min), _bound_values(rule.max)))
+    checks = []
+    for sample in samples:
+        checks.append(tuple((item.path, item.kind) for item in module.check(sample, effective)))
+    return ("compile", tuple(summarized), tuple(checks))
+
+
+class ResolvedVectorTests(unittest.TestCase):
+    """A vector rule follows ``$ref`` and ``allOf`` to the same rule the base commit compiled.
+
+    Rows marked ``head`` must match the parent commit, including bounds and the
+    paths ``check`` reports. A whole-array vector matches the parent even when
+    a position is untyped or an array. An index path matches the parent, which
+    refuses a list on an index.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.head = _load_head_limits()
+
+    def test_a_vector_on_a_ref_or_allof_matches_the_base_commit(self) -> None:
+        number = {"$defs": {"n": {"type": "number"}, "i": {"type": "integer"}}}
+        ref_items = {"type": "object", **number, "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/n"},
+        }}}
+        allof_items = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"allOf": [{"type": "number"}]},
+        }}}
+        ref_prefix = {"type": "object", **number, "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"$ref": "#/$defs/n"}, {"$ref": "#/$defs/i"}], "items": False,
+        }}}
+        allof_prefix = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"allOf": [{"type": "number"}]}, {"allOf": [{"type": "integer"}]}],
+            "items": False,
+        }}}
+        direct = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
+        }}}
+        wrapped = {"type": "object", "properties": {"a": {"allOf": [{
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
+        }]}}}
+        inner_ref = {"type": "object", **number, "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/n"}},
+        }}}
+        mixed = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [
+                {"type": "number"},
+                {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}},
+            ],
+            "items": False,
+        }}}
+        mixed_ref = {"type": "object", "$defs": {
+            "n": {"type": "number"},
+            "arr": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}},
+        }, "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{"$ref": "#/$defs/n"}, {"$ref": "#/$defs/arr"}], "items": False,
+        }}}
+        mixed_index = {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+                "type": "array", "minItems": 2, "maxItems": 2,
+                "prefixItems": [
+                    {"type": "number"},
+                    {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "number"}},
+                ],
+                "items": False,
+            },
+        }}}
+        wildcard = {"type": "object", "properties": {"a": {
+            "type": "object",
+            "allOf": [{"type": "array", "minItems": 2, "maxItems": 2, "items": {
+                "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"},
+            }}],
+        }}}
+        vector = {"a": {"max": [1, 2]}}
+        samples = ({"a": [0, 0]}, {"a": [3, 0]})
+        index_samples = ({"a": [[0, 0]]}, {"a": [[3, 0]]})
+        # expect "head": the working tree matches the parent commit.
+        rows = (
+            ("items $ref", "head", ref_items, vector, samples),
+            ("items allOf", "head", allof_items, vector, samples),
+            ("prefixItems $ref", "head", ref_prefix, vector, samples),
+            ("prefixItems allOf", "head", allof_prefix, vector, samples),
+            ("direct items", "head", direct, vector, samples),
+            ("array wrapped in allOf", "head", wrapped, vector, samples),
+            ("scalar max on a $ref array", "head", ref_items, {"a": {"max": 1}}, samples),
+            ("wrong-length vector", "head", direct, {"a": {"max": [1]}}, samples),
+            ("terminal wildcard through allOf", "head", wildcard, {"a[*]": {"max": [1, 2]}}, index_samples),
+            ("mixed number and array", "head", mixed, vector, samples),
+            ("mixed number and array via $ref", "head", mixed_ref, vector, samples),
+            ("mixed index path", "head", mixed_index, {"a[0]": {"max": [1, 2]}}, index_samples),
+            ("index path items $ref", "head", inner_ref, {"a[0]": {"max": [1, 2]}}, index_samples),
+        )
+        for name, expect, schema, rules, payloads in rows:
+            with self.subTest(name=name):
+                current = _rule_view(limits, schema, rules, payloads)
+                self.assertEqual(expect, "head")
+                self.assertEqual(current, _rule_view(self.head, schema, rules, payloads))
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

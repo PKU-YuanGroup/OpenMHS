@@ -1,8 +1,9 @@
 """Describe the native nested pose tuples through public GymnasiumBridge hooks.
 
-The generic bridge leaves Tuple members opaque. This adapter preserves their native
-shape and adds numeric schemas and the bounds of environment.py:89-102. It never
-imports the upstream environment or changes its actions.
+The generic bridge types a Tuple element as one vector rule. This adapter keeps the
+per-coordinate limits already published for pose0 and pose1 (environment.py:89-102)
+and the prefixItems schema of each pose. It never imports the upstream environment
+or changes its actions.
 """
 
 from mhs.bridge.gymnasium import GymnasiumBridge

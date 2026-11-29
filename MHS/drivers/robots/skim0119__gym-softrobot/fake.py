@@ -6,12 +6,16 @@ Why a fake: the acceptance gate runs without the upstream stack (gymnasium, nump
 space class duck-types ``gymnasium.spaces.Box`` (the bridge reads ``low``, ``high``, ``shape`` and ``dtype``).
 
 This is not the upstream environment.  It integrates a point-mass central body with a hand-written force map, so it
-has no Cosserat rods, contacts, friction, suction or muscle dynamics.  The six-value observation keeps the upstream
-layout (three displacement values followed by three velocity values), but its numbers come from the surrogate.  The
-driver's fidelity ``gaps`` list every omission.
+has no Cosserat rods, contacts, friction, suction or muscle dynamics.  The channel indices do follow the upstream:
+``muscle_crawl_env.py:83`` writes ``command[:, [0, 1, 2, 3, 4, 7, 8]]`` into the muscle groups, and
+``muscle_simulation.py:61-66`` passes those groups to the muscle forcing; channels 5 and 6 are the suction bands
+(``muscle_crawl_env.py:84-85``).  The six-value observation keeps the upstream layout (three displacement values
+followed by three velocity values), but its numbers come from the surrogate.  The driver's fidelity ``gaps`` list
+every omission.
 
-Every numeric value in this module is fake test data, marked ``# placeholder`` where it is a constant.  None of these
-numbers is a Fact, a Limit or a citation of the upstream device.
+Gains, lengths and the observation size used here are fake test data, marked ``# placeholder`` where they are
+constants.  The muscle and suction channel indices are the upstream's and are cited next to their definitions.
+None of these numbers is a Fact or a Limit.
 """
 
 import math
@@ -40,6 +44,10 @@ DRAG = 0.8
 SUCTION_RELIEF = 0.4
 # placeholder: the surrogate reports a small positive strain energy so the info dict stays realistic.
 STRAIN_SCALE = 0.001
+# Upstream muscle channels (muscle_crawl_env.py:83), passed to the muscle forcing (muscle_simulation.py:61-66).
+MUSCLE_CHANNELS = (0, 1, 2, 3, 4, 7, 8)
+# Upstream suction bands: base is channel 5, middle is channel 6 (muscle_crawl_env.py:84-85).
+SUCTION_CHANNELS = (5, 6)
 
 
 class Box:
@@ -110,8 +118,8 @@ class _FakeSimulation:
 
     def advance(self, duration, action):
         rows = self._command_rows(action)
-        muscle = [index for index in (1, 2, 3, 4, 7, 8) if index < self.n_channels] or list(range(self.n_channels))
-        suction = [index for index in (5, 6) if index < self.n_channels]
+        muscle = [index for index in MUSCLE_CHANNELS if index < self.n_channels] or list(range(self.n_channels))
+        suction = [index for index in SUCTION_CHANNELS if index < self.n_channels]
         activations = []
         suctions = []
         for arm, row in enumerate(rows):

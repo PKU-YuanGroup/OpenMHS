@@ -1079,8 +1079,16 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         _mount(env_dir, "/env", read_only=not settings["writable_env"]),
     ]
     if settings["source_on_path"]:
-        gate_mounts.append(_mount(src, "/src", read_only=True))
+        # An editable install (`pip install -e .`) keeps the package in /src. A record that also says the upstream
+        # writes into its own installed package (writable_env) then needs that directory writable: it is the export
+        # under the simulator home, this build's own copy of the pinned commit, never the clone.
+        editable = any(" -e " in f" {command} " for command in commands)
+        gate_mounts.append(_mount(src, "/src", read_only=not (settings["writable_env"] and editable)))
         pythonpath += ":/src"
+    checkout_name = fetched.get("checkout_name")
+    if checkout_name and checkout_name != clone.name:
+        # The tree refers to its own checkout by name (../<name>/...): the same clone, read-only, under that name.
+        gate_mounts.append(_mount(clone, str(clone.parent / checkout_name), read_only=True))
     asset_items = fetched["assets"]
     asset_root = home_path / "assets" / slug
     asset_mount = container_asset_mount(fetched["asset_mount"]) if asset_items else None

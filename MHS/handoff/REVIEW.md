@@ -95,7 +95,10 @@ what changes when a project has another model review instead.
    reference is the step bounds a Gymnasium driver derives from its fake's action space: they carry no source, and
    `REFERENCE.md` prints them with `no source: action_space of the fake backend ...`. When they are placeholders, the notes
    and the fidelity `gaps` say so. An `action_space_ref` makes them `upstream_code`: it claims the fake copies the
-   upstream's space, so read the cited line, and reject it for a placeholder space.
+   upstream's space, so read the cited line, and reject it for a placeholder space. A simulator package's fake is F0
+   unless the fake integrates the upstream's own dynamics, the same step the simulator takes. A placeholder or stand-in
+   is F0 even when the class contract describes the real engine. The gate does not match words in `gaps` or `engine`
+   to decide this; `fidelity_by_backend` must say it.
 8. **Scope.** One device class per package. Other devices of the repository are named in `facts.md` or the notes. Large data
    is not exposed (`NEEDS_ARTIFACTS`).
 9. **Provenance.** `driver.lock.json` has `authored_by.kind: "model"` with a real `model_id`, `reviewed_by: null` until you

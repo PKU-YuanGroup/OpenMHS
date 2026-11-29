@@ -44,14 +44,23 @@ _NOTE_WRITABLE = "the installed environment was writable during the gate"
 _NOTE_SOURCE = "the source tree of the pinned commit is on PYTHONPATH"
 
 #: A run variable may not be, or start with, any of these. ``PYTHON`` covers ``PYTHONPATH`` and ``PYTHONHOME``.
+#: ``LD_`` has one exception, ``LD_LIBRARY_PATH``, whose value is checked apart (:data:`_LIBRARY_PATH`).
 _RUN_ENV_FORBIDDEN = (
     "PATH", "HOME", "PYTHON", "LD_", "DYLD_", "MHS_", "DOCKER_", "UV_", "PIP_",
     "MUJOCO_GL", "PYOPENGL_PLATFORM", "SDL_", "XDG_RUNTIME_DIR", "VK_", "DISPLAY",
 )
 _RUN_ENV_NAME = re.compile(
-    r"^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_)(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)"
+    r"^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH$))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)"
     r"(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)"
     r"[A-Z][A-Z0-9_]{1,63}$"
+)
+#: ``LD_LIBRARY_PATH`` names where an upstream's own native libraries are (a simulator binary that came as an asset,
+#: a library its package builds into itself): one to eight absolute directories under ``/assets`` or ``/env``,
+#: separated by ``:``. Never a system directory, a relative path, an empty entry (the current directory) or a
+#: ``.`` or ``..`` component. Matched with ``fullmatch``, so a final line feed is refused as well.
+_LIBRARY_PATH = re.compile(
+    r"^(?:/assets|/env)(?:/(?!\.{1,2}(?:[/:]|$))[A-Za-z0-9._+-]+)*"
+    r"(?::(?:/assets|/env)(?:/(?!\.{1,2}(?:[/:]|$))[A-Za-z0-9._+-]+)*){0,7}$"
 )
 #: Printable ASCII, spaces allowed, ``$`` and backtick excluded. No tab, newline or other whitespace.
 _RUN_ENV_VALUE = re.compile(r"^[ -#%-_a-~]{0,256}$")
@@ -158,6 +167,10 @@ def container_asset_mount(value: str | None) -> str:
     return value
 
 
+#: ``environment.checkout_name``: one directory name, never a path.
+_CHECKOUT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
 def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
     """Everything the planner needs to start the recorded run.
 
@@ -165,6 +178,7 @@ def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
     fetch settings (``graphics``, ``lfs``, ``assets``, ``asset_mount``, ``run_env``, and ``upstream.repo_url``).
     A field that is present wins, including a false boolean. Otherwise the ``notes`` phrases of records written
     before the fields existed supply the first three. ``build_env`` and the fetch fields have no notes form.
+    ``checkout_name`` is the name the tree uses for its own checkout, or ``None``.
     An absent fetch field is ``None`` (``graphics``, ``lfs``, ``asset_mount``, ``repo_url``) or an empty
     collection (``assets``, ``run_env``, ``build_env``). This does not decide validity; :func:`check_record` does.
     """
@@ -192,6 +206,7 @@ def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
         asset_mount = None
     run_env = _run_env_settings(environment)
     repo = _upstream(lock).get("repo_url")
+    checkout = environment.get("checkout_name")
     return {
         "display": display if display == "xvfb" else None,
         "writable_env": writable,
@@ -203,6 +218,7 @@ def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
         "asset_mount": asset_mount,
         "run_env": run_env,
         "repo_url": repo if isinstance(repo, str) else None,
+        "checkout_name": checkout if isinstance(checkout, str) and _CHECKOUT_NAME.match(checkout) else None,
     }
 
 
@@ -377,6 +393,11 @@ def _check_run_env(environment: Mapping[str, Any], problems: list[str]) -> None:
             problems.append(
                 f"environment.run_env {key} must be at most 256 printable ASCII characters, "
                 "with no '$', backtick or whitespace other than a space"
+            )
+        elif key == "LD_LIBRARY_PATH" and not _LIBRARY_PATH.fullmatch(value):
+            problems.append(
+                "environment.run_env LD_LIBRARY_PATH must be one to eight absolute directories under /assets or "
+                "/env, separated by ':' (no system directory, no relative or empty entry, no '.' or '..' component)"
             )
 
 

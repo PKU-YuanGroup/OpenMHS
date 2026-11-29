@@ -35,6 +35,8 @@ Exit codes are the CLI table. 2 is usage: a bad flag, an unknown package, or a r
 | gate | `--network none`, read-only | `/env/bin/python -m mhs.driver check <package> --root <tree> --backend sim --json --no-report` |
 | serve | `--network none`, read-only, and `-i` | `/env/bin/python -m mhs serve <package> --backend sim --stdio --state-dir /state` |
 
+A record with `checkout_name` gets the clone mounted a second time, read-only, as a sibling directory with that name, for an upstream whose files refer to their own checkout directory by name.
+
 The export never runs git-lfs's smudge filter: `git archive` is called with the filter switched off, so every host exports the pointer files of the commit, and only a record with `lfs` gets them replaced. Without that the export held object contents on a host with git-lfs and the objects, pointer files on any other, and a missing object made the filter download into the clone.
 
 `serve --mcp` passes `--mcp` in place of `--stdio`. Nothing listens on a network port. The serve command never includes `--allow-hardware`, `--arm`, `-p` or `--publish`.
@@ -53,7 +55,7 @@ The gate and `serve` mount the OpenMHS tree read-only at its own absolute path, 
 
 `serve` also mounts the state directory read-write at `/state`. `--state-dir DIR` overrides the default. `--site-limits FILE` is mounted read-only at that file's own path and passed to the endpoint. `--cpus` defaults to 2 and `--memory` to `2500m`.
 
-When the record has `assets`, the gate and `serve` also mount `<home>/assets/<slug>` read-only. The mount point is `environment.asset_mount`, or `/assets` when that field is absent. A path that starts with `~/` is under `/tmp`, because those containers run with `HOME=/tmp`: `~/.cache/foo` is `/tmp/.cache/foo`. The install container does not get this mount, and it does not get `run_env`.
+When the record has `assets`, the gate and `serve` also mount `<home>/assets/<slug>` read-only. The mount point is `environment.asset_mount`, or `/assets` when that field is absent. A path that starts with `~/` is under `/tmp`, because those containers run with `HOME=/tmp`: `~/.cache/foo` is `/tmp/.cache/foo`. The install container does not get this mount, and it does not get `run_env`. A `run_env` name may not start with `LD_`, with one exception: `LD_LIBRARY_PATH`, whose value is a list of one to eight absolute directories under `/assets` or `/env` separated by `:` (no `.` or `..` component, no empty entry), for an upstream that loads a native library it downloads or builds into its own package (mujoco-py and MuJoCo 2.1's `libmujoco210.so`).
 
 ## The image
 

@@ -74,6 +74,11 @@
             }
           }
         },
+        "checkout_name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
+          "description": "The directory name the upstream tree uses for its own checkout, when its files refer to it (a model whose mesh paths are ../<name>/...). The gate and serve containers mount the clone read-only a second time, as a sibling directory with this name, so such a path resolves whatever the clone's directory is called and on a case-sensitive file system."
+        },
         "asset_mount": {
           "type": "string",
           "pattern": "^/assets(?:/(?:[A-Za-z0-9][A-Za-z0-9._+-]*|\\.[A-Za-z0-9][A-Za-z0-9._+-]*))*$|^~/(?:[A-Za-z0-9][A-Za-z0-9._+-]*|\\.[A-Za-z0-9][A-Za-z0-9._+-]*)(?:/(?:[A-Za-z0-9][A-Za-z0-9._+-]*|\\.[A-Za-z0-9][A-Za-z0-9._+-]*))*$",
@@ -81,17 +86,24 @@
         },
         "run_env": {
           "type": "object",
-          "description": "Variables set in the gate and serve containers, not in the install container, for an upstream that finds its files through a variable. At most 16. A name matches ^[A-Z][A-Z0-9_]{1,63}$ and is not, and does not start with, PATH, HOME, PYTHON, LD_, DYLD_, MHS_, DOCKER_, UV_, PIP_, MUJOCO_GL, PYOPENGL_PLATFORM, SDL_, XDG_RUNTIME_DIR, VK_ or DISPLAY. A value is at most 256 printable ASCII characters, may contain spaces, and contains no $, backtick or other whitespace. Passed as -e NAME=VALUE arguments, never through a shell.",
+          "description": "Variables set in the gate and serve containers, not in the install container, for an upstream that finds its files through a variable. At most 16. A name matches ^[A-Z][A-Z0-9_]{1,63}$ and is not, and does not start with, PATH, HOME, PYTHON, LD_ (except LD_LIBRARY_PATH, whose value is a list of directories under /assets or /env), DYLD_, MHS_, DOCKER_, UV_, PIP_, MUJOCO_GL, PYOPENGL_PLATFORM, SDL_, XDG_RUNTIME_DIR, VK_ or DISPLAY. A value is at most 256 printable ASCII characters, may contain spaces, and contains no $, backtick or other whitespace. Passed as -e NAME=VALUE arguments, never through a shell.",
           "maxProperties": 16,
           "additionalProperties": false,
           "propertyNames": {
-            "pattern": "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_)(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}$"
+            "pattern": "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH(?![\\s\\S])))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}(?![\\s\\S])"
+          },
+          "properties": {
+            "LD_LIBRARY_PATH": {
+              "type": "string",
+              "pattern": "^(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|(?![\\s\\S])))[A-Za-z0-9._+-]+)*(?::(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|(?![\\s\\S])))[A-Za-z0-9._+-]+)*){0,7}(?![\\s\\S])",
+              "description": "Where the upstream's own native libraries are: one to eight absolute directories under /assets or /env, separated by ':'. Never a system directory, a relative path, an empty entry (the current directory) or a '.' or '..' component."
+            }
           },
           "patternProperties": {
-            "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_)(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}$": {
+            "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH(?![\\s\\S])))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}(?![\\s\\S])": {
               "type": "string",
               "maxLength": 256,
-              "pattern": "^[ -#%-_a-~]*$"
+              "pattern": "^[ -#%-_a-~]*(?![\\s\\S])"
             }
           }
         }

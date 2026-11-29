@@ -15,12 +15,36 @@ space's ``low``/``high`` as per-element limits, ``Dict`` maps to named fields
 (a ``Discrete`` field is an integer, a ``Box`` field a number array, a
 nested ``Dict`` an object bounded member by member, a ``Tuple`` field an
 array of its items), ``MultiDiscrete``/``MultiBinary`` are
-``{"values": [ints]}`` and ``Tuple`` is ``{"items": [..]}``.  The elements of
-a ``Tuple`` (top level or inside a ``Dict``) get structure but no limits: a
-simulation-only residual.  :meth:`GymnasiumBridge.capabilities` publishes the
-derived input schema and limits; :meth:`call` enforces them itself too
-(structure, then limits -> ``MHS.SAFETY.ENVELOPE_VIOLATION``, then the rest of
-the schema) before any ``env.step``.
+``{"values": [ints]}`` and ``Tuple`` is ``{"items": [..]}``.  Every element of
+a ``Tuple``, at the top level or inside a ``Dict``, and a ``Tuple`` nested
+inside one, is described from its subspace to the same depth as a nested
+``Dict`` when every such element can be given a per-position schema and a
+limit.  Elements that share one schema use that schema as ``items`` with
+``minItems`` equal to ``maxItems``.  Elements whose schemas differ use
+``prefixItems`` and ``items: false``.  A ``Discrete`` element is an integer
+in its range, a ``Box`` a number array of its length, and ``MultiDiscrete``
+and ``MultiBinary`` integer arrays.  A nested ``Dict`` is an object bounded
+member by member.  A uniform ``Box`` or ``MultiDiscrete`` on an indexed path
+is one scalar bound on that path.  A non-uniform one is one scalar bound per
+element, at most ``_MAX_INDEXED_ELEMENTS`` elements.  A vector whose path
+ends in a name stays one list.  When any element, at any depth and also under
+a ``Dict``, is a space this bridge cannot describe that way (an unknown
+space, a container past the depth limit, or a non-uniform indexed vector
+longer than the cap), the whole action uses the schema, the limits and the
+conversion of an undescribed ``Tuple``: a fixed-length array and no
+per-position limit.  A Dict key under a described Tuple whose limit path
+would exceed the compiler's path length is aliased, counting the indexed
+prefix.  :meth:`GymnasiumBridge.capabilities` publishes the derived input
+schema and limits; :meth:`call` enforces them itself too (a non-finite
+Python ``float`` is ``MHS.PROTOCOL.PARSE_ERROR``, then structure, then
+limits -> ``MHS.SAFETY.ENVELOPE_VIOLATION``, then the rest of the schema)
+before any ``env.step``.  The coverage walk reports a Tuple array as one
+numeric leaf, and a per-position rule does not cover that leaf.  An untyped
+Tuple array is not a numeric leaf, so the strict input gate admits it.  With
+the typed schema, a device of risk class R1 or higher in hybrid mode is
+refused with ``MHS.SAFETY.LIMITS_UNSET``.  That refusal fails closed.  The
+six Tuple packages in this tree are R0 simulations, so the gate does not
+apply to them.
 
 The derived limits say where the space came from.  A space of an environment
 the bridge built itself (``gym.make(env_id)``, the ``env_spec`` factory) is
@@ -78,9 +102,18 @@ from mhs.bridge.dm_env_adapter import is_timestep_like
 __all__ = ["GymnasiumBridge", "main"]
 
 _FLOAT_MAX = sys.float_info.max
-# Dict spaces nest at most this deep in the derived schema and limits; a
-# deeper Dict member is refused by the schema (``{"not": {}}``).
+# Dict and Tuple spaces nest at most this deep in the derived schema and
+# limits.  A deeper Dict is refused by the schema (``{"not": {}}``).  A deeper
+# container inside a Tuple makes the whole action an undescribed Tuple.
 _MAX_SPACE_DEPTH = 8
+# One non-uniform Box or MultiDiscrete on an indexed path publishes one scalar
+# rule per element.  A two-index path is its own sentence in the MCP tool
+# description.  The limits compiler accepts at least 128 such rules.  The
+# gate's owned tool budget is 2048 bytes (G8.TOOL_SIZE).  On the MANO step
+# tool, the tightest shipped case because the joint bounds are long radian
+# literals, 8 per-element rules fit (owned size 2000) and 9 do not (2063).
+# A longer row is not described: the whole action is an undescribed Tuple.
+_MAX_INDEXED_ELEMENTS = 8
 # Effectful world calls. A direct caller is refused these after the e-stop
 # latch engages. Reads (``read``, state, snapshot) stay available.
 _EFFECT_CALLS = frozenset({
@@ -91,21 +124,64 @@ _EFFECT_CALLS = frozenset({
 })
 
 
-def _dict_items(space: Any) -> list[tuple[str, str, Any]]:
+def _trailing_len(space: Any, depth: int, prefix: str) -> int:
+    """Characters a limit path appends after ``prefix`` for ``space``.
+
+    ``depth`` is the depth at which the limit walk visits ``space``. A
+    container at the depth limit adds nothing, because that walk emits no rule.
+    """
+    kind = _space_kind(space)
+    if kind == "tuple" and depth < _MAX_SPACE_DEPTH:
+        extra = 0
+        for index, child in enumerate(space.spaces):
+            segment = f"[{index}]"
+            extra = max(extra, len(segment) + _trailing_len(child, depth + 1, prefix + segment))
+        return extra
+    if kind == "dict" and depth < _MAX_SPACE_DEPTH:
+        extra = 0
+        for alias, _native_key, child in _dict_items(space, prefix, depth + 1):
+            segment = "." + alias
+            extra = max(extra, len(segment) + _trailing_len(child, depth + 1, prefix + segment))
+        return extra
+    if prefix.endswith("]") and kind in ("box", "multidiscrete"):
+        # A non-uniform vector on an indexed path publishes one rule per element: ``<prefix>[<element>]``.
+        form, lows, _highs = _indexed_vector_form(space)
+        if form == "elements":
+            return len(f"[{len(lows) - 1}]")
+    return 0
+
+
+def _dict_items(space: Any, prefix: str = "action", member_depth: int = 0, *,
+                legacy: bool = False) -> list[tuple[str, str, Any]]:
     """Map native string keys to distinct limit-path names without changing native calls.
 
-    Existing identifier keys are retained. Other keys receive short numbered
-    aliases in sorted native-key order; identifiers already present in the
-    native Dict reserve their spelling. Descriptions disclose the mapping.
+    An identifier key is kept when every limit path under it fits the compiler's
+    path limit. Any other key, including an identifier whose path would be
+    longer than that limit, receives a short numbered alias in sorted
+    native-key order. Identifiers already present in the native Dict reserve
+    their spelling. Descriptions disclose the mapping. ``legacy`` keeps every
+    identifier, which is how an undescribed Tuple action is published.
     """
     spaces = space.spaces
     if any(not isinstance(key, str) for key in spaces):
         raise make_mhs_error("MHS.ADAPTER.MANIFEST_INVALID", "Gym Dict action keys must be strings",
                              {"retryable": False})
+
     def ordinary(key: str) -> bool:
         return bool(key) and key.isascii() and (key[0].isalpha() or key[0] == "_") and all(
             char.isalnum() or char == "_" for char in key)
-    aliases = {key: key for key in spaces if ordinary(key)}
+
+    def fits(key: str, sub: Any) -> bool:
+        # A Tuple-free Dict keeps an identifier verbatim, however long the path
+        # is. Under a Tuple the indexed prefix already consumes part of the
+        # compiler's path limit, and a Tuple inside this subspace does too.
+        # An undescribed Tuple action keeps every identifier, as main does.
+        if legacy or ("[" not in prefix and not _contains_tuple(sub)):
+            return True
+        extra = _trailing_len(sub, member_depth, f"{prefix}.{key}")
+        return len(prefix) + 1 + len(key) + extra <= _limits._PATH_MAX
+
+    aliases = {key: key for key, sub in spaces.items() if ordinary(key) and fits(key, sub)}
     reserved = set(aliases.values())
     number = 0
     for key in sorted(key for key in spaces if key not in aliases):
@@ -116,6 +192,42 @@ def _dict_items(space: Any) -> list[tuple[str, str, Any]]:
         reserved.add(alias)
         number += 1
     return [(aliases[key], key, sub) for key, sub in spaces.items()]
+
+
+def _contains_tuple(space: Any, depth: int = 0) -> bool:
+    """True when ``space`` is a Tuple or contains one, within a depth guard."""
+    if depth > _limits._MAX_DEPTH:
+        return False
+    kind = _space_kind(space)
+    if kind == "tuple":
+        return True
+    if kind == "dict":
+        return any(_contains_tuple(child, depth + 1) for child in space.spaces.values())
+    return False
+
+
+def _non_finite_path(value: Any, prefix: str = "") -> str | None:
+    """The first plain Python ``float`` in ``value`` that is NaN or an infinity.
+
+    The walk uses exact ``dict``, ``list`` and ``tuple`` only. It never reads
+    an attribute of the input, so a mapping whose attributes raise cannot
+    abort the check.
+    """
+    if type(value) is float:
+        return (prefix or "$") if not math.isfinite(value) else None
+    if type(value) is dict:
+        for key, item in value.items():
+            found = _non_finite_path(item, f"{prefix}.{key}" if prefix else str(key))
+            if found is not None:
+                return found
+        return None
+    if type(value) is list or type(value) is tuple:
+        for index, item in enumerate(value):
+            found = _non_finite_path(item, f"{prefix}[{index}]")
+            if found is not None:
+                return found
+        return None
+    return None
 
 
 def _space_kind_by_name(name: str, space: Any) -> str | None:
@@ -205,6 +317,116 @@ def _box_count(space: Any) -> int:
             count *= item
         return count
     return len(_flat(space.low))
+
+
+def _tuple_array_schema(elements: list[dict[str, Any]]) -> dict[str, Any]:
+    """JSON Schema for a fixed-length ``Tuple``.
+
+    Elements that publish the same schema share ``items``.  Elements that
+    differ use ``prefixItems`` with ``items: false`` (JSON Schema 2020-12).
+    ``minItems`` and ``maxItems`` are set in both forms so a consumer can see
+    the length without reading ``prefixItems``.
+    """
+
+    count = len(elements)
+    schema: dict[str, Any] = {"type": "array", "minItems": count, "maxItems": count}
+    if not elements or all(item == elements[0] for item in elements):
+        schema["items"] = elements[0] if elements else False
+        return schema
+    schema["prefixItems"] = elements
+    schema["items"] = False
+    return schema
+
+
+def _indexed_vector_form(space: Any) -> tuple[str, list[Any], list[Any]]:
+    """How an indexed ``Box`` or ``MultiDiscrete`` publishes its bounds.
+
+    ``("none", [], [])`` publishes no rule. ``("scalar", [low], [high])``
+    publishes one scalar on the array path. ``("elements", lows, highs)``
+    publishes one scalar per element. A named path does not use this form:
+    it keeps one list.
+    """
+
+    kind = _space_kind(space)
+    if kind == "box":
+        lows, highs = _box_bounds(space)
+        if all(value == -_FLOAT_MAX for value in lows) and all(value == _FLOAT_MAX for value in highs):
+            return ("none", [], [])
+        if len(lows) != _box_count(space) or len(highs) != len(lows):
+            if not lows or not highs:
+                return ("none", [], [])
+            return ("scalar", [max(lows)], [min(highs)])
+    elif kind == "multidiscrete":
+        lows, highs = _multidiscrete_range(space)
+        if not lows:
+            return ("none", [], [])
+    else:
+        return ("none", [], [])
+    if not lows:
+        return ("none", [], [])
+    if all(value == lows[0] for value in lows) and all(value == highs[0] for value in highs):
+        return ("scalar", [lows[0]], [highs[0]])
+    return ("elements", list(lows), list(highs))
+
+
+def _position_describable(space: Any, depth: int, *, indexed: bool) -> bool:
+    """Whether one Tuple position can be given a per-position schema and limits.
+
+    ``depth`` is the depth :meth:`GymnasiumBridge._field_schema` would use for
+    ``space``. ``indexed`` is true when the limit path of this space ends in
+    an index.
+    """
+
+    kind = _space_kind(space)
+    if kind is None:
+        return False
+    if kind in ("discrete", "multibinary"):
+        return True
+    if kind in ("box", "multidiscrete"):
+        if not indexed:
+            return True
+        form, lows, _highs = _indexed_vector_form(space)
+        return form != "elements" or len(lows) <= _MAX_INDEXED_ELEMENTS
+    if kind == "tuple":
+        if depth >= _MAX_SPACE_DEPTH:
+            return False
+        return all(_position_describable(child, depth + 1, indexed=True) for child in space.spaces)
+    if kind == "dict":
+        if depth >= _MAX_SPACE_DEPTH:
+            return False
+        return all(_position_describable(child, depth + 1, indexed=False) for child in space.spaces.values())
+    return False
+
+
+def _dict_needs_main(space: Any, depth: int) -> bool:
+    """True when a Dict member at ``depth`` holds a Tuple this bridge cannot describe."""
+
+    if depth >= _MAX_SPACE_DEPTH:
+        return False
+    for child in space.spaces.values():
+        kind = _space_kind(child)
+        if kind == "tuple" and not _position_describable(child, depth, indexed=False):
+            return True
+        if kind == "dict" and _dict_needs_main(child, depth + 1):
+            return True
+    return False
+
+
+def _needs_main_publication(space: Any) -> bool:
+    """True when the whole action is published as an undescribed Tuple.
+
+    A top-level Tuple describes its elements at depth 0. A Tuple that is a
+    Dict member is described at that member's depth. Either one that cannot
+    be described position by position takes the whole action with it,
+    including Dict siblings.
+    """
+
+    kind = _space_kind(space)
+    if kind == "tuple":
+        return any(not _position_describable(child, 0, indexed=True) for child in space.spaces)
+    if kind == "dict":
+        return _dict_needs_main(space, 0)
+    return False
 
 
 def _owns_native(method):
@@ -1025,17 +1247,27 @@ class GymnasiumBridge(Bridge):
     def observation_space(self) -> Any:
         return getattr(self._ensure_env(), "observation_space", None)
 
-    def _field_schema(self, space: Any, depth: int = 0) -> dict[str, Any]:
+    def _field_schema(self, space: Any, depth: int = 0, prefix: str = "",
+                      *, refuse_unknown: bool = False, legacy: bool = False) -> dict[str, Any]:
         kind = _space_kind(space)
         if kind == "dict":
             if depth >= _MAX_SPACE_DEPTH:
                 return {"not": {}}   # too deep to bound member by member: refuse, never pass unbounded
-            properties = self._dict_properties(space, depth + 1)
+            properties = self._dict_properties(space, depth + 1, prefix, legacy=legacy)
             return {"type": "object", "properties": properties, "required": sorted(properties),
                     "additionalProperties": False}
         if kind == "tuple":
-            count = len(space.spaces)
-            return {"type": "array", "minItems": count, "maxItems": count}
+            if legacy:
+                count = len(space.spaces)
+                return {"type": "array", "minItems": count, "maxItems": count}
+            if depth >= _MAX_SPACE_DEPTH:
+                return {"not": {}}   # same depth limit as a Dict: refuse, never pass the element unbounded
+            # Only a Tuple element the bridge does not know is ``{"not": {}}``.
+            # A described action never reaches that element: an unknown space
+            # publishes the whole action as an undescribed Tuple instead.
+            elements = [self._field_schema(sub, depth + 1, f"{prefix}[{index}]", refuse_unknown=True)
+                        for index, sub in enumerate(space.spaces)]
+            return _tuple_array_schema(elements)
         if kind == "discrete":
             low, high = _discrete_range(space)
             return {"type": "integer", "minimum": low, "maximum": high}
@@ -1054,23 +1286,51 @@ class GymnasiumBridge(Bridge):
             count = int(_box_count(space) or space.n)
             return {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1},
                     "minItems": count, "maxItems": count}
-        return {}
+        if legacy:
+            return {}
+        return {"not": {}} if refuse_unknown else {}
 
-    def _dict_properties(self, space: Any, depth: int = 0) -> dict[str, Any]:
+    def _dict_properties(self, space: Any, depth: int = 0, prefix: str = "action", *,
+                         legacy: bool = False) -> dict[str, Any]:
         properties = {}
-        for alias, native_key, sub in _dict_items(space):
-            field = self._field_schema(sub, depth)
+        for alias, native_key, sub in _dict_items(space, prefix, depth, legacy=legacy):
+            field = self._field_schema(sub, depth, f"{prefix}.{alias}", legacy=legacy)
             if alias != native_key:
                 field = dict(field)
                 field["description"] = "Native action key: " + json.dumps(native_key, ensure_ascii=True) + "."
             properties[alias] = field
         return properties
 
+    def _main_action_schema(self) -> dict[str, Any]:
+        """The action schema of an undescribed Tuple, including its Dict siblings."""
+
+        space = self.action_space
+        kind = _space_kind(space)
+        if kind == "discrete":
+            low, high = _discrete_range(space)
+            properties = {"index": {"type": "integer", "minimum": low, "maximum": high}}
+            return {"type": "object", "properties": properties, "required": ["index"], "additionalProperties": False}
+        if kind in ("box", "multidiscrete", "multibinary"):
+            return {"type": "object", "properties": {"values": self._field_schema(space, legacy=True)},
+                    "required": ["values"], "additionalProperties": False}
+        if kind == "dict":
+            properties = self._dict_properties(space, legacy=True)
+            return {"type": "object", "properties": properties, "required": sorted(properties),
+                    "additionalProperties": False}
+        if kind == "tuple":
+            count = len(space.spaces)
+            return {"type": "object", "properties": {
+                "items": {"type": "array", "minItems": count, "maxItems": count},
+            }, "required": ["items"], "additionalProperties": False}
+        return {"type": "object", "properties": {}, "additionalProperties": True}
+
     @_owns_native
     def action_schema(self) -> dict[str, Any]:
         """The JSON schema of the ``action`` object derived from the action space."""
 
         space = self.action_space
+        if _needs_main_publication(space):
+            return self._main_action_schema()
         kind = _space_kind(space)
         if kind == "discrete":
             low, high = _discrete_range(space)
@@ -1084,8 +1344,10 @@ class GymnasiumBridge(Bridge):
             return {"type": "object", "properties": properties, "required": sorted(properties),
                     "additionalProperties": False}
         if kind == "tuple":
-            return {"type": "object", "properties": {"items": {"type": "array", "minItems": len(space.spaces),
-                                                               "maxItems": len(space.spaces)}},
+            # Top-level elements start at depth 0, the same slot a Dict member uses.
+            elements = [self._field_schema(sub, 0, f"action.items[{index}]", refuse_unknown=True)
+                        for index, sub in enumerate(space.spaces)]
+            return {"type": "object", "properties": {"items": _tuple_array_schema(elements)},
                     "required": ["items"], "additionalProperties": False}
         return {"type": "object", "properties": {}, "additionalProperties": True}
 
@@ -1101,6 +1363,63 @@ class GymnasiumBridge(Bridge):
         origin = self._env_origin or f"the {name} object passed to the bridge"
         return {"ref": f"action_space of {origin}"[:500]}
 
+    def _leaf_rule(self, sub: Any, provenance: dict[str, str]) -> dict[str, Any] | None:
+        """One limit for a leaf space. A ``Box`` or ``MultiDiscrete`` is a list."""
+
+        sub_kind = _space_kind(sub)
+        if sub_kind == "discrete":
+            low, high = _discrete_range(sub)
+            return {"min": low, "max": high, **provenance}
+        if sub_kind == "box":
+            lows, highs = _box_bounds(sub)
+            if all(value == -_FLOAT_MAX for value in lows) and all(value == _FLOAT_MAX for value in highs):
+                return None
+            if len(lows) != _box_count(sub) or len(highs) != len(lows):
+                # low/high do not flatten to one bound per element: bound every
+                # element by the tightest pair (never leave the action unbounded)
+                return {"min": max(lows), "max": min(highs), **provenance}
+            return {"min": lows, "max": highs, **provenance}
+        if sub_kind == "multidiscrete":
+            lows, highs = _multidiscrete_range(sub)
+            if not lows:
+                return None
+            return {"min": lows, "max": highs, **provenance}
+        if sub_kind == "multibinary":
+            return {"min": 0, "max": 1, **provenance}
+        return None
+
+    def _main_action_limits(self) -> dict[str, Any]:
+        """Limits of an undescribed Tuple action: no per-position Tuple rule.
+
+        Dict siblings stay bounded. The walk does not enter a Tuple.
+        """
+
+        space = self.action_space
+        kind = _space_kind(space)
+        provenance = self._space_provenance()
+        out: dict[str, Any] = {}
+        if kind == "discrete":
+            rule = self._leaf_rule(space, provenance)
+            if rule:
+                out["action.index"] = rule
+        elif kind in ("box", "multidiscrete", "multibinary"):
+            rule = self._leaf_rule(space, provenance)
+            if rule:
+                out["action.values"] = rule
+        elif kind == "dict":
+            def members(prefix: str, dict_space: Any, depth: int) -> None:
+                for alias, _native_key, sub in _dict_items(dict_space, legacy=True):
+                    path = f"{prefix}.{alias}"
+                    if _space_kind(sub) == "dict" and depth < _MAX_SPACE_DEPTH:
+                        members(path, sub, depth + 1)
+                        continue
+                    rule = self._leaf_rule(sub, provenance)
+                    if rule:
+                        out[path] = rule
+
+            members("action", space, 0)
+        return out
+
     @_owns_native
     def action_limits(self) -> dict[str, Any]:
         """Limits derived from the action space (``action.values`` per element, ``action.index``).
@@ -1108,58 +1427,62 @@ class GymnasiumBridge(Bridge):
         ``values`` is the flattened action, so a ``Box`` of any shape gets its
         bounds per element (row-major, as ``low``/``high`` flatten);
         ``MultiDiscrete`` elements are bounded by ``start .. start + nvec - 1``
-        and ``MultiBinary`` elements by ``0 .. 1``.  Every rule carries the
-        provenance of the space (module docstring).
+        and ``MultiBinary`` elements by ``0 .. 1``.  A ``Tuple`` element is
+        addressed like a member of a ``Dict`` field (``action.items[i]``,
+        ``action.<field>[i]``, and the same again inside a nested ``Tuple`` or
+        ``Dict``).  On an indexed path a uniform ``Box`` or ``MultiDiscrete``
+        is a scalar rule (the parent compiler broadcasts it).  A non-uniform
+        one is one scalar rule per element, at most ``_MAX_INDEXED_ELEMENTS``.
+        A vector whose path ends in a name keeps the list.  ``MultiBinary`` is
+        a scalar rule, ``0 .. 1``, broadcast over the array.  A container at
+        the depth limit emits no rule.  An action that cannot be described
+        this way emits the limits of an undescribed Tuple.  Every rule carries
+        the provenance of the space (module docstring).
         """
 
         space = self.action_space
+        if _needs_main_publication(space):
+            return self._main_action_limits()
         kind = _space_kind(space)
         provenance = self._space_provenance()
-
-        def rule_for(sub: Any) -> dict[str, Any] | None:
-            sub_kind = _space_kind(sub)
-            if sub_kind == "discrete":
-                low, high = _discrete_range(sub)
-                return {"min": low, "max": high, **provenance}
-            if sub_kind == "box":
-                lows, highs = _box_bounds(sub)
-                if all(value == -_FLOAT_MAX for value in lows) and all(value == _FLOAT_MAX for value in highs):
-                    return None
-                if len(lows) != _box_count(sub) or len(highs) != len(lows):
-                    # low/high do not flatten to one bound per element: bound every
-                    # element by the tightest pair (never leave the action unbounded)
-                    return {"min": max(lows), "max": min(highs), **provenance}
-                return {"min": lows, "max": highs, **provenance}
-            if sub_kind == "multidiscrete":
-                lows, highs = _multidiscrete_range(sub)
-                if not lows:
-                    return None
-                return {"min": lows, "max": highs, **provenance}
-            if sub_kind == "multibinary":
-                return {"min": 0, "max": 1, **provenance}
-            return None
-
         out: dict[str, Any] = {}
+
+        def place(prefix: str, sub: Any, depth: int) -> None:
+            sub_kind = _space_kind(sub)
+            if sub_kind == "dict" and depth < _MAX_SPACE_DEPTH:
+                for alias, _native_key, child in _dict_items(sub, prefix, depth + 1):
+                    place(f"{prefix}.{alias}", child, depth + 1)
+                return
+            if sub_kind == "tuple" and depth < _MAX_SPACE_DEPTH:
+                for index, child in enumerate(sub.spaces):
+                    place(f"{prefix}[{index}]", child, depth + 1)
+                return
+            if prefix.endswith("]") and sub_kind in ("box", "multidiscrete"):
+                form, lows, highs = _indexed_vector_form(sub)
+                if form == "scalar":
+                    out[prefix] = {"min": lows[0], "max": highs[0], **provenance}
+                elif form == "elements":
+                    for index, (low, high) in enumerate(zip(lows, highs)):
+                        out[f"{prefix}[{index}]"] = {"min": low, "max": high, **provenance}
+                return
+            rule = self._leaf_rule(sub, provenance)
+            if rule:
+                out[prefix] = rule
+
         if kind == "discrete":
-            rule = rule_for(space)
+            rule = self._leaf_rule(space, provenance)
             if rule:
                 out["action.index"] = rule
         elif kind in ("box", "multidiscrete", "multibinary"):
-            rule = rule_for(space)
+            rule = self._leaf_rule(space, provenance)
             if rule:
                 out["action.values"] = rule
         elif kind == "dict":
-            def members(prefix: str, dict_space: Any, depth: int) -> None:
-                for alias, _native_key, sub in _dict_items(dict_space):
-                    path = f"{prefix}.{alias}"
-                    if _space_kind(sub) == "dict" and depth < _MAX_SPACE_DEPTH:
-                        members(path, sub, depth + 1)   # a nested Dict: bound its members
-                        continue
-                    rule = rule_for(sub)
-                    if rule:
-                        out[path] = rule
-
-            members("action", space, 0)
+            for alias, _native_key, sub in _dict_items(space):
+                place(f"action.{alias}", sub, 0)
+        elif kind == "tuple":
+            for index, sub in enumerate(space.spaces):
+                place(f"action.items[{index}]", sub, 0)
         return out
 
     @_owns_native
@@ -1185,6 +1508,10 @@ class GymnasiumBridge(Bridge):
             schema["properties"]["action"]["description"] = (
                 f"Action held for each opaque control call of {d} physics ticks; repeated ticks/{d} times.")
             schema["required"] = ["ticks", "action"]
+        elif _space_kind(self.action_space) is not None:
+            # A recognised action is not optional. The driver manifest already
+            # says so; a direct call has to refuse a missing action the same way.
+            schema["required"] = ["action"]
         return schema
 
     def _compiled_step_limits(self) -> _limits.EffectiveLimits:
@@ -1222,16 +1549,33 @@ class GymnasiumBridge(Bridge):
             return {}
         return self._observation_json(self._last_observation, self.observation_space)
 
-    def _native_field(self, value: Any, space: Any) -> Any:
+    def _main_native_field(self, value: Any, space: Any) -> Any:
+        """Convert one field the way an undescribed Tuple action is converted."""
+
         kind = _space_kind(space)
         if kind == "discrete":
             return int(value)
         if kind in ("box", "multidiscrete", "multibinary"):
             return self._native_array(value, space)
         if kind == "dict" and isinstance(value, Mapping):
-            return {key: self._native_field(value[alias], sub) for alias, key, sub in _dict_items(space)}
+            return {key: self._main_native_field(value[alias], sub)
+                    for alias, key, sub in _dict_items(space, legacy=True)}
         if kind == "tuple" and isinstance(value, (list, tuple)):
-            return tuple(self._native_field(item, sub) for item, sub in zip(value, space.spaces))
+            return tuple(self._main_native_field(item, sub) for item, sub in zip(value, space.spaces))
+        return value
+
+    def _native_field(self, value: Any, space: Any, prefix: str = "", depth: int = 0) -> Any:
+        kind = _space_kind(space)
+        if kind == "discrete":
+            return int(value)
+        if kind in ("box", "multidiscrete", "multibinary"):
+            return self._native_array(value, space)
+        if kind == "dict" and isinstance(value, Mapping):
+            return {key: self._native_field(value[alias], sub, f"{prefix}.{alias}", depth + 1)
+                    for alias, key, sub in _dict_items(space, prefix, depth + 1)}
+        if kind == "tuple" and isinstance(value, (list, tuple)):
+            return tuple(self._native_field(item, sub, f"{prefix}[{index}]", depth + 1)
+                         for index, (item, sub) in enumerate(zip(value, space.spaces)))
         return value
 
     @staticmethod
@@ -1247,14 +1591,23 @@ class GymnasiumBridge(Bridge):
     def _native_action(self, action: Any) -> Any:
         space = self.action_space
         kind = _space_kind(space)
+        main = _needs_main_publication(space)
         if kind == "discrete":
             return int(action["index"])
         if kind in ("box", "multidiscrete", "multibinary"):
             return self._native_array(action["values"], space)
+        if kind == "dict" and main:
+            return {key: self._main_native_field(action[alias], sub)
+                    for alias, key, sub in _dict_items(space, legacy=True)}
         if kind == "dict":
-            return {key: self._native_field(action[alias], sub) for alias, key, sub in _dict_items(space)}
+            return {key: self._native_field(action[alias], sub, f"action.{alias}", 0)
+                    for alias, key, sub in _dict_items(space, "action", 0)}
+        if kind == "tuple" and main:
+            return tuple(self._main_native_field(item, sub)
+                         for item, sub in zip(action["items"], space.spaces))
         if kind == "tuple":
-            return tuple(self._native_field(item, sub) for item, sub in zip(action["items"], space.spaces))
+            return tuple(self._native_field(item, sub, f"action.items[{index}]", 0)
+                         for index, (item, sub) in enumerate(zip(action["items"], space.spaces)))
         if isinstance(action, Mapping) and len(action) == 1:
             # no recognised action space: unwrap the standard wrappers anyway
             if isinstance(action.get("index"), int) and not isinstance(action.get("index"), bool):
@@ -1266,6 +1619,17 @@ class GymnasiumBridge(Bridge):
     def _check_step_input(self, args: Mapping[str, Any]) -> None:
         from mhs.schema import validate  # local: the schema validator is only needed here
 
+        # NaN and the infinities are not JSON numbers (RFC 8259, PROTO-001).
+        # CORE-183 maps a non-finite in-process param to PARSE_ERROR before a
+        # schema type check and before any comparison with a bound, so the code
+        # does not depend on the space or on whether the space publishes a limit.
+        bad = _non_finite_path(args)
+        if bad is not None:
+            raise make_mhs_error(
+                "MHS.PROTOCOL.PARSE_ERROR",
+                "NaN and Infinity are not valid JSON numbers",
+                {"retryable": False, "details": {"path": bad}},
+            )
         effective = self._compiled_step_limits()
         structure = _limits.strip_bound_keywords(effective, self.step_input_schema())
         problems = validate(dict(args), structure)

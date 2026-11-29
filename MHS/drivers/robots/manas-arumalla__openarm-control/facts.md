@@ -22,6 +22,10 @@ driver, not from this page.
 | The arm joint classes motor_DM8009, motor_DM4340, motor_DM4310 and motor_DM3507 default to hinge joints, and the finger class defaults to a limited hinge joint | upstream_code | v2/openarm_mujoco_v2/openarm_v20_bimanual.xml:22-40 |
 | The package requires Python 3.10 or newer, pins mujoco==3.8.1 and depends on numpy | upstream_code | pyproject.toml:10-23 |
 | The unscrew demo loads the scene with mujoco.MjModel.from_xml_path, creates MjData and resets to the ready keyframe | upstream_code | openarm_control/demos/demo_unscrew.py:27-31 |
+| The headless unscrew demo advances the loaded model in a loop of mujoco.mj_step calls and does not sleep | upstream_code | openarm_control/demos/demo_unscrew.py:43-44 |
+| The interactive unscrew demo runs the task with dt_realtime=True and then keeps calling mujoco.mj_step while the viewer is open | upstream_code | openarm_control/demos/demo_unscrew.py:57-61 |
+| The unscrew scene's table top and bottle stand, body, neck, cap and knob geoms set contype 1 and conaffinity 1 | upstream_code | v2/openarm_mujoco_v2/unscrew_scene.xml:47-67 |
+| The implementation log states that the physics mj_step is bit-identical, unlike numpy BLAS results that change when torch is imported | upstream_code | docs/IMPLEMENTATION_LOG.md:1040 |
 | The implementation log describes the single-arm unscrew scene as a clamped bottle whose threaded cap has a turn hinge, a lift slide and a lift actuator | vendor_doc | docs/IMPLEMENTATION_LOG.md:1285-1287 |
 | The OpenArm v2 MuJoCo model under v2/openarm_mujoco_v2 (meshes and MJCF) is attributed to Enactic, Inc. under Apache-2.0 | vendor_doc | docs/MODELS.md:61-62 |
 
@@ -29,24 +33,42 @@ driver, not from this page.
 
 The driver declares no explicit `Limit`; the served model is the source of the one bound the bridge publishes.
 `cap.world.step.v1` takes `{ticks, action: {ctrl: [17 numbers]}}`.  Each `ctrl` element is bounded by the matching
-actuator's `ctrlrange` in the flattened scene: the left arm ranges at lines 350-357, the right arm ranges at lines
-358-365 of `v2/openarm_mujoco_v2/openarm_v20_bimanual.xml`, and the cap lift range `0 0.12` at line 82 of
-`v2/openarm_mujoco_v2/unscrew_scene.xml`.  The bridge derives these per-actuator bounds from the loaded model and
-publishes them with the model reference; no number is written into this package.  `ticks` is bounded by the family at
-1 to 10000.
+actuator's `ctrlrange` in MuJoCo's compile order for this scene: index 0 is the cap lift (`0 0.12` at line 82 of
+`v2/openarm_mujoco_v2/unscrew_scene.xml`), then the left arm ranges at lines 350-357 and the right arm ranges at
+lines 358-365 of `v2/openarm_mujoco_v2/openarm_v20_bimanual.xml`.  The reader parses a file's `<actuator>` section
+before `<worldbody>`, and each `<attach>` appends the child model's actuators, so the scene actuator precedes the
+arms.  The bridge derives these per-actuator bounds from the loaded model and publishes them with the model
+reference; no number is written into this package.  `ticks` is bounded by the family at 1 to 10000.
 
 The device is simulated (R0), so no limit is `operator_required` and there is no site-limits overlay.
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `mujoco:openarm_v20_unscrew`, level F1 (a rigid-body MJCF scene, no rendering
-or sensor publication), determinism `exact` with seed control `none`, timestep 2 ms (`unscrew_scene.xml:18`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, snapshot and restore supported through the bridge's integration
-state.  The gaps say that the fake backend is not the engine, that it inserts the attached-model actuators before the
-scene's own actuator and that the engine's ctrl order was not available to confirm, that the meshes are not loaded,
-that reset does not apply the ready keyframe, that nothing paces wall-clock time, that no rendering or camera stream
-is served, that the upstream task logic is not served, that the stand-in snapshot is a reduced integration state, and
-that no physical arm is modelled.
+The class-level `fidelity` is the fake backend, which is what the acceptance gate publishes (FID-005).  Its engine
+is `analytic:stand-in mujoco module (no physics)` and its level is F0: `fake.py` moves each actuated joint toward
+its control target and computes no forces or contacts (spec 05-fidelity, F0 row).  The gaps say so.  Determinism is
+`exact` with seed control `none` because that placeholder repeats and draws no random numbers; the timestep is the
+scene's 2 ms (`unscrew_scene.xml:18`); `realtime_factor` is 0; the clock is `lockstep`; reset is `full`; snapshot
+and restore use the stand-in's reduced state.
+
+`fidelity_by_backend["sim"]` is the real simulator only.  Each value cites the line that states it:
+
+| field | value | upstream line |
+|---|---|---|
+| engine | `mujoco:openarm_v20_unscrew` | `unscrew_scene.xml:14` names the model; `demo_unscrew.py:44` steps it with `mujoco.mj_step`; `pyproject.toml:22` pins `mujoco==3.8.1` |
+| fidelity_level | F1 | rigid-body model at `unscrew_scene.xml:14`, contact geoms at `unscrew_scene.xml:47-67`, position actuators at `unscrew_scene.xml:82` and `openarm_v20_bimanual.xml:350-365`, stepped at `demo_unscrew.py:44`.  Not F2: cameras at `unscrew_scene.xml:40-41` and no sensor noise |
+| determinism.kind | exact | `docs/IMPLEMENTATION_LOG.md:1040` states that the physics `mj_step` is bit-identical |
+| determinism.seed_control | none | `demo_unscrew.py:29-30` resets with `mj_resetDataKeyframe` and passes no seed |
+| timestep_ms | 2.0 | `unscrew_scene.xml:18` sets `timestep="0.002"` |
+| realtime_factor | 0 | `demo_unscrew.py:43-44` calls `mj_step` and does not sleep |
+| clock | lockstep | the same headless loop advances time only when the caller steps |
+| reset | full | `demo_unscrew.py:29-31` replaces the data state, then `mj_forward`.  The bridge's full reset is `mj_resetData`, not that keyframe |
+| snapshot_restore | true | the bridge restores `mjSTATE_INTEGRATION` of the module pinned at `pyproject.toml:22`.  This repository does not call `mj_getState` |
+
+The sim gaps keep one contact and actuator gap (the model's `contype`/`conaffinity` and the position-servo `kp`/`kv`
+were not validated on a physical arm), state that the served reset is not the ready keyframe, that cameras and
+`UnscrewTask` are not served, that the interactive `dt_realtime=True` path (`demo_unscrew.py:58`) is not the served
+clock, and that no physical arm is controlled.
 
 ## Safety
 
