@@ -2218,6 +2218,131 @@ class RoundSeventeenReviewTests(unittest.TestCase):
         self.assertEqual(live["now"], 0)
 
 
+class MultiBinary:
+    """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
+
+    def __init__(self, n: Any) -> None:
+        self.n = n
+
+
+class RoundEighteenReviewTests(unittest.TestCase):
+    """An array reaches a camera's position from a key that is not that camera: it is still read directly."""
+
+    def _folded_world(self, numpy: Any, source_space: Any, pixels: Any) -> Any:
+        class FoldedName(str):
+            def __hash__(self) -> int:
+                return hash(str.lower(self))
+
+            def __eq__(self, other: Any) -> bool:
+                return isinstance(other, str) and str.lower(self) == str.lower(other)
+
+            def __ne__(self, other: Any) -> bool:
+                return not self.__eq__(other)
+
+        shared = FoldedName("cam")
+        names = [FoldedName("CAM"), shared, shared]
+
+        class _Key:
+            def __init__(self, index: int) -> None:
+                self.index = index
+
+            def __hash__(self) -> int:
+                return self.index
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+            def __str__(self) -> str:
+                return names[self.index]
+
+        keys = [_Key(0), _Key(1), _Key(2)]
+        space = Dict({"placeholder": Discrete(2)})
+        space.spaces.clear()
+        space.spaces[keys[0]] = frame_box((4, 4))
+        space.spaces[keys[1]] = Discrete(2)
+        if source_space is not None:
+            space.spaces[keys[2]] = source_space
+        return FrameEnv(space, [{keys[0]: None, keys[1]: 0, keys[2]: pixels}], render_mode="rgb_array")
+
+    def test_an_array_from_a_key_that_is_no_camera_is_described_without_a_walk(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import mhs.bridge.gymnasium as module
+
+        pixels = numpy.arange(16, dtype="uint8").reshape(4, 4)
+        sources = {
+            "a box that is not a frame": Box(low=0, high=200, shape=(4, 4), dtype="uint8"),
+            "a camera of another shape": frame_box((2, 8)),
+            "another kind of space": MultiBinary((4, 4)),
+            "no declared space": None,
+        }
+        original = module._values_bytes
+        calls = {"n": 0}
+
+        def counted(values: Any, shape: Any) -> Any:
+            calls["n"] += 1
+            return original(values, shape)
+
+        module._values_bytes = counted
+        self.addCleanup(setattr, module, "_values_bytes", original)
+        for label, source in sources.items():
+            with self.subTest(source=label):
+                parent = _parent_bridge_class()(env=self._folded_world(numpy, source, pixels))
+                self.addCleanup(parent.close)
+                (published,) = parent.call(RESET, {})["observation"].values()
+                self.assertEqual(published, {"values": pixels.tolist()})        # main: the rows, under "CAM"
+                driver, server, client, device = serve(self._folded_world(numpy, source, pixels), samples=1)
+                self.addCleanup(close_server, server)
+                self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+                calls["n"] = 0
+                current = driver.inner.observation_json()
+                self.assertEqual([(str.__str__(key), value) for key, value in current.items()],
+                                 [("CAM", {"frame": {"shape": [4, 4], "dtype": "uint8",
+                                                     "digest": digest_of(pixels.tobytes())}})])
+                self.assertEqual(calls["n"], 0)                                   # no row was built or walked
+                receipt = client.invoke(RENDER, {"width": 4, "height": 4, "camera": "observation.CAM"},
+                                        device_id=device)
+                self.assertEqual(receipt["status"], "completed", receipt)
+                blob = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
+                self.assertTrue(png_matches(blob, pixels.tobytes(), (4, 4)))
+
+    def test_settling_holds_only_its_path_through_a_wide_document(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import tracemalloc
+
+        import mhs.bridge.gymnasium as module
+
+        wide = 60000
+        camera = numpy.full((4, 4), 9, "uint8")
+        other = numpy.full((4, 4), 7, "uint8")
+        space = Tuple((frame_box((4, 4)), Tuple(tuple(Discrete(2) for _ in range(wide))),
+                       Box(low=0, high=200, shape=(4, 4), dtype="uint8")))
+        bridge = bridge_for(self, FrameEnv(space, [(camera, tuple(0 for _ in range(wide)), other)]),
+                            frame_min_samples=1)
+        bridge.call(RESET, {})
+        fields = bridge._frame_fields()
+        direct = module._Direct(fields)
+        encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
+        self.assertEqual(direct.made, 2)        # the camera, and the array after the wide part that is no frame
+        tracemalloc.start()
+        try:
+            settled = module._settle(encoded, fields, direct.made)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(settled["items"][0], {"frame": {"shape": [4, 4], "dtype": "uint8",
+                                                         "digest": digest_of(camera.tobytes())}})
+        self.assertEqual(settled["items"][2], {"values": other.tolist()})
+        self.assertEqual(len(settled["items"][1]["items"]), wide)
+        # Finding the second array meant passing every entry of the wide part; nothing was collected on the way.
+        self.assertLess(peak, 64 * 1024)
+
+
 class _SubName(str):
     """Equal to the plain string of its characters: the same document key."""
 
@@ -2346,7 +2471,22 @@ class ShortcutEqualsDescriptorizeTests(unittest.TestCase):
         value: dict = {}
         for _ in range(count):
             key = self._key(rng, shared)
-            space.spaces[key], value[key] = self._node(rng, numpy, depth, shared)
+            roll = rng.random()
+            if roll < 0.10:
+                # A value the space does not declare: an array, or a mapping of arrays.
+                space.spaces.pop(key, None)
+                value[key] = self._value(rng, numpy, rng.choice(self.SHAPES))
+            elif roll < 0.16:
+                space.spaces.pop(key, None)
+                value[key] = {self._key(rng, shared): self._value(rng, numpy, rng.choice(self.SHAPES))
+                              for _ in range(rng.randint(1, 2))}
+            elif roll < 0.22:
+                # A declared space of another kind that publishes {"values": ...} for an array.
+                shape = rng.choice(self.SHAPES)
+                space.spaces[key] = MultiBinary(shape)
+                value[key] = self._value(rng, numpy, shape)
+            else:
+                space.spaces[key], value[key] = self._node(rng, numpy, depth, shared)
         return space, value
 
     def _shown(self, node: Any) -> Any:

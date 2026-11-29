@@ -649,7 +649,14 @@ def _exact_str(text: str) -> str:
 
 
 def _rows(raw: bytes, shape: tuple[int, ...]) -> Any:
-    """The nested lists ``tolist()`` gives for a C-order uint8 array of ``shape`` holding ``raw``."""
+    """The nested lists main's encoder publishes for a C-order uint8 array of ``shape`` holding ``raw``."""
+
+    numpy = sys.modules.get("numpy")
+    if numpy is not None:
+        try:
+            return numpy.frombuffer(raw, dtype=numpy.uint8).reshape(shape).tolist()
+        except (AttributeError, TypeError, ValueError):
+            pass
 
     def build(offset: int, dims: tuple[int, ...]) -> tuple[Any, int]:
         if len(dims) == 1:
@@ -663,72 +670,116 @@ def _rows(raw: bytes, shape: tuple[int, ...]) -> Any:
     return build(0, tuple(shape))[0]
 
 
-# The key under which a descriptor made straight from an array still carries
-# that array's bytes and shape, between the encoder and ``_settle``. It is an
-# object, not a string: no served name can be it, and it is found by identity.
+# The only key of a node that stands for an array until the finished document
+# is settled: its value is that array's bytes and shape. It is an object, not
+# a string, so no served name can be it, and it is found by identity.
 _CARRIED = object()
 
 
+class _Direct:
+    """What one encoding needs for the array shortcut: the shapes a frame can have, and how many arrays it carried."""
+
+    __slots__ = ("shapes", "made")
+
+    def __init__(self, fields: Sequence[_FrameField]) -> None:
+        self.shapes = frozenset(tuple(field.shape) for field in fields)
+        self.made = 0
+
+
+def _carrier(value: Any, direct: _Direct | None) -> dict | None:
+    """A node carrying the bytes of an array that may be published as a frame, or None for main's encoder.
+
+    The value must be exactly a NumPy ``uint8`` ndarray whose shape is the
+    shape of some frame field: only such a value can be a well-formed frame
+    anywhere in the document. Where it is published, and so whether it is a
+    frame, is not known while the document is being built (``_settle``).
+    Nothing of the value but its type is touched before that is established.
+    """
+
+    if direct is None:
+        return None
+    numpy = sys.modules.get("numpy")
+    if numpy is None or type(value) is not getattr(numpy, "ndarray", None):
+        return None
+    try:
+        shape = tuple(int(axis) for axis in value.shape)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if shape not in direct.shapes:
+        return None
+    raw = native_frame_bytes(value, shape)
+    if raw is None:
+        return None
+    direct.made += 1
+    return {_CARRIED: (raw, shape)}
+
+
 def _carried(node: Any) -> tuple[bytes, tuple[int, ...]] | None:
-    """``(bytes, shape)`` a descriptor from the encoder's shortcut still carries, or None.
+    """``(bytes, shape)`` when ``node`` is a node the encoder's shortcut made, else None.
 
     Read by iteration and identity: no key of the node is hashed or compared.
     """
 
-    if type(node) is dict:
+    if type(node) is dict and len(node) == 1:
         for key, value in node.items():
             if key is _CARRIED:
                 return value
     return None
 
 
-def _settle(encoded: Any, fields: Sequence[_FrameField]) -> Any:
-    """Keep each descriptor of the shortcut only where ``descriptorize`` would have produced it.
+def _settle(encoded: Any, fields: Sequence[_FrameField], made: int) -> Any:
+    """Turn every node the shortcut made into what ``descriptorize`` of main's document has there.
 
-    The shortcut describes an array by the path its key was converted to.
-    Where the finished document publishes that value is decided by the keys'
-    own equality, which this code never calls: a later key may have replaced
-    the value under an earlier key of another spelling, or two keys of one
-    spelling may both be there. So the finished document is read once, the
-    way ``descriptorize`` reads it. A descriptor stays where a field's path
-    leads to it and the field has the shape of its bytes: there
-    ``descriptorize`` of main's ``{"values": rows}`` node is this same
-    descriptor, and the bytes are not walked again. Every other one becomes
-    main's node again, in place, from the bytes it carries. Each node owns its
-    bytes, so a value a later key replaced is released when it is replaced.
+    Where a value is published is decided by the document's keys and their
+    own equality, which this code never calls, so the finished document is
+    read the way ``descriptorize`` reads it. A carried array at the end of a
+    field's path, with that field's shape, becomes the frame descriptor of its
+    bytes: ``descriptorize`` of main's ``{"values": rows}`` node there is that
+    descriptor, and nothing is walked. Every other carried array becomes
+    main's ``{"values": rows}`` node. Both happen in place. Each node owns its
+    bytes, so a value a later key replaced was released when it was replaced.
+    ``made`` is how many nodes the encoding made: the search ends when that
+    many were found, and it holds nothing but its own path through the
+    document.
     """
 
-    keep: set[int] = set()
+    left = made
+    if left < 1:
+        return encoded
     for field in fields:
         node = _node_at(encoded, field.path)
         carried = _carried(node)
-        if carried is not None and carried[1] == field.shape:
-            keep.add(id(node))
-    # Only what can hold a frame is walked: mappings and the list of a Tuple
-    # wrapper. The rows of a ``{"values": ...}`` node are never walked.
-    stack = [encoded]
-    while stack:
-        current = stack.pop()
-        if type(current) is not dict:
-            continue
-        carried = None
-        inner: list[Any] = []
-        for key, child in current.items():
-            if key is _CARRIED:
-                carried = child
-                break
+        if carried is not None and carried[1] == tuple(field.shape):
+            node.clear()
+            node.update(frame_descriptor(carried[0], carried[1]))
+            left -= 1
+    if left < 1:
+        return encoded
+
+    def visit(node: dict) -> None:
+        nonlocal left
+        carried = _carried(node)
+        if carried is not None:
+            node.clear()
+            node["values"] = _rows(carried[0], carried[1])
+            left -= 1
+            return
+        # Only what can hold a frame is entered: mappings and the list of a Tuple
+        # wrapper. The rows of a ``{"values": ...}`` node are never walked.
+        for key, child in node.items():
+            if left < 1:
+                return
             if type(child) is dict:
-                inner.append(child)
+                visit(child)
             elif type(child) is list and _names(key, "items"):
-                inner.extend(item for item in child if type(item) is dict)
-        if carried is None:
-            stack.extend(inner)
-            continue
-        del current[_CARRIED]           # the node's other key is the exact string "frame"
-        if id(current) not in keep:
-            raw, shape = carried
-            current.clear()
-            current["values"] = _rows(raw, shape)
+                for item in child:
+                    if left < 1:
+                        return
+                    if type(item) is dict:
+                        visit(item)
+
+    if type(encoded) is dict:
+        visit(encoded)
     return encoded
 
 
@@ -2268,78 +2319,35 @@ class GymnasiumBridge(Bridge):
         return list(self._frame_fields_frozen or [])
 
     # -- JSON <-> native ---------------------------------------------------
-    def _observation_json(self, value: Any, space: Any, path: tuple | None = (), *,
-                          describe: bool = True, direct: bool = False) -> Any:
-        # ``path`` is where this node is published under the observation root,
-        # in the steps of a frame field's path (served string keys, integer
-        # indexes), or None once it is somewhere no frame field can be (under
-        # a value that has no declared space). With ``direct`` an array at a
-        # frame field's path is described from its bytes, and the caller
-        # settles the finished document (``_settle``) or reads one node of it.
+    def _observation_json(self, value: Any, space: Any, direct: _Direct | None = None) -> Any:
+        # The main branch's encoder. With ``direct``, wherever it would publish
+        # ``{"values": ...}`` for an array that may be a frame, the node carries
+        # that array's bytes instead, and the caller settles the finished
+        # document (``_settle``) or reads one node of it. Keys, names and their
+        # order are handled by the same expressions as on main.
         kind = _space_kind(space)
         if kind == "discrete":
             return {"index": int(_plain_scalar(value))}
         if kind in ("box", "multidiscrete", "multibinary"):
-            # A uint8 ndarray at a recognised frame's own path has the same
-            # descriptor as descriptorize() of the {"values": ...} node main's
-            # encoder would publish. Every other value stays on that encoder.
-            if kind == "box" and describe and direct and path is not None:
-                described = self._described_box(value, path)
-                if described is not None:
-                    return described
+            carrier = _carrier(value, direct)
+            if carrier is not None:
+                return carrier
             return {"values": jsonable(value)}
         if kind == "dict" and isinstance(value, Mapping):
-            # The main branch's loop, entry by entry and in its order: one
-            # ``str`` of the key, then the value. The path step is an exact
-            # ``str`` copy of that name, so no key object (or a ``str``
-            # subclass a key's ``__str__`` returned) is ever compared.
-            out: dict[str, Any] = {}
-            for key in value:
-                name = str(key)
-                step = None if path is None else path + (("key", _exact_str(name)),)
-                out[name] = self._observation_json(
-                    value[key], space.spaces.get(key), step, describe=describe, direct=direct)
-                # Like the comprehension on main, hold no reference to the
-                # converted name past its insertion: a name the dict did not
-                # keep is released here, before the next entry is evaluated.
-                del name
-            return out
+            return {str(key): self._observation_json(value[key], space.spaces.get(key), direct) for key in value}
         if kind == "tuple" and isinstance(value, (list, tuple)):
-            return {"items": [self._observation_json(
-                item, sub, None if path is None else path + (("index", index),),
-                describe=describe, direct=direct)
-                for index, (item, sub) in enumerate(zip(value, space.spaces))]}
+            return {"items": [self._observation_json(item, sub, direct) for item, sub in zip(value, space.spaces)]}
         if space is not None and kind is None and isinstance(value, Mapping):
             return jsonable(dict(value))
         if isinstance(value, Mapping):
-            return {str(key): self._observation_json(item, None, None, describe=describe, direct=direct)
-                    for key, item in value.items()}
+            return {str(key): self._observation_json(item, None, direct) for key, item in value.items()}
         if isinstance(value, (list, tuple)) or hasattr(value, "tolist"):
+            carrier = _carrier(value, direct)
+            if carrier is not None:
+                return carrier
             plain = jsonable(value)
             return {"values": plain} if isinstance(plain, list) else {"value": plain}
         return {"value": jsonable(value)}
-
-    def _described_box(self, value: Any, path: tuple) -> dict[str, Any] | None:
-        """The frame descriptor of a NumPy uint8 array at a frozen frame path, or None to keep main's encoder.
-
-        ``path`` is the path the node's key was converted to and must be a
-        frozen field's. ``native_frame_bytes`` must accept the value (exactly
-        ``numpy.ndarray``, uint8, the declared shape). The digest is then the
-        one ``descriptorize`` computes from main's ``{"values": ...}`` node.
-        The node carries its bytes and shape under ``_CARRIED`` until the
-        caller settles the document: whether the finished document publishes
-        the node at a field of that shape is only known then.
-        """
-
-        field = next((item for item in self._frame_fields() if item.path == path), None)
-        if field is None:
-            return None
-        raw = native_frame_bytes(value, field.shape)
-        if raw is None:
-            return None
-        descriptor = frame_descriptor(raw, field.shape)
-        descriptor[_CARRIED] = (raw, field.shape)
-        return descriptor
 
     @_owns_native
     def observation_json(self) -> dict[str, Any]:
@@ -2350,8 +2358,9 @@ class GymnasiumBridge(Bridge):
         fields = self._frame_fields()
         if not fields:
             return self._observation_json(self._last_observation, self.observation_space)
-        encoded = self._observation_json(self._last_observation, self.observation_space, direct=True)
-        return descriptorize(_settle(encoded, fields), fields)
+        direct = _Direct(fields)
+        encoded = self._observation_json(self._last_observation, self.observation_space, direct)
+        return descriptorize(_settle(encoded, fields, direct.made), fields)
 
     def _main_native_field(self, value: Any, space: Any) -> Any:
         """Convert one field the way an undescribed Tuple action is converted."""
@@ -2612,16 +2621,16 @@ class GymnasiumBridge(Bridge):
             if field is not None and self._restored_observation is None:
                 # One encoding of the observation the bridge holds now gives both
                 # the node the world document would show and its bytes: the
-                # bytes of the array the encoder described, when that array has
-                # this camera's shape, or the bytes of main's own
-                # {"values": ...} node. Nothing is sampled twice.
+                # bytes of the array published there, when that array has this
+                # camera's shape, or the bytes of main's own {"values": ...}
+                # node. Nothing is sampled twice.
                 node = _node_at(self._observation_json(
-                    self._last_observation, self.observation_space, direct=True), field.path)
+                    self._last_observation, self.observation_space, _Direct(self._frame_fields())), field.path)
                 carried = _carried(node)
                 if carried is not None:
                     # An array of another shape is not this camera's frame: main's rows
                     # for it are not well-formed here, and the world document keeps them.
-                    raw = carried[0] if carried[1] == field.shape else None
+                    raw = carried[0] if carried[1] == tuple(field.shape) else None
                 elif node is not None:
                     raw = _node_frame_bytes(node, field.shape)   # main's {"values": rows}, or nothing
             if field is None or raw is None:
