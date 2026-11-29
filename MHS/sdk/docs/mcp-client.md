@@ -74,11 +74,38 @@ Ordinary transactions serialize so local configuration cannot interleave between
 a declared prerequisite and its effect. A separate protective lane never waits
 for that ordinary mutex. A declared protective command plus fresh observation
 can establish only the controlled peer's state after older requests retire.
+The server waits the manifest's `safety.estop.latency_ms`. A class that declares
+this transaction publishes a latency at least as long as `stop_timeout_ms`; a
+longer class `estop_latency_ms` is kept. A device with no protective transaction
+keeps the server's 1000 ms default. Inside the stop, each exchange is capped at
+`request_timeout_ms`. When the time left can fund a request slice for this
+exchange and every exchange after it, this exchange may use a full request slice.
+When one request slice fits in the declared stop and a slice per exchange does
+not fit in the time left, the time left is split equally. When the request cap
+is longer than the declared stop, a non-final exchange stops one millisecond
+before the transaction ends, and an exchange that returns sooner leaves the
+remainder.
+
 There is at most one bounded protective retry after a superseded observation.
 The proof's generation and pending owners are checked and committed together;
 reset revalidates the exact current proof. A later contrary observation revokes
 it. A successful-looking response, RPC cancellation, local flag, transport
 disconnect, or closing a worker is not physical-stop evidence.
+
+The generation counts effectful ordinary requests only, at admission and when
+the request retires. A non-effectful read, including the state read the server
+starts while it retires a cancelled command, does not supersede a stop whose
+protective observation already matched, and it does not make `safety_status`
+report the safe state unreached while that read is still in flight. An effectful
+request still does, and so does a protective exchange that has not retired.
+`pending_mcp` still counts every owner, reads included.
+
+Set `MHS_ESTOP_TRACE` to a file path before the process imports `mhs` to record
+e-stop timing. The variable is read once. Events are buffered and appended to
+`<path>.<pid>` on flush or process exit (`t_ns` is `time.time_ns`, `mono_ns` is
+`time.monotonic_ns`). Unset or empty, recording is one false check and nothing
+is written. An owned stdio child inherits the variable only when the trace is
+on, and appends its own `<path>.<pid>`.
 
 Close prohibits new calls and publication immediately, retains pending workers,
 and invokes owned peer cleanup after retirement. Thread-start failure before

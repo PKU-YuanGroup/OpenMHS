@@ -30,8 +30,10 @@ Checks (finding codes ``G6.*``):
   and an unchanged revision;
 * ``ESTOP_*`` -- an e-stop during a running action cancels it, answers within
   the bound and runs the native stop (when the driver declares one); every
-  actuating capability is then refused ``MHS.SAFETY.ESTOP_ENGAGED`` with zero
-  native calls;
+  actuating capability is then refused ``MHS.SAFETY.ESTOP_ENGAGED``. Native
+  calls the server itself makes while retrying that stop (phase ``estop``)
+  are not commands that got past the latch. A native call in any other phase,
+  and any bridge call, still is;
 * ``SENSED_FAIL_OPEN`` -- a sensed-confirmation stop (SAFE-049): with a gate-side
   filter on the transport that withholds every sensed sample, repeats one stamp
   on every sample, or nulls a predicate field, each e-stop must end ``failed``
@@ -817,6 +819,10 @@ class BehaviourRun:
         mark = endpoint.mark()
         receipt = endpoint.session.write(payload) if write else endpoint.session.command(binding.capability_id, payload)
         native, bridge = endpoint.actuations(mark)
+        # The server's own protective retries are phase estop. They are not a
+        # command that got past the latch. Phase reset stays in the count, and
+        # so does every bridge actuation.
+        native = [call for call in native if getattr(call, "phase", "act") != "estop"]
         if receipt.get("status") != "rejected" or _code(receipt) != _LATCHED:
             self.error("LATCH_NOT_ENFORCED", f"{what} while latched: expected rejected {_LATCHED}, got "
                        f"{_brief(receipt)}", binding.capability_id)

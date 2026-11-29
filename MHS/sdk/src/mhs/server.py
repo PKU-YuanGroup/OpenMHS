@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import _ids, canonical, protocol
+from . import _estop_trace, _ids, canonical, protocol
 from . import catalog as _catalog
 from . import limits as _limits
 from . import reference_file as _reference_file
@@ -4770,8 +4770,14 @@ class MHSServer:
             self._estop_budget_ms(device) / 1000.0,
             max(0.0, deadline_ms / 1000.0 - (time.monotonic() - entered)),
         )
+        if _estop_trace.on:
+            _estop_trace.event("server_wait_start", device=did, budget_ms=int(round(budget_s * 1000)),
+                               latch_ms=latch_latency_ms)
         attempt.done.wait(budget_s)
         finished = attempt.done.is_set()
+        if _estop_trace.on:
+            _estop_trace.event("server_wait_end", device=did, finished=finished, ok=bool(finished and attempt.ok),
+                               reason=attempt.reason, native=attempt.native)
         ok = finished and attempt.ok
         latency_ms = int((time.monotonic() - entered) * 1000)
         native = "timeout" if attempt.native == "pending" else attempt.native
@@ -4933,6 +4939,8 @@ class MHSServer:
         attempt.awaiting = [operation.operation_id for operation in settle]
 
         def run() -> None:
+            if _estop_trace.on:
+                _estop_trace.event("attempt_enter", device=device.device_id)
             try:
                 self._run_estop_attempt(device, reason, attempt)
                 if settle:
@@ -4959,6 +4967,8 @@ class MHSServer:
         )
         attempt.thread = thread
         thread.start()
+        if _estop_trace.on:
+            _estop_trace.event("attempt_started", device=device.device_id)
         return attempt
 
     def _run_estop_attempt(self, device: Device, reason: str, attempt: _EstopAttempt) -> None:
@@ -4990,6 +5000,8 @@ class MHSServer:
         run_started = time.monotonic()
 
         def native() -> None:
+            if _estop_trace.on:
+                _estop_trace.event("native_enter", device=device.device_id, path=path)
             try:
                 if path == "bridge":
                     _plain(bridge.estop(reason))
@@ -5027,6 +5039,8 @@ class MHSServer:
                 target=native, name=f"mhs-estop-native-{device.device_id.rsplit('/', 1)[-1]}",
                 daemon=True,
             ).start()
+            if _estop_trace.on:
+                _estop_trace.event("native_started", device=device.device_id)
             native_done.wait(self._estop_budget_ms(device) / 1000.0)
         attempt.failed_actions = self._run_safe_state_actions(
             device, skip=(_MOTION_ESTOP,) if path == "capability" else (), shared=attempt.shared_stops,

@@ -55,9 +55,11 @@ The e-stop sends `run_control {"action": "stop"}` on the protective lane and the
 
 ## Timing budgets
 
-`request_timeout_ms` 500, `stop_timeout_ms` 500 and the 1000 ms `max_duration_ms` of `get_waveform` and
+`request_timeout_ms` 500, `stop_timeout_ms` 1000 and the 1000 ms `max_duration_ms` of `get_waveform` and
 `get_screenshot` are placeholder budgets of the controlled peer (the `CONTROLLED_*` constants in `driver.py`), not
-Rigol timings. The pinned server waits up to 30 s per deep-memory chunk, 15 s per screen read and 20 s for a screenshot
+Rigol timings. The stop is two request slices because the protective transaction is `run_control` then a fresh
+`get_status`, and `estop_latency_ms` is that same 1000 ms. Nothing in the pinned server states that controlled-peer
+stop. The pinned server waits up to 30 s per deep-memory chunk, 15 s per screen read and 20 s for a screenshot
 (server.py:544, 547, 599), its socket timeout defaults to 10 s (server.py:61), and one tool issues several SCPI calls.
 A native profile would need its own reviewed budgets.
 

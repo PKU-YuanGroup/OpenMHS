@@ -15,6 +15,22 @@ import sys
 import threading
 import time
 
+# Read once. When unset, the notes below return before they touch a clock or a file.
+_TRACE_PATH = os.environ.get('MHS_ESTOP_TRACE') or ''
+
+
+def _peer_note(name, **fields):
+    if not _TRACE_PATH:
+        return
+    record = {'e': name, 't_ns': time.time_ns(), 'mono_ns': time.monotonic_ns(), 'pid': os.getpid()}
+    record.update(fields)
+    path = _TRACE_PATH + '.' + str(os.getpid())
+    with open(path, 'a', encoding='utf-8') as stream:
+        stream.write(json.dumps(record, separators=(',', ':'), default=str) + '\n')
+
+
+_peer_note('peer_start')
+
 SDK = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(SDK / 'src'),str(SDK)]
 from mhs.driver.loader import import_driver_module
@@ -82,10 +98,20 @@ def monitor():
             os.close(1)
             while True:time.sleep(.02)
 
+inflight = []
+inflight_lock = threading.Lock()
+
 def handle(message):
     global active
     name = message.get('params',{}).get('name')
     args = message.get('params',{}).get('arguments',{})
+    label = name or message.get('method')
+    with inflight_lock:
+        others = [item for item in inflight]
+        inflight.append(label)
+    if _TRACE_PATH:
+        action = args.get('action') if isinstance(args, dict) else None
+        _peer_note('peer_handle', id=message.get('id'), tool=name, action=action, others=others)
     record({'id':message.get('id'),'method':message.get('method'),'tool':name,
             'arguments':args if len(json.dumps(args))<=1024 else {'sha256':hashlib.sha256(json.dumps(args).encode()).hexdigest()}})
     try:
@@ -146,12 +172,17 @@ def handle(message):
             if kind=='cursor':response['result']['nextCursor']='more'
             if kind=='schema':response['result']['tools'][0]['inputSchema']['additionalProperties']=True
         send(response)
+        if _TRACE_PATH:
+            _peer_note('peer_answer', id=message.get('id'), tool=name)
         if fault=='duplicate':send(response)
     except (BrokenPipeError,OSError):
         pass
     except BaseException as exc:
         send({'jsonrpc':'2.0','id':message.get('id'),'error':{'code':-32603,'message':type(exc).__name__}})
     finally:
+        with inflight_lock:
+            if label in inflight:
+                inflight.remove(label)
         with active_lock:active-=1
 
 def finish(_signum=None,_frame=None):
@@ -170,15 +201,26 @@ stderr_count=PLAN.get('stderr_bytes',0)
 if type(stderr_count) is not int or not 0<=stderr_count<=4*1024*1024:raise ValueError('invalid stderr size')
 for offset in range(0,stderr_count,8192):
     sys.stderr.buffer.write(b'\xff' * min(8192,stderr_count-offset));sys.stderr.buffer.flush()
+_peer_note('peer_ready')
 try:
     while not closed.is_set():
+        if _TRACE_PATH:
+            _wait_began = time.monotonic()
         line=sys.stdin.buffer.readline(65538)
+        if _TRACE_PATH:
+            _peer_note('peer_line', wait_ms=round((time.monotonic() - _wait_began) * 1000, 3),
+                       n=len(line) if line else 0)
         if not line:
             if PLAN.get('ignore_eof'):
                 while True:time.sleep(.05)
             break
         message=json.loads(line)
         method=message.get('method')
+        if _TRACE_PATH:
+            params = message.get('params') if isinstance(message.get('params'), dict) else {}
+            arguments = params.get('arguments') if isinstance(params.get('arguments'), dict) else {}
+            _peer_note('peer_read', id=message.get('id'), method=method, tool=params.get('name'),
+                       action=arguments.get('action'))
         if method=='initialize':
             init_id=message['id'];record({'method':method,'id':init_id,'params':message['params'],'bytecode_disabled':sys.dont_write_bytecode,'isolated':sys.flags.isolated})
             if PLAN.get('init_hang'):

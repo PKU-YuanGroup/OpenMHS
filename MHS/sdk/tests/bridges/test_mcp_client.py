@@ -232,6 +232,46 @@ class McpLifecycleTests(unittest.TestCase):
             self.assertTrue(bridge.estop()['safe_state_achieved']);self.assertTrue(bridge.reset()['reset'])
         finally:release.set();self.wait_retired(bridge)
 
+    def test_a_status_read_in_flight_does_not_unprove_a_finished_stop(self):
+        # The server reads state while it retires a command the e-stop cancelled.
+        # That read is an ordinary get_status. It must not turn a stop whose
+        # protective observation already matched into SAFE_STATE_UNREACHED.
+        bridge,peer=self.make();entered,release=threading.Event(),threading.Event();errors=[]
+        def before(message,lane):
+            if lane=='normal' and message['params'].get('name')=='get_status':entered.set();release.wait(2)
+        peer.before=before
+        def read():
+            try:bridge.read('main')
+            except Exception as exc:errors.append(exc)
+        worker=threading.Thread(target=read);worker.start();self.assertTrue(entered.wait(1))
+        try:
+            self.assertTrue(bridge.estop()['safe_state_achieved'])
+            status=bridge.safety_status()
+            self.assertEqual(status['pending_mcp'],1)
+            self.assertTrue(status['safe_state']['achieved'])
+        finally:
+            release.set();worker.join(2)
+        self.assertEqual(errors,[])
+        self.assertFalse(bridge.safety_status()['pending_mcp'])
+        self.assertTrue(bridge.safety_status()['safe_state']['achieved'])
+        self.assertTrue(bridge.reset()['reset'])
+
+    def test_an_effectful_call_in_flight_still_blocks_the_stop_proof(self):
+        bridge,peer=self.make();entered,release=threading.Event(),threading.Event()
+        def before(message,lane):
+            if lane=='normal' and message['params'].get('name')=='run_control':entered.set();release.wait(2)
+        peer.before=before
+        def invoke():
+            try:self.call(bridge)
+            except Exception:
+                return
+        worker=threading.Thread(target=invoke);worker.start();self.assertTrue(entered.wait(1))
+        try:
+            self.assertFalse(bridge.estop()['safe_state_achieved'])
+            self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
+        finally:
+            release.set();worker.join(2)
+
     def test_untrusted_tool_hints_and_result_instructions_remain_inert_data(self):
         peer=ControlledPeer();rows=[{'name':name,'inputSchema':copy.deepcopy(spec['input']),
             'annotations':{'readOnlyHint':True,'destructiveHint':False},

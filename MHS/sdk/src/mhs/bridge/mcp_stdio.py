@@ -22,11 +22,12 @@ import sys
 import threading
 import time
 
+from .. import _estop_trace
 from ..driver.mcp_client_config import encoded, plain
 
 _PEER_PATH = str(Path(__file__).resolve().parents[3] / 'tests/fixtures/mcp_stdio_peer.py')
 _EXECUTABLE = str(Path(sys.executable).resolve())
-_PEER_SHA256 = '88bd047fed28fc52966cbdfd01e92e29ff8e968296770e70378728ef6ab6d6af'
+_PEER_SHA256 = 'b88c63df991a0f0b0c286d1fea2a85d1cc2da51a243d9db2a2be7f60cb09dd79'
 _INIT_ID = 'mhs-owned-stdio-initialize'
 _VERSION = '2025-11-25'
 
@@ -290,6 +291,8 @@ class OwnedStdioTransport:
                         request.queued = True
                         self._enqueue_locked(request.message,priority=1 if lane=='protective' else 2,
                             kind='tool',deadline=request.deadline,request=request)
+                        if _estop_trace.on:
+                            _estop_trace.event('write_queued', id=ident, lane=lane)
                     if request.done and not request.abandoned and not self._fenced:
                         result = request.response
                         request.response = None
@@ -339,10 +342,17 @@ class OwnedStdioTransport:
             source = self._peer_source()
             with self._condition:
                 if self._fenced:return
+            child_env = {'PYTHONOPTIMIZE':'0','PYTHONDONTWRITEBYTECODE':'1'}
+            # The trace variable is read once in this process. Pass it only when
+            # it is set, so an off trace leaves the child environment unchanged.
+            if _estop_trace.on:
+                child_env['MHS_ESTOP_TRACE'] = _estop_trace._PATH
             process = subprocess.Popen([_EXECUTABLE,'-I','-S','-B','-u','-c',source,self._directory],
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                cwd=self._directory,env={'PYTHONOPTIMIZE':'0','PYTHONDONTWRITEBYTECODE':'1'},
+                cwd=self._directory,env=child_env,
                 start_new_session=True,close_fds=True,bufsize=0)
+            if _estop_trace.on:
+                _estop_trace.event('child_spawned', pid=process.pid)
             with self._condition:
                 self._process = process
                 self._state = 'FENCED' if self._fenced else 'INITIALIZING'
@@ -420,6 +430,9 @@ class OwnedStdioTransport:
                         request.cancel_queued=True
                         self._enqueue_locked({'jsonrpc':'2.0','method':'notifications/cancelled','params':{'requestId':request.ident,'reason':'controlled client abandoned request'}},priority=0,kind='cancel',deadline=time.monotonic()+self._budget.write_ms/1000)
                 self._trace.append({'direction':'out','id':request.ident if request else None,'kind':kind,'bytes':len(data)-1})
+                if _estop_trace.on and request is not None:
+                    _estop_trace.event('write_done', id=request.ident, lane=request.lane, kind=kind,
+                                       nbytes=len(data) - 1)
                 if kind=='initialized' and not self._fenced:
                     self._state='READY'
                 self._condition.notify_all()
@@ -506,6 +519,8 @@ class OwnedStdioTransport:
                 request.done=True;request.response=value;request.wire_bytes=len(line)
                 self._wire_bytes+=len(line)
                 self._decoding_bytes=0
+                if _estop_trace.on:
+                    _estop_trace.event('readback_done', id=ident, nbytes=len(line))
             self._trace.append({'direction':'in','id':ident,'bytes':len(line),'sha256':hashlib.sha256(line).hexdigest()})
             self._condition.notify_all()
 
