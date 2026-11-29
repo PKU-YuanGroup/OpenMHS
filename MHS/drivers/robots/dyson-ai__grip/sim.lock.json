@@ -108,10 +108,15 @@
    "werkzeug==3.1.9",
    "xatlas==0.0.11",
    "zipp==4.1.2"
-  ]
+  ],
+  "lfs": {
+   "objects": 32,
+   "bytes": 10462586
+  }
  },
  "upstream": {
-  "commit": "eee9f38f86ac636ba4b4ddd1e6b9cfb783f0e203"
+  "commit": "eee9f38f86ac636ba4b4ddd1e6b9cfb783f0e203",
+  "repo_url": "https://github.com/dyson-ai/grip"
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",

@@ -41,10 +41,15 @@
    "typing-extensions==4.16.0",
    "websockets==16.1.1",
    "zipp==4.1.2"
-  ]
+  ],
+  "lfs": {
+   "objects": 44,
+   "bytes": 13642988
+  }
  },
  "upstream": {
-  "commit": "f9e6998d2f7b086f60810b35683791c8c6a41d87"
+  "commit": "f9e6998d2f7b086f60810b35683791c8c6a41d87",
+  "repo_url": "https://github.com/hanshangzhu/collab_qrc"
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
@@ -58,6 +63,6 @@
   ]
  },
  "fake_gate_digest": "sha256:c0ceb14af11da543f90f6562014c30629548c7cf235ea3b79072911588dac558",
- "checked_at": "2026-11-17",
- "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it)"
+ "checked_at": "2026-11-28",
+ "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): src/vendor/rl_sar, src/vendor/rl_sar/src/rl_sar/library/thirdparty/joystick, src/vendor/rl_sar/src/rl_sar/library/thirdparty/robot_sdk/agibot/agibot_D1_Edu-Ultra, src/vendor/rl_sar/src/rl_sar/library/thirdparty/robot_sdk/deeprobotics/Lite3_MotionSDK, src/vendor/rl_sar/src/rl_sar/library/thirdparty/robot_sdk/deeprobotics/gamepad, src/vendor/rl_sar/src/rl_sar/library/thirdparty/robot_sdk/unitree/unitree_legged_sdk, src/vendor/rl_sar/src/rl_sar/library/thirdparty/robot_sdk/unitree/unitree_sdk2"
 }

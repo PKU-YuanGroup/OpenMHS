@@ -41,10 +41,15 @@
    "typing-extensions==4.16.0",
    "websockets==16.1.1",
    "zipp==4.1.2"
-  ]
+  ],
+  "lfs": {
+   "objects": 1057,
+   "bytes": 1628096210
+  }
  },
  "upstream": {
-  "commit": "193382a184308f6800331f3db829f76dc4294cfe"
+  "commit": "193382a184308f6800331f3db829f76dc4294cfe",
+  "repo_url": "https://github.com/nvidia-isaac/video_to_data"
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",

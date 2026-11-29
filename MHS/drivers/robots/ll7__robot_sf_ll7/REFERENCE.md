@@ -27,7 +27,7 @@ None.
 
 ### `step`
 
-`cap.world.step.v1` on `world`: invoke, risk R0.
+`cap.world.step.v1` on `world`: invoke, risk R0, long-running.
 
 Advance the simulated world by a bounded number of fixed timesteps, optionally applying an action for each step, and return the resulting observation and terminal flags.
 
@@ -120,7 +120,44 @@ Outputs:
 - The environment action space is the robot factory's action space, and its observation space is fused_sensor_space of the robot observation, a target sensor and a LiDAR sensor (upstream_code: robot_sf/gym_env/env_util.py:363-378)
 - The default LiDAR scanner has max_scan_dist 10.0 and num_rays 272 (upstream_code: robot_sf/sensor/range_sensor.py:146-148)
 - The fused observation space is a Dict of drive_state and rays Box members (upstream_code: robot_sf/sensor/sensor_fusion.py:71-89)
+- RobotEnv.step calls simulator.step_once and then state.step (upstream_code: robot_sf/gym_env/robot_env.py:1161-1164)
+- oracle_force_trace_enabled defaults to false (upstream_code: robot_sf/sim/sim_config.py:277)
+- When the oracle force trace is off, Simulator.step_once calls pysf_sim.compute_forces (upstream_code: robot_sf/sim/simulator.py:2068-2070)
+- robot_sf imports pysocialforce.Simulator as PySFSimulator (upstream_code: robot_sf/sim/simulator.py:33)
+- The pedestrian simulator is constructed as PySFSimulator (upstream_code: robot_sf/sim/simulator.py:618-632)
+- pysocialforce.Simulator.compute_forces sums the registered forces (upstream_code: fast-pysf/pysocialforce/simulator.py:308-314)
+- make_forces registers DesiredForce, SocialForce and ObstacleForce, and adds the group forces when enable_group is set (upstream_code: fast-pysf/pysocialforce/simulator.py:90-111)
+- SocialForce.__call__ calls the social_force function decorated with @njit(fastmath=True) (upstream_code: fast-pysf/pysocialforce/forces.py:227-247)
+- A missing obstacle-force law resolves to DEFAULT_OBSTACLE_FORCE_LAW (upstream_code: fast-pysf/pysocialforce/config.py:201-202)
+- DEFAULT_OBSTACLE_FORCE_LAW is legacy_shifted_gradient_v1 (upstream_code: fast-pysf/pysocialforce/config.py:132-139)
+- ObstacleForce.__call__ returns before a kernel when there are no obstacles; the legacy law calls all_obstacle_forces (upstream_code: fast-pysf/pysocialforce/forces.py:445-466)
+- all_obstacle_forces is decorated with @njit(fastmath=True, nogil=True) (upstream_code: fast-pysf/pysocialforce/forces.py:545-546)
+- PedRobotForceConfig.is_active defaults to true (upstream_code: robot_sf/ped_npc/ped_robot_force.py:21-24)
+- PedRobotForce.__call__ calls ped_robot_force, which is decorated with @numba.njit(fastmath=True) (upstream_code: robot_sf/ped_npc/ped_robot_force.py:59-82)
+- make_robot_env defaults peds_have_obstacle_forces to true (upstream_code: robot_sf/gym_env/environment_factory.py:520-524)
+- _make_ped_forces keeps ObstacleForce unless peds_have_obstacle_forces is false, and appends PedRobotForce when prf_config.is_active (upstream_code: robot_sf/sim/simulator.py:283-312)
+- The default pedestrian model is social_force_default (upstream_code: robot_sf/sim/sim_config.py:294)
+- For a non-HSFM pedestrian model, _step_pedestrians calls pysf_sim.peds.step (upstream_code: robot_sf/sim/simulator.py:1534-1548)
+- PedState.step advances pedestrians by one integration step (upstream_code: fast-pysf/pysocialforce/scene.py:371-384)
+- SceneConfig defaults enable_group to true and integration_scheme to semi_implicit_euler (upstream_code: fast-pysf/pysocialforce/config.py:409-415)
+- RobotState.reset sets the collision flags false and returns sensors.next_obs (upstream_code: robot_sf/robot/robot_state.py:106-114)
+- RobotState.step sets the collision flags from the occupancy collision properties and returns sensors.next_obs (upstream_code: robot_sf/robot/robot_state.py:127-133)
+- The occupancy module documents Numba-jitted circle helpers and says it is not an occupancy grid (upstream_code: robot_sf/nav/occupancy.py:1-12)
+- is_obstacle_collision calls circle_collides_any_lines, and is_pedestrian_collision calls _circle_collides_any_points when pedestrian coordinates are an ndarray (upstream_code: robot_sf/nav/occupancy.py:301-341)
+- get_obstacle_lines returns an ndarray of obstacle segments (upstream_code: robot_sf/sim/simulator.py:2093-2100)
+- use_occupancy_grid defaults to false (upstream_code: robot_sf/gym_env/env_config.py:80)
+- _build_occupancy_grid returns None unless use_occupancy_grid and grid_config are both set (upstream_code: robot_sf/gym_env/robot_env.py:731-750)
+- RobotEnv.step updates the occupancy grid only when occupancy_grid is not None (upstream_code: robot_sf/gym_env/robot_env.py:1172-1173)
+- The default LiDAR scan_noise is [0.005, 0.002] (upstream_code: robot_sf/sensor/range_sensor.py:149)
+- range_postprocessing draws np.random.random and says scan_noise [0.0, 0.0] is what a caller passes for deterministic output (upstream_code: robot_sf/sensor/range_sensor.py:656-680)
+- raycast is decorated with @numba.njit(nogil=True) (upstream_code: robot_sf/sensor/range_sensor.py:567-568)
+- global_reset_seed restores the process random and numpy state after the reset and names scan_noise [0.0, 0.0] for a deterministic step checker (upstream_code: robot_sf/gym_env/env_util.py:63-84)
+- _apply_reset_seed rebuilds the crowd from the episode seed (upstream_code: robot_sf/gym_env/robot_env.py:695-705)
+- DifferentialDriveMotion.move updates pose from wheel-speed odometry of the integrated acceleration (upstream_code: robot_sf/robot/differential_drive.py:140-156)
+- BaseEnv.close releases the simulation view and closes the Gymnasium environment (upstream_code: robot_sf/gym_env/base_env.py:90-101)
+- first_step_sec measures the cold first step after reset (upstream_code: docs/performance_notes.md:90-93)
+- The performance notes name FastPysf compilation, JIT overhead on first use, as a known bottleneck (upstream_code: docs/performance_notes.md:281-286)
 
 Tags: social-navigation, robot, pedestrian, gymnasium, simulation.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:1182e10c66320e66c996226202457237aa7942d48210917dc1f5b512b7977a5e`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:10fc0586e7e05ad761ada4ca7a27cc75a670612af888e25770c7753220f0b47a`.
