@@ -1,0 +1,92 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:humble-ros-base",
+    "python": "3.10",
+    "system_packages": [
+      "ros-humble-ament-cmake",
+      "ros-humble-ament-cmake-auto",
+      "ros-humble-ament-index-cpp",
+      "ros-humble-geometry-msgs",
+      "ros-humble-nav-msgs",
+      "ros-humble-rclcpp",
+      "ros-humble-robot-state-publisher",
+      "ros-humble-rosidl-default-generators",
+      "ros-humble-rosidl-default-runtime",
+      "ros-humble-sensor-msgs",
+      "ros-humble-std-msgs",
+      "ros-humble-tf2",
+      "ros-humble-tf2-msgs",
+      "ros-humble-tf2-ros",
+      "ros-humble-tinyxml2-vendor",
+      "ros-humble-urdf",
+      "ros-humble-nav2-lifecycle-manager",
+      "ros-humble-nav2-map-server",
+      "ros-humble-slider-publisher",
+      "ros-humble-simple-launch",
+      "ros-humble-ackermann-msgs",
+      "ros-humble-four-wheel-steering-msgs",
+      "libopencv-dev",
+      "libtinyxml2-dev",
+      "libyaml-cpp-dev",
+      "python3-numpy",
+      "build-essential",
+      "cmake",
+      "pkg-config"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "ros": {
+      "distro": "humble",
+      "packages": [
+        "map_simulator"
+      ],
+      "processes": [
+        [
+          "ros2",
+          "run",
+          "map_simulator",
+          "simulator",
+          "--ros-args",
+          "-p",
+          "display:=false"
+        ],
+        [
+          "ros2",
+          "run",
+          "robot_state_publisher",
+          "robot_state_publisher",
+          "--ros-args",
+          "-r",
+          "__ns:=/robot1",
+          "-p",
+          "robot_description:=<robot name=\"robot1\"><link name=\"base_link\"/></robot>"
+        ],
+        [
+          "python3",
+          "-c",
+          "import time,rclpy;from rclpy.node import Node;from map_simulator.srv import Spawn;rclpy.init();n=Node('spawn_robot1');c=n.create_client(Spawn,'/simulator/spawn');c.wait_for_service();time.sleep(1.0);r=c.call_async(Spawn.Request(robot_namespace='/robot1',force_scanner=True,shape=1,radius=0.2));rclpy.spin_until_future_complete(n,r);rclpy.spin(n)"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/robot1/odom",
+          "/robot1/scan"
+        ],
+        "timeout_s": 60
+      }
+    }
+  },
+  "upstream": {
+    "commit": "537a06464d7fcaa2cba4f4fea9532f0556854440"
+  },
+  "notes": "Humble. CMakeLists.txt:20-23 takes the ROS_DISTRO <= humble branch that generates the built-in map_simulator/msg/Range and defines WITH_BUILTIN_RANGE; include/map_simulator/robot.h:15-20 uses the Humble-era tf2_ros .h headers. README.md:12 is distro-generic and no file names Jazzy; this record does not claim Jazzy. Processes: (1) the upstream simulator executable, headless with display:=false; it loads the installed share example/multirobot/house.yaml by default (src/simulator.cpp:22, CMakeLists.txt:58-59). (2) robot_state_publisher in /robot1 publishes the transient-local robot_description the simulator waits for (src/robot.cpp:113-126); the one-link URDF is a deployment choice. (3) a one-argv rclpy client sends the same /simulator/spawn request (src/simulator.cpp:42-45) to create /robot1 with force_scanner true, then spins. The upstream spawn executable exits immediately after the call and the sim entry script fails a process that exits before the graph is ready, so the client is used instead; it publishes no topic and implements no simulator behaviour. /robot1 is this record's deployment namespace, not an upstream default (the examples use /turtlebot1 or /r2d2..r2d4). The simulator creates /robot1/odom and /robot1/scan only after the robot_description arrives (src/robot.cpp:170-214); both are in ready.topics. Build: map_simulator only. system_packages include the package.xml build/exec dependencies, CMake's ament_cmake_auto and TinyXML2 usage (CMakeLists.txt:8-13), std_msgs (CMakeLists.txt:22-23), and the plain Debian build libraries libopencv-dev, libtinyxml2-dev and libyaml-cpp-dev. simple_launch, slider_publisher, nav2_lifecycle_manager, nav2_map_server, ackermann_msgs and four_wheel_steering_msgs are package.xml exec_depends but are not started by this record. The record is a draft until mhs sim record writes sim.lock.json after a passing gate."
+}

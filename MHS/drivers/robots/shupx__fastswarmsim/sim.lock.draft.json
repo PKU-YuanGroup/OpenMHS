@@ -1,0 +1,74 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:humble-ros-base",
+    "python": "3.10",
+    "system_packages": [
+      "ros-humble-ament-cmake",
+      "ros-humble-ament-cmake-gtest",
+      "ros-humble-builtin-interfaces",
+      "ros-humble-launch",
+      "ros-humble-launch-ros",
+      "ros-humble-rclcpp",
+      "ros-humble-rclpy",
+      "ros-humble-rosgraph-msgs",
+      "ros-humble-rosidl-default-generators",
+      "ros-humble-rosidl-default-runtime",
+      "ros-humble-std-msgs",
+      "ros-humble-std-srvs",
+      "build-essential",
+      "cmake",
+      "libzmq3-dev",
+      "pkg-config",
+      "python3-pyqt5"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "ros": {
+      "distro": "humble",
+      "packages": [
+        "fss_time_interfaces",
+        "fss_time"
+      ],
+      "processes": [
+        [
+          "ros2",
+          "run",
+          "fss_time",
+          "time_coordinator",
+          "--ros-args",
+          "-p",
+          "publish_clock:=true",
+          "-p",
+          "auto_start:=true",
+          "-p",
+          "max_real_time_factor:=1.0",
+          "-p",
+          "follows_real_time:=true",
+          "-p",
+          "speed_regulator_step_ns:=10000000",
+          "-p",
+          "use_sim_time:=true"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/fss/sim_clock_status"
+        ],
+        "timeout_s": 60
+      }
+    }
+  },
+  "upstream": {
+    "commit": "56a6380fcd409a0700baedc39a632a823622d633"
+  },
+  "notes": "Humble only for this record: README.md:3 names the ROS 2 Humble build, README.md:48 lists the Humble build-farm job, and .github/workflows/ros2-humble.yml:1-32 builds the workspace with target-ros2-distro humble; README.md:49 marks Jazzy as TODO. The smallest upstream process is the fss_time time_coordinator: its constructor creates the /clock publisher (src/fss_time/src/time_coordinator.cpp:180-183), the relative fss/sim_clock_status publisher (185-186) and the relative fss/clock_control service (187-196), and it creates no physics engine, PX4/MAVROS node, LiDAR renderer or display. The package launch file is not used because it declares start_coordinator_ui=true by default (src/fss_time/launch/time_coordinator.launch.py:32-37) and starts time_coordinator_ui.py (115-124), a PyQt5 client; the node is started directly with ros2 run and the launch defaults passed as parameters. fss_time_interfaces is listed because fss_time CMake find_package's it (src/fss_time/CMakeLists.txt:16) and colcon builds it first. cppzmq-dev is not listed: the source includes <zmq.hpp> (src/fss_time/src/time_coordinator.cpp:16) but on Ubuntu 22.04 (jammy) libzmq3-dev already ships /usr/include/zmq.hpp and /usr/include/zmq_addon.hpp, and cppzmq-dev does not exist in jammy (it first appears in Ubuntu 24.04/noble); pkg-config and libzmq3-dev follow package.xml and CMakeLists pkg_check_modules(ZMQ REQUIRED libzmq) (CMakeLists.txt:17,23). ros-humble-ament-cmake-gtest is required because CMakeLists find_package(ament_cmake_gtest REQUIRED) unconditionally (CMakeLists.txt:14). python3-pyqt5 is the package's exec dependency for its UI script; it is installed but no UI is started. ros-humble-rosbridge-suite, python3-colcon-common-extensions, python3-venv and python3-pip are installed by mhs sim. The ready topic is the status topic the driver reads; /clock is published by the same process but is not a bound endpoint (the helper sends no subscription QoS, so its best-effort publication is not a reliable read), and the service is not a topic. No time participant is started, so should_advance returns false on the empty participant map (src/fss_time/src/time_coordinator.cpp:702-704) and the clock value stays at zero while the 200 ms status timer republishes it (341-344, 609-617). The process uses the upstream default IPC endpoint ipc:///tmp/fss_time_coordinator.ipc (src/fss_time/src/time_coordinator.cpp:141-143). The record is a draft until mhs sim record writes sim.lock.json after a passing gate."
+}
