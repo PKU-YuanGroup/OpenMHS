@@ -686,12 +686,24 @@ def _values_bytes(values: Any, shape: tuple[int, ...]) -> bytes | None:
     return bytes(buffer)
 
 
+def _names(key: Any, name: str) -> bool:
+    """Whether a document key is the served name ``name``.
+
+    The key is whatever ``str(native_key)`` returned when main's encoder
+    published it: a ``str``, possibly an instance of a subclass. It is
+    compared by its characters, through an exact copy, so a subclass key
+    matches like any other and none of its own methods is called.
+    """
+
+    return isinstance(key, str) and _exact_str(key) == name
+
+
 def _only_entry(node: Any, name: str) -> tuple[bool, Any]:
-    """``(True, value)`` when ``node`` is a plain dict whose single key is exactly the string ``name``."""
+    """``(True, value)`` when ``node`` is a plain dict whose single key is the string ``name``."""
 
     if type(node) is dict and len(node) == 1:
         for key, value in node.items():
-            if type(key) is str and key == name:
+            if _names(key, name):
                 return True, value
     return False, None
 
@@ -725,11 +737,10 @@ def _child_at(node: Any, kind: str, ident: Any, *, info: bool = False) -> tuple[
     if kind == "key":
         if type(node) is not dict or type(ident) is not str:
             return None
-        # Read by iteration and compare exact strings only: a document key
-        # that is an instance of a ``str`` subclass is not this field, and
-        # its comparison methods are never called.
+        # Read by iteration and compare characters only (``_names``): the
+        # comparison methods of a document key are never called.
         for key, child in node.items():
-            if type(key) is str and key == ident:
+            if _names(key, ident):
                 return node, child
         return None
     if kind == "index":
@@ -778,9 +789,16 @@ def _replace_frame(node: Any, path: tuple, shape: tuple[int, ...], *, info: bool
         out_list[ident] = replaced
         if container is node:
             return out_list
-        return {"items": out_list}      # ``node`` is exactly {"items": container}
-    # Rebuilt in the document's own order; only the exact-string key that was matched is replaced.
-    return {key: (replaced if type(key) is str and key == ident else value) for key, value in node.items()}
+        for key in node:                # ``node`` is exactly {"items": container}
+            return {key: out_list}
+    # A copy keeps the document's keys, order and stored hashes; the value of the key object that was
+    # matched is replaced through that same object, so no sibling key is hashed or compared again.
+    copied = dict(node)
+    for key in node:
+        if _names(key, ident):
+            copied[key] = replaced
+            break
+    return copied
 
 
 def descriptorize(encoded: Any, fields: Sequence[_FrameField], *, info: bool = False) -> Any:
@@ -825,11 +843,12 @@ def _rewrite_info(info: Any, fields: Sequence[_FrameField], seen: set[int]) -> A
         out: dict[str, Any] | None = None
         for key, value in info.items():
             replaced = value
-            if type(key) is not str:
+            name = _exact_str(key) if isinstance(key, str) else None
+            if name is None:
                 pass
-            elif key in _INFO_OBSERVATION_KEYS:
+            elif name in _INFO_OBSERVATION_KEYS:
                 replaced = descriptorize(value, fields, info=True)
-            elif key == _INFO_NESTED_KEY:
+            elif name == _INFO_NESTED_KEY:
                 replaced = _rewrite_info(value, fields, seen)
             if replaced is not value:
                 if out is None:

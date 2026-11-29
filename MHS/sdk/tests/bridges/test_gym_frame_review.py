@@ -1786,12 +1786,62 @@ class RoundTenReviewTests(unittest.TestCase):
             def __str__(self) -> str:
                 return _Name("mode")
 
+        # The sibling is a Box that is NOT a frame (bounded by 200): its node reaches the path comparison.
         space = Dict({"cam": frame_box((4, 4))})
         named = _Named()
-        space.spaces[named] = Discrete(3)
-        bridge = bridge_for(self, FrameEnv(space, [{"cam": pixels.copy(), named: 2}]), frame_min_samples=1)
+        space.spaces[named] = Box(0, 200, (4, 4), "uint8")
+        sibling = numpy.full((4, 4), 7, "uint8")
+        bridge = bridge_for(self, FrameEnv(space, [{"cam": pixels.copy(), named: sibling}]), frame_min_samples=1)
         observation = bridge.call(RESET, {})["observation"]           # main completes this reset too
         self.assertEqual(observation["cam"]["frame"]["digest"], digest_of(pixels.tobytes()))
+        inline = [value for key, value in observation.items() if str.__str__(key) == "mode"]
+        self.assertEqual(inline, [{"values": sibling.tolist()}])      # the sibling's rows stay inline
+
+    def test_a_key_that_is_an_instance_of_a_str_subclass_is_served_like_any_other(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+
+        class CameraKey(str):
+            """A stable key: a ``str`` subclass whose ``__str__`` returns itself."""
+
+            def __str__(self) -> str:
+                return self
+
+        shape = (4, 4)
+        screen = Screen(shape, fill=6)
+        values = {
+            "array": (numpy.full(shape, 4, "uint8"), bytes([4]) * 16),
+            "rows": ([[5] * 4 for _ in range(4)], bytes([5]) * 16),
+            "screen": (screen, screen.data),
+        }
+        for label, (value, data) in values.items():
+            with self.subTest(value=label):
+                key = CameraKey("cam")
+                env = FrameEnv(Dict({key: frame_box(shape)}), [{key: value}], render_mode="rgb_array")
+                driver, server, client, device = serve(env, samples=1)
+                self.addCleanup(close_server, server)
+                self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+                world = client.read("world", device_id=device)["state"]["observation"]
+                self.assertEqual(world["cam"]["frame"]["digest"], digest_of(data))
+                receipt = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
+                self.assertEqual(receipt["status"], "completed", receipt)
+                blob = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
+                self.assertTrue(png_matches(blob, data, shape))
+
+        # The same for an observation copy in info published under such a key.
+        rows = [[5] * 4 for _ in range(4)]
+
+        class _InfoEnv(FrameEnv):
+            def reset(self, seed: Any = None, options: Any = None):
+                observation, _info = super().reset(seed, options)
+                return observation, {CameraKey("final_observation"): copy.deepcopy(rows)}
+
+        bridge = bridge_for(self, _InfoEnv(frame_box(shape), [copy.deepcopy(rows)]), frame_min_samples=1)
+        out = bridge.call(RESET, {})
+        info = bridge.read("world")["info"]
+        self.assertEqual(info["final_observation"], out["observation"])
 
     def test_render_refuses_a_node_another_key_put_in_the_frames_place(self) -> None:
         try:
