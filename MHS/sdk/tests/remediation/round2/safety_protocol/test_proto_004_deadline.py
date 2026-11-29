@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from tests.timing import seconds
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -103,14 +104,14 @@ class DeadlineTests(unittest.TestCase):
         response, elapsed = self._call("mhs.resource.read", {**self._common(), "resource_id": "world"})
         self._assert_bounded("mhs.resource.read", response, elapsed)
         self.bridge.release("read")
-        self.assertTrue(wait_no_threads("mhs-bounded-", timeout=3.0))
+        self.assertTrue(wait_no_threads("mhs-bounded-", timeout=seconds()))
 
     def test_snapshot_deadline(self) -> None:
         self.bridge.gate("snapshot")
         response, elapsed = self._call("mhs.snapshot", self._common())
         self._assert_bounded("mhs.snapshot", response, elapsed)
         self.bridge.release("snapshot")
-        self.assertTrue(wait_no_threads("mhs-bounded-", timeout=3.0))
+        self.assertTrue(wait_no_threads("mhs-bounded-", timeout=seconds()))
 
     def test_safety_status_deadline(self) -> None:
         self.bridge.gate("safety_status")
@@ -134,7 +135,7 @@ class DeadlineTests(unittest.TestCase):
         self.assertIsInstance(command_id, str, response)
         self.bridge.release("restore")
         self.assertTrue(
-            wait_until(lambda: (self.device_id, command_id) in self.server._receipts, timeout=3.0),
+            wait_until(lambda: (self.device_id, command_id) in self.server._receipts, timeout=seconds()),
             "the accepted restore attempt is not traceable by command_id",
         )
         receipt = self.server._receipts[(self.device_id, command_id)][1]
@@ -161,7 +162,7 @@ class DeadlineTests(unittest.TestCase):
                       "the e-stop attempt is not traceable by command_id")
         self.bridge.release("estop")
         self.assertTrue(
-            wait_until(lambda: self.server._estop_state[self.device_id]["confirmed"] is True, timeout=3.0),
+            wait_until(lambda: self.server._estop_state[self.device_id]["confirmed"] is True, timeout=seconds()),
             "the native stop completed but was never confirmed",
         )
         self.assertEqual(self.server._receipts[(self.device_id, command_id)][1]["status"], "failed",
@@ -187,7 +188,7 @@ class DeadlineTests(unittest.TestCase):
         self.assertIsInstance(command_id, str, response)
         self.bridge.release("reset")
         self.assertTrue(
-            wait_until(lambda: (self.device_id, command_id) in self.server._receipts, timeout=3.0),
+            wait_until(lambda: (self.device_id, command_id) in self.server._receipts, timeout=seconds()),
             "the accepted reset attempt is not traceable by command_id",
         )
         receipt = self.server._receipts[(self.device_id, command_id)][1]
@@ -211,10 +212,10 @@ class DeadlineTests(unittest.TestCase):
         self.assertTrue(self.server._device_locks[self.device_id].locked(),
                         "the worker should still hold the exclusive lease while blocked")
         self.bridge.release(EXCLUSIVE)
-        self.assertTrue(wait_no_threads("mhs-op-", timeout=3.0),
+        self.assertTrue(wait_no_threads("mhs-op-", timeout=seconds()),
                         "the command worker leaked after the deadline")
         self.assertTrue(wait_until(lambda: not self.server._device_locks[self.device_id].locked(),
-                                   timeout=2.0), "the exclusive device lease leaked")
+                                   timeout=seconds()), "the exclusive device lease leaked")
         queried, query_elapsed = self._call(
             "mhs.operations.get",
             {"session_id": self.session, "device_id": self.device_id,
@@ -277,11 +278,11 @@ class DeadlineTests(unittest.TestCase):
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
         try:
-            self.assertTrue(wait_until(lambda: bool(self.server._operations), timeout=3.0))
+            self.assertTrue(wait_until(lambda: bool(self.server._operations), timeout=seconds()))
             # WP-04 4a1: an operation cancelled before its worker reached the
             # bridge is receipted cancelled without a bridge call; this test is
             # about an operation that is already inside the (gated) bridge call.
-            self.assertTrue(wait_until(lambda: self.bridge.counts.get(EXCLUSIVE, 0) >= 1, timeout=3.0))
+            self.assertTrue(wait_until(lambda: self.bridge.counts.get(EXCLUSIVE, 0) >= 1, timeout=seconds()))
             operation_id = next(iter(self.server._operations))
             started = time.monotonic()
             cancelled = self.server.handle({"jsonrpc": "2.0", "id": "cancel",

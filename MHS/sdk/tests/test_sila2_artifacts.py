@@ -13,6 +13,7 @@ from mhs.errors import MHSError
 from tests.driver.sila2_support import fixture, until
 from tests.bridges.test_sila2_races import launch
 from tests import test_sila2_stock as stock_support
+from tests.timing import seconds
 
 ICON = fixture.CAPS['DisplayIcon']
 
@@ -25,7 +26,7 @@ class SilaStockOwnershipTests(unittest.TestCase):
         peer, _, server, client, device = self.make(options={'auto_complete': False})
         self.assertEqual(self.invoke(client, device, 'Connect')['status'], 'completed')
         started = self.invoke(client, device, 'RunAcquisitionProtocol', deadline_ms=15)
-        self.assertIn(started['status'], ('accepted', 'running')); self.assertTrue(peer.started.wait(1))
+        self.assertIn(started['status'], ('accepted', 'running')); self.assertTrue(peer.started.wait(seconds()))
         resource = server.devices[device].resources[0].resource_id
         progress = client.read(resource, device_id=device, fields=['acquisition_progress', 'execution_known', 'last_progress_info'])
         self.assertIn('0.25', str(progress)); self.assertIn('25%', str(progress))
@@ -40,7 +41,7 @@ class SilaStockOwnershipTests(unittest.TestCase):
         peer, _, server, client, device = self.make(options={'auto_complete': False, 'ack_only': True})
         self.assertEqual(self.invoke(client, device, 'Connect')['status'], 'completed')
         started = self.invoke(client, device, 'RunAcquisitionProtocol', deadline_ms=15)
-        self.assertTrue(peer.started.wait(1)); peer.cached_idle = True
+        self.assertTrue(peer.started.wait(seconds())); peer.cached_idle = True
         client.cancel(started['operation_id'])
         until(self, lambda: client.get_operation(started['operation_id'])['status'] == 'unknown')
         final = client.get_operation(started['operation_id'])
@@ -55,7 +56,7 @@ class SilaStockOwnershipTests(unittest.TestCase):
         peer, _, server, client, device = self.make(options={'auto_complete': False}, tokens=tokens)
         self.invoke(client, device, 'Connect')
         started = self.invoke(client, device, 'RunAcquisitionProtocol', deadline_ms=15)
-        self.assertTrue(peer.started.wait(1))
+        self.assertTrue(peer.started.wait(seconds()))
         other = MHSClient(InProcessTransport(server, auth_token='fixture-b')); other.hello(); other.open_session([device])
         before = sum(r['member'] == 'Stop' for r in peer.requests)
         for method in (other.get_operation, other.cancel):
@@ -131,7 +132,7 @@ class SilaStockOwnershipTests(unittest.TestCase):
         # hold the response until the owned work actually abandons its budget.
         worker, receipts, errors = launch(lambda: client.invoke(ICON, {}, device_id=device, deadline_ms=500, session_id=sid))
         try:
-            self.assertTrue(entered.wait(2)); worker.join(2)
+            self.assertTrue(entered.wait(seconds())); worker.join(2)
             self.assertFalse(worker.is_alive()); self.assertFalse(errors)
             bridge = server.devices[device].bridge.inner
             until(self, lambda: any(w.abandoned for w in bridge._works.values()))
@@ -155,7 +156,7 @@ class SilaStockOwnershipTests(unittest.TestCase):
         try:
             with patch.object(ArtifactPublisher, 'publish', held):
                 worker, receipts, errors = launch(lambda: client.invoke(ICON, {}, device_id=device, deadline_ms=1000))
-                self.assertTrue(entered.wait(1)); start = time.monotonic()
+                self.assertTrue(entered.wait(seconds())); start = time.monotonic()
                 stopped = server.devices[device].bridge.inner.safe_state()
                 self.assertLess(time.monotonic() - start, .3); self.assertFalse(stopped['achieved'])
                 self.assertTrue(any(r['member'] == 'Stop' for r in peer.requests))

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from mhs import signals
 from mhs.bridge.pymmcore_camera import PymmcoreCameraBridge
 from tests.bridges import test_pymmcore_camera as camera_tests
+from tests.timing import seconds
 
 
 class CameraOwnerBoundaryTests(unittest.TestCase):
@@ -22,7 +23,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
         scenario, bridge, store = self.make()
         entered, release = self.hold(scenario, "start")
         owner, result = self.worker(lambda: self.capture(bridge, store, deadline_ms=30))
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         self.joined(owner)
         self.assertIn("error", result)
         retained = bridge._jobs["acquisition"]
@@ -37,7 +38,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
             self.assertIs(bridge._jobs["acquisition"], retained)
         finally:
             release.set()
-            self.assertTrue(retained.done.wait(1))
+            self.assertTrue(retained.done.wait(seconds()))
         self.settle(bridge)
         before = scenario.trace.count(("stop", "Camera"))
         bridge.safe_state()
@@ -68,7 +69,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
                     raise TimeoutError("labelled stop barrier")
         scenario.hooks["stop"] = hold_labelled_stop
         owner, result = self.worker(lambda: self.capture(bridge, store, deadline_ms=40))
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         self.joined(owner)
         self.assertIn("error", result)
         retained = bridge._jobs["stop"]
@@ -80,7 +81,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
                 self.capture(bridge, store)
         finally:
             release.set()
-            self.assertTrue(retained.done.wait(1))
+            self.assertTrue(retained.done.wait(seconds()))
         self.settle(bridge)
         self.assertEqual(bridge.safe_state(), {"achieved": True})
         self.assertIsNone(bridge._claim)
@@ -102,7 +103,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
                     raise TimeoutError("reset observation barrier")
         scenario.hooks["running"] = hold_reset
         owner, result = self.worker(bridge.reset)
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         try:
             with self.assertRaises(Exception):
                 bridge.estop("new generation")
@@ -210,7 +211,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
             return original(thread)
         with patch.object(threading.Thread, "start", delayed):
             owner, result = self.worker(lambda: self.capture(bridge, store))
-            self.assertTrue(published.wait(1))
+            self.assertTrue(published.wait(seconds()))
             closer, close_result = self.worker(bridge.close)
             try:
                 closer.join(.3)
@@ -244,7 +245,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
             return original(thread)
         with patch.object(threading.Thread, "start", delayed):
             owner, result = self.worker(lambda: self.capture(bridge, store))
-            self.assertTrue(published.wait(1))
+            self.assertTrue(published.wait(seconds()))
             second, second_result = self.worker(lambda: self.capture(bridge, store))
             try:
                 second.join(.3)
@@ -274,7 +275,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
             return result
         with patch.object(PymmcoreCameraBridge, "_run", hold_after_real_observation):
             resetter, result = self.worker(bridge.reset)
-            self.assertTrue(reconciled.wait(1))
+            self.assertTrue(reconciled.wait(seconds()))
             before = list(scenario.trace)
             second_error = None
             try:

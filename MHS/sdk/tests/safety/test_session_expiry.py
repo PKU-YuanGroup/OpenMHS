@@ -17,6 +17,7 @@ from mhs.bridge.base import Bridge
 from mhs.server import Capability, Device, MHSServer, Resource, SafetyEnvelope
 
 from ._support import STOP, Rpc, error_code, in_thread, open_session, stub_server, wait_until
+from tests.timing import seconds
 
 BASE = "cap.motion.mobile_base.v1"
 
@@ -77,9 +78,9 @@ class SessionExpiryTests(unittest.TestCase):
             "mhs.command", session_id=session, capability_id=BASE,
             input={"linear_velocity": 0.1, "angular_velocity": 0, "duration_s": 10},
             deadline_ms=20000))
-        self.assertTrue(wait_until(lambda: bridge.started is not None, timeout=2.0))
+        self.assertTrue(wait_until(lambda: bridge.started is not None, timeout=seconds()))
         # Nobody touches the session again: the endpoint must notice on its own.
-        self.assertTrue(wait_until(lambda: bridge.cancelled_at is not None, timeout=4.0),
+        self.assertTrue(wait_until(lambda: bridge.cancelled_at is not None, timeout=seconds()),
                         "session expiry did not cancel the running motion")
         lag = time.time() - expires
         self.assertLess(lag, 1.0 + 0.1, f"motion cancelled {lag:.2f} s after the session expired")
@@ -98,7 +99,7 @@ class SessionExpiryTests(unittest.TestCase):
                       ttl_s=60)["session_id"]
         thread, holder = in_thread(lambda: rpc(
             "mhs.command", session_id=session, capability_id=BASE, input={}, deadline_ms=20000))
-        self.assertTrue(wait_until(lambda: bridge.started is not None, timeout=2.0))
+        self.assertTrue(wait_until(lambda: bridge.started is not None, timeout=seconds()))
         time.sleep(1.3)
         self.assertIsNone(bridge.cancelled_at)
         self.assertEqual(bridge.stops, [])
@@ -188,7 +189,7 @@ class ExpiryRaceTests(unittest.TestCase):
                       ttl_s=60)["session_id"]
         thread, _holder = in_thread(lambda: rpc(
             "mhs.command", session_id=session, capability_id=BASE, input={}, deadline_ms=20000))
-        self.assertTrue(wait_until(lambda: bridge.started is not None, timeout=2.0))
+        self.assertTrue(wait_until(lambda: bridge.started is not None, timeout=seconds()))
         server._sessions[session].expires_at = time.time() - 0.001  # the timer sleeps ~60 s
         response = rpc.raw("mhs.resource.read", session_id=session, deadline_ms=1000)
         self.assertEqual(error_code(response), "MHS.SESSION.EXPIRED")
@@ -204,9 +205,9 @@ class ExpiryRaceTests(unittest.TestCase):
         with self.assertLogs("mhs.server", level="WARNING") as logs:
             thread, _holder = in_thread(lambda: rpc(
                 "mhs.command", session_id=session, capability_id=BASE, input={}, deadline_ms=20000))
-            self.assertTrue(wait_until(lambda: bridge.started is not None, timeout=2.0))
+            self.assertTrue(wait_until(lambda: bridge.started is not None, timeout=seconds()))
             self.assertTrue(wait_until(
-                lambda: any("failed" in line and STOP in line for line in logs.output), timeout=4.0),
+                lambda: any("failed" in line and STOP in line for line in logs.output), timeout=seconds()),
                 logs.output)
         thread.join(5.0)
         self.assertTrue(bridge.stops)

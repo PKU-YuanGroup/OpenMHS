@@ -22,6 +22,7 @@ from mhs.driver import (
 
 from tests.driver import support
 from tests.driver.support import code
+from tests.timing import seconds
 
 
 class BathRuntimeTests(unittest.TestCase):
@@ -136,9 +137,9 @@ class BathRuntimeTests(unittest.TestCase):
         self.addCleanup(close_server, server)
         started = client.command("cap.thermal.setpoint.v1", {"target_temperature": 45}, deadline_ms=200)
         self.assertEqual(started["status"], "running", started)
-        self.assertTrue(driver.native.ramp_started.wait(2))
+        self.assertTrue(driver.native.ramp_started.wait(seconds()))
         client.estop()
-        self.assertTrue(driver.native.ramp_cancelled.wait(3), "the running ramp was not cancelled")
+        self.assertTrue(driver.native.ramp_cancelled.wait(seconds()), "the running ramp was not cancelled")
         self.assertIn(("stop",), driver.native.actuations)
         deadline = time.monotonic() + 3
         state = None

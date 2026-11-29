@@ -16,6 +16,7 @@ from mhs.bridge.ros import RecordingRosTransport, RosBridge
 from mhs.driver import Action, Field, RosDriver, close_server
 from mhs.errors import MHSError
 from tests.driver import support
+from tests.timing import seconds
 
 CAP = "x-cap.test.goal.v1"
 READ = "x-cap.test.observe.v1"
@@ -238,7 +239,7 @@ class RosActionTests(unittest.TestCase):
                     {"goal_id": {"id": goal_id[0]}, "status": 3}]}}, result("ros1-actionlib", "another-goal")]
         bridge, transport = self.bridge("ros1-actionlib", handler)
         thread, outcome = self.worker(lambda: bridge.call(CAP, {"target": "home"}))
-        self.assertTrue(sent.wait(1))
+        self.assertTrue(sent.wait(seconds()))
         time.sleep(0.025)
         self.assertTrue(thread.is_alive())
         transport.feed(result("ros1-actionlib", goal_id[0]))
@@ -348,7 +349,7 @@ class RosActionTests(unittest.TestCase):
                 return service_response(message)
         bridge, transport = self.bridge(handler=handler)
         action_thread, action_outcome = self.worker(lambda: bridge.call(CAP, {"target": "home"}))
-        self.assertTrue(goal_sent.wait(1))
+        self.assertTrue(goal_sent.wait(seconds()))
         acquire = bridge._acquire_transaction
         def observed_acquire(context, deadline, epoch):
             if context.command_id == "queued-write":
@@ -357,7 +358,7 @@ class RosActionTests(unittest.TestCase):
         with patch.object(bridge, "_acquire_transaction", side_effect=observed_acquire):
             write_thread, write_outcome = self.worker(lambda: bridge.write("main", {"setting": 3},
                                                      BridgeContext(command_id="queued-write")))
-            self.assertTrue(write_waiting.wait(1))
+            self.assertTrue(write_waiting.wait(seconds()))
             goal = next(msg for msg in transport.sent if is_goal(msg))
             transport.feed({**result("ros2-native", ident(goal)), "status": 0})
             action_thread.join(1)
@@ -392,11 +393,11 @@ class RosActionTests(unittest.TestCase):
                     bridge.call(CAP, {"target": "home"}, BridgeContext(cancel_event=cancelled))
                 state.update(stopped=True, hold=True)
                 thread, outcome = self.worker(bridge.reset)
-                self.assertTrue(waiting.wait(1))
+                self.assertTrue(waiting.wait(seconds()))
                 transport.feed(result("ros2-native", state["goal"], 6))
                 with bridge._condition:
                     self.assertTrue(bridge._condition.wait_for(
-                        lambda: bridge._actions[state["goal"]].error is not None, timeout=1))
+                        lambda: bridge._actions[state["goal"]].error is not None, timeout=seconds()))
                 transport.feed(service_response(state["held"]))
                 thread.join(1)
                 self.assertEqual(outcome["error"].code, "MHS.SAFETY.SAFE_STATE_UNREACHED")
@@ -469,7 +470,7 @@ class RosActionTests(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join, 1)
         self.addCleanup(release.set)
-        self.assertTrue(preparing.wait(1))
+        self.assertTrue(preparing.wait(seconds()))
         self.assertFalse(bridge.estop()["safe_state_achieved"])
         release.set()
         thread.join(1)
@@ -528,7 +529,7 @@ class RosActionTests(unittest.TestCase):
                         return result(profile, goal_ids[0], 2 if profile == "ros1-actionlib" else 5)
                 bridge, transport = self.bridge(profile, handler)
                 running, first = self.worker(lambda: bridge.call(CAP, {"target": "first"}))
-                self.assertTrue(sent.wait(1))
+                self.assertTrue(sent.wait(seconds()))
                 queued, second = self.worker(lambda: bridge.call(CAP, {"target": "queued"}))
                 time.sleep(0.01)
                 self.assertFalse(bridge.estop()["safe_state_achieved"])

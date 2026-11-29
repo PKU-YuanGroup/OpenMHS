@@ -19,6 +19,7 @@ from mhs.bridge.ros import RecordingRosTransport, RosBridge
 from mhs.driver import Action, Field, RosDriver, close_server
 from mhs.errors import MHSError
 from tests.driver import support
+from tests.timing import seconds
 
 MOVE = "x-cap.test.action-safety-move.v1"
 SAFE = "x-cap.test.action-safety-stop.v1"
@@ -112,7 +113,7 @@ class FrankaPeer:
 
     def wait_goal(self, name, count=1):
         with self.condition:
-            if not self.condition.wait_for(lambda: len(self.named_goals(name)) >= count, timeout=1):
+            if not self.condition.wait_for(lambda: len(self.named_goals(name)) >= count, timeout=seconds()):
                 raise AssertionError(f"did not receive goal {count} for {name}")
             return copy.deepcopy(self.named_goals(name)[count - 1])
 
@@ -328,7 +329,7 @@ class RosActionSafetyTests(unittest.TestCase):
                 self.assertFalse(operation.done.is_set())
                 with peer.condition:
                     self.assertTrue(peer.condition.wait_for(
-                        lambda: any(action_name(msg, "cancel") == MOVE_NAME for msg in peer.cancels), timeout=1))
+                        lambda: any(action_name(msg, "cancel") == MOVE_NAME for msg in peer.cancels), timeout=seconds()))
                 # Stop acknowledgement does not finish the outstanding Move callback.
                 # Franka returns its own terminal separately; cancel itself has no effect.
                 peer.complete(goal, success=False, status=4 if profile == PROFILES[0] else 6)
@@ -455,7 +456,7 @@ class RosActionSafetyTests(unittest.TestCase):
                 bridge = self.bridge(peer)
                 thread, outcome = self.worker(lambda: bridge.safe_state(BridgeContext(deadline_ms=500)))
                 self.addCleanup(release.set)
-                self.assertTrue(entered.wait(1))
+                self.assertTrue(entered.wait(seconds()))
                 bridge.close()
                 release.set()
                 self.joined(thread, outcome)

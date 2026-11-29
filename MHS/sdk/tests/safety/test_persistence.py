@@ -47,6 +47,7 @@ from ._support import (
     ulid,
     wait_until,
 )
+from tests.timing import seconds
 
 LATCH = state_module.LATCH_FILE
 JOURNAL = state_module.JOURNAL_FILE
@@ -146,7 +147,7 @@ class LatchPersistenceTests(_StateDirCase):
         started = time.monotonic()
         thread, holder = in_thread(lambda: rpc.raw("mhs.safety.estop", session_id=session,
                                                    reason="hung", deadline_ms=1000))
-        self.assertTrue(wait_until(lambda: self._latched_on_disk(), timeout=1.0, step=0.0005))
+        self.assertTrue(wait_until(lambda: self._latched_on_disk(), timeout=seconds(), step=0.0005))
         self.assertLess(time.monotonic() - started, 0.05)
         thread.join(2.0)
         receipt = holder["result"]["result"]
@@ -443,11 +444,11 @@ class LatchPersistenceTests(_StateDirCase):
         session2 = open_session(rpc2, device2)
         self.addCleanup(release_retry, restarted, rpc2, device2, session2)
         rpc2("mhs.safety.estop", session_id=session2, reason="operator", command_id=estop_id, deadline_ms=1000)
-        self.assertTrue(wait_until(lambda: bridge2.count("estop") >= 2, timeout=3.0),
+        self.assertTrue(wait_until(lambda: bridge2.count("estop") >= 2, timeout=seconds()),
                         "a failed stop path of a restored latch is retried in the background")
         self.assertTrue(wait_until(
             lambda: rpc2("mhs.safety.status", device_id=DEVICE_ID, deadline_ms=1000)["estop"]["confirmed"],
-            timeout=3.0))
+            timeout=seconds()))
 
 
 class IdempotencyPersistenceTests(_StateDirCase):
@@ -508,7 +509,7 @@ class IdempotencyPersistenceTests(_StateDirCase):
         session = open_session(rpc, device)
         command_id = ulid()
         thread, holder = in_thread(lambda: self.move(rpc, session, 7, command_id))
-        self.assertTrue(entered.wait(2.0))
+        self.assertTrue(entered.wait(seconds()))
         crashed = self.root / "crashed"
         shutil.copytree(self.state_dir, crashed)  # what a killed process leaves on disk
         gate.set()
@@ -560,7 +561,7 @@ class IdempotencyPersistenceTests(_StateDirCase):
         session = open_session(rpc, device)
         command_id = ulid()
         thread, holder = in_thread(lambda: self.move(rpc, session, 7, command_id))
-        self.assertTrue(entered.wait(2.0))
+        self.assertTrue(entered.wait(seconds()))
         duplicate = self.move(rpc, session, 8, command_id)
         self.assertEqual(error_code(duplicate), "MHS.CONFLICT.COMMAND_ID_REUSE", duplicate)
         crashed = self.root / "crashed"
@@ -621,7 +622,7 @@ class IdempotencyPersistenceTests(_StateDirCase):
         self.assertEqual(answered["status"], "unknown", answered)
         self.assertTrue(wait_until(
             lambda: rpc("mhs.command", session_id=session, capability_id=LONG, input={"ms": 300},
-                        command_id=command_id, deadline_ms=1000)["status"] == "completed", timeout=3.0))
+                        command_id=command_id, deadline_ms=1000)["status"] == "completed", timeout=seconds()))
         server.close()
 
         restarted, rpc2, device2, bridge2 = self.serve()
@@ -951,7 +952,7 @@ class ReservationOwnershipTests(unittest.TestCase):
         command = lambda n: rpc("mhs.command", session_id=session, capability_id=pulse,  # noqa: E731
                                 input={"n": n}, command_id=command_id, deadline_ms=2000)
         thread, holder = in_thread(lambda: command(1))
-        self.assertTrue(entered.wait(2.0))
+        self.assertTrue(entered.wait(seconds()))
         duplicate = command(2)
         self.assertEqual(error_code(duplicate), "MHS.CONFLICT.COMMAND_ID_REUSE", duplicate)
         self.assertIn((DEVICE_ID, command_id), server._inflight, "the duplicate released the reservation")

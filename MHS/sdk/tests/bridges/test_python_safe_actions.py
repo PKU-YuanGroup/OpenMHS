@@ -9,6 +9,7 @@ from mhs.bridge.python import PythonObjectBridge
 from mhs.driver import Action, DriverDefinitionError, Field, PythonObjectDriver, close_server
 from tests.bridges.test_python_retention import FIDELITY, Native
 from tests.driver.support import serve
+from tests.timing import seconds
 
 OFF='x-cap.retained.off.v1'
 RESUME='x-cap.retained.resume.v1'
@@ -48,7 +49,7 @@ class SafeActionTests(unittest.TestCase):
 
     def settle(self, driver):
         with driver.inner._activity:
-            self.assertTrue(driver.inner._activity.wait_for(lambda:not driver.inner._executions,2))
+            self.assertTrue(driver.inner._activity.wait_for(lambda:not driver.inner._executions,seconds()))
 
     def test_stock_estop_dispatches_achieved_by_and_preserves_ack(self):
         raw,driver,client=self.attach()
@@ -93,7 +94,7 @@ class SafeActionTests(unittest.TestCase):
         def lock():
             with driver.inner._lock:
                 entered.set();release.wait(2)
-        thread=threading.Thread(target=lock);thread.start();self.assertTrue(entered.wait(1))
+        thread=threading.Thread(target=lock);thread.start();self.assertTrue(entered.wait(seconds()))
         try:
             # Read receipt snapshots can wait on the ordinary lock; directly
             # exercise the bridge while the stock session remains attached.

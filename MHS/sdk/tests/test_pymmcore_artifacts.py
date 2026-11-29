@@ -23,6 +23,7 @@ from mhs.errors import MHSError
 from mhs.evidence import verify_bundle
 from mhs.mcp import MCPPolicy, MCPProjection
 from tests.bridges.pymmcore_fixture import CameraScenario
+from tests.timing import seconds
 
 CONFIGURE = "cap.device.configure.v1"
 
@@ -202,7 +203,7 @@ class PymmcoreEndpointTests(unittest.TestCase):
             if not release.wait(3): raise TimeoutError("pop was not released")
         scenario.hooks["pop"] = hold
         early = client.invoke(CAPTURE, {}, device_id=device, deadline_ms=40)
-        self.assertTrue(entered.wait(1)); self.assertEqual(early["status"], "unknown", early)
+        self.assertTrue(entered.wait(seconds())); self.assertEqual(early["status"], "unknown", early)
         operation = server._operations[early["operation_id"]]
         retained = driver.inner._jobs["acquisition"]
         try:
@@ -217,7 +218,7 @@ class PymmcoreEndpointTests(unittest.TestCase):
             self.assertGreater(scenario.counts("stop"), before)
         finally:
             release.set()
-            self.assertTrue(operation.done.wait(1))
+            self.assertTrue(operation.done.wait(seconds()))
         self.assertNotEqual(operation.final_receipt["status"], "completed")
         self.assertEqual(store._grants, {})
         self.assertEqual(scenario.counts("start"), 1)
@@ -241,7 +242,7 @@ class PymmcoreEndpointTests(unittest.TestCase):
             client.estop("staged camera image", device_id=device)
             release.set()
             operation = server._operations[early["operation_id"]]
-            self.assertTrue(operation.done.wait(1))
+            self.assertTrue(operation.done.wait(seconds()))
         self.assertNotEqual(operation.final_receipt["status"], "completed")
         self.assertNotIn("artifacts", operation.final_receipt)
         self.assertEqual(store._grants, {})

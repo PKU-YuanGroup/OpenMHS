@@ -17,6 +17,7 @@ from mhs.bridge.base import BridgeOutcomeUnknown, BridgeBusy
 from mhs.errors import MHSError
 from tests.driver.test_http import FIXTURE, fixture, compiled
 from importlib import import_module
+from tests.timing import seconds
 
 FakeOT2=import_module('.fake',fixture.__package__).FakeOT2
 
@@ -42,7 +43,7 @@ class HttpBridgeTests(unittest.TestCase):
 
     def settled(self, bridge):
         with bridge._condition:
-            self.assertTrue(bridge._condition.wait_for(lambda:not bridge._pending,timeout=2))
+            self.assertTrue(bridge._condition.wait_for(lambda:not bridge._pending,timeout=seconds()))
 
     def test_full_upload_create_play_poll_and_exact_requests(self):
         bridge,peer=self.make()
@@ -60,11 +61,11 @@ class HttpBridgeTests(unittest.TestCase):
     def test_pause_resume_and_cancel_keep_full_effectful_surface(self):
         bridge,peer=self.make(FakeOT2(auto_complete=False))
         result,done=self.background(lambda:bridge.call(fixture.RUN,{'protocol':'controlled_protocol'}))
-        self.assertTrue(peer.started.wait(1))
+        self.assertTrue(peer.started.wait(seconds()))
         self.assertEqual(bridge.call(fixture.PAUSE)['status'],'paused')
         self.assertEqual(bridge.call(fixture.RESUME)['status'],'running')
         self.assertTrue(bridge.call(fixture.CANCEL)['stopped'])
-        self.assertTrue(done.wait(1));self.assertIsInstance(result.get('error'),signals.Cancelled)
+        self.assertTrue(done.wait(seconds()));self.assertIsInstance(result.get('error'),signals.Cancelled)
         self.assertEqual(peer.runs['run-1']['status'],'stopped')
         self.assertTrue(bridge.safety_status()['safe_state']['achieved'])
         self.assertTrue(bridge.reset()['reset'])
@@ -74,7 +75,7 @@ class HttpBridgeTests(unittest.TestCase):
         entered,release=peer.block('play')
         bridge,_=self.make(peer,request_timeout_ms=100)
         result,done=self.background(lambda:bridge.call(fixture.RUN,{'protocol':'controlled_protocol'}))
-        self.assertTrue(entered.wait(1));start=time.monotonic()
+        self.assertTrue(entered.wait(seconds()));start=time.monotonic()
         self.assertFalse(bridge.estop()['safe_state_achieved'])
         self.assertLess(time.monotonic()-start,.2)
         self.assertEqual(peer.runs['run-1']['status'],'stopped')
@@ -93,20 +94,20 @@ class HttpBridgeTests(unittest.TestCase):
         scope_entered,scope_release=peer.block('list')
         bridge,_=self.make(peer,request_timeout_ms=1000)
         run,done=self.background(lambda:bridge.call(fixture.RUN,{'protocol':'controlled_protocol'}))
-        self.assertTrue(status_entered.wait(1))
+        self.assertTrue(status_entered.wait(seconds()))
         stopped,stop_done=self.background(bridge.estop)
         with bridge._condition:
-            self.assertTrue(bridge._condition.wait_for(lambda:bridge._latched,timeout=1))
-        status_release.set();self.assertTrue(scope_entered.wait(1))
+            self.assertTrue(bridge._condition.wait_for(lambda:bridge._latched,timeout=seconds()))
+        status_release.set();self.assertTrue(scope_entered.wait(seconds()))
         self.assertFalse(stop_done.is_set());self.assertFalse(done.is_set())
-        scope_release.set();self.assertTrue(stop_done.wait(1));self.assertTrue(done.wait(1))
+        scope_release.set();self.assertTrue(stop_done.wait(seconds()));self.assertTrue(done.wait(seconds()))
         self.assertTrue(stopped['value']['safe_state_achieved']);self.assertIsInstance(run.get('error'),signals.Cancelled)
 
     def test_late_create_is_retained_and_becomes_addressable_for_stop(self):
         peer=FakeOT2();entered,release=peer.block('create')
         bridge,_=self.make(peer,request_timeout_ms=50)
         result,done=self.background(lambda:bridge.call(fixture.RUN,{'protocol':'controlled_protocol'}))
-        self.assertTrue(entered.wait(1));self.assertTrue(done.wait(1))
+        self.assertTrue(entered.wait(seconds()));self.assertTrue(done.wait(1))
         self.assertIsInstance(result.get('error'),BridgeOutcomeUnknown)
         self.assertFalse(bridge.estop()['safe_state_achieved'])
         release.set();self.settled(bridge)
@@ -118,7 +119,7 @@ class HttpBridgeTests(unittest.TestCase):
         peer=FakeOT2();entered,release=peer.block('upload')
         bridge,_=self.make(peer,request_timeout_ms=50)
         _,done=self.background(lambda:bridge.call(fixture.RUN,{'protocol':'controlled_protocol'}))
-        self.assertTrue(entered.wait(1));self.assertTrue(done.wait(1));release.set();self.settled(bridge)
+        self.assertTrue(entered.wait(seconds()));self.assertTrue(done.wait(1));release.set();self.settled(bridge)
         self.assertEqual(bridge._job['protocol_id'],'protocol-1')
         self.assertFalse(bridge.estop()['safe_state_achieved'])
         with self.assertRaises(MHSError): bridge.reset()
@@ -188,7 +189,7 @@ class HttpBridgeTests(unittest.TestCase):
         self.assertTrue(bridge.estop()['safe_state_achieved'])
         bridge,peer=self.make(FakeOT2(auto_complete=False));cancel=threading.Event()
         result,done=self.background(lambda:bridge.call(fixture.RUN,{'protocol':'controlled_protocol'},ctx={'cancel_event':cancel}))
-        self.assertTrue(peer.started.wait(1));cancel.set();self.assertTrue(done.wait(1))
+        self.assertTrue(peer.started.wait(seconds()));cancel.set();self.assertTrue(done.wait(seconds()))
         self.assertIsInstance(result.get('error'),signals.Cancelled)
         self.assertEqual(peer.runs['run-1']['status'],'stopped')
         self.assertIn('stop',[peer.role(item) for item in peer.requests])
@@ -219,17 +220,17 @@ class HttpBridgeTests(unittest.TestCase):
     def test_owned_close_deferred_until_retained_request_returns_exactly_once(self):
         peer=FakeOT2();entered,release=peer.block('upload');bridge,_=self.make(peer,request_timeout_ms=50)
         _,done=self.background(lambda:bridge.call(fixture.RUN,{'protocol':'controlled_protocol'}))
-        self.assertTrue(entered.wait(1));self.assertTrue(done.wait(1));bridge.close();bridge.close()
+        self.assertTrue(entered.wait(seconds()));self.assertTrue(done.wait(1));bridge.close();bridge.close()
         self.assertEqual(peer.close_calls,0);self.assertTrue(bridge._pending)
-        release.set();self.assertTrue(bridge._close_done.wait(1));self.assertEqual(peer.close_calls,1)
+        release.set();self.assertTrue(bridge._close_done.wait(seconds()));self.assertEqual(peer.close_calls,1)
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
 
     def test_borrowed_or_failed_blocking_close_stays_local_and_bounded(self):
-        bridge,peer=self.make(owned_transport=False);bridge.close();self.assertTrue(bridge._close_done.wait(1));self.assertEqual(peer.close_calls,0)
+        bridge,peer=self.make(owned_transport=False);bridge.close();self.assertTrue(bridge._close_done.wait(seconds()));self.assertEqual(peer.close_calls,0)
         peer=FakeOT2();peer.close_error=True;peer.close_release=threading.Event();self.addCleanup(peer.close_release.set)
         bridge,_=self.make(peer);start=time.monotonic();bridge.close();self.assertLess(time.monotonic()-start,.1)
-        self.assertTrue(peer.close_entered.wait(1));self.assertFalse(bridge._close_done.is_set())
-        peer.close_release.set();self.assertTrue(bridge._close_done.wait(1));self.assertEqual(bridge._close_error,'RuntimeError')
+        self.assertTrue(peer.close_entered.wait(seconds()));self.assertFalse(bridge._close_done.is_set())
+        peer.close_release.set();self.assertTrue(bridge._close_done.wait(seconds()));self.assertEqual(bridge._close_error,'RuntimeError')
 
     def test_log_response_failure_never_creates_grant(self):
         bridge,peer=self.make();bridge.call(fixture.RUN,{'protocol':'controlled_protocol'})
@@ -249,9 +250,9 @@ class HttpBridgeTests(unittest.TestCase):
             descriptor=original(pub,*args,**kwargs);entered.set();release.wait(2);return descriptor
         with patch.object(ArtifactPublisher,'publish',blocked):
             result,done=self.background(lambda:bridge.call(fixture.LOGS,ctx={'extra':{CONTEXT_KEY:publisher}}))
-            self.assertTrue(entered.wait(1));start=time.monotonic()
+            self.assertTrue(entered.wait(seconds()));start=time.monotonic()
             self.assertTrue(bridge.estop()['safe_state_achieved']);self.assertLess(time.monotonic()-start,.2)
-            release.set();self.assertTrue(done.wait(1))
+            release.set();self.assertTrue(done.wait(seconds()))
         self.assertIn('error',result);self.assertEqual(store._grants,{})
 
     def test_close_during_staged_publication_aborts_uncommitted_log(self):
@@ -264,7 +265,7 @@ class HttpBridgeTests(unittest.TestCase):
             value=original(pub,*args,**kwargs);entered.set();release.wait(2);return value
         with patch.object(ArtifactPublisher,'publish',blocked):
             result,done=self.background(lambda:bridge.call(fixture.LOGS,ctx={'extra':{CONTEXT_KEY:publisher}}))
-            self.assertTrue(entered.wait(1));bridge.close();release.set();self.assertTrue(done.wait(1))
+            self.assertTrue(entered.wait(seconds()));bridge.close();release.set();self.assertTrue(done.wait(seconds()))
         self.assertIn('error',result);self.assertEqual(store._grants,{})
 
 

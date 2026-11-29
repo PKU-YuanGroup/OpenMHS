@@ -28,6 +28,7 @@ from ._support import (
     ulid,
     wait_until,
 )
+from tests.timing import seconds
 
 DELAY = "x-cap.mhs-test.delay.v1"
 
@@ -38,7 +39,7 @@ class EstopCancelsRunningOperationTests(unittest.TestCase):
         thread, holder = in_thread(lambda: rpc(
             "mhs.command", session_id=session, capability_id=DELAY, input={"ms": 1000},
             deadline_ms=10000))
-        self.assertTrue(wait_until(lambda: len(server._operations) == 1, timeout=2.0))
+        self.assertTrue(wait_until(lambda: len(server._operations) == 1, timeout=seconds()))
         operation = next(iter(server._operations.values()))
         time.sleep(0.05)
         estop = rpc("mhs.safety.estop", session_id=session, reason="test", deadline_ms=1000)
@@ -57,7 +58,7 @@ class EstopCancelsRunningOperationTests(unittest.TestCase):
         thread, holder = in_thread(lambda: rpc(
             "mhs.command", session_id=session, capability_id=DELAY, input={"ms": 1500},
             deadline_ms=3000))
-        self.assertTrue(wait_until(lambda: len(server._operations) == 1, timeout=2.0))
+        self.assertTrue(wait_until(lambda: len(server._operations) == 1, timeout=seconds()))
         operation_id = next(iter(server._operations))
         cancelled = rpc("mhs.operations.cancel", session_id=session, operation_id=operation_id,
                         deadline_ms=2000)
@@ -71,7 +72,7 @@ class EstopCancelsRunningOperationTests(unittest.TestCase):
         thread, holder = in_thread(lambda: rpc(
             "mhs.command", session_id=session, capability_id=LONG, input={"ms": 3000},
             deadline_ms=5000))
-        self.assertTrue(wait_until(lambda: bridge.state["moving"], timeout=2.0))
+        self.assertTrue(wait_until(lambda: bridge.state["moving"], timeout=seconds()))
         estop = rpc("mhs.safety.estop", session_id=session, reason="operator", deadline_ms=1000)
         self.assertEqual(estop["status"], "completed", estop)
         thread.join(2.0)
@@ -186,7 +187,7 @@ class EstopPrecheckRaceTests(unittest.TestCase):
         thread, holder = in_thread(lambda: rpc(
             "mhs.command", session_id=session, capability_id="cap.motion.move.v1", input={"pos": 9},
             deadline_ms=3000))
-        self.assertTrue(wait_until(lambda: bridge.count("interlocks") >= 1, timeout=1.0))
+        self.assertTrue(wait_until(lambda: bridge.count("interlocks") >= 1, timeout=seconds()))
         rpc("mhs.safety.estop", session_id=session, reason="operator", deadline_ms=1000)
         thread.join(3.0)
         self.assertEqual(error_code(holder["result"]), "MHS.SAFETY.ESTOP_ENGAGED", holder["result"])
@@ -214,7 +215,7 @@ class EstopPrecheckRaceTests(unittest.TestCase):
             deadline_ms=1000, held_lock=None, cancel_event=cancel_event,
         )
         self.assertIsNotNone(operation)
-        self.assertTrue(wait_until(lambda: operation.final_receipt is not None, timeout=2.0))
+        self.assertTrue(wait_until(lambda: operation.final_receipt is not None, timeout=seconds()))
         self.assertEqual(operation.final_receipt["status"], "cancelled", operation.final_receipt)
         self.assertEqual(bridge.count(LONG), 0, "a cancelled operation was dispatched to the bridge")
 

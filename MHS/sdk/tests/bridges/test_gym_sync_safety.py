@@ -16,6 +16,7 @@ from mhs.client import MHSClient
 from mhs.driver import GymnasiumDriver, build_server, close_server
 from tests.bridges import support
 from tests.bridges.support import FakeCartPole
+from tests.timing import seconds
 
 STEP, RESET = "cap.world.step.v1", "cap.world.reset.v1"
 ACTION = {"index": 1}
@@ -74,7 +75,7 @@ class GymBridgeTests(unittest.TestCase):
         self.assertEqual(bridge.safety_status(), {})
         env.block_steps = True
         worker, outcome = in_thread(bridge.call, STEP, {"ticks": 1, "action": ACTION})
-        self.assertTrue(env.entered.wait(2))
+        self.assertTrue(env.entered.wait(seconds()))
         self.assertEqual(bridge.safety_status(), NOT_ACHIEVED)
         started = time.monotonic()
         self.assertFalse(bridge.settle_native_work(0.1))
@@ -93,7 +94,7 @@ class GymBridgeTests(unittest.TestCase):
         env, bridge = self.make()
         env.block_resets = True
         worker, _outcome = in_thread(bridge.call, RESET, {})
-        self.assertTrue(env.entered.wait(2))
+        self.assertTrue(env.entered.wait(seconds()))
         self.assertEqual(bridge.safety_status(), NOT_ACHIEVED)
         self.assertFalse(bridge.settle_native_work(0.05))
         env.release.set()
@@ -105,7 +106,7 @@ class GymBridgeTests(unittest.TestCase):
         env, bridge = self.make()
         env.block_resets = True
         first, _ = in_thread(bridge.call, RESET, {})
-        self.assertTrue(env.entered.wait(2))
+        self.assertTrue(env.entered.wait(seconds()))
         cancel = threading.Event()
         queued_step, step_outcome = in_thread(bridge.call, STEP, {"ticks": 1, "action": ACTION},
                                               BridgeContext(cancel_event=cancel))
@@ -137,7 +138,7 @@ class MujocoBridgeTests(unittest.TestCase):
         self.addCleanup(bridge.close)
         self.addCleanup(release.set)
         worker, _ = in_thread(bridge.call, STEP, {"ticks": 1})
-        self.assertTrue(entered.wait(2))
+        self.assertTrue(entered.wait(seconds()))
         self.assertEqual(bridge.safety_status(), NOT_ACHIEVED)
         self.assertFalse(bridge.settle_native_work(0.05))
         threading.Timer(0.1, release.set).start()
@@ -172,7 +173,7 @@ class StockServerEstopTests(unittest.TestCase):
     def test_estop_waits_for_a_native_step_that_ends_within_the_budget(self):
         env, client, device = self.serve()
         worker, outcome = in_thread(lambda: client.invoke(STEP, {"ticks": 3, "action": ACTION}, device_id=device))
-        self.assertTrue(env.entered.wait(2))
+        self.assertTrue(env.entered.wait(seconds()))
         threading.Timer(0.2, env.release.set).start()
         started = time.monotonic()
         stop = client.estop("in-flight step", device_id=device)
@@ -186,7 +187,7 @@ class StockServerEstopTests(unittest.TestCase):
     def test_estop_reports_unreached_when_the_native_step_outlives_the_budget(self):
         env, client, device = self.serve()
         worker, _ = in_thread(lambda: client.invoke(STEP, {"ticks": 1, "action": ACTION}, device_id=device))
-        self.assertTrue(env.entered.wait(2))
+        self.assertTrue(env.entered.wait(seconds()))
         started = time.monotonic()
         stop = client.estop("long native step", device_id=device)
         self.assertLess(time.monotonic() - started, 3.0)                    # bounded, no deadlock
@@ -260,7 +261,7 @@ class SettleHookTrustTests(unittest.TestCase):
         client.reset(device_id=device)
         env.block_steps = True
         worker, _ = in_thread(lambda: client.invoke(STEP, {"ticks": 1, "action": ACTION}, device_id=device))
-        self.assertTrue(env.entered.wait(2))
+        self.assertTrue(env.entered.wait(seconds()))
         started = time.monotonic()
         stop = client.estop("in flight, hook raises", device_id=device)
         self.assertLess(time.monotonic() - started, 2.5)
@@ -343,7 +344,7 @@ class RestoreIsNeverWaitedForTests(unittest.TestCase):
         driver.inner._mujoco = HeldSetter()
         worker, outcome = in_thread(lambda: client.rpc("mhs.restore", {**ids, "snapshot": saved,
                                                                       "command_id": canonical.ulid()}))
-        self.assertTrue(entered.wait(2))
+        self.assertTrue(entered.wait(seconds()))
         started = time.monotonic()
         stop = client.rpc("mhs.safety.estop", {**ids, "command_id": canonical.ulid(), "reason": "held restore"})
         self.assertLess(time.monotonic() - started, 0.5)          # no settle wait on a restore's lock

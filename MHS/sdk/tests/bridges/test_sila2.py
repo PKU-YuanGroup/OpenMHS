@@ -7,6 +7,7 @@ import unittest
 from mhs.bridge.base import BridgeContext
 from mhs.bridge.sila2 import PeerLease, Sila2Bridge
 from tests.driver.sila2_support import PhenixPeer, bridge, compiled, connect, fixture, until
+from tests.timing import seconds
 
 RUN = fixture.CAPS['RunAcquisitionProtocol']
 ARGS = fixture.EXAMPLES['RunAcquisitionProtocol']
@@ -69,7 +70,7 @@ class SilaLifecycleTests(unittest.TestCase):
             except Exception as exc: errors.append(exc)
         worker = threading.Thread(target=run, daemon=True)
         try:
-            worker.start(); self.assertTrue(entered.wait(1))
+            worker.start(); self.assertTrue(entered.wait(seconds()))
             start = time.monotonic(); stopped = driver.safe_state()
             self.assertLess(time.monotonic() - start, .25)
             self.assertFalse(stopped['achieved'])

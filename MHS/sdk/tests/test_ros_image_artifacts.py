@@ -22,6 +22,7 @@ from mhs.evidence import verify_bundle
 from mhs.mcp import MAX_FRAME_BYTES, MCPPolicy, MCPProjection
 from mhs.schema.store import default_store
 from tests.bridges.test_ros_images import RAW, COMPRESSED, Image, compressed_message, png_rows, raw_message
+from tests.timing import seconds
 
 CAP = "cap.sensing.image.v1"
 
@@ -237,7 +238,7 @@ class RosImageArtifactTests(unittest.TestCase):
             self.assertNotIn("artifacts", second)
             release.set()
             for receipt in (first, second):
-                self.assertTrue(server._operations[receipt["operation_id"]].done.wait(2))
+                self.assertTrue(server._operations[receipt["operation_id"]].done.wait(seconds()))
         finals = []
         for early in (first, second):
             response = self.request(projection, "tools/call", {"name": "mhs__operations", "arguments": {
@@ -272,7 +273,7 @@ class RosImageArtifactTests(unittest.TestCase):
                     if cancel:
                         operation.cancel_event.set()
                     release.set()
-                    self.assertTrue(operation.done.wait(2))
+                    self.assertTrue(operation.done.wait(seconds()))
                 self.assertIn(operation.final_receipt["status"], ("failed", "cancelled"))
                 self.assertEqual(store._grants, {})
                 self.assertNotIn("artifacts", operation.final_receipt)
@@ -314,7 +315,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 client.read_artifact(staged[0]["uri"], session_id=client.session_id)
             release.set()
             operation = server._operations[early["operation_id"]]
-            self.assertTrue(operation.done.wait(2))
+            self.assertTrue(operation.done.wait(seconds()))
         final = client.get_operation(early["operation_id"])
         self.assertEqual(final["status"], "completed", final)
         self.assertEqual(final["x-vendor"]["reconciles"]["receipt_id"], early["receipt_id"])
@@ -366,7 +367,7 @@ class RosImageArtifactTests(unittest.TestCase):
             operation = server._operations[early["operation_id"]]
             self.assertFalse(operation.done.is_set())
             release.set()
-            self.assertTrue(operation.done.wait(2))
+            self.assertTrue(operation.done.wait(seconds()))
         self.assertEqual(operation.final_receipt["status"], "failed")
         self.assertNotIn("artifacts", operation.final_receipt)
 
@@ -553,7 +554,7 @@ class RosImageArtifactTests(unittest.TestCase):
         worker = threading.Thread(target=capture)
         try:
             with patch.object(server, "_notify", side_effect=notify), self.assertLogs("mhs.server", level="ERROR"):
-                worker.start(); self.assertTrue(entered.wait(1))
+                worker.start(); self.assertTrue(entered.wait(seconds()))
                 other = MHSClient(InProcessTransport(server)); other.hello()
                 replay = other.invoke(CAP, {}, device_id=device, session_id=sid, command_id=key)
                 self.assertEqual(replay["status"], "completed")
@@ -620,7 +621,7 @@ class RosImageArtifactTests(unittest.TestCase):
         workers = [threading.Thread(target=capture), threading.Thread(target=export), threading.Thread(target=read)]
         try:
             with patch.object(server, "_record_receipt", side_effect=record):
-                workers[0].start(); self.assertTrue(recorded.wait(1))
+                workers[0].start(); self.assertTrue(recorded.wait(seconds()))
                 self.assertNotIn((device, key), server._receipts)
                 workers[1].start(); workers[2].start()
                 # Same-session replay sees only the existing in-flight operation.
@@ -812,7 +813,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 workers = [threading.Thread(target=capture), threading.Thread(target=stop)]
                 try:
                     with patch.object(server, "_record_receipt", side_effect=record):
-                        workers[0].start(); self.assertTrue(entered.wait(1))
+                        workers[0].start(); self.assertTrue(entered.wait(seconds()))
                         workers[1].start()
                         self.assertTrue(sent.wait(1), "native /stop dispatch waited for artifact storage")
                         self.assertTrue(finished.wait(1), "empty publisher cleanup delayed stop completion")

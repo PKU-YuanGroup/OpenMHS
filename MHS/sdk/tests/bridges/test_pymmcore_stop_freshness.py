@@ -14,6 +14,7 @@ from mhs.bridge.base import BridgeContext
 from mhs.bridge.pymmcore_camera import CameraFactory, PymmcoreCameraBridge
 from tests.bridges.pymmcore_fixture import CameraCore, CameraManager, CameraScenario
 from tests.bridges import test_pymmcore_camera as camera_tests
+from tests.timing import seconds
 
 
 class ObservedCore(CameraCore):
@@ -86,14 +87,14 @@ class CameraStopFreshnessTests(unittest.TestCase):
                 raise OSError("selected manager catches its final adapter stop failure")
         scenario.hooks.update(roi_after_running=hold_observation, stop=swallow_final_stop)
         caller, result = self.worker(lambda: self.capture(bridge, store, deadline_ms=30))
-        self.assertTrue(started.wait(1))
-        self.assertTrue(observed.wait(1))
+        self.assertTrue(started.wait(seconds()))
+        self.assertTrue(observed.wait(seconds()))
         self.joined(caller)
         self.assertIn("error", result)
         with bridge._activity:
             acquisition, stop = bridge._jobs["acquisition"], bridge._jobs["stop"]
         release_start.set()
-        self.assertTrue(acquisition.done.wait(1))
+        self.assertTrue(acquisition.done.wait(seconds()))
         status = bridge.safety_status()
         self.assertIsNone(status["request_owner"])
         self.assertEqual(status["pending_native"], ["stop"])
@@ -174,11 +175,11 @@ class CameraStopFreshnessTests(unittest.TestCase):
     def committing_stop(self):
         scenario, bridge, store, old_stop, release_old = self.stale_stop()
         release_old.set()
-        self.assertTrue(old_stop.done.wait(1))
+        self.assertTrue(old_stop.done.wait(seconds()))
         released, allow_release, wait_release = self.barrier()
         scenario.hooks["release"] = lambda *_: wait_release()
         caller, result = self.worker(bridge.safe_state)
-        self.assertTrue(released.wait(1))
+        self.assertTrue(released.wait(seconds()))
         self.assertFalse(bridge.safety_status()["safe_state"]["achieved"])
         return scenario, bridge, store, caller, result, allow_release
 

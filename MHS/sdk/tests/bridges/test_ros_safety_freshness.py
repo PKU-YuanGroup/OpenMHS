@@ -7,6 +7,7 @@ from mhs.bridge.base import BridgeContext
 from tests.bridges import test_ros_actions as action_cases
 from tests.bridges.test_ros_actions import (config, CAP, RESUME, PROFILES,
                                           is_goal, is_cancel, ident, result, service_response)
+from tests.timing import seconds
 
 SAFE='x-cap.test.safe.v1'
 
@@ -37,13 +38,13 @@ class SafetyFreshnessTests(unittest.TestCase):
                 self.addCleanup(terminal.set);self.addCleanup(release.set)
                 running=client.command(CAP,{'target':'home'},deadline_ms=10)
                 # A running receipt does not prove that its worker has sent the goal.
-                self.assertTrue(started.wait(1))
+                self.assertTrue(started.wait(seconds()))
                 stop=client.estop()
-                self.assertTrue(cancelled.wait(1))
+                self.assertTrue(cancelled.wait(seconds()))
                 self.assertFalse(stop['output']['safe_state_achieved'],stop)
                 self.assertFalse(driver.inner.safety_status()['safe_state']['achieved'])
                 self.assertNotEqual(client.reset().get('result',{}).get('status'),'completed')
-                release.set();self.assertTrue(rearmed.wait(1))
+                release.set();self.assertTrue(rearmed.wait(seconds()))
                 self.assertEqual(state['value'],'On')
                 self.assertFalse(driver.inner.safety_status()['safe_state']['achieved'])
                 self.assertFalse(client.server._operations[running['operation_id']].done.is_set())
@@ -67,7 +68,7 @@ class SafetyFreshnessTests(unittest.TestCase):
         bridge,transport=self.bridge(cfg=cfg,handler=handler,
             capability_schemas={SAFE:{"output_schema":{"type":"object","additionalProperties":False}}})
         thread,outcome=self.worker(lambda:bridge.call(CAP,{'target':'home'}))
-        self.assertTrue(started.wait(1))
+        self.assertTrue(started.wait(seconds()))
         with self.assertRaises(signals.DriverFailed):bridge.call(SAFE,{})
         self.assertTrue(any(m.get('service')=='/stop' for m in transport.sent))
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
@@ -110,7 +111,7 @@ class SafetyFreshnessTests(unittest.TestCase):
                 return service_response(message)
         bridge,transport=self.bridge(handler=handler)
         thread,outcome=self.worker(lambda:bridge.call(CAP,{'target':'home'}))
-        self.assertTrue(started.wait(1))
+        self.assertTrue(started.wait(seconds()))
         self.assertFalse(bridge.safe_state()['achieved'])
         thread.join(1)
         self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
@@ -166,7 +167,7 @@ class SafetyFreshnessTests(unittest.TestCase):
         transport.feed(service_response(request))
         with driver.inner._condition:
             self.assertTrue(driver.inner._condition.wait_for(
-                lambda:driver.inner._pending[request['id']].event.is_set(),1))
+                lambda:driver.inner._pending[request['id']].event.is_set(),seconds()))
         self.assertFalse(driver.inner.safety_status()['safe_state']['achieved'])
         self.assertTrue(client.estop()['output']['safe_state_achieved'])
         self.assertEqual(state['value'],'Off')
@@ -204,7 +205,7 @@ class SafetyFreshnessTests(unittest.TestCase):
         transport.feed(service_response(held[0]))
         with bridge._condition:
             self.assertTrue(bridge._condition.wait_for(
-                lambda:bridge._pending[held[0]['id']].event.is_set(),1))
+                lambda:bridge._pending[held[0]['id']].event.is_set(),seconds()))
         self.assertTrue(bridge.safe_state()['achieved'])
         # Reconciliation is explicit; a successfully confirmed second reset
         # may clear the retained first callback only after its terminal reply.

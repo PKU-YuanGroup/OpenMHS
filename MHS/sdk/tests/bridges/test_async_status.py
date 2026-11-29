@@ -22,6 +22,7 @@ from mhs import signals
 from mhs.bridge.base import AsyncRunner, BridgeContext, is_status_like
 from mhs.bridge.python import PythonObjectBridge
 from mhs.server import Resource
+from tests.timing import seconds
 
 BATH = "tests.bridges.support:AsyncBath"
 AXIS = "tests.bridges.support:Axis"
@@ -82,7 +83,7 @@ class AsyncRunnerTests(unittest.TestCase):
 
             with self.assertRaises(signals.OutcomeUnknown):
                 runner.run(forever(), timeout_ms=50)
-            self.assertTrue(cancelled.wait(1.0))
+            self.assertTrue(cancelled.wait(seconds()))
         finally:
             runner.close()
 
@@ -103,7 +104,7 @@ class AsyncRunnerTests(unittest.TestCase):
             with self.assertRaises(signals.Cancelled):
                 runner.run(forever(), timeout_ms=5000, cancel_event=event)
             self.assertLess(time.monotonic() - started, 1.0)
-            self.assertTrue(cancelled.wait(1.0))
+            self.assertTrue(cancelled.wait(seconds()))
         finally:
             runner.close()
 
@@ -144,14 +145,14 @@ class AsyncNativeTests(unittest.TestCase):
         threading.Timer(0.05, context.cancel_event.set).start()
         with self.assertRaises(signals.Cancelled):
             self.bridge.call("x-cap.test.ramp.v1", {"target": 80, "seconds": 5}, context)
-        self.assertTrue(self.native.ramp_cancelled.wait(1.0))
+        self.assertTrue(self.native.ramp_cancelled.wait(seconds()))
         self.assertFalse(self.native.ramp_done)
 
     def test_deadline_bounds_the_await(self) -> None:
         context = BridgeContext(deadline_ms=100)
         with self.assertRaises(signals.OutcomeUnknown):
             self.bridge.call("x-cap.test.ramp.v1", {"target": 80, "seconds": 5}, context)
-        self.assertTrue(self.native.ramp_cancelled.wait(1.0))
+        self.assertTrue(self.native.ramp_cancelled.wait(seconds()))
 
     def test_close_awaits_the_async_close_hook(self) -> None:
         self.bridge.close()
@@ -203,7 +204,7 @@ class AsyncEndToEndTests(unittest.TestCase):
 
         worker = threading.Thread(target=run)
         worker.start()
-        self.assertTrue(self.native.ramp_started.wait(2.0))
+        self.assertTrue(self.native.ramp_started.wait(seconds()))
         operation = self.harness.wait_running()
         self.harness.cancel(operation["operation_id"])
         worker.join(5.0)

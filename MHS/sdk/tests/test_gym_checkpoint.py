@@ -12,6 +12,7 @@ from mhs.errors import MHSError
 from mhs.schema import default_store
 from tests.bridges import support
 from tests.bridges.test_gymnasium_timing import ClockEnv, CONFIG
+from tests.timing import seconds
 
 PROFILE = {"profile": "json_state_v1", "getter": "get_state", "setter": "set_state"}
 STEP = "cap.world.step.v1"
@@ -291,14 +292,14 @@ class CheckpointTests(unittest.TestCase):
             finally:finished.set()
         thread=threading.Thread(target=restore);thread.start()
         try:
-            self.assertTrue(entered.wait(1));self.assertTrue(finished.wait(1))
+            self.assertTrue(entered.wait(seconds()));self.assertTrue(finished.wait(1))
             self.assertEqual(errors[0].code,"MHS.OUTCOME.TIMEOUT")
             # Before native completion, a separate command cannot acquire ownership.
             self.assertFalse(server._device_locks[device].acquire(blocking=False))
             self.assertEqual(native.native_steps,1)
         finally:release.set();thread.join(2)
         # Deterministic barrier: the native worker owns this lock through publication.
-        self.assertTrue(server._device_locks[device].acquire(timeout=2));server._device_locks[device].release()
+        self.assertTrue(server._device_locks[device].acquire(timeout=seconds()));server._device_locks[device].release()
         replay=client.restore(snapshot,device,command_id=command_id)
         self.assertEqual(replay["status"],"completed",replay)
         self.assertTrue(replay["replayed"])
@@ -322,7 +323,7 @@ class CheckpointTests(unittest.TestCase):
         thread = threading.Thread(target=restore)
         thread.start()
         try:
-            self.assertTrue(entered.wait(1))
+            self.assertTrue(entered.wait(seconds()))
             stop = client.estop("checkpoint review", device, deadline_ms=40)
             self.assertFalse(stop["output"]["safe_state_achieved"], stop)
             self.assertTrue(server._latched[device])
@@ -361,7 +362,7 @@ class CheckpointTests(unittest.TestCase):
         thread = threading.Thread(target=capture)
         thread.start()
         try:
-            self.assertTrue(entered.wait(1))
+            self.assertTrue(entered.wait(seconds()))
             command = self.command(client, device, deadline_ms=200)
             self.assertNotEqual(command["status"], "completed", command)
             self.assertEqual(native.native_steps, 0)
@@ -472,7 +473,7 @@ class CheckpointTests(unittest.TestCase):
                 def restoring():result["receipt"]=client.restore(snapshot,device)
                 thread=threading.Thread(target=restoring);thread.start()
                 try:
-                    self.assertTrue(entered.wait(1))
+                    self.assertTrue(entered.wait(seconds()))
                     stop=client.estop("descriptor barrier",device,deadline_ms=50)
                     self.assertFalse(stop["output"]["safe_state_achieved"])
                     self.assertNotEqual(client.reset(device)["status"],"completed")
@@ -540,7 +541,7 @@ class CheckpointTests(unittest.TestCase):
         thread=threading.Thread(target=lambda:result.update(step=self.command(client,device)))
         thread.start()
         try:
-            self.assertTrue(entered.wait(1))
+            self.assertTrue(entered.wait(seconds()))
             stopped=client.estop("opaque step",device,deadline_ms=50)
             self.assertFalse(stopped["output"]["safe_state_achieved"])
             self.assertTrue(server._latched[device])
@@ -587,7 +588,7 @@ class CheckpointTests(unittest.TestCase):
                     except Exception as exc:result["error"]=repr(exc)
                 thread=threading.Thread(target=run);thread.start()
                 try:
-                    self.assertTrue(entered.wait(1))
+                    self.assertTrue(entered.wait(seconds()))
                     close_server(server)
                     self.assertTrue(driver.inner.closed)
                     self.assertEqual(native.close_count,0)
@@ -600,7 +601,7 @@ class CheckpointTests(unittest.TestCase):
                 finally:
                     release.set();thread.join(3)
                 self.assertFalse(thread.is_alive())
-                self.assertTrue(driver.inner._cleanup_done.wait(2))
+                self.assertTrue(driver.inner._cleanup_done.wait(seconds()))
                 self.assertEqual(native.close_count,1)
                 self.assertFalse(native.close_overlap)
                 driver.inner.close();close_server(server)
@@ -626,14 +627,14 @@ class CheckpointTests(unittest.TestCase):
         with driver.inner._lock:
             native.armed=True
             thread=threading.Thread(target=run);thread.start()
-            self.assertTrue(entered.wait(1))
+            self.assertTrue(entered.wait(seconds()))
             driver.inner.close()
             self.assertTrue(driver.inner.closed)
         thread.join(2)
         self.assertFalse(thread.is_alive())
         self.assertIn("error",result)
         self.assertEqual(native.native_steps,0)
-        self.assertTrue(driver.inner._cleanup_done.wait(2))
+        self.assertTrue(driver.inner._cleanup_done.wait(seconds()))
 
     def test_close_does_not_infer_unsupported_setter_completion_or_cleanup(self):
         import concurrent.futures
@@ -679,7 +680,7 @@ class CheckpointTests(unittest.TestCase):
         native,driver,server,client,device=self.make(SlowClose())
         thread=threading.Thread(target=driver.inner.close);thread.start()
         try:
-            self.assertTrue(entered.wait(1))
+            self.assertTrue(entered.wait(seconds()))
             self.assertTrue(driver.inner.closed)
             self.assertFalse(driver.inner.safety_status()["safe_state"]["achieved"])
             with self.assertRaises(Exception):driver.inner.call(STEP,{"ticks":1,"action":{"index":1}})
@@ -687,7 +688,7 @@ class CheckpointTests(unittest.TestCase):
             self.assertEqual(native.close_count,1)
             self.assertEqual(native.native_steps,0)
         finally:release.set();thread.join(2)
-        self.assertTrue(driver.inner._cleanup_done.wait(1))
+        self.assertTrue(driver.inner._cleanup_done.wait(seconds()))
         self.assertEqual(native.close_count,1)
 
 

@@ -10,6 +10,7 @@ from mhs.client import InProcessTransport, MHSClient
 from mhs.evidence import verify_bundle
 from tests.core import _device_server
 from tests import test_ros_multi_image_artifacts as images
+from tests.timing import seconds
 
 
 class ResponseOwnershipTests(unittest.TestCase):
@@ -60,7 +61,7 @@ class ResponseOwnershipTests(unittest.TestCase):
         early = client.invoke("x-cap.test.long.v1", {"ms": 100}, device_id=device,
                               command_id=key, deadline_ms=1)
         self.assertIn("operation_id", early)
-        self.assertTrue(server._operations[early["operation_id"]].done.wait(2))
+        self.assertTrue(server._operations[early["operation_id"]].done.wait(seconds()))
         final = client.get_operation(early["operation_id"])
         self.assertEqual(final["status"], "completed", final)
         original = copy.deepcopy(final["output"])

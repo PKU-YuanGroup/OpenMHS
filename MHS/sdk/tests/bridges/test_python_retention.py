@@ -10,6 +10,7 @@ from mhs import signals
 from mhs.bridge.base import BridgeContext
 from mhs.driver import Action, Field, PythonObjectDriver, close_server
 from tests.driver.support import serve
+from tests.timing import seconds
 
 CAP = "x-cap.retention.set.v1"
 FIDELITY = {"engine": "controlled Python native", "fidelity_level": "F0",
@@ -103,7 +104,7 @@ class FixtureHelpers:
 
     def settled(self, bridge):
         with bridge._activity:
-            self.assertTrue(bridge._activity.wait_for(lambda: not bridge._executions, timeout=2))
+            self.assertTrue(bridge._activity.wait_for(lambda: not bridge._executions, timeout=seconds()))
 
     def reset_result(self, client):
         return client.reset().get("result", {})
@@ -166,7 +167,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
             except BaseException as exc: errors.append(exc)
         worker = threading.Thread(target=call); worker.start()
         try:
-            self.assertTrue(raw.parameter.entered.wait(1))
+            self.assertTrue(raw.parameter.entered.wait(seconds()))
             event.set(); worker.join(1)
             self.assertIsInstance(errors[0], signals.Cancelled)
             with self.assertRaises(Exception): bridge.estop()
@@ -188,8 +189,8 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
             self.assertFalse(raw.closed.is_set())
             self.assertIs(bridge._target, raw)
             raw.parameter.release.set()
-            self.assertTrue(raw.closed.wait(1))
-            self.assertTrue(bridge._cleanup_done.wait(1))
+            self.assertTrue(raw.closed.wait(seconds()))
+            self.assertTrue(bridge._cleanup_done.wait(seconds()))
             self.assertIsNone(bridge._target)
         finally:
             raw.parameter.release.set(); bridge.close()
@@ -238,7 +239,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
             except BaseException as exc: results.append(exc)
         worker = threading.Thread(target=invoke)
         worker.start()
-        self.assertTrue(raw.parameter.entered.wait(1))
+        self.assertTrue(raw.parameter.entered.wait(seconds()))
         with self.assertRaises(Exception):
             bridge.write("main", {"value": 8.})
         worker.join(1)
@@ -285,7 +286,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
         thread = threading.Thread(target=reset)
         thread.start()
         try:
-            self.assertTrue(raw.reset_entered.wait(1))
+            self.assertTrue(raw.reset_entered.wait(seconds()))
             with self.assertRaises(Exception): bridge.estop()
         finally:
             raw.reset_release.set()
@@ -307,9 +308,9 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
         worker = threading.Thread(target=stop)
         worker.start()
         try:
-            self.assertTrue(raw.off_entered.wait(1))
+            self.assertTrue(raw.off_entered.wait(seconds()))
             raw.parameter.release.set()
-            self.assertTrue(raw.parameter.finished.wait(1))
+            self.assertTrue(raw.parameter.finished.wait(seconds()))
             raw.off_release.set()
             worker.join(2)
             self.assertTrue(errors)
@@ -326,8 +327,8 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
         with self.assertRaises(Exception): bridge.reset()
         with self.assertRaises(Exception): bridge.call(CAP, {"value": 7.})
         raw.parameter.release.set()
-        self.assertTrue(raw.closed.wait(1))
-        self.assertTrue(bridge._cleanup_done.wait(1))
+        self.assertTrue(raw.closed.wait(seconds()))
+        self.assertTrue(bridge._cleanup_done.wait(seconds()))
         bridge.close()
         self.assertEqual(raw.events.count("close"), 1)
 
@@ -361,7 +362,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
         worker = threading.Thread(target=lambda: self._capture_restore(bridge))
         worker.start()
         try:
-            self.assertTrue(raw.parameter.entered.wait(1))
+            self.assertTrue(raw.parameter.entered.wait(seconds()))
             with self.assertRaises(Exception): bridge.estop()
             with self.assertRaises(Exception): bridge.reset()
         finally:
@@ -406,7 +407,7 @@ class AsyncAndStatusTests(FixtureHelpers, unittest.TestCase):
         _, bridge, client = self.attach(raw)
         try:
             self.assertEqual(client.command(CAP, {"value": 5.})["status"], "unknown")
-            self.assertTrue(cancelled.wait(1))
+            self.assertTrue(cancelled.wait(seconds()))
             self.assertFalse(client.estop()["output"]["safe_state_achieved"])
             self.assertNotEqual(self.reset_result(client).get("status"), "completed")
             release.set()
@@ -428,7 +429,7 @@ class AsyncAndStatusTests(FixtureHelpers, unittest.TestCase):
         _, bridge, client = self.attach(raw)
         try:
             self.assertEqual(client.command(CAP, {"value": 1.})["status"], "unknown")
-            self.assertTrue(status.cancelled.wait(1))
+            self.assertTrue(status.cancelled.wait(seconds()))
             self.assertFalse(client.estop()["output"]["safe_state_achieved"])
             self.assertFalse(status.done)
             status.release.set(); self.settled(bridge)
@@ -462,7 +463,7 @@ class AsyncAndStatusTests(FixtureHelpers, unittest.TestCase):
         _, bridge, client = self.attach(raw)
         try:
             self.assertEqual(client.command(CAP, {"value": 1.})["status"], "unknown")
-            self.assertTrue(status.entered.wait(1))
+            self.assertTrue(status.entered.wait(seconds()))
             self.assertFalse(client.estop()["output"]["safe_state_achieved"])
             status.release.set(); self.settled(bridge)
         finally: status.release.set()
@@ -494,7 +495,7 @@ class CompletionChainTests(FixtureHelpers, unittest.TestCase):
                 _, bridge, client = self.attach(raw)
                 try:
                     self.assertEqual(client.command(CAP, {"value": 5.})["status"], "unknown")
-                    self.assertTrue(returned.wait(1))
+                    self.assertTrue(returned.wait(seconds()))
                     self.assertTrue(bridge._executions)
                     self.assertFalse(client.estop()["output"]["safe_state_achieved"])
                     self.assertNotEqual(self.reset_result(client).get("status"), "completed")

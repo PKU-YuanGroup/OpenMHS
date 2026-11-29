@@ -19,6 +19,7 @@ from tests.bridges.support import FakeCartPole
 from tests.bridges.test_gym_async import ACTION as ASYNC_ACTION
 from tests.bridges.test_gym_async import STOPPING, code, make
 from tests.bridges.test_sim_host import bridge as hosted_bridge
+from tests.timing import seconds
 
 STEP = "cap.world.step.v1"
 RESET = "cap.world.reset.v1"
@@ -227,7 +228,7 @@ class DirectCallerTests(unittest.TestCase):
         self.addCleanup(env.release.set)
         self.addCleanup(bridge.close)
         worker, outcome = _run(lambda: bridge.call(STEP, {"ticks": 4, "action": SYNC_ACTION}))
-        self.assertTrue(env.entered.wait(2))
+        self.assertTrue(env.entered.wait(seconds()))
         with self.assertRaises(Exception) as stopping:
             bridge.estop("between ticks")
         # The mutation lock is held by the native step, so this attempt cannot confirm.
@@ -299,7 +300,7 @@ class PendingStopResetTests(unittest.TestCase):
         env.world = DelayedWorld()
         original.pause_error = RuntimeError("native stop refused")
         worker, outcome = _run(lambda: bridge.estop("pending failed stop"))
-        self.assertTrue(entered.wait(2), "the stop did not reach path resolution")
+        self.assertTrue(entered.wait(seconds()), "the stop did not reach path resolution")
         self.assertTrue(bridge._effects_latched())
         with self.assertRaises(Exception) as refused:
             bridge.reset()
@@ -333,7 +334,7 @@ class PendingStopResetTests(unittest.TestCase):
 
         created.readback = delayed_readback
         worker, outcome = _run(lambda: made.estop("between stop and read-back"))
-        self.assertTrue(entered.wait(3), "the stop did not reach read-back")
+        self.assertTrue(entered.wait(seconds()), "the stop did not reach read-back")
         self.assertTrue(created.state()["fenced"])
         self.assertTrue(made._effects_latched())
         self.assertIsNone(made._stop_unconfirmed)
@@ -381,7 +382,7 @@ class PendingStopResetTests(unittest.TestCase):
 
         bridge.safe_state = delayed
         worker, outcome = _run(lambda: bridge.estop("during safe_state"))
-        self.assertTrue(entered.wait(2), "estop did not enter safe_state")
+        self.assertTrue(entered.wait(seconds()), "estop did not enter safe_state")
         self.assertTrue(bridge._effects_latched())
         with self.assertRaises(Exception) as refused:
             bridge.reset()

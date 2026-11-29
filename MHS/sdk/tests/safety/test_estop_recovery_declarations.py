@@ -49,6 +49,7 @@ from mhs.schema import default_store
 from mhs.server import MHSServer
 
 from tests.driver import support
+from tests.timing import seconds
 
 MOVE = "x-cap.test.recovery-move.v1"
 SWITCH_ON = "x-cap.test.recovery-switch-on.v1"
@@ -995,7 +996,7 @@ class InFlightReenableTests(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join, 10)
         self.addCleanup(driver.native.release.set)
-        self.assertTrue(driver.native.entered.wait(5))    # the switch-on is at the drive
+        self.assertTrue(driver.native.entered.wait(seconds()))    # the switch-on is at the drive
         self.sender = thread
         return driver, server, client
 
@@ -1071,7 +1072,7 @@ class InFlightCommandTests(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join, 10)
         self.addCleanup(driver.native.release.set)
-        self.assertTrue(driver.native.entered.wait(5))    # the move is at the drive
+        self.assertTrue(driver.native.entered.wait(seconds()))    # the move is at the drive
         self.sender = thread
         return driver, server, client
 
@@ -1180,7 +1181,7 @@ class InFlightReadTests(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join, 10)
         self.addCleanup(driver.native.release.set)
-        self.assertTrue(driver.native.entered.wait(5))    # the command is at the device
+        self.assertTrue(driver.native.entered.wait(seconds()))    # the command is at the device
         return driver, server, client
 
     def test_a_hung_read_does_not_delay_the_confirmation(self):

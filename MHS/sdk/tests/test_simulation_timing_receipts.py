@@ -11,6 +11,7 @@ from mhs.schema import validate
 from mhs.schema.store import default_store
 from tests.bridges.test_gymnasium_timing import ClockEnv, STEP, ACTION, CHECKPOINT
 from tests.driver.test_gymnasium_timing import timed_driver
+from tests.timing import seconds
 
 NS = "openmhs_simulation_timing"
 
@@ -99,7 +100,7 @@ class SimulationTimingReceiptTests(unittest.TestCase):
             first_result["receipt"] = self.invoke(client, device, 15, command_id=first_id, deadline_ms=120)
         first_thread = threading.Thread(target=first)
         first_thread.start()
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         started = time.monotonic()
         first_thread.join(1)
         self.assertFalse(first_thread.is_alive())
@@ -119,11 +120,11 @@ class SimulationTimingReceiptTests(unittest.TestCase):
             second_result["receipt"] = self.invoke(client, device, 10, command_id=second_id, deadline_ms=2500)
         second_thread = threading.Thread(target=second)
         second_thread.start()
-        self.assertTrue(queued.wait(1))
+        self.assertTrue(queued.wait(seconds()))
         self.assertEqual(env.calls, 1)
         release.set()
         first_op = server._operations[unknown["operation_id"]]
-        self.assertTrue(first_op.done.wait(2))
+        self.assertTrue(first_op.done.wait(seconds()))
         second_thread.join(2)
         self.assertFalse(second_thread.is_alive())
         final = self.invoke(client, device, 15, command_id=first_id)
@@ -161,11 +162,11 @@ class SimulationTimingReceiptTests(unittest.TestCase):
             receipt=client.cancel(receipt["operation_id"], deadline_ms=1000)))
         thread.start()
         operation = server._operations[receipt["operation_id"]]
-        self.assertTrue(operation.cancel_event.wait(1))
+        self.assertTrue(operation.cancel_event.wait(seconds()))
         release.set()
         thread.join(2)
         self.assertFalse(thread.is_alive())
-        self.assertTrue(operation.done.wait(1))
+        self.assertTrue(operation.done.wait(seconds()))
         final = operation.final_receipt
         self.assertEqual(final["status"], "cancelled", final)
         self.assertEqual(final["x-vendor"][NS]["completed_ticks"], 5)
@@ -261,7 +262,7 @@ class SimulationTimingReceiptTests(unittest.TestCase):
         self.assertEqual((note["control_calls_started"], note["reset_calls_started"]), (0, 1))
         frozen = copy.deepcopy(dict(unknown))
         release.set()
-        self.assertTrue(server._operations[unknown["operation_id"]].done.wait(2))
+        self.assertTrue(server._operations[unknown["operation_id"]].done.wait(seconds()))
         final = self.invoke(client, device, 5, command_id=command_id)
         self.assertEqual(final["status"], "failed", final)
         self.assertIsNone(final["x-vendor"][NS]["completed_ticks"])

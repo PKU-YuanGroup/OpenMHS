@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from mhs.driver.check import _Context
 from tests.driver.sila2_support import FIXTURE, fixture
+from tests.timing import seconds
 
 
 def capture(*, resource='none', concurrent=False, noop=False):
@@ -60,7 +61,7 @@ def capture(*, resource='none', concurrent=False, noop=False):
                     window_release.wait(2)
             worker = threading.Thread(target=hold_window, name='controlled-other-act-window')
             worker.start()
-            assert window_entered.wait(1)
+            assert window_entered.wait(seconds())
         mark = ep.log.mark()
         receipt = ep.session.estop()
         calls = [{'phase': c.phase, 'operation': c.args[0]['operation'], 'member': c.args[0]['member']}
@@ -143,7 +144,7 @@ class SilaStopRecordingTests(unittest.TestCase):
         worker = threading.Thread(target=lambda: outcome.update(receipt=ep.session.estop()))
         mark = ep.log.mark()
         try:
-            worker.start(); self.assertTrue(entered.wait(1))
+            worker.start(); self.assertTrue(entered.wait(seconds()))
             self.assertIsNotNone(driver.inner._protective)
             observed = ep.session.read()
             self.assertNotIn('error', observed)

@@ -12,6 +12,7 @@ from mhs.driver.sila2_config import compile_sila2
 from tests.bridges.test_sila2_races import HookPeer, launch
 from tests.driver.sila2_support import bridge, compiled, connect, fixture, until
 from tests import test_sila2_stock as stock
+from tests.timing import seconds
 
 RUN = fixture.CAPS['RunAcquisitionProtocol']
 ARGS = fixture.EXAMPLES['RunAcquisitionProtocol']
@@ -126,7 +127,7 @@ class SilaUnknownResourceTests(unittest.TestCase):
         self.addCleanup(release.set)
         thread, results, errors = launch(lambda: driver.call(RUN, ARGS))
         self.addCleanup(lambda: thread.join(1))
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         thread.join(1)
         self.assertFalse(thread.is_alive())
         self.assertEqual(results, [])
@@ -135,7 +136,7 @@ class SilaUnknownResourceTests(unittest.TestCase):
         self.assertTrue(owner.resource_debts)
         self.assertFalse(driver.safe_state()['achieved'])
         release.set()
-        self.assertTrue(owner.event.wait(1))
+        self.assertTrue(owner.event.wait(seconds()))
         self.assertEqual(owner.resource_debts, {})
         self.assertTrue(owner.streams)
         self.assertTrue(driver.safe_state()['achieved'])

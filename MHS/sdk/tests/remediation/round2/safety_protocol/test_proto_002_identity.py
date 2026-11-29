@@ -9,6 +9,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from tests.timing import seconds
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -56,12 +57,12 @@ class CommandIdentityTests(unittest.TestCase):
         first: dict = {}
         second: dict = {}
         first_thread = self._start(IDENTITY, command_id, first)
-        self.assertTrue(wait_until(lambda: self._count() >= 1, timeout=3.0),
+        self.assertTrue(wait_until(lambda: self._count() >= 1, timeout=seconds()),
                         "the first request never reached the bridge")
         second_thread = self._start(IDENTITY, command_id, second)
         # Buggy code executes the bridge a second time; fixed code answers the
         # in-flight request without entering the bridge.
-        observed = wait_until(lambda: self._count() >= 2 or "response" in second, timeout=3.0)
+        observed = wait_until(lambda: self._count() >= 2 or "response" in second, timeout=seconds())
         gate.set()
         first_thread.join(5.0)
         second_thread.join(5.0)
@@ -145,12 +146,12 @@ class CommandIdentityTests(unittest.TestCase):
 
         first_thread = threading.Thread(target=run, args=(first,), daemon=True)
         first_thread.start()
-        self.assertTrue(wait_until(lambda: self.bridge.counts.get("restore", 0) >= 1, timeout=3.0))
+        self.assertTrue(wait_until(lambda: self.bridge.counts.get("restore", 0) >= 1, timeout=seconds()))
         second_thread = threading.Thread(target=run, args=(second,), daemon=True)
         second_thread.start()
         observed = wait_until(
             lambda: self.bridge.counts.get("restore", 0) >= 2 or "response" in second,
-            timeout=3.0,
+            timeout=seconds(),
         )
         gate.set()
         first_thread.join(5.0)

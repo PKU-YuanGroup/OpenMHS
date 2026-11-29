@@ -21,6 +21,7 @@ from mhs.driver import Action, Field, RosDriver, close_server
 from mhs.errors import MHSError
 from tests.bridges import test_ros_action_safety as support
 from tests.driver import support as server_support
+from tests.timing import seconds
 
 
 class RetirementPeer(support.FrankaPeer):
@@ -151,12 +152,12 @@ class RosActionSafetyRetirementTests(unittest.TestCase):
         with bridge._condition:
             self.assertTrue(bridge._condition.wait_for(
                 lambda: ident in bridge._actions and bridge._actions[ident].response is not None,
-                timeout=1), ident)
+                timeout=seconds()), ident)
 
     def wait_history_error(self, bridge):
         with bridge._condition:
             self.assertTrue(bridge._condition.wait_for(
-                lambda: bridge._safety_history_error is not None, timeout=1))
+                lambda: bridge._safety_history_error is not None, timeout=seconds()))
         self.assertFalse(bridge.safety_status()["safe_state"]["achieved"])
 
     def unknown_then_terminal(self, peer, bridge):
@@ -399,7 +400,7 @@ class RosActionSafetyRetirementTests(unittest.TestCase):
                             message["status"] = "4"
                         peer.transport.feed(message)
                         with bridge._condition:
-                            self.assertTrue(bridge._condition.wait_for(lambda: record.error is not None, timeout=1))
+                            self.assertTrue(bridge._condition.wait_for(lambda: record.error is not None, timeout=seconds()))
                     for _ in range(ros_actions.MAX_SAFETY_HISTORY + 2):
                         with self.assertRaises((MHSError, signals.DriverFailed, signals.OutcomeUnknown)):
                             bridge.safe_state(BridgeContext(deadline_ms=100))
@@ -518,7 +519,7 @@ class RosActionSafetyRetirementTests(unittest.TestCase):
         self.addCleanup(release.set)
         thread.start()
         try:
-            self.assertTrue(entered.wait(1))
+            self.assertTrue(entered.wait(seconds()))
             before = len(peer.transport.sent)
             with self.assertRaises((MHSError, signals.DriverFailed, signals.OutcomeUnknown)):
                 bridge.safe_state(BridgeContext(deadline_ms=5))
@@ -569,7 +570,7 @@ class RosActionSafetyRetirementTests(unittest.TestCase):
         peer.pause_cleanup = True
         thread, outcome = self.worker(lambda: bridge.safe_state(BridgeContext(deadline_ms=500)))
         self.addCleanup(peer.cleanup_release.set)
-        self.assertTrue(peer.cleanup_entered.wait(1))
+        self.assertTrue(peer.cleanup_entered.wait(seconds()))
         acquired = bridge._condition.acquire(timeout=0.2)
         if acquired:
             bridge._condition.release()
@@ -599,7 +600,7 @@ class RosActionSafetyRetirementTests(unittest.TestCase):
         peer.pause_cleanup = True
         thread, outcome = self.worker(lambda: bridge.safe_state(BridgeContext(deadline_ms=500)))
         self.addCleanup(peer.cleanup_release.set)
-        self.assertTrue(peer.cleanup_entered.wait(1))
+        self.assertTrue(peer.cleanup_entered.wait(seconds()))
         bridge.close()
         before = len(peer.transport.sent)
         peer.cleanup_release.set()

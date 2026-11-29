@@ -36,6 +36,7 @@ from tests.driver import support
 from tests.safety import test_estop_recovery_declarations as recovery
 from tests.safety import test_estop_stop_once as stop_once
 from tests.safety._support import conveyor, error_code
+from tests.timing import seconds
 
 
 class RouteTests(unittest.TestCase):
@@ -109,7 +110,7 @@ class SettleTests(unittest.TestCase):
         client.command(STEP, {"ticks": 1, "action": ACTION})
         env.block_steps = True
         worker, _ = in_thread(lambda: client.command(STEP, {"ticks": 1, "action": ACTION}))
-        self.assertTrue(env.entered.wait(2))
+        self.assertTrue(env.entered.wait(seconds()))
         seen: list[tuple[bool, bool]] = []
         original = server_module._settle_native_work
 
@@ -179,7 +180,7 @@ class InFlightLabelTests(unittest.TestCase):
                                   daemon=True)
         thread.start()
         self.addCleanup(thread.join, 10)
-        self.assertTrue(driver.native.entered.wait(5))
+        self.assertTrue(driver.native.entered.wait(seconds()))
         threading.Timer(0.05, driver.native.release.set).start()   # the move settles early in the budget
         receipt = client.estop()
         self.assertEqual(receipt["status"], "failed", receipt)
@@ -196,7 +197,7 @@ class InFlightLabelTests(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join, 10)
         self.addCleanup(driver.native.release.set)
-        self.assertTrue(driver.native.entered.wait(5))
+        self.assertTrue(driver.native.entered.wait(seconds()))
         receipt = client.estop()
         self.assertEqual(recovery.details(receipt)["reason"], "command_in_flight", receipt)
         self.assertEqual(len(recovery.details(receipt)["awaiting_operations"]), 1)

@@ -7,6 +7,7 @@ from mhs.bridge.base import BridgeContext
 from tests.bridges.test_sila2_races import launch
 from tests.bridges.test_sila2_protective_admission import ObservedCancellation, stops
 from tests.driver.sila2_support import bridge, connect, fixture
+from tests.timing import seconds
 
 
 class SilaResetStopOrderTests(unittest.TestCase):
@@ -17,7 +18,7 @@ class SilaResetStopOrderTests(unittest.TestCase):
         entered, release = peer.block('before:observe')
         worker, results, errors = launch(driver.reset)
         self.addCleanup(release.set)
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         self.assertTrue(driver._latched)
         return peer, driver, release, worker, results, errors
 
@@ -60,7 +61,7 @@ class SilaResetStopOrderTests(unittest.TestCase):
         cancel = ObservedCancellation()
         waiting, stopped, failures = launch(lambda: driver.estop(ctx=BridgeContext(cancel_event=cancel)))
         try:
-            self.assertTrue(cancel.observed.wait(1)); cancel.set(); waiting.join(.2)
+            self.assertTrue(cancel.observed.wait(seconds())); cancel.set(); waiting.join(.2)
             self.assertFalse(waiting.is_alive()); self.assertEqual(failures, [])
             self.assertFalse(stopped[0]['safe_state_achieved'])
             self.assertIs(driver._protective, owner)
@@ -89,11 +90,11 @@ class SilaResetStopOrderTests(unittest.TestCase):
         cancel = ObservedCancellation()
         waiting, stopped, failures = launch(lambda: driver.estop(ctx=BridgeContext(cancel_event=cancel)))
         try:
-            self.assertTrue(cancel.observed.wait(1))
+            self.assertTrue(cancel.observed.wait(seconds()))
             self.assertEqual(driver.estop_epoch, epoch)
             release.set(); worker.join(1)
             self.assertEqual(results, []); self.assertEqual(len(errors), 1)
-            self.assertTrue(entered_stop.wait(1))
+            self.assertTrue(entered_stop.wait(seconds()))
             self.assert_effect_fenced(peer, driver)
             self.assertEqual(driver.estop_epoch, epoch + 1)
             self.assertEqual(len(stops(peer)), count, 'new peer request remains held')

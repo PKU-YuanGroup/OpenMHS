@@ -36,6 +36,7 @@ from mhs.bridge.serial import FakeSerial, SerialBridge
 from mhs.bridge.transcript import Transcript, TranscriptDivergence
 from mhs.errors import MHSError
 from mhs.server import Resource
+from tests.timing import seconds
 
 DOOR = "tests.bridges.test_verification_round2:DoorDev"
 MALFORMED = ("ERR", "", '-113,"Undefined header"', "2", "maybe")
@@ -303,7 +304,7 @@ class EstopWireOrderTests(unittest.TestCase):
         worker = threading.Thread(target=run)
         try:
             worker.start()
-            self.assertTrue(serial.in_flush.wait(2.0))
+            self.assertTrue(serial.in_flush.wait(seconds()))
             self.assertEqual(bridge.estop("probe q2")["performed"], ["STOP"])
             serial.release.set()
             worker.join(3.0)
@@ -344,7 +345,7 @@ class EstopWireOrderTests(unittest.TestCase):
         worker = threading.Thread(target=run)
         try:
             worker.start()
-            self.assertTrue(passed.wait(2.0))
+            self.assertTrue(passed.wait(seconds()))
             estop = threading.Thread(target=lambda: bridge.estop("probe q2 scpi"))
             estop.start()
             estop.join(0.5)

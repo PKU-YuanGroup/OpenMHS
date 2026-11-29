@@ -19,6 +19,7 @@ from mhs.errors import MHSError
 from mhs.mcp import MCPPolicy,MCPProjection,serve_stdio,projection_tool_name
 from mhs.schema.store import default_store
 from tests.driver.test_mcp_client import FIXTURE,fixture,ControlledPeer
+from tests.timing import seconds
 
 
 class McpStockTests(unittest.TestCase):
@@ -321,7 +322,7 @@ class McpStockTests(unittest.TestCase):
         peer.before=before
         try:
             running=client.invoke(fixture.CAPS['get_waveform'],{},device_id=device,deadline_ms=20)
-            self.assertIn(running['status'],('running','accepted'),running);self.assertTrue(entered.wait(1))
+            self.assertIn(running['status'],('running','accepted'),running);self.assertTrue(entered.wait(seconds()))
             cancelled=client.cancel(running['operation_id'],deadline_ms=100);self.assertIsNotNone(cancelled)
             deadline=time.monotonic()+1
             while time.monotonic()<deadline:
@@ -332,7 +333,7 @@ class McpStockTests(unittest.TestCase):
             self.assertTrue(driver.inner._pending);self.assertFalse(driver.safety_status()['safe_state']['achieved'])
             self.assertEqual(store._grants,{})
             release.set()
-            with driver.inner._condition:self.assertTrue(driver.inner._condition.wait_for(lambda:not driver.inner._pending,timeout=1))
+            with driver.inner._condition:self.assertTrue(driver.inner._condition.wait_for(lambda:not driver.inner._pending,timeout=seconds()))
             self.assertEqual(store._grants,{});self.assertTrue(driver.inner.estop()['safe_state_achieved'])
         finally:
             release.set()
@@ -347,7 +348,7 @@ class McpStockTests(unittest.TestCase):
             worker=threading.Thread(target=lambda:results.append(self.invoke(client,device,'get_screenshot')))
             try:
                 with patch.object(ArtifactPublisher,'publish',held):
-                    worker.start();self.assertTrue(entered.wait(1));start=time.monotonic()
+                    worker.start();self.assertTrue(entered.wait(seconds()));start=time.monotonic()
                     if closing:driver.close()
                     else:self.assertTrue(driver.inner.estop()['safe_state_achieved'])
                     self.assertLess(time.monotonic()-start,.4);self.assertFalse(release.is_set())
