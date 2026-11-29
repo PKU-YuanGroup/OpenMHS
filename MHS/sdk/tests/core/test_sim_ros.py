@@ -367,6 +367,11 @@ class RosRecordSchemaTests(unittest.TestCase):
             ("pip install ~/pkg", False),
             ("pip install foo/../bar", False),
             ("pip install --only-binary=:all:", True),
+            # "=" starts an option's value only after an option name: a directory may be called "vendor=".
+            ("pip install -r 'vendor=../requirements.txt'", True),
+            ("pip install -r vendor=/requirements.txt", True),
+            ("pip install --requirement='../in.txt'", False),
+            ("pip install --constraint=/abs.txt", False),
         )
         for command, accepted in cases:
             document = _full_lock(install=[command])
