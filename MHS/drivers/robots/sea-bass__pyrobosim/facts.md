@@ -18,8 +18,16 @@ over `pyrobosim.core.world:World`.
 The package serves only the world-level interface: `cap.world.reset.v1`, open/close of a
 location or hallway, the world inflation radius, and a read-only world state. Robot navigation,
 pick/place, task plans, dynamics stepping, sensors, adding or removing world entities,
-rendering and the optional ROS 2 interface are NOT COVERED. No live pyrobosim or ROS 2 process
-was started; only the package fake was served.
+rendering and the optional ROS 2 interface are NOT COVERED.
+
+The `fake` backend is the analytic package stand-in and imports no upstream code. The `sim`
+backend opens the real upstream `World` with `WorldYamlLoader().from_file(...)` from the
+packaged `roscon_2024_workshop_world.yaml` scene (`pyrobosim/pyrobosim/core/yaml_utils.py:93-108`),
+unchanged: no entity is added, renamed, removed or unlocked, and the scene file is loaded from
+the installed package's `data` folder. The scene is the upstream ROSCon 2024 workshop world
+(`pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:1-2`) and declares the `table` and
+`fridge` locations the package's conformance inputs name
+(`pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:192-216`). No ROS 2 graph is used.
 
 ## Facts
 
@@ -44,6 +52,18 @@ was started; only the package fake was served.
 | World.get_robot_names returns the robot names. | upstream_code | pyrobosim/pyrobosim/core/world.py:1652-1658 |
 | An Entity declares is_open = True and is_locked = False as class attributes. | upstream_code | pyrobosim/pyrobosim/core/types.py:43-46 |
 | The world YAML schema documents inflation_radius as the collision padding radius around rooms, hallways and locations and does not give a numeric range. | vendor_doc | docs/source/yaml/world_schema.rst:11 |
+| WorldYamlLoader.from_file reads a world YAML, builds it with the upstream constructors, and stores the path as world.source_yaml_file. | upstream_code | pyrobosim/pyrobosim/core/yaml_utils.py:93-108 |
+| World.reset(deterministic=False) reloads world.source_yaml_file, so a reset restores the packaged scene file. | upstream_code | pyrobosim/pyrobosim/core/world.py:119-120 |
+| The packaged ROSCon 2024 workshop scene declares the locations table (category table) and fridge (category storage, is_open true) that the package's conformance inputs name. | upstream_code | pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:192-216 |
+| The ROSCon 2024 workshop scene asks for the 'rrt' path planner. | upstream_code | pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:20 |
+| RRTPlanner registers itself under the plugin name 'rrt' when pyrobosim.navigation.rrt is imported. | upstream_code | pyrobosim/pyrobosim/navigation/rrt.py:20 |
+| pyrobosim.navigation imports a_star, prm, rrt and world_graph, running their plugin registration. | upstream_code | pyrobosim/pyrobosim/navigation/__init__.py:8-11 |
+| The ROSCon 2024 workshop scene asks for the 'lidar' sensor and sets start_sensor_threads true. | upstream_code | pyrobosim/pyrobosim/data/roscon_2024_workshop_world.yaml:26-33 |
+| Lidar2D registers itself under the plugin name 'lidar' when pyrobosim.sensors.lidar is imported. | upstream_code | pyrobosim/pyrobosim/sensors/lidar.py:21 |
+| pyrobosim.sensors imports fov and lidar, running their plugin registration. | upstream_code | pyrobosim/pyrobosim/sensors/__init__.py:7-9 |
+| Robot starts its sensor threads in its constructor when start_sensor_threads is true. | upstream_code | pyrobosim/pyrobosim/core/robot.py:138-140 |
+| pyrobosim.core.robot imports the navigation types and the sensors package, so importing pyrobosim.core runs both plugin registrations before the scene is loaded. | upstream_code | pyrobosim/pyrobosim/core/robot.py:19-28 |
+| RobotDynamics2D.step takes the timestep dt as a per-call argument and no world-level physics step exists; this driver binds no step action. | upstream_code | pyrobosim/pyrobosim/core/dynamics.py:46-70 |
 
 ## Limits
 
@@ -74,10 +94,23 @@ the stop. No hardware exists and no hardware run is claimed.
 
 ## Fidelity
 
-The deployed fake is an analytic package stand-in, engine `analytic:package fake (no physics)`,
-level F0, determinism `none`, `timestep_ms: 0`, `realtime_factor: 0` (not paced), reset `full`
-and no snapshot/restore. It imports neither pyrobosim nor NumPy and runs no physics. Its entity
-names, open states and inflation radius are placeholders; they are not the world YAML.
+`fidelity_by_backend` selects the contract of the opened backend; the class-level `fidelity`
+stays the fake's.
+
+- **fake**: analytic package stand-in, engine `analytic:package fake (no physics)`, level F0,
+  determinism `none`, `timestep_ms: 0`, `realtime_factor: 0` (not paced), reset `full` and no
+  snapshot/restore. It imports neither pyrobosim nor NumPy and runs no physics. Its entity
+  names, open states and inflation radius are placeholders; they are not the world YAML.
+- **sim**: engine `pyrobosim 5.0.1: 2D world model with collision geometry`, level F0,
+  determinism `seeded` with `seed_control: reset_required` (`World.reset` calls
+  `np.random.seed(seed)` and reloads, `pyrobosim/pyrobosim/core/world.py:100-125`),
+  `timestep_ms: 0` because the driver binds no step and no world-level physics clock exists
+  (`pyrobosim/pyrobosim/core/dynamics.py:46-70`), `realtime_factor: 0` (not paced), reset
+  `full` (`World.reset` reloads `source_yaml_file`, `pyrobosim/pyrobosim/core/world.py:119-120`),
+  and no snapshot/restore (the driver binds neither). Gaps disclose the world-level-only scope,
+  the unchanged packaged scene, the NumPy resampling on reset, the absent snapshot API and the
+  YAML-started lidar thread that `World.shutdown` stops
+  (`pyrobosim/pyrobosim/core/world.py:130-143`).
 
 ## Tags
 

@@ -41,12 +41,31 @@ illustrative operator data, not an upstream bound. A step without an action reta
 
 ## Fidelity and safety
 
-fidelity_by_backend selects analytic:jvrc1-motor-fake at F0 for the fake. It resets to the model-default root pose
-[0, 0, 1.4, 1, 0, 0, 0] and zero hinge positions. The fake applies placeholder acceleration from motor controls,
-using each joint's distinct qpos and qvel addresses. A zero motor control is not a zero-position target.
-Mass matrices, gravity, damping, coupled motion, meshes, contacts, constraints, tendons and sensors are omitted.
-No real MuJoCo trajectory or hardware execution was performed. The lockstep software stop freezes stepping;
-a safety reset releases the latch without stepping or resetting the world. State remains readable.
+fidelity_by_backend selects analytic:jvrc1-motor-fake at F0 for the fake and mujoco:jvrc1 scene at F1 for the sim
+backend. The fake resets to the model-default root pose [0, 0, 1.4, 1, 0, 0, 0] and zero hinge positions. The fake
+applies placeholder acceleration from motor controls, using each joint's distinct qpos and qvel addresses. A zero
+motor control is not a zero-position target. Mass matrices, gravity, damping, coupled motion, meshes, contacts,
+constraints, tendons and sensors are omitted on the fake.
+
+The sim backend imports the real mujoco module and loads the same scene: the option timestep is 1 ms
+(`models/jvrc_mj_description/xml/jvrc1.xml:8`), the scene includes jvrc1.xml
+(`models/jvrc_mj_description/xml/scene.xml:3`) and resolves its meshes from `../meshes`
+(`models/jvrc_mj_description/xml/jvrc1.xml:4`), and a reset restores the model defaults through mj_resetData plus
+mj_forward (`envs/common/mujoco_env.py:113-116`, `:127`). The bridge serves no camera and opens no window. No real
+MuJoCo trajectory or hardware execution was performed where this package was written. The lockstep software stop
+freezes stepping; a safety reset releases the latch without stepping or resetting the world. State remains readable.
+
+## Sim backend install
+
+The card's only install command is `pip install .` (`task.json:71`). `pyproject.toml:11` requires
+`intel-openmp>=2025.2.1`, and the upstream lock pins intel-openmp 2025.2.1 with only a manylinux_2_28_x86_64 and a
+win_amd64 wheel (`uv.lock:532-533`, `uv.lock:538-540`); there is no aarch64 wheel, which is the last run's reported
+install failure. `work/sim-fix/robots__rohanpsingh__learninghumanoidwalking/platform.txt` therefore selects
+linux/amd64, and `constraints.txt` holds the locked intel-openmp 2025.2.1. The same lock resolves dm-control 1.0.24
+(`uv.lock:154-157`) with mujoco 3.4.0 (`uv.lock:930-931`), the project's exact pin (`pyproject.toml:12`), so
+constraints.txt pins dm-control 1.0.24 too. Python stays 3.10 (`pyproject.toml:7` requires >=3.10). The JVRC model
+submodule (`.gitmodules:1-3`) is checked out at its gitlink, so the meshes are ordinary files and no lfs or asset
+input is needed.
 
 The parent and the selected JVRC model submodule each carry BSD-2-Clause licences. The submodule is read at the
 parent's gitlink bfb2bf25966ddfe0d0248385ef7e2586963c86a0 and has its own attribution and redistribution terms.

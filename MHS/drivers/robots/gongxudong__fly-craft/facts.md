@@ -8,6 +8,7 @@ clone, here README.md) or `upstream_code` (`path/in/clone.py:LINE`). The same fa
 |---|---|---|
 | FlyCraft is a goal-conditioned reinforcement learning environment for fixed-wing UAV velocity vector control based on Gymnasium | vendor_doc | README.md:3 |
 | FlyCraft-v0 is registered with entry point flycraft.env:FlyCraftEnv | upstream_code | flycraft/__init__.py:8-10 |
+| Importing flycraft runs the module-level register(...) call that registers FlyCraft-v0 | upstream_code | flycraft/__init__.py:8-11 |
 | FlyCraft-Level-Turn-v0 is registered with entry point flycraft.env_level_turn:FlyCraftLevelTurnEnv | upstream_code | flycraft/__init__.py:13-15 |
 | FlyCraftEnv is a gymnasium.Env subclass | upstream_code | flycraft/env.py:20 |
 | The observation space is a Dict of three Boxes named observation, desired_goal and achieved_goal | upstream_code | flycraft/env.py:34-40 |
@@ -20,10 +21,18 @@ clone, here README.md) or `upstream_code` (`path/in/clone.py:LINE`). The same fa
 | In end_to_end_mode the action is [ail, ele, rud, pla] with bounds ail -21.5 to 21.5, ele -25 to 25, rud -30 to 30 and pla 0 to 1 | upstream_code | flycraft/planes/f16_plane.py:163-174 |
 | The plane's step time is 1/step_frequence seconds | upstream_code | flycraft/planes/f16_plane.py:144-145 |
 | The default NMR configuration sets step_frequence to 10 | upstream_code | flycraft/configs/NMR.json:8 |
+| The default NMR configuration uses guidance_law_mode, h0 5000, v0 200, step_frequence 10 and max_simulate_time 40 | upstream_code | flycraft/configs/NMR.json:3-9 |
 | reset(seed, options) reseeds the task and goal sampler when a seed is given, resets the plane and the task, and returns (observation, info) | upstream_code | flycraft/env.py:91-107 |
+| The goal sampler draws a random goal from the environment's numpy Generator | upstream_code | flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51 |
 | step(action) returns (observation, reward, terminated, truncated, info) | upstream_code | flycraft/env.py:234 |
 | The timeout termination reports terminated and truncated when step_cnt >= max_episode_steps - 1 | upstream_code | flycraft/terminations/timeout_termination.py:22-26 |
 | max_episode_steps is max_simulate_time times step_frequence | upstream_code | flycraft/terminations/termination_base.py:106-107 |
+| F16Plane.reset constructs ControlLaw in guidance_law_mode and PlaneModel in every mode | upstream_code | flycraft/planes/f16_plane.py:35-38 |
+| ControlLaw loads f16cl.so with ctypes.CDLL from the platform-selected library directory | upstream_code | flycraft/planes/utils/f16Classes.py:122-126 |
+| PlaneModel loads f16model.so with ctypes.CDLL from the platform-selected library directory | upstream_code | flycraft/planes/utils/f16Classes.py:194-198 |
+| PlaneModel.step passes the four control-surface/throttle commands to the C++ stepsim | upstream_code | flycraft/planes/utils/f16Classes.py:259-267 |
+| The observation is the plane state vector, not a sensor measurement | upstream_code | flycraft/env.py:74-79 |
+| The crash termination is only a height check against h0, not contact or collision geometry | upstream_code | flycraft/terminations/crash_termination.py:30-33 |
 | Upstream needs dynamic *.so/*.dll libraries and documents Linux or Windows only | vendor_doc | README.md:74 |
 
 Limits: the driver declares none. The only bounds are the action space, which the bridge derives from the
@@ -40,6 +49,27 @@ with `seed_control` `parameter`, timestep 100 ms (the default NMR.json `step_fre
 the F16 flight model and control law, the upstream reward and termination rules, the numpy-based goal sampler,
 `end_to_end_mode`, the platform-specific compiled libraries, and the fact that the fake was never compared with
 upstream.
+
+Sim path: `env_module = "flycraft"` imports the registration (`flycraft/__init__.py:8-11`); the bridge then calls
+`gymnasium.make("FlyCraft-v0")`. `FlyCraftEnv.reset` constructs the compiled `ControlLaw`/`PlaneModel`
+(`flycraft/env.py:96`, `flycraft/planes/f16_plane.py:35-38`), which load the committed Linux x86-64 `.so` files
+(`flycraft/planes/utils/f16Classes.py:122-126`, `:194-198`); `work/sim-fix/robots__gongxudong__fly-craft/platform.txt`
+asks for linux/amd64 so those objects can be loaded, and the default configuration is `NMR.json`
+(`flycraft/env.py:27`, `flycraft/configs/NMR.json:3-9`).
+
+The real simulator's contract is `fidelity_by_backend["sim"]`: engine `custom:flycraft-f16 (upstream C++
+ControlLaw and PlaneModel)`, level F1 (the upstream rigid-body/aerodynamic model, not validated against a physical
+aircraft), determinism `seeded` with `seed_control` `parameter` (a seeded `reset` reseeds the numpy Generator and
+hands it to the task and goal sampler: `flycraft/env.py:91-94`,
+`flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51`), timestep 100 ms
+(`flycraft/planes/f16_plane.py:143-145`, `flycraft/configs/NMR.json:8`), `realtime_factor` 0, clock `lockstep`,
+reset `full`, no snapshot and restore. Its gaps say that the crash model is only a height check
+(`flycraft/terminations/crash_termination.py:30-33`); the observation is the plane state vector
+(`flycraft/env.py:74-79`) and the only noise in the default NMR.json is goal-sampling noise
+(`flycraft/configs/NMR.json:12-27`), with no sensor, actuator-noise or wind/gust model; the C++ integrator may
+substep inside one 100 ms tick; the timeout is 400 steps (`flycraft/terminations/termination_base.py:106-107`,
+`flycraft/configs/NMR.json:7-8`); and the env exposes no get_state/set_state while the C++ saveStates/loadStates
+functions only have ctypes signatures (`flycraft/planes/utils/f16Classes.py:229-230`).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step,
 reset or seed is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and

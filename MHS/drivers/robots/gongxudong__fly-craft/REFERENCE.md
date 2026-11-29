@@ -100,6 +100,7 @@ Outputs:
 
 - FlyCraft is a goal-conditioned reinforcement learning environment for fixed-wing UAV velocity vector control based on Gymnasium (vendor_doc: README.md:3)
 - FlyCraft-v0 is registered with entry point flycraft.env:FlyCraftEnv (upstream_code: flycraft/__init__.py:8-10)
+- Importing flycraft runs the module-level register(...) call that registers FlyCraft-v0 (upstream_code: flycraft/__init__.py:8-11)
 - FlyCraft-Level-Turn-v0 is registered with entry point flycraft.env_level_turn:FlyCraftLevelTurnEnv (upstream_code: flycraft/__init__.py:13-15)
 - FlyCraftEnv is a gymnasium.Env subclass (upstream_code: flycraft/env.py:20)
 - The observation space is a Dict of three Boxes named observation, desired_goal and achieved_goal (upstream_code: flycraft/env.py:34-40)
@@ -112,10 +113,18 @@ Outputs:
 - In end_to_end_mode the action is [ail, ele, rud, pla] with bounds ail -21.5 to 21.5, ele -25 to 25, rud -30 to 30 and pla 0 to 1 (upstream_code: flycraft/planes/f16_plane.py:163-174)
 - The plane's step time is 1/step_frequence seconds (upstream_code: flycraft/planes/f16_plane.py:144-145)
 - The default NMR configuration sets step_frequence to 10 (upstream_code: flycraft/configs/NMR.json:8)
+- The default NMR configuration uses guidance_law_mode, h0 5000, v0 200, step_frequence 10 and max_simulate_time 40 (upstream_code: flycraft/configs/NMR.json:3-9)
 - reset(seed, options) reseeds the task and goal sampler when a seed is given, resets the plane and the task, and returns (observation, info) (upstream_code: flycraft/env.py:91-107)
+- The goal sampler draws a random goal from the environment's numpy Generator (upstream_code: flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51)
 - step(action) returns (observation, reward, terminated, truncated, info) (upstream_code: flycraft/env.py:234)
 - The timeout termination reports terminated and truncated when step_cnt >= max_episode_steps - 1 (upstream_code: flycraft/terminations/timeout_termination.py:22-26)
 - max_episode_steps is max_simulate_time times step_frequence (upstream_code: flycraft/terminations/termination_base.py:106-107)
+- F16Plane.reset constructs ControlLaw in guidance_law_mode and PlaneModel in every mode (upstream_code: flycraft/planes/f16_plane.py:35-38)
+- ControlLaw loads f16cl.so with ctypes.CDLL from the platform-selected library directory (upstream_code: flycraft/planes/utils/f16Classes.py:122-126)
+- PlaneModel loads f16model.so with ctypes.CDLL from the platform-selected library directory (upstream_code: flycraft/planes/utils/f16Classes.py:194-198)
+- PlaneModel.step passes the four control-surface/throttle commands to the C++ stepsim (upstream_code: flycraft/planes/utils/f16Classes.py:259-267)
+- The observation is the plane state vector, not a sensor measurement (upstream_code: flycraft/env.py:74-79)
+- The crash termination is only a height check against h0, not contact or collision geometry (upstream_code: flycraft/terminations/crash_termination.py:30-33)
 - Upstream needs dynamic *.so/*.dll libraries and documents Linux or Windows only (vendor_doc: README.md:74)
 
 Tags: fixed-wing, uav, velocity-vector-control, reinforcement-learning, simulation, gymnasium.

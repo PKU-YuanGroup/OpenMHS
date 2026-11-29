@@ -9,12 +9,23 @@ driver, not from this page.
 |---|---|---|
 | The clone registers `MultiagentSimple-v0` with entry point `multiagent.envs:SimpleEnv` and `max_episode_steps=100` | upstream_code | `multiagent/__init__.py:9-15` |
 | The clone registers `MultiagentSimpleSpeakerListener-v0` with entry point `multiagent.envs:SimpleSpeakerListenerEnv` and `max_episode_steps=100` | upstream_code | `multiagent/__init__.py:17-21` |
+| The registered entry module is the string `multiagent.envs` and the clone at the pin has no `multiagent/envs.py` | upstream_code | `multiagent/__init__.py:11` |
+| Importing `multiagent` calls `input()` unless `SUPPRESS_MA_PROMPT` is 1 | upstream_code | `multiagent/__init__.py:31-32` |
+| The README says to install the checkout with `pip install -e .` | vendor_doc | `README.md:14` |
+| The README says to build the environment the way `make_env.py` does | vendor_doc | `README.md:21` |
+| `setup.py` installs `find_packages()` and declares `gym` and `numpy-stl` | upstream_code | `setup.py:9-12` |
 | `make_env` builds a `MultiAgentEnv` from a scenario's `make_world`, `reset_world`, `reward` and `observation` callbacks | upstream_code | `make_env.py:32-44` |
+| The scenarios loader uses `imp.load_source` | upstream_code | `multiagent/scenarios/__init__.py:1-7` |
+| `MultiAgentEnv` imports `MultiDiscrete` at module load | upstream_code | `multiagent/environment.py:5` |
+| `multi_discrete` imports `gym.spaces.prng` | upstream_code | `multiagent/multi_discrete.py:7` |
+| `MultiAgentEnv` builds each observation space with `spaces.Box(..., dtype=np.float32)` | upstream_code | `multiagent/environment.py:69` |
 | The simple scenario has one movable agent that is silent and does not collide, and one landmark that does not move or collide | upstream_code | `multiagent/scenarios/simple.py:9-19` |
 | The world has two position dimensions, a 0.1 s timestep and damping 0.25 | upstream_code | `multiagent/core.py:90-96` |
 | The physical action space of a movable agent is `Discrete(world.dim_p * 2 + 1)` | upstream_code | `multiagent/environment.py:43-49` |
 | `discrete_action_input` defaults to False, whose comment describes the action as a one-hot N-dimensional vector | upstream_code | `multiagent/environment.py:30-31` |
 | With `discrete_action_input` true, action 1 sets the x force to -1, 2 to +1, 3 sets the y force to -1 and 4 to +1 | upstream_code | `multiagent/environment.py:164-167` |
+| With `discrete_action_input` false and `discrete_action_space` true, the x force is `action[0][1] - action[0][2]` and the y force is `action[0][3] - action[0][4]` | upstream_code | `multiagent/environment.py:173-175` |
+| When `discrete_action_input` is false, `InteractivePolicy` builds the 5-element vector and puts 1.0 at the selected index | upstream_code | `multiagent/policy.py:24-40` |
 | The physical action is multiplied by a sensitivity of 5.0 when `agent.accel` is None | upstream_code | `multiagent/environment.py:178-181` |
 | A reset draws the agent and landmark positions uniformly from -1 to +1 and zeroes their velocities | upstream_code | `multiagent/scenarios/simple.py:32-39` |
 | The observation concatenates the agent velocity with each landmark position relative to the agent | upstream_code | `multiagent/scenarios/simple.py:45-50` |
@@ -26,16 +37,19 @@ driver, not from this page.
 | A missing done callback makes every done flag False | upstream_code | `multiagent/environment.py:132-135` |
 | The observation space is a `Box` from -inf to +inf with shape `(obs_dim,)` for each agent | upstream_code | `multiagent/environment.py:67-69` |
 | `make_env` without `benchmark` passes no done callback to `MultiAgentEnv` | upstream_code | `make_env.py:40-44` |
+| `make_env` does not apply the registration's `max_episode_steps=100` `TimeLimit` | upstream_code | `make_env.py:40-44` |
 | The README says the code base is an archive and that the maintained version is PettingZoo | vendor_doc | `README.md:1-5` |
 
 ## What the package serves
 
 The card's two entry symbols are the strings in the `gym.register` calls; the clone has no `multiagent/envs.py` at
-the pinned commit, so neither registered environment id can be constructed. The package therefore names the class the
-documented factory builds, `multiagent.environment:MultiAgentEnv` (`make_env.py:32-44`), and serves the single-agent
-`multiagent/scenarios/simple.py` world that `MultiagentSimple-v0` was meant to register. The speaker-listener
-registration and the other scenarios of the clone are not served. Gate G7 reports `NOT_AN_ENTRY_SYMBOL` for the
-different `native`; that warning is recorded in `RESULT.json`.
+the pinned commit, so neither registered environment id can be constructed through `gym.make`. The package therefore
+names the class the documented factory builds, `multiagent.environment:MultiAgentEnv` (`make_env.py:32-44`), and
+serves the single-agent `multiagent/scenarios/simple.py` world that `MultiagentSimple-v0` was meant to register. The
+speaker-listener registration and the other scenarios of the clone are not served. Gate G7 reports
+`NOT_AN_ENTRY_SYMBOL` for the different `native`; that warning is recorded in `RESULT.json`.
+
+## The two backends
 
 The fake backend is `fake.py`, a pure Python stand-in because the upstream imports legacy gym and numpy
 (`multiagent/environment.py:1-5`, `setup.py:12`) and package code never imports the clone. It implements the
@@ -44,9 +58,21 @@ The fake backend is `fake.py`, a pure Python stand-in because the upstream impor
 squared-distance reward. It applies the `discrete_action_input=True` branch (`multiagent/environment.py:164-167`) so
 the declared integer action is meaningful; upstream leaves that flag False and expects a 5-element vector. It draws
 from Python's `random.Random`, not numpy's global generator, and has no rendering, viewer, `PassiveEnvChecker` or
-wall-clock pacing. The fake is not the upstream environment and was not compared with an upstream run. The fidelity
-contract is F0 with `timestep_ms` 100.0, `realtime_factor` 0 and snapshot/restore false; the gaps in `driver.py`
-state every difference.
+wall-clock pacing. The fake is not the upstream environment and was not compared with an upstream run.
+
+The sim backend is `driver._build_sim_env`. `multiagent/__init__.py:9-21` registers both ids but points at the absent
+`multiagent.envs`, and importing the package prompts on stdin unless `SUPPRESS_MA_PROMPT=1`
+(`multiagent/__init__.py:31-32`); `run-env.json` sets that variable. The README's usable constructor is
+`make_env.py` (`README.md:21`), and its own install line is `pip install -e .` (`README.md:14`); `make_env.py` is a
+top-level module and `setup.py:9` only installs `find_packages()`. `editable.txt` therefore keeps the pinned tree at
+`/src`, and the factory loads the upstream module `make_env` from there and calls `make_env('simple')`
+(`make_env.py:32-44`). `_OneAgentView` takes element 0 of the one-agent lists (`multiagent/environment.py:80-116`;
+`multiagent/scenarios/simple.py:9`) and passes the declared Discrete index as the one-hot vector the default
+`discrete_action_input=False` branch reads (`multiagent/environment.py:30-31,173-175`; the upstream's own
+`InteractivePolicy` builds that vector at `multiagent/policy.py:33-40`). The action space stays the upstream
+`Discrete(5)`. The fake applies the other, integer branch, so indices 1-4 drive opposite signs on the two backends;
+the class-level fidelity describes the fake (F0) and `fidelity_by_backend["sim"]` describes the real environment (F1,
+timestep 100 ms, determinism none, no TimeLimit, no contacts, no snapshots).
 
 The numbers in `fake.py` are placeholder test data, not facts, not limits and not device bounds.
 

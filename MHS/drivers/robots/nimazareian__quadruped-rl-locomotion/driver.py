@@ -13,12 +13,12 @@ The package serves the card's ``unitree_go1/scene_torque.xml`` (models[1]), not 
 (go1_mujoco_env.py:32-33), so the torque scene is the model the upstream environment loads by default.  Both scenes
 state a control range for every actuator; this package keeps the default one.
 
-MuJoCo is not installed where the gate runs, so ``backends["fake"]`` is this package's stand-in ``mujoco`` module
-(fake.py).  It reads the scene and its include for the 12 motors, their control ranges, the free base, the 12 hinge
-joints and the 2 ms step, but its integration is a placeholder torque response, not MuJoCo's physics; the fidelity
+``backends["fake"]`` is this package's stand-in ``mujoco`` module (fake.py).  It reads the scene and its include for
+the 12 motors, their control ranges, the free base, the 12 hinge joints and the 2 ms step, but its integration is a
+placeholder torque response, not MuJoCo's physics; the class-level ``fidelity`` is the fake's F0 contract and its
 ``gaps`` list every difference.  A backend name that ``backends`` does not list (``sim``) imports the real ``mujoco``
-module and loads the same scene; that path was not run here.  This package is model-authored and unreviewed: it is
-checked on the fake backend only.
+module (requirements.txt:7 pins 2.3.0) and loads the same scene; ``fidelity_by_backend["sim"]`` is that model's F1
+contract.  This package is model-authored and unreviewed.
 """
 
 from mhs.driver import Fact, MujocoDriver
@@ -88,19 +88,19 @@ class QuadrupedRl(MujocoDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the integration state is kept and stays readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity FID-002).  The bridge derives the engine,
-    #: the time step, determinism and the lockstep clock; the values below are written out so the whole contract reads
-    #: in one place.
+    #: The fidelity contract of the fake as deployed (spec 05-fidelity FID-002).  The fake stands in for the mujoco
+    #: module and integrates a placeholder torque response, so it is F0; ``fidelity_by_backend["sim"]`` below is the
+    #: contract of the real MuJoCo model.
     fidelity = {
         "engine": "mujoco:go1 scene",
-        "fidelity_level": "F1",
+        "fidelity_level": "F0",
         "determinism": {
-            "kind": "seeded",
+            "kind": "none",
             "seed_control": "none",
-            "notes": "MuJoCo integrates one model deterministically from one initial state; the bridge's "
-                     "cap.world.reset.v1 restores the model defaults (mj_resetData plus mj_forward) and accepts a "
-                     "seed input only for the class contract, so no seed selects a different state; this package's "
-                     "fake is a placeholder integrator and was not compared with MuJoCo",
+            "notes": "the fake has no RNG: its transition is plain arithmetic on the MJCF's model shape, and the "
+                     "bridge's seed input is recorded only for the class contract. The upstream reset draws qpos "
+                     "noise and a desired velocity from numpy's generator (go1_mujoco_env.py:417-453), which the "
+                     "fake does not model",
         },
         "timestep_ms": 2.0,
         "realtime_factor": 0,
@@ -108,23 +108,67 @@ class QuadrupedRl(MujocoDriver):
         "reset": "full",
         "snapshot_restore": True,
         "gaps": [
-            "the fake backend is a stand-in for the mujoco library, not MuJoCo: it parses the torque scene and its "
-            "include for the 12 motors, the -1.0 to 1.0 ctrlrange, the free base and 12 hinge joints and the 2 ms "
-            "step, but integrates a placeholder torque response and resolves no mesh, texture, contact, constraint, "
-            "gravity, inertia or sensor",
-            "MuJoCo was not installed and cannot be installed where the gate ran (no network, no pip), so no "
-            "trajectory of this package was compared with the real engine; the sim path (a backend name backends "
-            "does not list, which imports the real mujoco module) was not run",
-            "the upstream Go1MujocoEnv wraps the scene in gymnasium.envs.mujoco.MujocoEnv with frame_skip=10, a 15 s "
-            "episode limit, a reset to the home keyframe with 0.1 noise and a 50 Hz action rate; this driver loads "
-            "the scene directly through the MuJoCo bridge and exposes data.ctrl and the integration state instead",
-            "the torque model commands the motors through gear 23 (hip and thigh) or 35 (calf); the bridge writes "
-            "data.ctrl and the fake applies a placeholder torque scale, so actuator dynamics, the gearbox and the "
-            "1:34 motor gearing are not modelled",
-            "snapshot and restore use the bridge's fallback state (time, qpos, qvel, act, ctrl) because the fake "
-            "implements no mj_getState/mj_setState; the scene has no act, mocap or integration plugin state beyond "
-            "that",
-            "no rendering, viewer, joystick or training loop is modelled; the package is a local MuJoCo world, not "
-            "the upstream reinforcement-learning environment or a physical Go1",
+            "F0, not the upstream's physics: the fake is a stand-in for the mujoco library and applies a "
+            "placeholder torque response with no contact, gravity, inertia, constraint, actuator or sensor "
+            "dynamics; it resolves only the scene and its include for the 12 motors, the -1.0 to 1.0 ctrlrange, "
+            "the free base, the 12 hinge joints and the 2 ms step (unitree_go1/scene_torque.xml:1-2, "
+            "unitree_go1/go1_torque.xml:7, :212-228)",
+            "the fake loads no mesh, texture or material: the scene's floor and the robot's STL meshes "
+            "(unitree_go1/scene_torque.xml:12-21, unitree_go1/go1_torque.xml:2) are not read",
+            "the fake integrates only the actuated hinge joints; the free base stays at its initial pose, and "
+            "snapshot/restore use the bridge's fallback state (time, qpos, qvel, act, ctrl) because the fake "
+            "implements no mj_getState/mj_setState",
+            "the upstream Go1MujocoEnv wraps the scene in gymnasium.envs.mujoco.MujocoEnv with frame_skip=10, a "
+            "15 s episode limit, a reset to the home keyframe with 0.1 noise and a 50 Hz action rate "
+            "(go1_mujoco_env.py:32-41, :53, :145-169, :417-440); this driver loads the scene directly through the "
+            "MuJoCo bridge and exposes data.ctrl and the integration state instead",
+            "the torque model commands the motors through gear 23 (hip and thigh) or 35 (calf) "
+            "(unitree_go1/go1_torque.xml:212-228); the fake applies a placeholder torque scale, so actuator "
+            "dynamics and the gearbox are not modelled",
+            "no rendering, viewer, joystick, wall-clock pacing or training loop is modelled; the package is a local "
+            "MuJoCo world, not the upstream reinforcement-learning environment or a physical Go1",
         ],
+    }
+    #: The real MuJoCo model's contract (spec 05-fidelity FID-002).  The sim backend imports the real ``mujoco``
+    #: module and loads the same scene; the scene's <option> states no timestep, so MuJoCo's 0.002 s default applies
+    #: (go1_mujoco_env.py:37 states dt = 0.002 s for this scene).  The bridge steps ``mj_step`` and resets with
+    #: ``mj_resetData`` + ``mj_forward``.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco:go1 scene",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "MuJoCo integrates the fixed MJCF with mj_step and the bridge resets with mj_resetData + "
+                         "mj_forward; the model has no random term and the bridge records the seed input without "
+                         "using it. The bridge does not claim bit-identical replay, and the upstream reset noise "
+                         "(go1_mujoco_env.py:417-440) is not part of this reset",
+            },
+            "timestep_ms": 2.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": True,
+            "gaps": [
+                "F1: MuJoCo rigid-body dynamics with contacts, not F2/F3: the actuator gears, damping, armature, "
+                "friction loss and contact parameters are the MJCF defaults (unitree_go1/go1_torque.xml:2-7, "
+                ":14-23, :212-228) and the model was never validated against a physical Go1",
+                "one tick is one mj_step of 0.002 s (the <option> states no timestep, so MuJoCo's default "
+                "applies; go1_mujoco_env.py:37 states dt=0.002). The upstream Go1MujocoEnv repeats frame_skip=10 "
+                "such steps per action (go1_mujoco_env.py:37) and computes the reward and 48-value observation "
+                "(go1_mujoco_env.py:145-169, :383-415); the bridge exposes data.ctrl, qpos, qvel and time instead, "
+                "so this is not the RL episode",
+                "the bridge resets to the model defaults with mj_resetData + mj_forward, not the upstream "
+                "reset_model, which adds 0.1 uniform noise to qpos and ctrl and samples a desired velocity "
+                "(go1_mujoco_env.py:417-440); the upstream 15 s episode limit (go1_mujoco_env.py:53) is not applied",
+                "the scene is unitree_go1/scene_torque.xml (go1_mujoco_env.py:32-33 defaults ctrl_type to "
+                "'torque'); the position-control scene and the pretrained models are not served",
+                "MuJoCo 2.3.0 (requirements.txt:7) has no mj_getState/mj_setState, so snapshot/restore use the "
+                "bridge's basic profile (exact time plus qpos/qvel/act/ctrl), not the full integration state; the "
+                "upstream environment exposes no get_state/set_state",
+                "no rendering, viewer or wall-clock pacing: realtime_factor 0 and only ticks advance simulated "
+                "time; the upstream render modes (go1_mujoco_env.py:10-18, :24-30) are not used",
+            ],
+        },
     }

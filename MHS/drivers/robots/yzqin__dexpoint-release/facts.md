@@ -30,6 +30,14 @@ clone such as README.md) or `upstream_code` (`path/in/clone.py:LINE`). The same 
 | The thumb's finger reward scale is 0.04 and the other three tips use 0.01 | upstream_code | dexpoint/env/rl_env/relocate_env.py:52-53 |
 | The package requires numpy, transforms3d, gym 0.25.2, sapien 2.1.0, open3d, imageio and torch, and declares Python 3.8 or newer | upstream_code | setup.py:18-27 |
 | The installation instructions download day.ktx and place it at assets/misc/ktx/day.ktx | vendor_doc | README.md:37-39 |
+| The README installs the package editable with pip install -e . | vendor_doc | README.md:34 |
+| setup.py uses find_packages(), and the environment class is in dexpoint/env/rl_env/relocate_env.py, a directory without an \_\_init\_\_.py, so an ordinary wheel leaves the env modules out | upstream_code | setup.py:17 |
+| The constructor defaults use_gui=False, frame_skip=10, the allegro_hand_xarm6_wrist_mounted_face_front robot, object_category YCB and object_name tomato_soup_can | upstream_code | dexpoint/env/rl_env/relocate_env.py:17-19 |
+| LabRelocateEnv defaults use_visual_obs=False, so the state-only path requests no offscreen renderer | upstream_code | dexpoint/env/sim_env/relocate_env.py:13-14 |
+| The engine is created unconditionally and a VulkanRenderer only when use_gui or offscreen rendering is requested | upstream_code | dexpoint/env/sim_env/constructor.py:33-40 |
+| The robot URDF and YCB meshes are resolved from the assets directory beside the dexpoint package | upstream_code | dexpoint/utils/common_robot_utils.py:99-107 |
+| The YCB root is the assets/ycb directory beside the dexpoint package | upstream_code | dexpoint/utils/ycb_object_utils.py:7-10 |
+| render_scene_utils imports open3d at module scope and is imported by the environment module | upstream_code | dexpoint/utils/render_scene_utils.py:5 |
 
 Limits: the driver declares none. `cap.world.step.v1` takes `ticks` (1 to `max_ticks`, 10000 by default) and an
 `action` derived from the environment's action space: `Box(-1, 1)` with one element per degree of freedom of the
@@ -44,6 +52,32 @@ Fidelity contract (`driver.py`, `fidelity = {...}`): engine `analytic:dexpoint-a
 default `frame_skip` 10, `dexpoint/env/rl_env/relocate_env.py:17` and `dexpoint/env/rl_env/base.py:111-113`),
 `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled,
 including that the stand-in was never compared with a SAPIEN run and that its geometry is placeholder data.
+
+Sim backend: the clone never calls `register`/`gym.register`, and its example builds the class directly
+(`example/example_use_state_only_env.py:22`). `backends["sim"] = _build_sim_env` therefore imports
+`AllegroRelocateRLEnv` and returns it with the constructor defaults (`dexpoint/env/rl_env/relocate_env.py:17-19`);
+the bridge receives that pre-built environment and derives the spaces from it. The default path is state-only
+(`use_visual_obs=False`, `dexpoint/env/sim_env/relocate_env.py:14`) and creates no Vulkan renderer
+(`dexpoint/env/sim_env/constructor.py:33-40`), so it needs no display and leaves the physics on SAPIEN/PhysX.
+`fidelity_by_backend["sim"]` publishes the real environment's contract: SAPIEN 2.1.0 PhysX, F1, `seeded` reset draws
+with `seed_control` `parameter`, a 5 ms physics timestep with a 10-step (50 ms) control period
+(`dexpoint/env/sim_env/relocate_env.py:29`, `dexpoint/env/rl_env/base.py:113`), `realtime_factor` 0, lockstep, full
+reset, no public snapshot/restore, and gaps for the unvalidated contact/actuator values, the state-only observation,
+the legacy `TimeLimit.truncated` mapping and the absence of a physical comparison.
+
+Installation: the run installs the pinned export editable (`editable.txt`, `README.md:34`). `setup.py:17` uses
+`find_packages()`, and `dexpoint/env` has no `__init__.py`, so a normal wheel leaves the environment modules out (`dexpoint/env/rl_env/relocate_env.py:16`). The robot and YCB paths are
+computed from the package's own directory (`dexpoint/utils/common_robot_utils.py:99-107`,
+`dexpoint/utils/ycb_object_utils.py:7-10`), so the editable install at `/src` also makes the clone's `assets/` tree
+visible where the code looks; nothing is copied. The work directory's `platform.txt` selects linux/amd64 because the
+upstream pins `sapien==2.1.0` (`setup.py:23`) and that release publishes a manylinux2014_x86_64 wheel but no aarch64
+one; `constraints.txt` pins NumPy 1.x, open3d 0.16.0, torch and opencv to releases that coexist with that wheel, and
+`requirements.txt` adds the undeclared `requests`/`six` imports, `opencv-python` (SAPIEN's sensor package imports
+`cv2` when `dexpoint/env/rl_env/relocate_env.py:5` imports `sapien.core`, and `docker/Dockerfile:26` installs it
+upstream) and `setuptools` for SAPIEN's `pkg_resources` import. `apt.txt` names `libgl1` and the GLib/X11/SM/Xrender
+runtime libraries that open3d and `cv2` link, because the OSMesa/EGL base image does not provide `libGL.so.1`.
+open3d is 0.16.0 rather than 0.16.1 because the latter has no Linux wheel on the index; 0.16.0 is the preceding
+release of the same series and publishes a cp310 manylinux_2_27_x86_64 wheel.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the last

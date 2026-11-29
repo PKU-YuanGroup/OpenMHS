@@ -27,25 +27,67 @@ not from this page.
 | The quadratic cost sums theta, pendulum velocity, motor position, motor velocity, action, action_delta and motor_vel_delta squared terms, with weights on all except theta | upstream_code | policy/reward.py:94-102 |
 | compute_reward returns float(alive + bonus - cost) | upstream_code | policy/reward.py:116 |
 | The environment declares render_fps 50 in its metadata | upstream_code | policy/pendulum_env.py:395 |
+| The policy directory is flat scripts run from that directory and is not an installable package | upstream_code | policy/pyproject.toml:27-30 |
+| The upstream documentation says everything in policy/ is a flat set of scripts run from that directory | upstream_code | website/src/content/docs/reference/python.md:8 |
+| pendulum_env imports pendulum_geometry and reward as top-level modules, so the directory containing pendulum_env must be importable when it is imported | upstream_code | policy/pendulum_env.py:49-54 |
+| The environment reads the URDF relative to pendulum_geometry's own file (the model directory next to policy) | upstream_code | policy/pendulum_geometry.py:28 |
+| The default params_path is sysid_params_rig1.json in the policy directory | upstream_code | policy/pendulum_env.py:62 |
+| The constructor builds the MJCF string and compiles it with mujoco.MjModel.from_xml_string, then creates MjData | upstream_code | policy/pendulum_env.py:664-666 |
+| The physics timestep is model.opt.timestep and one control step integrates round((1/control_freq_hz)/timestep) substeps | upstream_code | policy/pendulum_env.py:668-672 |
+| reset(seed) calls gym.Env.reset and then mj_resetData, so the environment clock returns to zero without integrating | upstream_code | policy/pendulum_env.py:750-752 |
+| The class's Gymnasium API methods are reset (line 750), step (line 943), render (line 1164) and close (line 1173); it defines no get_state or set_state | upstream_code | policy/pendulum_env.py:750 |
+| Every MJCF geom disables contacts with contype 0 and conaffinity 0 | upstream_code | policy/pendulum_env.py:347 |
+| The motor is a position actuator with kp 1000 and critical damping | upstream_code | policy/pendulum_env.py:338-339 |
+| The upstream lock resolves mujoco 3.11.0 | upstream_code | policy/uv.lock:567-568 |
+| The upstream lock resolves gymnasium 1.3.0 | upstream_code | policy/uv.lock:319-320 |
+| The upstream lock resolves numpy 2.5.2 | upstream_code | policy/uv.lock:607-608 |
+| The policy project requires Python 3.12 or newer | upstream_code | policy/pyproject.toml:5 |
 
 ## Limits
 
 The driver declares no `Limit` of its own. The only input bound is the environment's action space, which the
-Gymnasium bridge derives from the fake's copied `Box`: `action.values` is one element, minimum -1.0 and maximum 1.0,
-with source `upstream_code` and the ref `policy/pendulum_env.py:731-733` (`action_space_ref`). The bridge additionally
-bounds `ticks` by 20 to 10000 physics ticks in multiples of 20 from `timing_by_backend` (decimation 20); those are
-bridge schema bounds, not driver `Limit` rules. The device is simulated (R0), so no bound is `operator_required` and
-there is no operator overlay.
+Gymnasium bridge derives from the `Box` of the selected backend (the fake's copy and the real environment's own
+`Box` agree): `action.values` is one element, minimum -1.0 and maximum 1.0, with source `upstream_code` and the ref
+`policy/pendulum_env.py:731-733` (`action_space_ref`). The bridge additionally bounds `ticks` by 20 to 10000 physics
+ticks in multiples of 20 from `timing_by_backend` (decimation 20); those are bridge schema bounds, not driver `Limit`
+rules. The device is simulated (R0), so no bound is `operator_required` and there is no operator overlay.
+
+## Sim backend
+
+The clone's root has no `setup.py` or `pyproject.toml`; `policy/pyproject.toml:27-30` says the policy modules are flat
+scripts run from that directory and `package = false`, and `policy/pendulum_env.py:49-54` imports `pendulum_geometry`
+and `reward` as top-level modules. The upstream documentation says those scripts are run from `policy/` itself
+(`website/src/content/docs/reference/python.md:8`), so that directory is their module directory. The `sim` backend is
+`make_sim_env`, a module-level factory in `driver.py`: it finds the pinned tree (the source-path export at `/src`, a
+`PYTHONPATH` entry, the working directory, or the clone mounted at its own path), adds the real `policy` directory
+with `site.addsitedir` (the public site-directory operation a `.pth` file performs; no module is copied or aliased
+and the driver writes no `sys.modules` entry), imports `pendulum_env` unchanged, checks that the loaded file is the
+pinned one, and
+returns `RotaryInvertedPendulumEnv()` with its default constructor (`policy/pendulum_env.py:397-406`). It does not
+subclass, wrap, patch or copy the class, and it changes no space, physics, observation or reward. The environment
+reads `model/model.urdf` through `policy/pendulum_geometry.py:28` and `policy/sysid_params_rig1.json` through
+`policy/pendulum_env.py:62`, both inside the pinned tree.
 
 ## Fidelity contract
 
-The contract is in `driver.py` `fidelity` and describes the model as deployed, which is the package's pure Python
-reduced model, not the upstream MuJoCo engine: engine `analytic:rotary-inverted-pendulum`, level F0, determinism
-`seeded` with seed control `parameter`, physics timestep 1 ms and control decimation 20 (20 ms control period),
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps list the missing MuJoCo
-rigid-body dynamics and contacts, PD actuator, friction, firmware measurement model, boxcar smoothing and
-randomisation, the unexercised 135 degree hard-stop termination, the absent wall-clock pacing, the fact that the
-fake was not compared with the upstream environment, and the absent snapshot/restore.
+`driver.py` has two contracts. The class-level `fidelity` describes the fake: engine
+`analytic:rotary-inverted-pendulum`, level F0, determinism `seeded` with seed control `parameter`, physics timestep
+1 ms and control decimation 20 (20 ms control period), `realtime_factor` 0, clock `lockstep`, reset `full`, no
+snapshot and restore. Its gaps list the missing MuJoCo rigid-body dynamics and contacts, PD actuator, friction,
+firmware measurement model, boxcar smoothing and randomisation, the unexercised 135 degree hard-stop termination, the
+absent wall-clock pacing, the fact that the fake was not compared with the upstream environment, and the absent
+snapshot/restore.
+
+`fidelity_by_backend["sim"]` describes the real MuJoCo environment: engine `mujoco:rotary_inverted_pendulum`, level
+F1 (rigid-body dynamics), determinism `seeded` with seed control `parameter` (reset seeds `gym.Env.np_random`,
+`policy/pendulum_env.py:750-751`, and the reset draws are at `:808-817`), physics timestep 1 ms from
+`policy/pendulum_env.py:343`, control decimation 20 from `:668-672`, `realtime_factor` 0, clock `lockstep`, reset
+`full`, no snapshot and restore. Its gaps say that every geom disables contacts (`:347`), that the motor is a fixed
+MuJoCo position actuator (`:338-339`, `:378-381`) and friction is the rig-1 sysid model (`:364-366`), that the
+default observation is the raw MuJoCo state without the firmware measurement model (`:426`, `:444`, `:731-744`), that
+domain randomisation is off by default (`:502`), that there is no wall-clock pacing, that no get_state/set_state
+exists (`:750`, `:943`, `:1164`, `:1173`), that the physical rig path is outside this endpoint, and that no
+physical validation is claimed.
 
 ## Safety
 
@@ -57,5 +99,6 @@ e-stop path to a machine are claimed.
 Tags: rotary-inverted-pendulum, furuta-pendulum, reinforcement-learning, simulation, gymnasium, mujoco.
 
 The analytic fake's toy acceleration transition is not a sourced Furuta equation and does not meet the F1 contact
-requirement. RealRotaryInvertedPendulumEnv (policy/real_env.py:76) and its LowLevelClient binary serial path are
-outside this package; no physical-rig stop is offered.
+requirement, so the class-level contract stays F0; the real MuJoCo environment behind `sim` is the F1 model, with
+the contact/actuator gaps above. RealRotaryInvertedPendulumEnv (policy/real_env.py:76) and its LowLevelClient binary
+serial path are outside this package; no physical-rig stop is offered.

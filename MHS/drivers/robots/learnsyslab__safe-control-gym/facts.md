@@ -8,6 +8,18 @@ clone such as README.md or docs/*.md, or a PDF page as `docs/manual.pdf:PAGE`) o
 | fact | source | ref |
 |---|---|---|
 | The environment is registered under the id 'cartpole' with entry point 'safe_control_gym.envs.gym_control.cartpole:CartPole' | upstream_code | safe_control_gym/envs/__init__.py:5-7 |
+| Importing safe_control_gym runs the registrations: its __init__ imports safe_control_gym.envs, whose module body calls register(...) | upstream_code | safe_control_gym/__init__.py:1-5 |
+| register stores the Spec in the module-level Registry; make(idx) calls registry.make, which calls Spec.make | upstream_code | safe_control_gym/utils/registration.py:85-89 |
+| Spec.make loads the entry point and instantiates it with the kwargs it is given; make('cartpole') passes none | upstream_code | safe_control_gym/utils/registration.py:61-69 |
+| The module-level registry is the upstream's own Registry singleton, not gymnasium's registration table | upstream_code | safe_control_gym/utils/registration.py:111-139 |
+| BenchmarkEnv's constructor defaults gui to False | upstream_code | safe_control_gym/envs/benchmark_env.py:54-57 |
+| BenchmarkEnv uses os.getcwd() as output_dir when none is passed | upstream_code | safe_control_gym/envs/benchmark_env.py:129-131 |
+| CartPole connects PyBullet's DIRECT client when GUI is false and disables URDF file caching | upstream_code | safe_control_gym/envs/gym_control/cartpole.py:173-180 |
+| CartPole.reset adds pybullet_data's data path to the PyBullet search path | upstream_code | safe_control_gym/envs/gym_control/cartpole.py:285 |
+| CartPole.reset writes the randomized URDF into output_dir, loads it and removes it | upstream_code | safe_control_gym/envs/gym_control/cartpole.py:298-306 |
+| The package declares python ^3.10 and its dependency ranges in [tool.poetry.dependencies] | upstream_code | pyproject.toml:8-34 |
+| pyproject.toml selects the poetry.core.masonry.api build backend | upstream_code | pyproject.toml:38-40 |
+| The README installs the repository with pip install -e . and says to install libgmp-dev for pycddlib | vendor_doc | README.md:57-76 |
 | CartPole extends BenchmarkEnv, the benchmark's base gymnasium environment | upstream_code | safe_control_gym/envs/gym_control/cartpole.py:29 |
 | CartPole is a physics-based environment that uses PyBullet | upstream_code | safe_control_gym/envs/gym_control/cartpole.py:1-8 |
 | The action space is a one-element Box with low -10 and high 10; the physical action bounds are also -10 and 10 and the action unit is N unless normalized_rl_action_space is set | upstream_code | safe_control_gym/envs/gym_control/cartpole.py:439-447 |
@@ -32,10 +44,21 @@ Limits: the driver declares none. The only bounds are derived from the environme
 bridge: `action.values` from the one-element `Box(-10, 10)`, and `ticks` from the bridge's `max_ticks` (1 to 10000).
 The device is simulated (R0), so no limit is `operator_required`, and there is no hardware stop path.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `safe-control-gym:cartpole`, level F1 (rigid-body
-dynamics), determinism `seeded` with `seed_control` `parameter`, timestep 20 ms (1/50 s, `benchmark_env.py:143-145`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled and that
-the package's pure Python fake was not compared with the upstream PyBullet environment.
+Fidelity contracts (`driver.py`): the class-level `fidelity = {...}` describes the packaged fake: engine `analytic`,
+level F0 (two-link Euler approximation, no PyBullet physics), determinism `seeded` with `seed_control` `parameter`,
+timestep 20 ms (1/50 s, `benchmark_env.py:143-145`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
+and restore. `fidelity_by_backend["sim"]` describes the real environment: engine `pybullet`, level F1 (rigid-body
+dynamics with contacts), determinism `seeded` from `reset(seed)` (`benchmark_env.py:193-214`, `:340-341`), timestep
+20 ms, `realtime_factor` 0, `lockstep`, reset `full`, no snapshot. Both gap lists say what is not modelled; the sim
+gaps name the simplified URDF/inertia, the ideal force input, the default contacts and the legacy four-tuple
+truncation mapping.
+
+Sim path: `_build_sim_cartpole` imports `safe_control_gym.envs` (which runs the upstream `register` call) and calls
+`registration.make('cartpole')`; the factory returns the upstream `CartPole` with its constructor defaults (`gui=False`,
+DIRECT PyBullet). The upstream registers in its own `Registry`, not with `gymnasium`, so `env_module`/`gymnasium.make`
+cannot serve it. The installation is the card's `pip install .`, repaired by `apt.txt` (`libgmp-dev` from
+`README.md:66-76`) and the pins in `constraints.txt`; `requirements.txt` adds the undeclared scipy import
+(`controllers/lqr/lqr_utils.py:4`).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (there is no native stop); after it no step,
 reset or seed is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the

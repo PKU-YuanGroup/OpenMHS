@@ -1,18 +1,30 @@
 """OpenMHS driver for gh.yzqin/dexpoint-release: the DexPoint Allegro relocation simulation.
 
-``AllegroRelocateRLEnv`` is a legacy ``gym.Env`` built in-process on SAPIEN: it has no transport, no serial port
-and no vendor SDK, so the card's ``family-config`` / ``GymnasiumDriver`` shape is the right one.  The class
-attributes only configure the family; the ``cap.world.step/reset/seed`` contract is derived from the environment's
-spaces by the gymnasium bridge.
+``AllegroRelocateRLEnv`` is a legacy ``gym.Env`` built in-process on SAPIEN
+(``dexpoint/env/rl_env/relocate_env.py:16``): it has no transport, no serial port and no vendor SDK, so the card's
+``family-config`` / ``GymnasiumDriver`` shape is the right one.  The class attributes only configure the family; the
+``cap.world.step/reset/seed`` contract is derived from the environment's spaces by the gymnasium bridge.
 
-The upstream simulator needs SAPIEN 2.1.0, a display/renderer and data files the clone does not carry (``day.ktx``
-and the ShapeNet/EGAD assets are download links in ``README.md``), and package code never imports or runs the clone.
-The ``fake`` backend is therefore this package's own pure-Python kinematic stand-in (``fake.py``); no ``sim`` or
-``hardware`` backend is declared.  The fidelity contract describes that model as deployed: level F0 (a kinematic
-stand-in, no dynamics), seeded reset draws, one control step per tick.
+The clone registers no Gymnasium id (its documented path constructs the class directly,
+``example/example_use_state_only_env.py:22``), so ``backends["sim"]`` is ``_build_sim_env``: it imports the published
+class and returns ``AllegroRelocateRLEnv()`` with the constructor defaults.  Those defaults are the default task
+(``use_gui=False``, ``frame_skip=10``, the allegro_hand_xarm6_wrist_mounted_face_front robot, YCB and
+``tomato_soup_can``; ``dexpoint/env/rl_env/relocate_env.py:17-19``) and state-only observations
+(``use_visual_obs=False``; ``dexpoint/env/sim_env/relocate_env.py:14``).  The engine is SAPIEN at the 0.005 s
+timestep (``dexpoint/env/sim_env/relocate_env.py:29``); a Vulkan renderer is created only when ``use_gui`` or
+offscreen rendering is requested (``dexpoint/env/sim_env/constructor.py:33-40``), so this default backend is
+headless and uses CPU physics.
+
+The package is installed editable (``README.md:34``): ``setup.py:17`` uses ``find_packages()``, while the environment
+lives under ``dexpoint/env`` (no ``__init__.py``, so a wheel omits it) and the robot/YCB assets are resolved from the
+package root (``dexpoint/utils/common_robot_utils.py:99-107``, ``dexpoint/utils/ycb_object_utils.py:7-10``), which
+``setup.py:19-27`` does not ship as package data.  The ``fake`` backend is this package's own pure-Python kinematic
+stand-in (``fake.py``); the class-level ``fidelity`` describes that stand-in (F0), while
+``fidelity_by_backend["sim"]`` describes the real SAPIEN/PhysX environment (F1).
 
 Every Fact cites a line of the clone at the pinned commit (17f1e238bb120d92baabe8207494d48476fea289).  This package
-is model-authored and unreviewed; it is checked on the fake backend only.
+is model-authored and unreviewed; the fake is checked here and the orchestrator's ``--backend sim`` run is the check
+of the real environment.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -21,12 +33,33 @@ RELOCATE = "dexpoint/env/rl_env/relocate_env.py"
 RL_BASE = "dexpoint/env/rl_env/base.py"
 SIM_RELOCATE = "dexpoint/env/sim_env/relocate_env.py"
 SIM_BASE = "dexpoint/env/sim_env/base.py"
+YCB_UTILS = "dexpoint/utils/ycb_object_utils.py"
+ROBOT_UTILS = "dexpoint/utils/common_robot_utils.py"
+CONSTRUCTOR = "dexpoint/env/sim_env/constructor.py"
+RENDER_UTILS = "dexpoint/utils/render_scene_utils.py"
+
+
+def _build_sim_env(**_options):
+    """Build the real ``AllegroRelocateRLEnv()`` with its constructor defaults for the ``sim`` backend.
+
+    The clone has no ``register``/``gym.register`` call; its own example constructs the class directly
+    (``example/example_use_state_only_env.py:22``).  The constructor defaults are ``use_gui=False``,
+    ``frame_skip=10``, the allegro_hand_xarm6_wrist_mounted_face_front robot, ``object_category="YCB"`` and
+    ``object_name="tomato_soup_can"`` (``dexpoint/env/rl_env/relocate_env.py:17-19``); ``use_visual_obs`` defaults to
+    False (``dexpoint/env/sim_env/relocate_env.py:14``), and a renderer is only created when ``use_gui`` or offscreen
+    rendering is requested (``dexpoint/env/sim_env/constructor.py:33-40``), so the default path is headless.  The
+    import is inside this function: the fake backend never imports SAPIEN.
+    """
+    from dexpoint.env.rl_env.relocate_env import AllegroRelocateRLEnv
+
+    return AllegroRelocateRLEnv()
 
 
 class DexPointAllegroRelocate(GymnasiumDriver):
     device_id = "dexpoint_allegro_relocate"
     native = "dexpoint.env.rl_env.relocate_env:AllegroRelocateRLEnv"
-    backends = {"fake": ".fake:FakeAllegroRelocateRLEnv"}
+    #: ``sim`` is a callable: the clone registers no id, so the bridge gets the upstream class this factory builds.
+    backends = {"fake": ".fake:FakeAllegroRelocateRLEnv", "sim": _build_sim_env}
     action_space_ref = f"{RL_BASE}:401-402"
     display_name = "DexPoint Allegro relocation (SAPIEN manipulation simulation)"
     vendor, model = "Yuzhe Qin et al.", "DexPoint 0.4.0"
@@ -79,6 +112,24 @@ class DexPointAllegroRelocate(GymnasiumDriver):
              "declares Python 3.8 or newer", source="upstream_code", ref="setup.py:18-27"),
         Fact("The installation instructions download day.ktx and place it at assets/misc/ktx/day.ktx",
              source="vendor_doc", ref="README.md:37-39"),
+        Fact("The README installs the package editable with pip install -e .", source="vendor_doc",
+             ref="README.md:34"),
+        Fact("setup.py uses find_packages(), and the environment class is in dexpoint/env/rl_env/relocate_env.py, a "
+             "directory without an __init__.py, so an ordinary wheel leaves the env modules out",
+             source="upstream_code", ref="setup.py:17"),
+        Fact("The constructor defaults use_gui=False, frame_skip=10, the allegro_hand_xarm6_wrist_mounted_face_front "
+             "robot, object_category YCB and object_name tomato_soup_can", source="upstream_code",
+             ref=f"{RELOCATE}:17-19"),
+        Fact("LabRelocateEnv defaults use_visual_obs=False, so the state-only path requests no offscreen renderer",
+             source="upstream_code", ref=f"{SIM_RELOCATE}:13-14"),
+        Fact("The engine is created unconditionally and a VulkanRenderer only when use_gui or offscreen rendering "
+             "is requested", source="upstream_code", ref=f"{CONSTRUCTOR}:33-40"),
+        Fact("The robot URDF and YCB meshes are resolved from the assets directory beside the dexpoint package",
+             source="upstream_code", ref=f"{ROBOT_UTILS}:99-107"),
+        Fact("The YCB root is the assets/ycb directory beside the dexpoint package", source="upstream_code",
+             ref=f"{YCB_UTILS}:7-10"),
+        Fact("render_scene_utils imports open3d at module scope and is imported by the environment module",
+             source="upstream_code", ref=f"{RENDER_UTILS}:5"),
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the last observation and state stay readable")
@@ -110,9 +161,55 @@ class DexPointAllegroRelocate(GymnasiumDriver):
             "a seed gives different poses on the two",
             "timestep_ms 50.0 is the upstream control step (0.005 s scene timestep x the constructor default "
             "frame_skip 10 at dexpoint/env/rl_env/relocate_env.py:17); the stand-in only counts steps",
-            "the stand-in was never compared with a SAPIEN run: sapien 2.1.0 is not installed where the gate runs "
-            "and the clone does not carry the day.ktx or ShapeNet/EGAD assets its README downloads",
+            "the stand-in was never compared with a SAPIEN run; the sim backend is the real SAPIEN/PhysX model "
+            "described by fidelity_by_backend['sim']",
             "no rendering, visual observation, imagination buffers or passive environment checker is modelled",
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
         ],
+    }
+    #: The real simulator's contract (spec 05-fidelity FID-002), selected for ``--backend sim``.  The sim factory
+    #: builds the published class with its constructor defaults; the class-level ``fidelity`` above stays the fake's
+    #: honest F0 contract.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "sapien:2.1.0 (PhysX)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed) re-seeds the environment's numpy RandomState before the object and target "
+                         "poses are drawn (dexpoint/env/rl_env/relocate_env.py:124-129, "
+                         "dexpoint/env/sim_env/base.py:58-60, dexpoint/env/sim_env/relocate_env.py:81-101); the "
+                         "0.005 s PhysX step is fixed and the environment has no wall clock.  The seeded claim "
+                         "covers those reset draws; bit-exact replay of the contact solver was not tested here and "
+                         "the environment offers no public snapshot state.",
+            },
+            "timestep_ms": 5.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "one cap.world.step.v1 tick is one upstream control step: frame_skip 10 physics steps of 0.005 s "
+                "(dexpoint/env/rl_env/relocate_env.py:17, dexpoint/env/sim_env/relocate_env.py:29, "
+                "dexpoint/env/rl_env/base.py:111-113), so the control period is 50 ms while timestep_ms names the "
+                "5 ms physics step (FID-015)",
+                "F1, not F3: contact, friction, drive and actuator parameters are the SAPIEN/PhysX defaults plus "
+                "the code's hand-set gains (dexpoint/utils/common_robot_utils.py:119-149); none were identified or "
+                "validated against the physical Allegro hand and xArm6",
+                "the default scene is state-only: use_visual_obs is False (dexpoint/env/sim_env/relocate_env.py:14) "
+                "and no renderer is created (dexpoint/env/sim_env/constructor.py:33-40), so no camera, RGB, depth "
+                "or point-cloud observation is bound; day.ktx is only used by the GUI/visual path "
+                "(dexpoint/env/sim_env/constructor.py:89-91, README.md:37-39) and is not needed here",
+                "no snapshot/restore: the environment has no public get_state/set_state; reset_internal uses "
+                "scene.pack/unpack internally only (dexpoint/env/rl_env/base.py:186-192) and the bridge binds no "
+                "checkpoint profile",
+                "no wall-clock pacing: realtime_factor 0 and only commands advance simulated time",
+                "the episode ends when object_lift falls below -0.03 m (dexpoint/env/rl_env/relocate_env.py:13, "
+                ":152-153); at 200 control steps the upstream puts TimeLimit.truncated in info "
+                "(dexpoint/env/rl_env/relocate_env.py:155-157, dexpoint/env/rl_env/base.py:212-216) and the legacy "
+                "4-tuple makes the bridge report that done flag as terminated, not truncated",
+                "the upstream was not compared with a physical robot and no real-world trajectory was recorded",
+            ],
+        },
     }
