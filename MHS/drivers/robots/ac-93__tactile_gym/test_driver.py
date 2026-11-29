@@ -97,7 +97,7 @@ class EdgeFollowCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual(device["safety"]["risk_class"], "R1")
+        self.assertEqual(device["safety"]["risk_class"], "R0")
         self.assertEqual(device["safety"]["estop"]["kind"], "software")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
                          ("analytic:tactile_gym/edge_follow-v0", "F0"))

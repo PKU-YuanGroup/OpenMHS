@@ -64,8 +64,9 @@ class FakeQuadrupedEnv:
     def __init__(self, robot="go2", scene="flat", **options):
         self.robot_name = robot
         self.scene = scene
-        # The upstream environment derives its torques from actuator_forcerange and actuator_forcelimited
-        # (quadruped_env.py:224-235); the fake accepts any torque and integrates it, so its action space is unbounded.
+        # The upstream Box is unbounded as written (quadruped_env.py:224-235).  This space stays unbounded, with the
+        # same length and element order, so it matches that published space.  The driver declares the go2 motor
+        # ctrlrange; the runtime enforces it before step.  The fake does not clamp.
         # placeholder: the bounds are test data of this fake.
         self.action_space = _space([-math.inf] * NU, [math.inf] * NU)
         self.observation_space = Dict({

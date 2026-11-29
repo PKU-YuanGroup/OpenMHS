@@ -172,8 +172,11 @@ class RunSettingsTests(unittest.TestCase):
         lock = copy.deepcopy(RECORD)
         lock["notes"] = ("the installed environment was writable during the gate: the upstream writes into its "
                          "package. The gate ran under Xvfb. the source tree of the pinned commit is on PYTHONPATH")
-        self.assertEqual(run_settings(lock), {"display": "xvfb", "writable_env": True, "source_on_path": True,
-                                               "build_env": {}})
+        self.assertEqual(run_settings(lock), {
+            "display": "xvfb", "writable_env": True, "source_on_path": True, "build_env": {},
+            "graphics": None, "lfs": None, "assets": [], "asset_mount": None, "run_env": {}, "repo_url": None,
+            "checkout_name": None,
+        })
         lock["notes"] = "see the installed environment was writable during the gate"
         self.assertFalse(run_settings(lock)["writable_env"])
 
@@ -210,7 +213,11 @@ class RunSettingsTests(unittest.TestCase):
         self.assertTrue(run_settings(load("robots/iit-dlslab__gym-quadruped"))["writable_env"])
         self.assertTrue(run_settings(load("labs/cooper-group-uol-robotics__panda_chemistry_gym"))["source_on_path"])
         plain = run_settings(load("robots/huggingface__gym-pusht"))
-        self.assertEqual(plain, {"display": None, "writable_env": False, "source_on_path": False, "build_env": {}})
+        self.assertEqual(plain, {
+            "display": None, "writable_env": False, "source_on_path": False, "build_env": {},
+            "graphics": None, "lfs": None, "assets": [], "asset_mount": None, "run_env": {}, "repo_url": None,
+            "checkout_name": None,
+        })
 
 
 if __name__ == "__main__":
