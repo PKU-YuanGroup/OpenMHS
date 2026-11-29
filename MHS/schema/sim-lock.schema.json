@@ -90,20 +90,20 @@
           "maxProperties": 16,
           "additionalProperties": false,
           "propertyNames": {
-            "pattern": "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH$))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}$"
+            "pattern": "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH(?![\\s\\S])))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}(?![\\s\\S])"
           },
           "properties": {
             "LD_LIBRARY_PATH": {
               "type": "string",
-              "pattern": "^(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|$))[A-Za-z0-9._+-]+)*(?::(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|$))[A-Za-z0-9._+-]+)*){0,7}$",
+              "pattern": "^(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|(?![\\s\\S])))[A-Za-z0-9._+-]+)*(?::(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|(?![\\s\\S])))[A-Za-z0-9._+-]+)*){0,7}(?![\\s\\S])",
               "description": "Where the upstream's own native libraries are: one to eight absolute directories under /assets or /env, separated by ':'. Never a system directory, a relative path, an empty entry (the current directory) or a '.' or '..' component."
             }
           },
           "patternProperties": {
-            "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH$))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}$": {
+            "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH(?![\\s\\S])))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}(?![\\s\\S])": {
               "type": "string",
               "maxLength": 256,
-              "pattern": "^[ -#%-_a-~]*$"
+              "pattern": "^[ -#%-_a-~]*(?![\\s\\S])"
             }
           }
         }
