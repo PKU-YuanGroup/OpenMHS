@@ -18,6 +18,8 @@ and the number after the colon is the line (a range covers every claim of the fa
 | The observation space is an unbounded 26-element Box and the action space is a 6-element Box bounded element-wise by -1.0 and +1.0. | `upstream_code` | `oceanscale/rov_env.py:163-164` |
 | The action is a six-degree-of-freedom wrench command (surge, sway, heave, roll, pitch, yaw) in [-1, +1] per DOF, mapped to the thrusters through the T_matrix pseudoinverse. | `upstream_code` | `oceanscale/rov_env.py:72-73` |
 | The default integration step is `DEFAULT_DT = 1/240` s. | `upstream_code` | `oceanscale/hydro/tier1.py:43` |
+| The first step JIT-compiles the Warp/Newton kernels on a cold cache, a one-time cost. | `upstream_code` | `oceanscale/mvp.py:237-239` |
+| `reset` builds the model and the solver on its first call. | `upstream_code` | `oceanscale/rov_env.py:294-295` |
 | `ROVEnv`'s `dt` argument defaults to `DEFAULT_DT`. | `upstream_code` | `oceanscale/rov_env.py:89` |
 | `init_pos_noise_std` and `init_yaw_noise_std` are uniform half-ranges, not standard deviations. | `upstream_code` | `oceanscale/rov_env.py:75-76` |
 | A reset samples a position offset per axis uniformly in `[-init_pos_noise_std, +init_pos_noise_std]` and a yaw offset uniformly in `[-init_yaw_noise_std, +init_yaw_noise_std]` with the environment's `np_random` generator. | `upstream_code` | `oceanscale/rov_env.py:806-812` |
@@ -70,3 +72,13 @@ a CUDA device is present and cpu otherwise (`oceanscale/devices.py:8-43`, `ocean
 
 The upstream simulator, its CUDA stack and the `sim` backend were not run. No physical ROV was involved, no hardware
 backend exists in this package, and nothing here was reviewed or tested by a human.
+
+## Step duration
+
+`cap.world.step.v1` is long-running and not cancellable, with `max_duration_ms` 600000 (the longest the endpoint
+accepts). The first reset builds the Newton model and the solver (`oceanscale/rov_env.py:294-295`) and the first
+step compiles the Warp kernels on a cold cache (`oceanscale/mvp.py:237-239`); the upstream states no duration for
+either. The Gymnasium bridge resets inside the first step of an endpoint that was never reset, so that call carries
+both. Seen on the real simulator on 2026-11-28 in the container of `sim.lock.json` (linux/arm64, CPU, 2 cores):
+reset 7.1 s, the first step 2.1 s, later steps under 0.01 s. With the class bound of 5000 ms the first step ended as
+`unknown`. These numbers are one run on one machine, not a bound.

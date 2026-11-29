@@ -25,12 +25,21 @@ Every Fact and every constant of the declared contract cites a line of the clone
 fake backend only.
 """
 
-from mhs.driver import Fact, GymnasiumDriver
+from mhs.driver import Action, Fact, GymnasiumDriver
 
 ROV_ENV = "oceanscale/rov_env.py"
 TIER1 = "oceanscale/hydro/tier1.py"
 README = "README.md"
 DEVICES = "oceanscale/devices.py"
+MVP = "oceanscale/mvp.py"
+
+#: The first reset builds the Newton model and the solver (``rov_env.py:294-295``) and the first step compiles the
+#: Warp kernels on a cold cache; the upstream says so for its demo (``mvp.py:237-239``) and states no duration.  The
+#: Gymnasium bridge resets inside the first step of an endpoint that was never reset, so that one call carries both.
+#: Seen on the real simulator on 2026-11-28 in the container of ``sim.lock.json`` (linux/arm64, CPU, 2 cores): reset
+#: 7.1 s, the first step 2.1 s, every later step under 0.01 s.  A run is not an upper bound, so the binding uses the
+#: longest time the endpoint accepts for a command and the step is declared long-running.
+STEP_MAX_DURATION_MS = 600_000
 
 
 def _one_element(value):
@@ -91,6 +100,12 @@ class OceanScaleROV(GymnasiumDriver):
     native = "oceanscale.rov_env:ROVEnv"
     backends = {"fake": ".fake:FakeROVEnv", "sim": _build_sim_env}
     action_space_ref = f"{ROV_ENV}:164"
+    #: Declaring the action is what publishes ``long_running`` and ``max_duration_ms``; the family then leaves the
+    #: step input descriptions to the package, and ``_fill_model`` puts them back.
+    actions = {
+        "cap.world.step.v1": Action(name="step", long_running=True, cancellable=False,
+                                    max_duration_ms=STEP_MAX_DURATION_MS),
+    }
     display_name = "OceanScale ROVEnv (GPU-batched station keeping)"
     vendor, model = "OceanWorld Labs", "OceanScale ROVEnv"
     tags = ["oceanworldlabs", "oceanscale", "underwater-robotics", "rov", "station-keeping", "reinforcement-learning",
@@ -106,6 +121,10 @@ class OceanScaleROV(GymnasiumDriver):
              "[-1, +1] per DOF, mapped to the thrusters through the T_matrix pseudoinverse", source="upstream_code",
              ref=f"{ROV_ENV}:72-73"),
         Fact("The default integration step is DEFAULT_DT = 1/240 s", source="upstream_code", ref=f"{TIER1}:43"),
+        Fact("The first step JIT-compiles the Warp/Newton kernels on a cold cache, a one-time cost",
+             source="upstream_code", ref=f"{MVP}:237-239"),
+        Fact("reset builds the model and the solver on its first call", source="upstream_code",
+             ref=f"{ROV_ENV}:294-295"),
         Fact("ROVEnv's dt argument defaults to DEFAULT_DT", source="upstream_code", ref=f"{ROV_ENV}:89"),
         Fact("init_pos_noise_std and init_yaw_noise_std are uniform half-ranges, not standard deviations",
              source="upstream_code", ref=f"{ROV_ENV}:75-76"),
@@ -178,3 +197,10 @@ class OceanScaleROV(GymnasiumDriver):
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
         ],
     }
+
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        super()._fill_model(model, instance, problems)
+        step = model.binding("cap.world.step.v1")
+        if step is not None:
+            cls._describe_world_inputs(step)
