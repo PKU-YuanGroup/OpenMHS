@@ -61,8 +61,10 @@ def package_text(root: Path, card: dict) -> str:
     directory = root / (card.get("driver_dir") or "")
     if not card.get("driver_dir") or not directory.is_dir():
         return ""
+    # Not sim.lock.json: its notes list every submodule an export of the simulator run held, which the gate on the
+    # fake backend never reads (one upstream records a gitlink that its .gitmodules has no URL for).
     return "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in sorted(directory.iterdir())
-                     if path.is_file() and path.suffix in PACKAGE_TEXT)
+                     if path.is_file() and path.suffix in PACKAGE_TEXT and path.name != "sim.lock.json")
 
 
 def fetch_submodules(root: Path, card: dict, source: str | None, mode: str) -> int:

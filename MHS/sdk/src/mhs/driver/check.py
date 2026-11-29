@@ -37,7 +37,9 @@ G4        provenance: every Limit/Fact ``ref`` (``path:LINE``) exists in the clo
           the pinned commit (a warning when the cited line lacks the bound); so does
           the ``action_space_ref`` of a ``GymnasiumDriver``
 G5        reference: ``reference.json`` and ``REFERENCE.md`` equal a fresh
-          ``python -m mhs.driver reference`` output
+          ``python -m mhs.driver reference`` output; on ``--backend sim``, a
+          simulated package whose fake and sim backends differ and publish the
+          same fidelity contract warns ``G5.FIDELITY_SHARED``
 G6        behaviour (:mod:`mhs.driver.behaviour`), on fresh in-process endpoints
 G7        native surface: every attribute the fake defines or the driver touched
           exists on the ``native`` class in the AST of the pinned clone (upstream
@@ -2393,6 +2395,7 @@ def _g5(ctx: _Context, gate: Gate) -> None:
         raise
     except BaseException as exc:  # noqa: BLE001
         gate.error("RENDER", f"the reference file cannot be generated: {_crash_text(exc)}", REFERENCE_JSON)
+        _g5_shared_fidelity(ctx, gate, fake_document=None, sim_document=None, render_error=exc)
         return
     hint = "regenerate it: python3 -m mhs.driver reference <dir>"
     for name, expected in ((REFERENCE_JSON, data), (REFERENCE_MD, markdown.encode("utf-8"))):
@@ -2401,6 +2404,8 @@ def _g5(ctx: _Context, gate: Gate) -> None:
             gate.error("MISSING", f"{name} is missing; {hint}", name)
         elif path.read_bytes() != expected:
             gate.error("STALE", f"{name} is stale (it differs from the generated file); {hint}", name)
+    live: bytes | None = None
+    live_error: BaseException | None = None
     if own is None and ctx.instance is not None and (
             getattr(ctx.cls, "_needs_instance", False)
             or getattr(ctx, "simulation_deployment", None) is not None):
@@ -2410,13 +2415,226 @@ def _g5(ctx: _Context, gate: Gate) -> None:
         except KeyboardInterrupt:
             raise
         except BaseException as exc:  # noqa: BLE001
+            live_error = exc
             gate.warning("BACKEND_SURFACE", f"the {ctx.backend} backend's reference cannot be generated: "
                          f"{_crash_text(exc)}", REFERENCE_JSON)
+        else:
+            if live != data:
+                paths = _reference_paths_that_differ(json.loads(data), json.loads(live))
+                gate.warning("BACKEND_SURFACE", f"the {ctx.backend} backend derives a different surface than the "
+                             f"default backend at {', '.join(paths) or '$'}", REFERENCE_JSON)
+    _g5_shared_fidelity(ctx, gate, fake_document=data, sim_document=live, live_error=live_error)
+
+
+#: A published fidelity object the reference simply omits. Distinct from "the document was not rendered".
+_NO_FIDELITY = object()
+_FIDELITY_FIX = ("Declare fidelity_by_backend for the fake backend and the sim backend "
+                 "(MHS/sdk/docs/driver-authoring.md, the fidelity_by_backend paragraph).")
+
+
+def _g5_shared_fidelity(ctx: _Context, gate: Gate, *, fake_document: bytes | None, sim_document: bytes | None,
+                        render_error: BaseException | None = None, live_error: BaseException | None = None) -> None:
+    """Warn when ``--backend sim`` publishes the fake backend's fidelity contract as the simulator's.
+
+    The fake contract is the ``fidelity`` object in the default reference G5 has already rendered (the fake instance
+    ``reference_documents`` builds for a simulator family). The sim contract is the ``fidelity`` object in the live
+    reference of the simulator the gate already opened. Nothing here constructs another simulator, and a factory
+    outside the driver package is not imported or called. ``stable_digest`` includes the warning, like every other
+    finding; record freshness compares the fake-gate digest, so an existing ``sim.lock.json`` stays fresh.
+    """
+    if getattr(ctx, "backend", None) != "sim":
+        return
+    model = getattr(ctx, "model", None)
+    if model is None or getattr(model, "mode", None) != "simulated":
+        return
+    cls = getattr(ctx, "cls", None)
+    if cls is None:
+        return
+    kind, detail = _fidelity_backends(ctx)
+    if kind in ("same", "absent"):
+        return
+    if kind == "unread":
+        gate.warning("FIDELITY_UNREAD", detail, "driver.py")
+        return
+    if not getattr(cls, "_needs_instance", False) or getattr(ctx, "instance", None) is None:
+        # A direct driver publishes its contract when the backend is constructed. The gate has not constructed the
+        # simulator, and the default reference is the class contract, so neither published contract is in hand.
+        gate.warning("FIDELITY_UNREAD", "the sim backend's published fidelity contract is not already open. The "
+                     "default reference is the class contract, not the contract the fake backend or the sim backend "
+                     "publishes, and this gate does not open the simulator to read it. This is not a pass. "
+                     + _FIDELITY_FIX, "driver.py")
+        return
+    if render_error is not None or fake_document is None:
+        crash = _crash_text(render_error) if render_error is not None else "the fake reference was not generated"
+        gate.warning("FIDELITY_UNREAD", f"the fake backend's reference cannot be generated ({crash}). The sim "
+                     "backend's fidelity contract was not compared with the fake's. This is not a pass. "
+                     + _FIDELITY_FIX, "driver.py")
+        return
+    try:
+        fake_fidelity = _published_fidelity(fake_document)
+    except (ValueError, TypeError) as exc:
+        gate.warning("FIDELITY_UNREAD", f"the fake backend's reference has no readable fidelity contract "
+                     f"({_crash_text(exc)}). This is not a pass. " + _FIDELITY_FIX, "driver.py")
+        return
+    sim_fidelity: Any = None
+    sim_ready = False
+    if sim_document is not None:
+        try:
+            sim_fidelity = _published_fidelity(sim_document)
+            sim_ready = True
+        except (ValueError, TypeError) as exc:
+            live_error = exc
+    if not sim_ready:
+        try:
+            sim_fidelity = _open_instance_fidelity(ctx.instance)
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - the already-open instance could not be read; not a pass
+            earlier = f"{_crash_text(live_error)}; " if live_error is not None else ""
+            gate.warning("FIDELITY_UNREAD", "the sim backend's fidelity contract cannot be read from the simulator "
+                         f"this gate already opened ({earlier}{_crash_text(exc)}). This is not a pass. "
+                         + _FIDELITY_FIX, "driver.py")
             return
-        if live != data:
-            paths = _reference_paths_that_differ(json.loads(data), json.loads(live))
-            gate.warning("BACKEND_SURFACE", f"the {ctx.backend} backend derives a different surface than the default "
-                         f"backend at {', '.join(paths) or '$'}", REFERENCE_JSON)
+    if fake_fidelity == sim_fidelity:
+        gate.warning("FIDELITY_SHARED", _shared_fidelity_message(fake_fidelity), "driver.py")
+
+
+def _shared_fidelity_message(fidelity: Any) -> str:
+    """Name both backends, the contract an agent would take as the simulator's, and the declaration that splits it."""
+    if isinstance(fidelity, Mapping):
+        engine = fidelity.get("engine", "unset")
+        level = fidelity.get("fidelity_level", "unset")
+        detail = f"field for field (engine {engine!r}, fidelity_level {level!r}, and every other fidelity field)"
+    elif fidelity is _NO_FIDELITY:
+        detail = "field for field (neither backend publishes a fidelity object)"
+    else:
+        detail = f"field for field ({fidelity!r})"
+    return ("the sim backend and the fake backend publish the same fidelity contract, "
+            f"{detail}. An agent that reads the manifest is told the simulator has the fake backend's level, "
+            "engine and gaps, so it cannot tell the stand-in from the real simulator. " + _FIDELITY_FIX)
+
+
+def _published_fidelity(document: bytes) -> Any:
+    """The fidelity object in one rendered reference (``_NO_FIDELITY`` when the reference publishes none)."""
+    parsed = json.loads(document)
+    if isinstance(parsed, dict) and "fidelity" in parsed:
+        return parsed["fidelity"]
+    return _NO_FIDELITY
+
+
+def _open_instance_fidelity(instance: Any) -> Any:
+    """The fidelity contract of a simulator the gate has already constructed, in the reference's JSON form."""
+    from .build import build_manifest
+
+    manifest = build_manifest(instance)
+    fidelity = manifest.get("fidelity", _NO_FIDELITY) if isinstance(manifest, Mapping) else _NO_FIDELITY
+    if fidelity is _NO_FIDELITY:
+        return _NO_FIDELITY
+    return json.loads(json.dumps(fidelity))
+
+
+def _fidelity_backends(ctx: _Context) -> tuple[str, str]:
+    """``(same|absent|unread|different, detail)`` for the package's fake and sim factories.
+
+    Same means one object or one factory: identical declared strings (a relative ``.module:Name`` or an absolute
+    ``module:Name``, compared as text, not imported), or one object after a package-relative string is resolved with
+    :func:`mhs.driver.base._resolve_symbol`. An omitted entry on ``GymnasiumDriver`` or ``MujocoDriver`` is that
+    family's default factory (``gymnasium.make`` / the MuJoCo import), one shared sentinel when both are omitted.
+    On any other family an omitted entry means that backend does not exist. A fake that is the family default, or
+    whose factory is outside the driver package and the SDK, is ``unread``: building it would open the real
+    simulator or run upstream code, and a missing comparison is not a pass.
+    """
+    cls = ctx.cls
+    declared = getattr(cls, "backends", None) or {}
+    if not isinstance(declared, Mapping):
+        declared = {}
+    fake_present, sim_present = "fake" in declared, "sim" in declared
+    family = _family_default_backend(cls)
+    if not fake_present and not sim_present:
+        return ("same", "") if family else ("absent", "")
+    if fake_present != sim_present and not family:
+        return ("absent", "")
+    fake = declared.get("fake")
+    sim = declared.get("sim")
+    if fake_present and sim_present and _same_backend_factory(fake, sim, ctx):
+        return ("same", "")
+    if not fake_present:
+        return ("unread", "the fake backend is omitted, so it is the family's default factory (GymnasiumDriver or "
+                "MujocoDriver), which opens the real simulator. This gate does not open it to read the fake's "
+                "fidelity contract. This is not a pass. " + _FIDELITY_FIX)
+    reason = _fake_factory_unreadable(fake, ctx)
+    if reason:
+        return ("unread", reason)
+    return ("different", "")
+
+
+def _family_default_backend(cls: type) -> bool:
+    """True when an omitted ``backends`` entry is the family's own simulator factory, not an absent backend."""
+    from .families import GymnasiumDriver, MujocoDriver
+
+    try:
+        return issubclass(cls, (GymnasiumDriver, MujocoDriver))
+    except TypeError:
+        return False
+
+
+def _same_backend_factory(fake: Any, sim: Any, ctx: _Context) -> bool:
+    """True when the two declared entries are one string or one object. Does not call either factory."""
+    if isinstance(fake, str) and isinstance(sim, str) and fake == sim:
+        return True
+    if fake is sim:
+        return True
+    fake_object = _factory_object(fake, ctx)
+    sim_object = _factory_object(sim, ctx)
+    if fake_object is None or sim_object is None:
+        return False
+    return fake_object is sim_object
+
+
+def _factory_object(entry: Any, ctx: _Context) -> Any:
+    """The factory object, or ``None`` when resolving it would import code outside the package or fails."""
+    if isinstance(entry, str):
+        if not entry.startswith("."):
+            return None
+        try:
+            return _resolve_backend(entry, ctx)
+        except KeyboardInterrupt:
+            raise
+        except BaseException:  # noqa: BLE001 - an unreadable factory is not the same object
+            return None
+    return entry
+
+
+def _fake_factory_unreadable(entry: Any, ctx: _Context) -> str | None:
+    """Why the fake factory must not be built for this comparison, or ``None`` when it is package or SDK code."""
+    if isinstance(entry, str) and not entry.startswith("."):
+        return (f"backends['fake'] is {entry!r}, code outside the driver package. This gate does not import it to "
+                "read the fake's fidelity contract. This is not a pass. " + _FIDELITY_FIX)
+    if isinstance(entry, str):
+        try:
+            target = _resolve_backend(entry, ctx)
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # noqa: BLE001
+            return (f"backends['fake'] ({entry!r}) cannot be loaded ({_crash_text(exc)}). The fake's fidelity "
+                    "contract was not read. This is not a pass. " + _FIDELITY_FIX)
+    else:
+        target = entry
+    module = getattr(target, "__module__", None)
+    if not _package_module(ctx, module):
+        name = getattr(target, "__qualname__", type(target).__name__)
+        return (f"backends['fake'] resolves to {module}:{name}, which is not driver-package or SDK code. This gate "
+                "does not call it to read the fake's fidelity contract. This is not a pass. " + _FIDELITY_FIX)
+    return None
+
+
+def _resolve_backend(spec: str, ctx: _Context) -> Any:
+    """Resolve a package-relative ``.module:Name`` through the driver package already loaded by G3."""
+    from .base import _resolve_symbol
+
+    module = sys.modules.get(getattr(ctx.cls, "__module__", ""))
+    package = getattr(module, "__package__", None) if module is not None else None
+    return _resolve_symbol(spec, package if isinstance(package, str) else None)
 
 
 # ---------------------------------------------------------------------------

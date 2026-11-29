@@ -131,7 +131,9 @@ def interface_text() -> str:
               "reaches into the interpreter, the runtime or the gate",
         "G4": "every Limit/Fact ref path:LINE exists in the clone at the pinned commit, and so does every "
               "sim.deployment.json citation",
-        "G5": "reference.json and REFERENCE.md equal a fresh `reference` output",
+        "G5": "reference.json and REFERENCE.md equal a fresh `reference` output; on --backend sim, a simulated "
+              "package whose distinct fake and sim backends publish the same fidelity contract warns "
+              "G5.FIDELITY_SHARED",
         "G6": "on fresh in-process endpoints: reads, in-range writes and actions reach the fake, every "
               "bound/element/leaf is refused ENVELOPE_VIOLATION with zero native calls, e-stop cancels a running "
               "action and calls the native stop, latched refusals, agent reset refused on hardware, native failure "
