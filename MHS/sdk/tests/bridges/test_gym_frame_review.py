@@ -1969,6 +1969,60 @@ class RoundThirteenReviewTests(unittest.TestCase):
                                  {k: v for k, v in expected.items() if k != "cam"})
 
 
+class RoundFifteenReviewTests(unittest.TestCase):
+    def test_two_native_keys_that_convert_to_one_name_object_are_one_document_key(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+
+        class _Name(str):
+            pass
+
+        shared = _Name("cam")
+
+        class _Key:
+            def __init__(self, number: int) -> None:
+                self.number = number
+
+            def __hash__(self) -> int:
+                return self.number
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+            def __str__(self) -> str:
+                return shared               # the very same name object for both keys
+
+        first, second = _Key(1), _Key(2)
+        space = Dict({"placeholder": Discrete(2)})
+        space.spaces.clear()
+        space.spaces[first] = Discrete(2)
+        space.spaces[second] = frame_box((4, 4))
+        pixels = numpy.full((4, 4), 9, "uint8")
+        calls = {"n": 0}
+        real_tolist = numpy.ndarray.tolist
+
+        class _Counted(numpy.ndarray):      # not used as the value: only to make sure rows are never built
+            pass
+
+        bridge = bridge_for(self, FrameEnv(space, [{first: 0, second: pixels}]), frame_min_samples=1)
+        self.assertTrue(bridge.serves_frames())
+        import mhs.bridge.gymnasium as module
+        original = module._rows
+
+        def counted(raw: bytes, shape: Any) -> Any:
+            calls["n"] += 1
+            return original(raw, shape)
+
+        module._rows = counted
+        self.addCleanup(setattr, module, "_rows", original)
+        observation = bridge.call(RESET, {})["observation"]
+        self.assertEqual(list(observation), ["cam"])                    # one document key, the later value
+        self.assertEqual(observation["cam"]["frame"]["digest"], digest_of(pixels.tobytes()))
+        self.assertEqual(calls["n"], 0)                                 # the descriptor was never turned into rows
+
+
 class RenderBindingTests(unittest.TestCase):
     def test_only_this_bridges_frame_render_is_recognised(self) -> None:
         frame = {

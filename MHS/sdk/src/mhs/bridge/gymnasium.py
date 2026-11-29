@@ -2238,18 +2238,24 @@ class GymnasiumBridge(Bridge):
             # ``str`` copy of that name, so no key object (or a ``str``
             # subclass a key's ``__str__`` returned) is ever compared.
             out: dict[str, Any] = {}
-            first: dict[str, bool] = {}
+            first: dict[str, tuple[int, bool]] = {}
             described: dict[str, list[int]] = {}
             mixed: set[str] = set()
             for key in value:
                 name = str(key)
                 plain = _exact_str(name)
-                # ``first`` remembers, per spelling, whether every published
-                # name so far was an exact ``str`` (it keeps no name object).
+                # ``first`` remembers, per spelling, the first published name
+                # by identity and whether it was an exact ``str``. It keeps no
+                # name object: that first name is the key ``out`` holds, so
+                # its identity stays valid for this loop. A later name is the
+                # same document key when it is that very object or when both
+                # are exact strings; anything else may be a second entry.
                 exact = type(name) is str
                 earlier = first.get(plain)
-                first[plain] = exact if earlier is None else (earlier and exact)
-                if plain not in mixed and earlier is not None and not (earlier and exact):
+                if earlier is None:
+                    first[plain] = (id(name), exact)
+                if (plain not in mixed and earlier is not None
+                        and id(name) != earlier[0] and not (earlier[1] and exact)):
                     # A spelling shared by published keys that are not all
                     # exact strings may stand for two entries of the document.
                     # No node under it is a frame field's: what was described
