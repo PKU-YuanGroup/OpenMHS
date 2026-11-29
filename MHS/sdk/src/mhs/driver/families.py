@@ -51,7 +51,7 @@ import sys
 import threading
 import types
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from ..bridge.base import Bridge, make_mhs_error
 from . import _natives
@@ -1191,6 +1191,72 @@ def _operator_bridges(cls: type, model: _model.DriverModel, problems: list[str])
     model.operator_bridges = tuple(out)
 
 
+def _volatile_fields(cls: type, model: _model.DriverModel, problems: list[str]) -> None:
+    """Turn ``volatile_fields`` into per-resource ``hash_exclusions`` (ADPT-014, PROTO-023).
+
+    A sequence names parameters of the main resource. A mapping names parameters of each declared resource.
+    Each name becomes the JSON Pointer ``/{name}``. A field that is not listed stays in the hash. A field
+    cannot be volatile and also the target of a write that reports it as applied state: excluding that field
+    would make a successful configure look like a no-op to the revision rule. An extra resource has no state
+    fields, so a name there is refused. A bare string is refused (iterating it would split characters).
+    """
+    raw = getattr(cls, "volatile_fields", ())
+    if raw is None or raw == () or raw == [] or raw == {}:
+        return
+    if isinstance(raw, (str, bytes)):
+        problems.append("volatile_fields must be a sequence of state-field names of the main resource, or a "
+                        "mapping of resource ids to such sequences, not a string")
+        return
+    if isinstance(raw, Mapping):
+        groups = list(raw.items())
+    elif isinstance(raw, Sequence):
+        groups = [(model.resource_id, list(raw))]
+    else:
+        problems.append("volatile_fields must be a sequence of state-field names of the main resource, or a "
+                        f"mapping of resource ids to such sequences, got {type(raw).__name__}")
+        return
+    writes = set(dict(getattr(cls, "writes", None) or {}))
+    exclusions: dict[str, list[str]] = {}
+    for resource_id, names in groups:
+        label = "volatile_fields" if not isinstance(raw, Mapping) else f"volatile_fields[{resource_id!r}]"
+        if not isinstance(resource_id, str) or model.resource_kind(resource_id) is None:
+            problems.append(f"volatile_fields resource {resource_id!r} is not a declared resource")
+            continue
+        if isinstance(names, (str, bytes)) or not isinstance(names, Sequence):
+            problems.append(f"{label} must be a sequence of state-field names, got {type(names).__name__}")
+            continue
+        seen: list[str] = []
+        pointers: list[str] = []
+        for name in names:
+            if not isinstance(name, str) or not name:
+                problems.append(f"{label} entries must be state-field names, got {name!r}")
+                continue
+            if name in seen:
+                problems.append(f"{label} names {name!r} twice")
+                continue
+            seen.append(name)
+            if "/" in name or "~" in name:
+                problems.append(f"{label} name {name!r} is not one JSON Pointer token")
+                continue
+            if resource_id != model.resource_id:
+                problems.append(f"{label} names {name!r}, but resource {resource_id!r} declares no state fields")
+                continue
+            param = model.param(name)
+            if param is None:
+                problems.append(f"{label} names {name!r}, which is not a declared state field of resource "
+                                f"{resource_id!r}")
+                continue
+            if param.is_writable or name in writes:
+                problems.append(f"{label} names {name!r}, which a write binding reports as applied state; a "
+                                "volatile field is excluded from the state hash and cannot be that target")
+                continue
+            pointers.append("/" + name)
+        if pointers:
+            exclusions[resource_id] = pointers
+    if exclusions:
+        model.hash_exclusions = {key: tuple(value) for key, value in exclusions.items()}
+
+
 class RosDriver(_FamilyDriver):
     """A configuration-only ROS 1/2 endpoint through rosbridge JSON over WebSocket.
 
@@ -1227,6 +1293,10 @@ class RosDriver(_FamilyDriver):
     #: ``{"args": ..., "ref": <citation showing the ROS type>, "description"?: ...}``; G7 checks them and the
     #: reference file lists them (:func:`_operator_bridges`).
     operator_bridges: Any = ()
+    #: State fields sampled from continuously published topics (ADPT-014). A sequence of parameter names of the
+    #: main resource, or ``{resource_id: (names, ...)}``. Each name becomes the JSON Pointer ``/{name}`` in that
+    #: resource's ``hash_exclusions`` on every backend. Absent or empty leaves the hash unchanged.
+    volatile_fields: Any = ()
 
     @classmethod
     def _sensed_declaration(cls) -> tuple[Any, list[str]]:
@@ -1316,6 +1386,7 @@ class RosDriver(_FamilyDriver):
         if sensed is not None and not sensed_problems:
             # SAFE-049: published as safety.estop.confirmation (thresholds as declared: cited or operator_required).
             model.estop_confirmation = sensed.manifest()
+        _volatile_fields(cls, model, problems)
 
     @classmethod
     def bridge_config(cls, resource_id: str, options: Mapping[str, Any] | None = None, *,
@@ -1509,7 +1580,12 @@ class RosDriver(_FamilyDriver):
     def open_native(self) -> Any:
         self._require_hardware_review()
         if self._simulation_deployment_json is not None:
-            return None  # The validated simulation endpoint uses the SDK's lazy transport.
+            # The gate records this object. Construction checks the URL and does not connect;
+            # the first send opens the socket. Hardware still returns None and lets RosBridge connect.
+            from ..bridge.ros_transport import WebSocketTransport
+
+            endpoint = json.loads(self._simulation_deployment_json)["endpoint"]
+            return WebSocketTransport(endpoint)
         if self.backend in dict(type(self).backends or {}):
             return super().open_native()
         if self.is_hardware:

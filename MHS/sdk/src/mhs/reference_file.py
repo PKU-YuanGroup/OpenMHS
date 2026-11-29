@@ -398,6 +398,7 @@ def render(
         resource_id = str(resource.get("resource_id"))
         state = resource.get("state_schema") if isinstance(resource.get("state_schema"), Mapping) else {}
         bound = configure.get(resource_id)
+        excluded = _excluded_names(resource.get("hash_exclusions"))
         for name, schema in (state.get("properties") or {}).items():
             if not isinstance(schema, Mapping):
                 continue
@@ -406,7 +407,7 @@ def render(
             if bound is not None and not schema.get("readOnly"):
                 adjusts.append(_adjust(name, schema, resource_id, bound, device_risk, operator_required))
             else:
-                measures.append(_measure(name, schema, resource_id))
+                measures.append(_measure(name, schema, resource_id, volatile=name in excluded))
 
     actions: list[dict[str, Any]] = []
     names_used: dict[str, int] = {}
@@ -540,7 +541,18 @@ def _upstream(manifest: Mapping[str, Any], upstream: Mapping[str, Any] | None) -
     return None
 
 
-def _measure(name: str, schema: Mapping[str, Any], resource_id: str) -> dict[str, Any]:
+def _excluded_names(pointers: Any) -> set[str]:
+    """Top-level state-field names named by ``hash_exclusions`` JSON Pointers (``/name``)."""
+    names: set[str] = set()
+    if not isinstance(pointers, list):
+        return names
+    for pointer in pointers:
+        if isinstance(pointer, str) and pointer.startswith("/") and "/" not in pointer[1:] and "~" not in pointer[1:]:
+            names.add(pointer[1:])
+    return names
+
+
+def _measure(name: str, schema: Mapping[str, Any], resource_id: str, *, volatile: bool = False) -> dict[str, Any]:
     entry: dict[str, Any] = {"name": name, "type": _json_type(schema)}
     items = _items(schema)
     if entry["type"] == "array" and items is not None:
@@ -555,6 +567,8 @@ def _measure(name: str, schema: Mapping[str, Any], resource_id: str) -> dict[str
     length = _length(schema)
     if length is not None:
         entry["length"] = length
+    if volatile:
+        entry["volatile"] = True
     return entry
 
 
@@ -782,6 +796,15 @@ def _table(headers: list[str], rows: list[list[str]]) -> list[str]:
     return lines
 
 
+def _measure_description(item: Mapping[str, Any]) -> str:
+    """The measure's description, plus the sentence that it is outside the state hash when it is volatile."""
+    text = str(item.get("description") or "")
+    if item.get("volatile") is True:
+        note = "Not part of the state hash."
+        text = f"{text} {note}".strip() if text else note
+    return text
+
+
 def render_markdown(reference: Mapping[str, Any]) -> str:
     """The human-readable ``REFERENCE.md`` of a rendered reference file (deterministic)."""
     device = reference.get("device") or {}
@@ -808,7 +831,8 @@ def render_markdown(reference: Mapping[str, Any]) -> str:
         lines += _table(["Name", "Type", "Unit", "Resource", "Served by", "Optional inputs", "Description"], [
             [f"`{item['name']}`", _cell(item.get("type")), _cell(item.get("unit")), _cell(item.get("resource")),
              f"`{item['cap_id']}`" if item.get("cap_id") else "mhs.resource.read",
-             ", ".join(f"`{field['name']}`" for field in item.get("inputs") or []), _cell(item.get("description"))]
+             ", ".join(f"`{field['name']}`" for field in item.get("inputs") or []),
+             _cell(_measure_description(item))]
             for item in measures])
     else:
         lines.append("None.")

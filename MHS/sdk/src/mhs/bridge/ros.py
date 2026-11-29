@@ -287,6 +287,25 @@ class _StopFlight:
     values: Any = None
 
 
+class _PublishReceipt(dict):
+    """A topic-publish acknowledgement whose whole-object map is the two flags.
+
+    Constructed only where a topic publish returns. ``message`` is readable by an explicit path
+    (``message.linear.x``) and is absent from ``items()``, so a result map of ``$`` does not put the transmitted
+    payload into an output the package did not name. A service or action result is never wrapped, even when it
+    happens to use the same keys.
+    """
+
+    def __init__(self, published: Any, confirmed: Any, message: Any) -> None:
+        super().__init__(published=published, confirmed=confirmed)
+        self._message = message
+
+    def __getitem__(self, key: Any) -> Any:
+        if key == "message":
+            return self._message
+        return super().__getitem__(key)
+
+
 class RosBridge(Bridge):
     """Compile immutable ROS bindings; connect only when a request is made.
 
@@ -1429,7 +1448,11 @@ class RosBridge(Bridge):
                    deadline, context, epoch, actuation=True)
         if spec.get("then") is not None:
             return self._after_publication(spec["then"], context, epoch)
-        return {"published": True, "confirmed": False}
+        # ``message`` is the payload that was transmitted. A result map may read it (``message.linear.x``).
+        # ``call`` drops it when the command declares no result, so an unmapped receipt stays
+        # ``{published, confirmed}`` and still satisfies an output contract that forbids other properties.
+        # This is the only place a receipt is built. A service result with the same keys stays a plain mapping.
+        return _PublishReceipt(True, False, payload)
 
     def _after_publication(self, then: Mapping[str, Any], context: BridgeContext, epoch: int | None) -> dict[str, Any]:
         """Run the stages of a publish-then-step command once its publication was transmitted.
@@ -1594,6 +1617,8 @@ class RosBridge(Bridge):
                     return output
                 if spec["result"] is not None:
                     return jsonable(spec["result"].map(raw))
+                if isinstance(raw, _PublishReceipt):
+                    return {"published": raw["published"], "confirmed": raw["confirmed"]}
                 return raw if spec["kind"] == "topic" else {}
             except (MappingError, UnitError, TypeError, ValueError) as exc:
                 if spec.get("then") is not None:

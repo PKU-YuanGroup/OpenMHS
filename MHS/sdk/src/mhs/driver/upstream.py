@@ -219,7 +219,8 @@ class CompanionSource:
 
 
 def companion_sources(card: Mapping[str, Any], base: Path | None,
-                      companions_root: Path | None = None) -> tuple[dict[str, CompanionSource], list[str]]:
+                      companions_root: Path | None = None, *,
+                      load_tree: bool = True) -> tuple[dict[str, CompanionSource], list[str]]:
     """The companion sources of a task card, keyed by alias, and the problems of the ``companions`` field.
 
     ``base`` is the directory the card's ``local_path`` values are relative to (the project root). A card without
@@ -234,6 +235,8 @@ def companion_sources(card: Mapping[str, Any], base: Path | None,
     nothing it would cite resolves). At most three entries. ``companions_root`` (the gate's ``--companions-root``)
     replaces the directory of a lock entry's local path: its clone is ``companions_root/<basename>`` and its
     ``LOCK.json`` is ``companions_root/LOCK.json``; corpus entries are read from ``base`` as always.
+    ``load_tree`` false skips :class:`UpstreamTree` (no git, no hooks directory). Planning uses that: the
+    card's ``local_path`` and the lock file already name the directory.
     """
     raw = card.get("companions") if isinstance(card, Mapping) else None
     if raw is None:
@@ -304,7 +307,7 @@ def companion_sources(card: Mapping[str, Any], base: Path | None,
             path = lock_root / PurePosixPath(local_path).name
         else:
             path = home / local_path
-        tree = UpstreamTree(path, commit) if path.is_dir() else None
+        tree = UpstreamTree(path, commit) if load_tree and path.is_dir() else None
         out[alias] = CompanionSource(alias, package_id, commit, profile, local_path, path, tree,
                                      [dict(entry) for entry in evidence], lock=lock if locked else None,
                                      ref=ref if locked else None, lock_root=lock_root, hardware_stop=hardware_stop)

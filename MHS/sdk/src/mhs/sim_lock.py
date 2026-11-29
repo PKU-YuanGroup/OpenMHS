@@ -18,8 +18,10 @@ whose ``base_image`` is Debian bookworm. The schema rejects that record too; the
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import shlex
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
@@ -30,8 +32,11 @@ SIM_LOCK_SCHEMA = "sim-lock.schema.json"
 __all__ = [
     "SIM_LOCK_FILE",
     "SIM_LOCK_SCHEMA",
+    "ROS_DISTROS",
     "check_record",
     "container_asset_mount",
+    "deployment_file_digest",
+    "expand_ros_word",
     "market_sim",
     "read_sim_lock",
     "run_settings",
@@ -71,6 +76,22 @@ _MOUNT_PART = r"(?:[A-Za-z0-9][A-Za-z0-9._+-]*|\.[A-Za-z0-9][A-Za-z0-9._+-]*)"
 _ASSET_MOUNT = re.compile(rf"^/assets(?:/{_MOUNT_PART})*$|^~/{_MOUNT_PART}(?:/{_MOUNT_PART})*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _PYTHON = re.compile(r"^3\.[0-9]+(?:\.[0-9]+)?$")
+#: Debian package names. The same rule as ``mhs.simenv``'s apt check.
+_APT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+-]*$")
+#: Humble is Python 3.10 and Jazzy is Python 3.12. ROS 1 Noetic (Python 3.8) is out of scope.
+ROS_DISTROS: dict[str, dict[str, str]] = {
+    "humble": {"base_image": "ros:humble-ros-base", "python": "3.10"},
+    "jazzy": {"base_image": "ros:jazzy-ros-base", "python": "3.12"},
+}
+_ROS_KEYS = ("distro", "packages", "processes", "rosbridge", "ready")
+_COLCON_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+_TOPIC_NAME = re.compile(r"^/(?:[A-Za-z_][A-Za-z0-9_]*)(?:/[A-Za-z_][A-Za-z0-9_]*)*$")
+_REL_PATH = re.compile(r"^[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*$")
+_ARG_MAX = 512
+#: ``pip install`` options a record may use. The same list as ``mhs.simenv`` (not imported: that module imports this one).
+_PIP_OPTIONS_WITH_VALUE = {"-r", "--requirement", "-e", "--editable", "-c", "--constraint"}
+_PIP_FLAGS = {"--no-build-isolation", "--no-deps", "--pre", "--no-binary", "--only-binary"}
+_PIP_FLAGS_WITH_VALUE = {"--no-binary", "--only-binary"}
 
 
 def _json(path: Path) -> Any:
@@ -104,7 +125,32 @@ def staleness(package_dir: Path, lock: dict[str, Any] | None = None) -> list[str
     recorded = (lock.get("upstream") or {}).get("commit") if isinstance(lock.get("upstream"), dict) else None
     if recorded != pin:
         reasons.append(f"upstream.commit {recorded} is not the card's pin {pin}")
+    recorded_deployment = lock.get("deployment_digest")
+    environment = lock.get("environment") if isinstance(lock.get("environment"), dict) else {}
+    ros = isinstance(environment, dict) and "ros" in environment
+    if ros and not isinstance(recorded_deployment, str):
+        reasons.append("a ROS record has no deployment_digest")
+    elif isinstance(recorded_deployment, str):
+        current = deployment_file_digest(package_dir)
+        if current != recorded_deployment:
+            reasons.append("sim.deployment.json changed since this record; the environment is stale")
     return reasons
+
+
+def deployment_file_digest(package_dir: Path) -> str | None:
+    """``sha256:`` of ``sim.deployment.json`` bytes, or ``None`` when the package has no such file.
+
+    ``is_file`` follows a symlink, so the digest is the file the gate would read. A missing path, including a
+    dangling symlink, is ``None``.
+    """
+    path = Path(package_dir) / "sim.deployment.json"
+    try:
+        if not path.is_file():
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
 def market_sim(package_dir: Path) -> dict[str, Any] | None:
@@ -276,6 +322,17 @@ def check_record(lock: Mapping[str, Any]) -> list[str]:
     _check_lfs(environment, _upstream(lock), problems)
     _check_assets(environment, problems)
     _check_run_env(environment, problems)
+    if "ros" in environment:
+        # The extra pip rules apply to a ROS record. A record without environment.ros keeps the
+        # install entries the schema had before this feature: any non-empty string.
+        _check_install(environment, problems)
+        _check_ros(environment, problems)
+        if all(name in lock for name in ("gate", "fake_gate_digest", "checked_at")):
+            digest = lock.get("deployment_digest")
+            if not isinstance(digest, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+                problems.append(
+                    "a completed ROS record needs deployment_digest (sha256 of the sim.deployment.json the gate ran)"
+                )
     return problems
 
 
@@ -398,6 +455,180 @@ def _check_run_env(environment: Mapping[str, Any], problems: list[str]) -> None:
             problems.append(
                 "environment.run_env LD_LIBRARY_PATH must be one to eight absolute directories under /assets or "
                 "/env, separated by ':' (no system directory, no relative or empty entry, no '.' or '..' component)"
+            )
+
+
+def expand_ros_word(word: str) -> str:
+    """The container path of one process argument.
+
+    ``{src}/relative`` becomes ``/src/relative`` and ``{ws}/relative`` becomes ``/env/ws/relative``. Any other
+    brace, or a path that leaves that root, is refused. The entry script execs the argv literally, so a word
+    the shell would parse (``if``, ``FOO=bar``, ``a;b``, a space) is a legal argument. A NUL byte is not an
+    OS argument, and a word longer than 512 characters is refused, the same bounds as the schema.
+    """
+    if not isinstance(word, str) or not word:
+        raise ValueError("a process argument is empty")
+    if "\x00" in word:
+        raise ValueError(f"process argument contains a NUL byte, which cannot be an OS argument")
+    if len(word) > _ARG_MAX:
+        raise ValueError(f"process argument is longer than {_ARG_MAX} characters")
+    expanded = word
+    if word.startswith("{src}/") or word.startswith("{ws}/"):
+        prefix, rest = ("/src/", word[len("{src}/"):]) if word.startswith("{src}/") else ("/env/ws/", word[len("{ws}/"):])
+        parts = rest.split("/")
+        if not _REL_PATH.fullmatch(rest) or any(part in (".", "..") for part in parts):
+            raise ValueError(
+                f"process argument {word!r} is not a relative path under {{src}} or {{ws}}"
+            )
+        expanded = prefix + rest
+    elif "{" in word or "}" in word:
+        raise ValueError(
+            f"process argument {word!r} uses a substitution other than a {{src}}/ or {{ws}}/ prefix"
+        )
+    return expanded
+
+
+def _pip_arg_problem(words: list[str]) -> str | None:
+    """Why ``words`` (the arguments after ``pip install``) cannot be run, or ``None``."""
+    expect_value = False
+    for word in words:
+        if expect_value:
+            expect_value = False
+        elif word.startswith("-"):
+            name = word.split("=", 1)[0]
+            if name in _PIP_OPTIONS_WITH_VALUE or name in _PIP_FLAGS_WITH_VALUE:
+                expect_value = "=" not in word
+            elif name not in _PIP_FLAGS:
+                return f"pip option {name} is not allowed"
+            if "=" not in word:
+                continue
+            word = word.split("=", 1)[1]
+        if "://" in word or word.startswith(("git+", "/", "~")) or ".." in Path(word).parts:
+            return "a URL, an absolute path or a path outside the source tree"
+    if expect_value:
+        return "an option without its value"
+    return None
+
+
+def _check_install(environment: Mapping[str, Any], problems: list[str]) -> None:
+    """The same pip-only rule :func:`mhs.simenv.install_script` enforces before it runs a command."""
+    if "install" not in environment:
+        return
+    commands = environment.get("install")
+    if not isinstance(commands, list):
+        problems.append("environment.install is not a list of commands")
+        return
+    for index, command in enumerate(commands):
+        where = f"environment.install[{index}]"
+        if not isinstance(command, str) or not command.strip():
+            problems.append(f"{where} is empty")
+            continue
+        try:
+            words = shlex.split(command)
+        except ValueError as exc:
+            problems.append(f"{where} cannot be parsed: {command!r} ({exc})")
+            continue
+        if len(words) < 3 or words[0] != "pip" or words[1] != "install":
+            problems.append(f"{where} is refused (only `pip install ...` is run): {command!r}")
+            continue
+        why = _pip_arg_problem(words[2:])
+        if why is not None:
+            problems.append(f"{where} is refused ({why}): {command!r}")
+
+
+def _check_ros(environment: Mapping[str, Any], problems: list[str]) -> None:
+    """Sentences for ``environment.ros``. The schema rejects the same records; this is what ``mhs sim`` prints.
+
+    ROS 1 Noetic is not a ``distro`` value: its interpreter is Python 3.8, which the gate does not run.
+    """
+    if "ros" not in environment:
+        return
+    raw = environment.get("ros")
+    if not isinstance(raw, Mapping):
+        problems.append("environment.ros is not an object")
+        return
+    extra = sorted(key for key in raw if key not in _ROS_KEYS)
+    if extra:
+        problems.append(f"environment.ros has an unknown member {extra[0]!r}")
+    if "graphics" in environment:
+        problems.append("environment.ros cannot be combined with environment.graphics")
+    if "display" in environment:
+        problems.append("environment.ros cannot be combined with environment.display")
+    distro = raw.get("distro")
+    known = ROS_DISTROS.get(distro) if isinstance(distro, str) else None
+    if known is None:
+        problems.append(
+            f"environment.ros.distro {distro!r} is not humble or jazzy "
+            "(ROS 1 Noetic is out of scope: its interpreter is Python 3.8)"
+        )
+    else:
+        if environment.get("base_image") != known["base_image"]:
+            problems.append(
+                f"environment.ros.distro is {distro}, so base_image must be {known['base_image']} "
+                f"(got {environment.get('base_image')!r})"
+            )
+        python = environment.get("python")
+        minor = known["python"]
+        if not isinstance(python, str) or re.fullmatch(re.escape(minor) + r"(?:\.[0-9]+)?", python) is None:
+            problems.append(
+                f"environment.ros.distro is {distro}, so python must be {minor} (got {python!r})"
+            )
+    packages = raw.get("packages")
+    if not isinstance(packages, list) or not 1 <= len(packages) <= 32:
+        problems.append("environment.ros.packages must be an array of 1 to 32 colcon package names")
+    else:
+        for index, name in enumerate(packages):
+            if not isinstance(name, str) or not _COLCON_NAME.fullmatch(name):
+                problems.append(
+                    f"environment.ros.packages[{index}] {name!r} is not a colcon package name"
+                )
+    processes = raw.get("processes")
+    if not isinstance(processes, list) or not 1 <= len(processes) <= 8:
+        problems.append("environment.ros.processes must be an array of 1 to 8 commands")
+    else:
+        for index, argv in enumerate(processes):
+            where = f"environment.ros.processes[{index}]"
+            if not isinstance(argv, list) or not 1 <= len(argv) <= 32:
+                problems.append(f"{where} must be an argv list of 1 to 32 strings")
+                continue
+            for word in argv:
+                try:
+                    expand_ros_word(word)
+                except ValueError as exc:
+                    problems.append(f"{where}: {exc}")
+    bridge = raw.get("rosbridge")
+    if not isinstance(bridge, Mapping) or set(bridge) - {"port"}:
+        problems.append("environment.ros.rosbridge must be an object with port")
+    else:
+        port = bridge.get("port")
+        if type(port) is not int or not 1 <= port <= 65535:
+            problems.append("environment.ros.rosbridge.port must be an integer from 1 to 65535")
+    ready = raw.get("ready")
+    if not isinstance(ready, Mapping) or set(ready) - {"topics", "timeout_s"}:
+        problems.append("environment.ros.ready must be an object with topics and timeout_s")
+    else:
+        topics = ready.get("topics")
+        if not isinstance(topics, list) or not 1 <= len(topics) <= 32:
+            problems.append("environment.ros.ready.topics must be an array of 1 to 32 topic names")
+        else:
+            for index, topic in enumerate(topics):
+                if not isinstance(topic, str) or not _TOPIC_NAME.fullmatch(topic):
+                    problems.append(
+                        f"environment.ros.ready.topics[{index}] {topic!r} is not an absolute topic name"
+                    )
+        timeout = ready.get("timeout_s")
+        if type(timeout) is not int or not 1 <= timeout <= 300:
+            problems.append("environment.ros.ready.timeout_s must be an integer from 1 to 300")
+    packages_os = environment.get("system_packages")
+    if packages_os is None:
+        return
+    if not isinstance(packages_os, list):
+        problems.append("environment.system_packages is not a list of apt package names")
+        return
+    for index, name in enumerate(packages_os):
+        if not isinstance(name, str) or not _APT_NAME.fullmatch(name):
+            problems.append(
+                f"environment.system_packages[{index}] {name!r} is not an apt package name"
             )
 
 
