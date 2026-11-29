@@ -4,8 +4,10 @@
 arguments of install, the gate and ``serve``. It starts no process and writes nothing. ``build`` exports the
 pinned commit, installs it in a container that has a network, and runs the gate in a container that has none.
 ``serve`` replaces this process with that gate's container, so stdin, stdout and signals pass straight through.
-Nothing listens on a network port. Progress and warnings go to stderr, and ``serve`` writes nothing before the
-replacement. A container command has no timeout.
+Nothing listens on a network port. Progress and warnings go to stderr. A ROS ``serve`` writes the entry script and
+the deployment snapshot it checked against the lock, then replaces this process with the container. A container
+command has no timeout. One ``build`` or ``record`` of a package runs in a home at a time; the lock is
+``build/<slug>.build.lock``.
 
 The home directory is ``$MHS_SIM_HOME`` or ``~/.mhs/sim`` (``--home`` overrides): ``src/<slug>``, ``env/<slug>``,
 ``state/<slug>``, ``assets/<slug>``, ``cache/uv``, ``cache/lfs``, ``cache/assets`` and ``build/<slug>.json``.
@@ -25,9 +27,10 @@ A record with ``environment.ros`` uses ``ros:<distro>-ros-base`` instead (Humble
 scope because its interpreter is Python 3.8). Its tag is ``openmhs-sim:ros-<distro>-<platform>-<12 hex>``, with
 the platform's slash written as a dash (``linux-arm64``), so an image is reused only for the platform it was
 built for. The workspace is built with colcon in a container that has no network, then the pip commands run in
-``/env/venv`` in a container that has one. The gate and serve containers source the ROS and workspace setups, start
-the recorded processes and rosbridge on ``127.0.0.1``, and exec the gate or ``mhs serve`` only after the ready
-topics are listed. ``{src}`` and ``{ws}`` in a process argument expand to ``/src`` and ``/env/ws``.
+``/env/venv`` in a container that has one. The gate and serve containers source the ROS and workspace setups with the saved protocol descriptor closed for
+those files and their children, start the recorded processes and rosbridge on ``127.0.0.1``, and exec the gate or
+``mhs serve`` only after the ready topics are listed. ``{src}`` and ``{ws}`` in a process argument expand to
+``/src`` and ``/env/ws``.
 """
 from __future__ import annotations
 
@@ -504,9 +507,10 @@ def ros_entry_script(distro: str, processes: Sequence[Sequence[str]], *, port: i
     """Start the recorded processes and rosbridge, then exec ``command`` once the graph is ready.
 
     Descriptor 1 is saved and pointed at stderr, so the script's own lines never write the protocol channel.
-    Descriptor 3 is closed before the ROS setup files are sourced, and restored afterwards, so a setup script
-    cannot write the protocol channel either. Every process and every probe runs in a child that closes the
-    saved descriptor. The starter also drops
+    Descriptor 3 is closed before the ROS setup files are sourced and restored afterwards. Each source line
+    closes descriptor 4, which holds the same pipe, for that file and any child it starts; the shell restores
+    descriptor 4 when the line ends. A setup script cannot write the protocol channel. Every process and every
+    probe runs in a child that closes the saved descriptor. The starter also drops
     standard input, output and error, so a process that is still running cannot hold the protocol pipes open.
     Each argv, including the
     final command, is written as octal text of its UTF-8 bytes and exec'd from that file: one word is one
@@ -537,8 +541,8 @@ def ros_entry_script(distro: str, processes: Sequence[Sequence[str]], *, port: i
         "exec 4>&3",
         "exec 3>&-",
         "set +u",
-        f". {shlex.quote(setup)}",
-        f". {shlex.quote(workspace)}",
+        f". {shlex.quote(setup)} 4>&-",
+        f". {shlex.quote(workspace)} 4>&-",
         "set -u",
         "exec 3>&4",
         "exec 4>&-",
@@ -1597,16 +1601,21 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         if not _mounted_at(gate_mounts, "/src"):
             gate_mounts.append(_mount(src, "/src", read_only=True))
         shared_mounts = list(gate_mounts)
-        # The gate sees the bytes build read at the start, mounted over the package file. serve reads the live file.
+        # Both containers see one snapshot mounted over the package file. build writes the bytes it read;
+        # serve writes the bytes it checked against the lock.
         deployment_snapshot = build_dir / f"{slug}.sim.deployment.json"
+        deployment_mount = _mount(
+            deployment_snapshot, str(package_dir / SIM_DEPLOYMENT_FILE), read_only=True,
+        )
         gate_mounts = [
             *shared_mounts,
-            _mount(deployment_snapshot, str(package_dir / SIM_DEPLOYMENT_FILE), read_only=True),
+            deployment_mount,
             _mount(gate_path, "/mhs-ros-gate.sh", read_only=True),
             *companion_mounts,
         ]
         serve_mounts = [
             *shared_mounts,
+            deployment_mount,
             _mount(serve_path, "/mhs-ros-serve.sh", read_only=True),
             _mount(state, "/state", read_only=False),
         ]
@@ -2211,17 +2220,168 @@ def _fetch_declared(planned: Mapping[str, Any], src: Path, warnings: list[str], 
             _failure(planned, "assets", str(exc))
 
 
+def _build_lock_path(home: Path, slug: str) -> Path:
+    return home / "build" / f"{slug}.build.lock"
+
+
+def _pid_alive(pid: int) -> bool:
+    """True when ``pid`` is a running process. A dead pid, and pid 0, are not."""
+    if type(pid) is not int or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def _read_lock_pid(path: Path) -> int | None:
+    """The pid recorded in the lock, or ``None`` when it is missing, empty, or not a pid.
+
+    ``O_NOFOLLOW`` does not follow a symlink. The writer stores the pid immediately after the exclusive create.
+    """
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        data = os.read(fd, 64)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    line = data.decode("ascii", "replace").strip()
+    if not line.isdigit():
+        return None
+    return int(line)
+
+
+def _live_holder(path: Path) -> int | None:
+    """The pid in ``path`` when that process is running. An empty file is read twice, then treated as stale."""
+    pid = _read_lock_pid(path)
+    if pid is None:
+        pid = _read_lock_pid(path)
+    if pid is not None and _pid_alive(pid):
+        return pid
+    return None
+
+
+def _take_over_stale_lock(path: Path, home: Path, package: str) -> None:
+    """Move a lock whose pid is gone aside, and put it back if that pid is running after the move."""
+    aside = path.with_name(path.name + ".stale")
+    try:
+        os.replace(path, aside)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise SimError(f"cannot write {path}: {exc}") from exc
+    holder = _read_lock_pid(aside)
+    if holder is None:
+        holder = _read_lock_pid(aside)
+    if holder is not None and _pid_alive(holder):
+        try:
+            os.replace(aside, path)
+        except OSError as exc:
+            raise SimError(
+                f"a build of {package} is already running in {home} (pid {holder})"
+            ) from exc
+        raise SimError(f"a build of {package} is already running in {home} (pid {holder})")
+    if holder is None:
+        _note(f"mhs sim: taking over a stale build lock for {package} (the recorded pid is gone)")
+    else:
+        _note(f"mhs sim: taking over a stale build lock for {package} (pid {holder} is gone)")
+    try:
+        os.unlink(aside)
+    except OSError:
+        pass
+
+
+def _acquire_build_lock(home: Path, slug: str, package: str) -> None:
+    """Create ``build/<slug>.build.lock`` holding this pid. A live holder fails at once.
+
+    A second build of the same package in the same home finds the file from ``O_CREAT|O_EXCL`` and does not
+    replace it. A lock whose pid is gone is taken over. The same process is not re-entrant: ``record`` keeps
+    the lock by asking :func:`build` not to release it.
+    """
+    directory = home / "build"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = _build_lock_path(home, slug)
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    for _attempt in range(3):
+        try:
+            fd = os.open(path, flags, 0o644)
+        except FileExistsError:
+            holder = _live_holder(path)
+            if holder is not None:
+                raise SimError(f"a build of {package} is already running in {home} (pid {holder})")
+            _take_over_stale_lock(path, home, package)
+            continue
+        except OSError as exc:
+            if exc.errno in (errno.EEXIST, errno.ELOOP):
+                holder = _live_holder(path)
+                if holder is not None:
+                    raise SimError(f"a build of {package} is already running in {home} (pid {holder})") from exc
+                _take_over_stale_lock(path, home, package)
+                continue
+            raise SimError(f"cannot write {path}: {exc}") from exc
+        payload = f"{os.getpid()}\n".encode("ascii")
+        try:
+            view = memoryview(payload)
+            while view:
+                written = os.write(fd, view)
+                if written <= 0:
+                    raise SimError(f"cannot write {path}")
+                view = view[written:]
+        except Exception:
+            os.close(fd)
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise
+        os.close(fd)
+        return
+    raise SimError(f"a build of {package} is already running in {home}")
+
+
+def _release_build_lock(home: Path, slug: str) -> None:
+    """Remove the lock when it still names this process. Another pid's lock is left in place."""
+    path = _build_lock_path(home, slug)
+    if _read_lock_pid(path) != os.getpid():
+        return
+    # Read again immediately before the unlink. A takeover that moved this file aside is not removed.
+    if _read_lock_pid(path) != os.getpid():
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
 def build(package_dir: str | Path, *, home: str | Path | None = None, runtime: str | None = None,
           source: str | Path | None = None, rebuild: bool = False,
           max_lfs_bytes: int = DEFAULT_MAX_LFS_BYTES,
           max_asset_bytes: int = DEFAULT_MAX_ASSET_BYTES,
-          lock: Mapping[str, Any] | None = None) -> dict[str, Any]:
+          lock: Mapping[str, Any] | None = None, _keep_lock: bool = False) -> dict[str, Any]:
     """Export, install and gate the package. A failed step leaves ``build/<slug>.json`` with ``ok`` false.
 
     An environment already built for this record digest, image and commit is kept, unless ``rebuild`` is set.
     ``uv pip freeze`` differences are warnings. A gate that passes with a different stable digest is still a
     successful build and is reported as ``passed, digest differs``. A record with ``lfs`` or ``assets`` downloads
     those bytes on the host after the export and before the install. A record with neither does not.
+    The package's build lock is held from the first file this build writes until it returns. ``record`` passes
+    ``_keep_lock`` and releases the lock after ``sim.lock.json`` is created.
     """
     max_lfs_bytes = _byte_limit(max_lfs_bytes, DEFAULT_MAX_LFS_BYTES, "--max-lfs-bytes")
     max_asset_bytes = _byte_limit(max_asset_bytes, DEFAULT_MAX_ASSET_BYTES, "--max-asset-bytes")
@@ -2252,6 +2412,23 @@ def build(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
     planned = plan(package_dir, loaded, home=home, runtime=runtime, source=source,
                    deployment_digest=deployment_digest)
     runtime_name = require_runtime(runtime)
+    home_path = Path(planned["paths"]["home"])
+    _acquire_build_lock(home_path, planned["slug"], planned["package"])
+    try:
+        return _run_build(
+            planned, runtime_name, package_dir, loaded, deployment_bytes, deployment_digest,
+            source=source, rebuild=rebuild, max_lfs_bytes=max_lfs_bytes, max_asset_bytes=max_asset_bytes,
+        )
+    finally:
+        if not _keep_lock:
+            _release_build_lock(home_path, planned["slug"])
+
+
+def _run_build(planned: dict[str, Any], runtime_name: str, package_dir: Path, loaded: Mapping[str, Any],
+               deployment_bytes: bytes | None, deployment_digest: str | None, *,
+               source: str | Path | None, rebuild: bool, max_lfs_bytes: int,
+               max_asset_bytes: int) -> dict[str, Any]:
+    """Write this build's files. The caller holds the package lock."""
     _ensure_dirs(planned)
     existing = _read_json(Path(planned["paths"]["build_record"]))
     if not rebuild and _reusable(existing, planned):
@@ -2402,7 +2579,11 @@ def _built_for_serve(planned: Mapping[str, Any], lock: Mapping[str, Any] | None 
 def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: str | None = None,
           mode: str = "stdio", state_dir: str | Path | None = None, site_limits: str | Path | None = None,
           cpus: str = "2", memory: str = "2500m") -> int:
-    """Replace this process with the serve container. Refuses a stale record or a build that is not current."""
+    """Replace this process with the serve container. Refuses a stale record or a build that is not current.
+
+    A ROS record reads ``sim.deployment.json`` once, checks that digest against the lock, and mounts those
+    bytes over the package file. An edit after that read is not what the endpoint opens.
+    """
     package_dir = Path(package_dir).resolve()
     if site_limits is not None and not Path(site_limits).expanduser().is_file():
         raise SimUsage(f"--site-limits {site_limits} is not a file")
@@ -2415,6 +2596,20 @@ def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
     _built_for_serve(planned, document)
     env_dir = Path(planned["paths"]["env"])
     if planned.get("ros"):
+        deployment_path = package_dir / SIM_DEPLOYMENT_FILE
+        try:
+            deployment_bytes = deployment_path.read_bytes()
+        except OSError as exc:
+            raise SimError(f"{deployment_path} cannot be read: {exc}") from exc
+        live_digest = "sha256:" + hashlib.sha256(deployment_bytes).hexdigest()
+        if live_digest != document.get("deployment_digest"):
+            raise SimError(
+                "the simulator record is stale: sim.deployment.json changed since this record; "
+                "the environment is stale"
+            )
+        snapshot = Path(planned["ros"]["deployment_snapshot"])
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        snapshot.write_bytes(deployment_bytes)
         ready = os.path.lexists(_interpreter_path(env_dir, True))
         script = Path(planned["ros"]["serve_script_path"])
         script.parent.mkdir(parents=True, exist_ok=True)
@@ -2685,7 +2880,9 @@ def record(package_dir: str | Path, *, draft: str | Path, home: str | Path | Non
     A failed gate raises and leaves no record. Any existing entry at ``sim.lock.json``, including a
     dangling symlink, is refused, and the file is created with an exclusive create. The draft's commit
     must be the card's pin and ``RESULT.json`` must say pass, both before the build and again before
-    the write. A ROS record stores the digest of the deployment bytes the gate ran.
+    the write. A ROS record stores the digest of the deployment bytes the gate ran. The build lock is held
+    until that file is created. Immediately before the create, a ROS record compares the live deployment
+    digest with the gated one and writes no record when the file changed during the run.
     """
     package_dir = Path(package_dir).resolve()
     lock_path = package_dir / SIM_LOCK_FILE
@@ -2706,8 +2903,24 @@ def record(package_dir: str | Path, *, draft: str | Path, home: str | Path | Non
             "record needs a draft: omit resolved, gate, fake_gate_digest and checked_at"
         )
     _record_preflight(package_dir, document)
+    home_path = _home(home)
+    slug = _slug(_package_id(package_dir))
+    try:
+        return _complete_record(
+            package_dir, document, lock_path, home=home, runtime=runtime, source=source, rebuild=rebuild,
+            max_lfs_bytes=max_lfs_bytes, max_asset_bytes=max_asset_bytes,
+        )
+    finally:
+        _release_build_lock(home_path, slug)
+
+
+def _complete_record(package_dir: Path, document: dict[str, Any], lock_path: Path, *,
+                     home: str | Path | None, runtime: str | None, source: str | Path | None,
+                     rebuild: bool, max_lfs_bytes: int, max_asset_bytes: int) -> dict[str, Any]:
+    """Finish a record that already passed the draft checks. The caller releases the build lock."""
     built = build(package_dir, home=home, runtime=runtime, source=source, rebuild=rebuild,
-                  max_lfs_bytes=max_lfs_bytes, max_asset_bytes=max_asset_bytes, lock=document)
+                  max_lfs_bytes=max_lfs_bytes, max_asset_bytes=max_asset_bytes, lock=document,
+                  _keep_lock=True)
     report = built.get("gate_report")
     freeze = built.get("freeze")
     if built.get("ok") is not True or not isinstance(report, dict) or report.get("passed") is not True \
@@ -2757,6 +2970,14 @@ def record(package_dir: str | Path, *, draft: str | Path, home: str | Path | Non
         raise SimError("the completed record is invalid: " + (problems or reasons)[0])
     if _lock_is_present(lock_path):
         raise SimUsage(_lock_exists_message(lock_path))
+    if isinstance(environment, dict) and "ros" in environment:
+        live = deployment_file_digest(package_dir)
+        gated = completed.get("deployment_digest")
+        if live != gated:
+            raise SimError(
+                "sim.deployment.json changed during the run "
+                f"(the gate ran {gated}; the file is now {live}); the record was not written"
+            )
     _create_lock_exclusive(lock_path, completed)
     # The written record's digest differs from the draft the build stored. Point the build record at
     # the written digest so serve accepts this environment; the image and the commit did not change.

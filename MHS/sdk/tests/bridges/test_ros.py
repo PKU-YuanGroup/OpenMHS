@@ -189,6 +189,17 @@ class RosBridgeTests(unittest.TestCase):
         self.assertNotIn("message", result["ack"])
         self.assertEqual(transport.sent[-1]["msg"]["linear"]["x"], 0.2)
 
+    def test_a_service_result_with_acknowledgement_keys_keeps_every_field(self) -> None:
+        cfg = {"commands": {CAP: {
+            "service": "/calibrate", "type": "example/srv/Calibrate", "request": {},
+            "success": {"path": "published", "equals": True},
+            "result": {"map": {"ack": "$"}},
+        }}, "safety_bindings": config()["safety_bindings"]}
+        payload = {"published": True, "confirmed": True, "message": "calibration stored"}
+        bridge, transport = self.bridge(cfg, handler=lambda msg: response(msg, payload))
+        self.assertEqual(bridge.call(CAP), {"ack": payload})
+        self.assertEqual(transport.sent[0]["service"], "/calibrate")
+
     def test_topic_read_receives_fresh_interleaved_observation(self):
         cfg = {"reads": {"main": {"fields": {"temperature": {
             "topic": "/temperature", "type": "std_msgs/Float64", "path": "data"}}}}}

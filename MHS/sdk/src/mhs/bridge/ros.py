@@ -288,10 +288,12 @@ class _StopFlight:
 
 
 class _PublishReceipt(dict):
-    """A publish result whose whole-object map is the two acknowledgement flags.
+    """A topic-publish acknowledgement whose whole-object map is the two flags.
 
-    ``message`` is readable by an explicit path (``message.linear.x``) and is absent from ``items()``, so a
-    result map of ``$`` does not put the transmitted payload into an output the package did not name.
+    Constructed only where a topic publish returns. ``message`` is readable by an explicit path
+    (``message.linear.x``) and is absent from ``items()``, so a result map of ``$`` does not put the transmitted
+    payload into an output the package did not name. A service or action result is never wrapped, even when it
+    happens to use the same keys.
     """
 
     def __init__(self, published: Any, confirmed: Any, message: Any) -> None:
@@ -302,13 +304,6 @@ class _PublishReceipt(dict):
         if key == "message":
             return self._message
         return super().__getitem__(key)
-
-
-def _receipt_for_map(raw: Any) -> Any:
-    if (isinstance(raw, Mapping) and not isinstance(raw, _PublishReceipt)
-            and set(raw) == {"published", "confirmed", "message"}):
-        return _PublishReceipt(raw["published"], raw["confirmed"], raw["message"])
-    return raw
 
 
 class RosBridge(Bridge):
@@ -1456,7 +1451,8 @@ class RosBridge(Bridge):
         # ``message`` is the payload that was transmitted. A result map may read it (``message.linear.x``).
         # ``call`` drops it when the command declares no result, so an unmapped receipt stays
         # ``{published, confirmed}`` and still satisfies an output contract that forbids other properties.
-        return {"published": True, "confirmed": False, "message": payload}
+        # This is the only place a receipt is built. A service result with the same keys stays a plain mapping.
+        return _PublishReceipt(True, False, payload)
 
     def _after_publication(self, then: Mapping[str, Any], context: BridgeContext, epoch: int | None) -> dict[str, Any]:
         """Run the stages of a publish-then-step command once its publication was transmitted.
@@ -1562,7 +1558,7 @@ class RosBridge(Bridge):
                         raise
                     self._close_stop_flight(flight, ok=True, values=raw)
                 try:
-                    output = jsonable(spec["result"].map(_receipt_for_map(raw))) if spec["result"] is not None else {}
+                    output = jsonable(spec["result"].map(raw)) if spec["result"] is not None else {}
                 except (MappingError, UnitError, TypeError, ValueError) as exc:
                     raise driver_failed("MHS.CAPABILITY.OUTPUT_INVALID", "cannot map ROS response") from exc
                 from mhs.schema import validate
@@ -1620,9 +1616,8 @@ class RosBridge(Bridge):
                         output["frame"] = frame
                     return output
                 if spec["result"] is not None:
-                    return jsonable(spec["result"].map(_receipt_for_map(raw)))
-                if (spec["kind"] == "topic" and spec["operation"] == "publish" and isinstance(raw, Mapping)
-                        and set(raw) == {"published", "confirmed", "message"}):
+                    return jsonable(spec["result"].map(raw))
+                if isinstance(raw, _PublishReceipt):
                     return {"published": raw["published"], "confirmed": raw["confirmed"]}
                 return raw if spec["kind"] == "topic" else {}
             except (MappingError, UnitError, TypeError, ValueError) as exc:
