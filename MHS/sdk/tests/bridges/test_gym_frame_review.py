@@ -3038,6 +3038,110 @@ class RoundThirtyReviewTests(unittest.TestCase):
         self.assertFalse(bridge.serves_frames())            # the answer in force when the bridge closed
 
 
+class RoundThirtyOneReviewTests(unittest.TestCase):
+    """The decision's check and store are one step; nothing is stored after release; one read of each value."""
+
+    def test_the_mark_of_a_replaced_environment_stays(self) -> None:
+        import mhs.bridge.gymnasium as module
+
+        env = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=2)}])
+        bridge = bridge_for(self, env, frame_min_samples=1)
+        with bridge._frames_lock:
+            bridge._frames = None                           # as while two openings are still classifying
+        original = bridge._classify_space
+
+        def overtaken(space: Any) -> Any:
+            fields = original(space)
+            bridge._classify_space = original
+            with bridge._frames_lock:
+                bridge._frames = module._REPLACED           # meanwhile another caller found a replacement
+            return fields
+
+        bridge._classify_space = overtaken
+        bridge._decide_frame_world()                        # this classifier finishes after the mark was set
+        self.assertIs(bridge._frames, module._REPLACED)     # ... and stores nothing over it
+        self.assertFalse(bridge.serves_frames())
+        self.assertIsNone(bridge._plan())
+        bridge.call(RESET, {})
+        self.assertEqual(list(bridge.observation_json()["cam"]), ["values"])    # main's document
+
+    def test_nothing_is_stored_and_the_answer_stays_once_the_bridge_released_its_environment(self) -> None:
+        import gc
+        import weakref
+
+        import mhs.bridge.gymnasium as module
+
+        env = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        alive = weakref.ref(env)
+        bridge = GymnasiumBridge(env=env, frame_min_samples=1)
+        self.assertTrue(bridge.serves_frames())
+        bridge.close()
+        self.assertTrue(bridge.serves_frames())             # the answer in force at close
+        # Writers that were paused before their store and resume after close:
+        bridge._env = env                                   # one that still holds the environment it read
+        self.assertFalse(bridge._decide_frame_world())
+        self.assertIsNone(bridge._frames)
+        bridge._env = None
+        with bridge._frames_lock:
+            self.assertTrue(bridge._frames_released)
+        self.assertTrue(bridge.serves_frames())             # ... and the answer did not change
+        del env
+        gc.collect()
+        self.assertIsNone(alive())
+        self.assertIsNone(module._REPLACED.env)             # the mark itself never names an environment
+
+    def test_a_process_host_decision_names_no_environment(self) -> None:
+        import mhs.bridge.gymnasium as module
+
+        env = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
+        bridge = bridge_for(self, env, frame_min_samples=1)
+        with bridge._frames_lock:
+            bridge._frames = None
+        bridge._process = object()                          # as a bridge that serves through a process host
+        try:
+            self.assertFalse(bridge._decide_frame_world())
+            self.assertIs(bridge._frames, module._REPLACED)
+            self.assertIsNone(bridge._frames.env)
+            self.assertFalse(bridge.serves_frames())
+        finally:
+            bridge._process = None
+
+    def test_a_publication_reads_the_observation_and_the_space_once_each(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        pixels = numpy.full((4, 4), 3, "uint8")
+        other = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": pixels}])
+        reads = {"space": 0, "replace": False}
+
+        class Counting(GymnasiumBridge):
+            @property
+            def observation_space(self) -> Any:
+                reads["space"] += 1
+                space = GymnasiumBridge.observation_space.fget(self)
+                if reads["replace"]:
+                    reads["replace"] = False
+                    self._env = other                       # another opening replaces the environment now
+                return space
+
+        bridge = Counting(env=FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": pixels}]), frame_min_samples=1)
+        self.addCleanup(bridge.close)
+        bridge.call(RESET, {})
+        reads["space"] = 0
+        described = bridge.observation_json()
+        self.assertEqual(reads["space"], 1)                 # as the main branch's publication line reads it
+        self.assertEqual(list(described["cam"]), ["frame"])
+        first = bridge._env
+        reads["space"], reads["replace"] = 0, True
+        try:
+            published = bridge.observation_json()
+        finally:
+            bridge._env = first
+        self.assertEqual(reads["space"], 1)                 # the moment was dropped, the space was not read again
+        self.assertEqual(published, {"cam": {"values": pixels.tolist()}})   # main's document from the same values
+
+
 class MultiBinary:
     """A space the bridge recognises by this class name: its values are published as ``{"values": ...}``."""
 

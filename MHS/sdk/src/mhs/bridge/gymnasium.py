@@ -1467,6 +1467,11 @@ class GymnasiumBridge(Bridge):
         #: The frame decision (``_Frames``), made by :meth:`_decide_frame_world` for the environment it
         #: names. None until an environment has been classified, and again once it is closed.
         self._frames: _Frames | None = None
+        #: Held only around a few assignments of the decision (never around the opening of an
+        #: environment, native work or anything that calls out): a check and the store that follows
+        #: it are one step, and nothing is stored once the bridge has released its environment.
+        self._frames_lock = threading.Lock()
+        self._frames_released = False
         #: What :meth:`serves_frames` answers after close: the decision in force when the bridge closed.
         self._served_frames = False
         self._checkpoint = None
@@ -1569,7 +1574,7 @@ class GymnasiumBridge(Bridge):
         # drops its checkpoint profile before ``_checkpoint_access``. A lazy
         # environment is classified at the end of ``_ensure_env``.
         if self._process is not None:
-            self._frames = _Frames(None, None)
+            self._frames = _REPLACED            # never a frame world; the mark names no environment
         elif self._env is not None:
             self._decide_frame_world()
         self._gym: Any = None
@@ -1649,9 +1654,8 @@ class GymnasiumBridge(Bridge):
             finally:
                 if self._close_outcome != "settled":
                     self._commit_stop_attempt(generation, (self._close_outcome or "host close unsettled")[:300])
-                self._served_frames = bool(self._frame_world)
+                self._release_frames()
                 self._env = None
-                self._frames = None
                 super().close()
                 self._cleanup_done.set()
             return
@@ -1664,9 +1668,8 @@ class GymnasiumBridge(Bridge):
         except Exception:  # noqa: BLE001 - close never claims native success
             pass
         finally:
-            self._served_frames = bool(self._frame_world)
+            self._release_frames()
             self._env = None
-            self._frames = None
             super().close()
             self._cleanup_done.set()
 
@@ -1686,9 +1689,8 @@ class GymnasiumBridge(Bridge):
                 return
         self._close_outcome = outcome
         if outcome == "settled":
-            self._served_frames = bool(self._frame_world)
+            self._release_frames()
             self._env = None
-            self._frames = None
             Bridge.close(self)
             self._cleanup_done.set()
         # Otherwise the owned loop still holds native close/stop work: cleanup is not claimed complete.
@@ -2513,7 +2515,11 @@ class GymnasiumBridge(Bridge):
         """Whether the environment the bridge holds is a frame world; None while it has not been classified."""
 
         frames = self._frames
-        if frames is None or frames.env is not self._env:
+        if frames is None:
+            return None
+        if frames is _REPLACED:
+            return False
+        if frames.env is not self._env:
             return None
         return frames.plan is not None
 
@@ -2522,9 +2528,19 @@ class GymnasiumBridge(Bridge):
         """The frozen frame fields with their plan for the environment the bridge holds, else None."""
 
         frames = self._frames
-        if frames is None or frames.env is not self._env:
+        if frames is None or frames is _REPLACED or frames.env is not self._env:
             return None
         return frames.plan
+
+    def _release_frames(self) -> None:
+        """Closing: keep the answer in force, drop the decision, and let no later writer store one."""
+
+        with self._frames_lock:
+            frames = self._frames
+            self._served_frames = (frames is not None and frames.env is self._env
+                                   and frames.plan is not None)
+            self._frames = None
+            self._frames_released = True
 
     def _decide_frame_world(self) -> bool:
         """Freeze the frame decision for the environment the bridge holds. A second call does not reclassify it.
@@ -2544,20 +2560,27 @@ class GymnasiumBridge(Bridge):
         is only ever used with its own environment, and once a decision for
         another object is found here, this bridge publishes the main branch's
         documents from then on: it does not classify a second environment.
+        The few assignments of the decision are made under ``_frames_lock``,
+        so that mark stays once it is set, a classifier that finishes late
+        stores nothing over an existing decision, and nothing is stored after
+        the bridge has released its environment.
         """
 
         env = self._env
-        frames = self._frames
-        if frames is not None:
-            if frames.env is env:
-                return frames.plan is not None
-            if self._process is None and env is not None:
-                self._frames = _REPLACED                # the environment was replaced: main's documents
-            return False
-        if self._process is not None or env is None:
+        with self._frames_lock:
+            if self._frames_released:
+                return False
+            frames = self._frames
+            if frames is not None:
+                if frames is not _REPLACED and frames.env is env:
+                    return frames.plan is not None
+                self._frames = _REPLACED                # replaced, or a process host: main's documents
+                return False
             if self._process is not None:
-                self._frames = _Frames(env, None)
-            return False
+                self._frames = _REPLACED
+                return False
+            if env is None:
+                return False
         try:
             fields = self._classify_space(getattr(env, "observation_space", None))
         except Exception:  # noqa: BLE001 - frame discovery never decides whether a world opens
@@ -2566,17 +2589,12 @@ class GymnasiumBridge(Bridge):
             # everything it publishes is the main branch's.
             fields = []
         plan = _Plan(fields) if fields else None
-        if self._env is not env or self._frames is not None:
-            # Another opening got ahead while this one classified. Its decision stands if it is
-            # about the held environment; otherwise the held environment gets main's documents.
-            return plan is not None
-        self._frames = _Frames(env, plan)
-        if self._env is not env:
-            # The bridge was closed, or its environment replaced, while this was stored: nothing of
-            # this environment is kept. (Closing clears the decision after the environment, so
-            # whichever of the two writes comes last leaves none.)
-            self._frames = None if self._env is None else _REPLACED
-            return plan is not None
+        with self._frames_lock:
+            if self._frames_released or self._frames is not None or self._env is not env:
+                # The bridge released its environment, another opening got ahead, or the
+                # environment was replaced while this one classified: this decision is not stored.
+                return plan is not None
+            self._frames = _Frames(env, plan)
         if plan is not None:
             self._checkpoint = None
             self._checkpoint_opt_out = None
@@ -2585,6 +2603,8 @@ class GymnasiumBridge(Bridge):
     def serves_frames(self) -> bool:
         """True when this bridge publishes frame descriptors. Decided once for the environment it holds."""
 
+        if self._frames_released:
+            return self._served_frames
         world = self._frame_world
         if world is None:
             if self._closed:
@@ -2718,29 +2738,25 @@ class GymnasiumBridge(Bridge):
             direct.holds.add(id(out))
         return out
 
-    def _frame_moment(self) -> tuple[_Plan, Any, Any] | None:
-        """``(plan, space, observation)`` as the bridge holds them at one moment, or None.
+    def _frame_moment(self) -> tuple[_Plan | None, Any, Any]:
+        """``(plan, space, observation)`` as the bridge holds them at one moment; ``plan`` is None for main's document.
 
-        None when there is no frame decision for the environment the bridge
-        holds, or no observation. The observation and the bridge's effective
-        space (``observation_space``, as the main branch's publication reads
-        it, so that a subclass's own space is honoured) are read between two
-        readings of the decision and the environment: an observation or a
-        space of a later opening cannot be paired with an earlier
-        environment's plan, because that opening replaces the environment
-        first.
+        The observation and then the bridge's effective space
+        (``observation_space``, so that a subclass's own space is honoured)
+        are each read once and in the main branch's order. The plan is the
+        one of the decision for the environment the bridge holds, when that
+        decision and that environment are the same objects before and after
+        the space is read; otherwise there is none, and the caller publishes
+        what the main branch publishes from the same two values.
         """
 
+        observation = self._last_observation
         frames = self._frames
         env = self._env
-        if frames is None or frames.env is not env or frames.plan is None:
-            return None
-        observation = self._last_observation
-        if observation is None:
-            return None
         space = self.observation_space
-        if self._env is not env or self._frames is not frames:
-            return None
+        if (frames is None or frames is _REPLACED or frames.plan is None or frames.env is not env
+                or self._env is not env or self._frames is not frames):
+            return None, space, observation
         return frames.plan, space, observation
 
     @_owns_native
@@ -2749,13 +2765,12 @@ class GymnasiumBridge(Bridge):
             return copy.deepcopy(self._restored_observation)
         if self._last_observation is None:
             return {}
-        moment = self._frame_moment()
-        if moment is None:
-            return self._observation_json(self._last_observation, self.observation_space)
+        plan, space, observation = self._frame_moment()
+        if plan is None or observation is None:
+            return self._observation_json(observation, space)
         # One pass over what the bridge held at that moment. The encoding is this call's own
         # document: settling changes it in place into what descriptorize of the main branch's
         # document is.
-        plan, space, observation = moment
         direct = _Direct()
         return _settle(self._observation_json(observation, space, direct, plan.kind), plan, direct)
 
@@ -3023,10 +3038,9 @@ class GymnasiumBridge(Bridge):
                 # node. Nothing is sampled twice.
                 # The frame is that of the observation the bridge held at one moment, encoded with
                 # the bridge's space and that environment's plan; a camera of another decision is refused.
-                moment = self._frame_moment()
-                if moment is None or not any(item is field for item in moment[0].fields):
+                plan, space, observation = self._frame_moment()
+                if plan is None or observation is None or not any(item is field for item in plan.fields):
                     raise unavailable
-                plan, space, observation = moment
                 node = _node_at(self._observation_json(observation, space, _Direct(), plan.kind), field.path)
                 carried = _carried(node)
                 if carried is not None:
