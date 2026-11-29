@@ -582,8 +582,10 @@ in the observation space is left in place, and the bridge still opens. Every
 other leaf, at any depth, is the JSON the parent bridge publishes. When the
 observation contains a recognised frame, a container that does not match its
 space (a list where the space is a `Dict`, a missing key, a wrong length) is
-`MHS.DEVICE.FAULTED` before anything is published. An environment with no
-recognised frame encodes its observation as the parent bridge does.
+`MHS.DEVICE.FAULTED` before anything is published. Whether an observation space has a recognised frame is decided once, when the
+bridge is built. Only that decision enters the frame path. An environment with
+no recognised frame uses the main branch's observation encoding, `info`
+handling, world read, state hash and caching. Those reads see the live buffer.
 
 A camera name is `observation` for a top-level frame, `observation.<field>` for a
 `Dict` field (the served alias; an integer key keeps `str(key)`), and
@@ -597,19 +599,29 @@ hash still commits to a picture the endpoint cannot publish. The caller can use 
 frame whose sides are at most 8192 and whose camera name is at most 64 characters,
 or read the environment outside this endpoint.
 
-A world whose observation contains a descriptor frame does not support
-restore. The driver publishes that world as it publishes a Gymnasium driver
-without a native state setter: `fidelity.snapshot_restore` is false. The
-endpoint then refuses `mhs.snapshot` and `mhs.restore` with
-`MHS.PROTOCOL.UNSUPPORTED_FEATURE` and the message `device declares
-fidelity.snapshot_restore=false`, before it validates the snapshot or echoes
-it. An environment with no recognised frame keeps the parent's snapshot and
-restore, including a snapshot taken before the first reset and a snapshot
-whose observation carries a field the space does not declare. When a
-checkpoint profile is configured, the served world still carries the opaque
-`native_checkpoint` the setter needs, inside its size bound (default 256 KiB,
-from 1 KiB to 1 MiB). Those bytes are not a served picture. Protocol snapshot
-and restore stay refused while the observation contains a descriptor frame.
+A world whose observation contains a recognised frame does not use a checkpoint
+profile at all. The bridge drops `checkpoint_by_backend` for that world,
+including an explicit `{"profile": "none"}` opt-out, before publication. The
+world document has no `native_checkpoint`, and the device is published exactly
+as a Gymnasium driver that declares no checkpoint profile:
+`fidelity.snapshot_restore` is false and `snapshot_supported` is false. The
+gate warns `G3.FRAME_CHECKPOINT` when a backend declares `json_state_v1` (any
+profile other than `none`) and the observation is a recognised frame. The
+warning names the backends. An opt-out does not warn. `mhs.snapshot`,
+`mhs.restore` and restore validation that reach the bridge are refused
+`MHS.PROTOCOL.UNSUPPORTED_FEATURE` with the message `device declares
+fidelity.snapshot_restore=false`. A list submitted to `mhs.restore` is
+`MHS.RESOURCE.STATE_INVALID` (`snapshot must be an object`): the endpoint
+checks the type before fidelity. The conformance ceiling of a frame world is
+CL3. CL4 requires deterministic replay to pass. On a sim gym with
+`snapshot_restore` false, `FID-016` and `FID-025` fail; they are not skipped.
+A required fail, warn or skip does not award the level (CON-018). At the gate's CL3 those
+tests are outside the selected level. An environment with no recognised frame
+keeps the parent's snapshot and restore, including a snapshot taken before the
+first reset and a snapshot whose observation carries a field the space does
+not declare. When a checkpoint profile is configured on a world that is not a
+frame, the served world carries the opaque `native_checkpoint` the setter
+needs, inside its size bound (default 256 KiB, from 1 KiB to 1 MiB).
 
 `cap.world.render.v1` is bound only when a publishable frame is in the
 observation. The call reads the frame the bridge already retained for the last
@@ -618,11 +630,9 @@ around every invocation as for any other capability. A renderer may advance or
 mutate native state, and the bridge cannot prove that a particular `env.render`
 does neither, so an environment whose observation has no descriptor-sized frame
 does not bind the capability. Cameras are `observation`, `observation.<field>` and
-`observation.items.<n>`. The process profile carries those frames as dtype, shape
-and C-order bytes of a known fixed-width dtype in native byte order, not as
-nested integers. A space description that cannot fit one host message (16 MiB,
-with slack for the envelope) is `MHS.ADAPTER.MANIFEST_INVALID` before the bridge
-is useful. A reply lost after the call ran is `MHS.OUTCOME.UNKNOWN`. If naming
+`observation.items.<n>`. An environment served through the isolated process
+host does not get frame descriptors. Its observations are published as on the
+main branch, and `cap.world.render.v1` is not bound for it. If naming
 every camera, measured with the driver's real fidelity gaps, would make the
 driver-owned MCP tool larger than 2048 bytes, the published schema has no enum
 and the call checks the name against the real list. One camera keeps the enum.
@@ -632,7 +642,10 @@ artifact store and returns `image_ref`, `width`, `height` and `media_type`
 encoded. `width` and `height` MUST be the frame's own size; `format` other than
 `png` is `MHS.CAPABILITY.INPUT_INVALID`. The call does not advance simulated
 time, the tick or the state hash. The binding's effect is `measurement.capture`,
-its determinism is `exact` and its MCP concurrency is `shared`. With no artifact
+its determinism is `exact` and its MCP concurrency is `shared`. MCP publishes
+`exact` and `shared` only for the render binding this bridge creates. Any other
+render binding, including a manually bound one, is projected as on the main
+branch. With no artifact
 store the capability stays advertised and the call is refused
 `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an endpoint artifact store`).
 Before the first reset every camera is refused

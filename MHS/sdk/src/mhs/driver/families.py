@@ -310,6 +310,14 @@ def _text(value: Any, problems: list[str]) -> Any:
     return value
 
 
+def _is_frame_render_binding(entry: Mapping[str, Any]) -> bool:
+    """The Gymnasium frame bridge's render binding, not any other render."""
+
+    from ..bridge.gymnasium import is_frame_render_binding
+
+    return is_frame_render_binding(entry)
+
+
 def _message(exc: BaseException) -> str:
     text = getattr(exc, "message", None) or str(exc)
     data = getattr(exc, "data", None)
@@ -1662,9 +1670,10 @@ class _SimDriver(_FamilyDriver):
                             binding.operator_reasons[str(path)] = reason[:500]
                 except Exception as exc:  # noqa: BLE001
                     problems.append(f"the step contract cannot be derived: {_message(exc)}")
-            if capability_id == "cap.world.render.v1":
-                # The bridge narrows camera and format to this environment.  The
-                # class schema (any camera, jpeg and rgb_array) must not be inherited.
+            if _is_frame_render_binding(entry):
+                # Only the render binding the Gymnasium frame bridge creates.
+                # A manually bound renderer, or another family's render, keeps
+                # the projection the main branch publishes.
                 schema = entry.get("input_schema")
                 if isinstance(schema, Mapping):
                     binding.input_schema = copy.deepcopy(dict(schema))
@@ -1797,9 +1806,14 @@ class GymnasiumDriver(_SimDriver):
     ``env.render()`` is not a camera: a renderer may advance or mutate native
     state, and the bridge cannot prove that it does neither.  A frame the schema
     cannot name (camera longer than 64 characters, or a side outside 1..8192)
-    is omitted, not inlined.  An observation that contains a descriptor frame
-    does not advertise snapshot restore: ``fidelity.snapshot_restore`` is false,
-    the same publication as a driver with no native state setter.
+    is omitted, not inlined.  An observation that contains a recognised frame
+    does not use a checkpoint profile, even when ``checkpoint_by_backend``
+    declares one: the gate warns ``G3.FRAME_CHECKPOINT``, the world document
+    has no ``native_checkpoint``, and ``fidelity.snapshot_restore`` is false.
+    That is the same publication as a driver with no checkpoint profile, and
+    the conformance ceiling is CL3.  An environment served by
+    ``isolated_process_v1`` does not get frame descriptors and does not bind
+    ``cap.world.render.v1``.
 
     The limits derived from the space of a ``backends`` environment (the
     package's fake) carry no ``source``, only a ``ref`` naming that backend;
@@ -1994,9 +2008,9 @@ class GymnasiumDriver(_SimDriver):
             raise DriverDefinitionError("timed backends require a manifest from their own constructed instance")
 
     def _observation_uses_frame_descriptor(self) -> bool:
-        """True when a recognised observation frame makes snapshot restore unsupported."""
+        """True when a recognised observation frame dropped the checkpoint profile."""
 
-        probe = getattr(self.inner, "_frame_fields", None)
+        probe = getattr(self.inner, "serves_frames", None)
         if not callable(probe):
             return False
         try:
@@ -2011,14 +2025,16 @@ class GymnasiumDriver(_SimDriver):
     def fidelity_for(self, backend: str | None) -> dict[str, Any]:
         self._validate_backend_projection(backend)
         out = super().fidelity_for(backend)
-        if out.get("snapshot_restore") and not self.inner.snapshot_supported:
+        if self._observation_uses_frame_descriptor():
+            # Same publication as a Gymnasium driver that declares no checkpoint
+            # profile.  A class that still says snapshot_restore=true is corrected
+            # here; the profile was already dropped, so the error below does not apply.
+            out["snapshot_restore"] = False
+        elif out.get("snapshot_restore") and not self.inner.snapshot_supported:
             raise DriverDefinitionError(
                 "snapshot_restore=True requires checkpoint_by_backend for the selected backend; "
                 "configure source-backed json_state_v1 methods covering native/wrapper/RNG state, "
                 "or declare snapshot_restore=False and remove unsupported snapshot claims")
-        if self._observation_uses_frame_descriptor():
-            # Same publication as a Gymnasium driver with no native state setter.
-            out["snapshot_restore"] = False
         opt_out = self.inner.checkpoint_opt_out_reason()
         if opt_out is not None:
             out["gaps"] = list(out.get("gaps") or [])

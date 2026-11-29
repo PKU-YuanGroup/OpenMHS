@@ -48,7 +48,6 @@ endpoint's exit; a host whose endpoint died stops and closes its environment by 
 from __future__ import annotations
 
 import atexit
-import base64
 import itertools
 import json
 import math
@@ -56,7 +55,6 @@ import os
 import re
 import select
 import signal
-import struct
 import subprocess
 import sys
 import threading
@@ -67,8 +65,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 __all__ = ["PROCESS_MODE", "ProcessProfile", "ProcessProfileError", "ProcessHost", "HostError", "HostTimeout",
-           "HostBusy", "HostFenced", "HostUnavailable", "HostAfterEffect", "ChildCallError", "PYTHON_ENV",
-           "HostArray", "decode_host_value"]
+           "HostBusy", "HostFenced", "HostUnavailable", "HostAfterEffect", "ChildCallError", "PYTHON_ENV"]
 
 PROCESS_MODE = "isolated_process_v1"
 PROTOCOL = "mhs-sim-host/1"
@@ -141,81 +138,6 @@ class HostAfterEffect(HostError):
     """The environment call ran in the child, but its result could not be returned: it took effect, outcome unknown."""
 
     sent = True
-
-
-# Native-endian fixed-width dtypes.  The child sends the same names.  bool unpacks as True/False.
-_HOST_STRUCT = {
-    "bool": ("?", 1), "uint8": ("B", 1), "int8": ("b", 1), "uint16": ("H", 2), "int16": ("h", 2),
-    "uint32": ("I", 4), "int32": ("i", 4), "uint64": ("Q", 8), "int64": ("q", 8),
-    "float32": ("f", 4), "float64": ("d", 8),
-}
-
-
-class HostArray:
-    """A numeric array reconstructed from the child's dtype, shape and C-order bytes."""
-
-    def __init__(self, dtype: str, shape: tuple[int, ...], data: bytes) -> None:
-        self.dtype = dtype
-        self.shape = shape
-        self._data = data
-
-    def tobytes(self, order: str = "C") -> bytes:
-        if order not in ("C", "c"):
-            raise TypeError(order)
-        return self._data
-
-    def tolist(self) -> Any:
-        """Nested Python values, matching ``ndarray.tolist`` for this dtype."""
-        code, _size = _HOST_STRUCT[self.dtype]
-        flat = [item[0] for item in struct.iter_unpack("=" + code, self._data)]
-
-        def nest(values: list[Any], axes: tuple[int, ...]) -> Any:
-            if len(axes) == 1:
-                return values
-            inner = 1
-            for axis in axes[1:]:
-                inner *= axis
-            return [nest(values[offset:offset + inner], axes[1:]) for offset in range(0, len(values), inner)]
-
-        if not self.shape:
-            return flat[0]
-        return nest(flat, self.shape)
-
-
-def decode_host_value(value: Any) -> Any:
-    """Replace compact array documents with :class:`HostArray`.  Lists and dicts are walked.
-
-    A compact document whose byte count does not match its dtype and shape is
-    :class:`HostAfterEffect`: the child already ran the call.
-    """
-    if isinstance(value, list):
-        return [decode_host_value(item) for item in value]
-    if isinstance(value, dict):
-        if value.get("__mhs_array__") == 1 and "dtype" in value and "shape" in value and "data" in value:
-            return _host_array(value)
-        return {key: decode_host_value(item) for key, item in value.items()}
-    return value
-
-
-def _host_array(value: Mapping[str, Any]) -> HostArray:
-    dtype = value.get("dtype")
-    shape = value.get("shape")
-    data = value.get("data")
-    if dtype not in _HOST_STRUCT or not isinstance(shape, list) or not isinstance(data, str) or not shape:
-        raise HostAfterEffect("the simulator host returned an invalid array")
-    try:
-        axes = tuple(int(item) for item in shape)
-        raw = base64.b64decode(data, validate=True)
-    except (TypeError, ValueError) as exc:
-        raise HostAfterEffect("the simulator host returned an invalid array") from exc
-    if any(axis < 0 for axis in axes):
-        raise HostAfterEffect("the simulator host returned an invalid array")
-    count = 1
-    for axis in axes:
-        count *= axis
-    if len(raw) != count * _HOST_STRUCT[dtype][1]:
-        raise HostAfterEffect("the simulator host returned an array whose byte count does not match its shape")
-    return HostArray(str(dtype), axes, raw)
 
 
 class ChildCallError(HostError):
@@ -395,8 +317,8 @@ class Tuple:
 
 def space_from(doc: Any, depth: int = 0) -> Any:
     """The duck-typed space of a description the child sent (validated; anything else is refused)."""
-    if depth > 32 or not isinstance(doc, Mapping):
-        raise ValueError("the space description exceeds the host message limit")
+    if depth > 8 or not isinstance(doc, Mapping):
+        raise ValueError("invalid space description")
     kind = doc.get("kind")
 
     def ints(values: Any) -> list[int]:
@@ -597,10 +519,7 @@ class ProcessHost:
                     raise HostUnavailable("the simulator host answered with another protocol")
                 spaces = (space_from(result.get("action_space")), space_from(result.get("observation_space")))
             except BaseException as exc:
-                text = str(exc)
-                limited = "exceeds the host message limit" in text or "too large for the isolated host" in text
-                reason = (text if limited else
-                          f"the environment could not be built in the simulator host ({exc})"
+                reason = (f"the environment could not be built in the simulator host ({exc})"
                           if isinstance(exc, ChildCallError) else f"the simulator host did not start ({exc})")
                 with self._cond:
                     self._state, self._reason = "failed", reason[:500]
@@ -610,7 +529,7 @@ class ProcessHost:
                 if not self._wait_exit(min(self.profile.close_timeout_s, 30.0) if isinstance(exc, ChildCallError)
                                        else 0.0):
                     self._terminate("start failed", grace_s=min(self.profile.close_timeout_s, 30.0))
-                if limited or isinstance(exc, HostError):
+                if isinstance(exc, HostError):
                     raise HostUnavailable(reason[:500]) from exc
                 raise
             with self._cond:
@@ -856,7 +775,7 @@ class ProcessHost:
         items = result.get("result") if isinstance(result, Mapping) else None
         if not isinstance(items, list) or len(items) not in (4, 5):
             raise HostAfterEffect("the simulator host returned an invalid step result")
-        return tuple(decode_host_value(item) for item in items)
+        return tuple(items)
 
     def reset(self, *, guard: Callable[[], None] | None = None, **kwargs: Any) -> Any:
         if set(kwargs) - set(self.profile.reset_kwargs):
@@ -869,8 +788,8 @@ class ProcessHost:
             value = result["result"]
             if not isinstance(value, list) or len(value) != 2:
                 raise HostAfterEffect("the simulator host returned an invalid reset result")
-            return tuple(decode_host_value(item) for item in value)
-        return decode_host_value(result["result"])
+            return tuple(value)
+        return result["result"]
 
     # -- the safety path --------------------------------------------------------------------------------------------
     def stop(self) -> dict[str, Any]:

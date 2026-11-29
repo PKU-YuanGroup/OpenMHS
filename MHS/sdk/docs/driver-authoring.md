@@ -396,11 +396,17 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
   shrinking it changes the served contract. A smaller symbolic grid, and a uint8 image deeper than two containers,
   stay inline. A frame whose camera name is longer than 64 characters, or whose width or height is outside
   1..8192, is omitted (`unavailable`) and is not a camera. Tuple item cameras are `observation.items.<n>`.
-  `cap.world.render.v1` is bound only when that observation has a publishable frame. It reads the frame the bridge
-  already retained from the last observation. A render does not call `env.render()`; the endpoint reads state
-  around every invocation as for any other capability. A world whose observation contains a descriptor frame
-  publishes `fidelity.snapshot_restore` false, the same publication as a driver with no native state setter. An
-  environment with no descriptor-sized observation frame does not bind the capability.
+  `cap.world.render.v1` is bound only when that observation has a publishable frame, and not for an environment
+  served through the isolated process host: that host publishes observations as on the main branch and does not
+  bind the capability. The call reads the frame the bridge already retained from the last observation. A render
+  does not call `env.render()`; the endpoint reads state around every invocation as for any other capability.
+  MCP publishes `exact` and `shared` only for the render binding this bridge creates. A world whose observation
+  contains a recognised frame does not use a checkpoint profile. The gate warns `G3.FRAME_CHECKPOINT` when
+  `checkpoint_by_backend` declares `json_state_v1` and the observation is a recognised frame; the profile is
+  not published, the world document has no `native_checkpoint`, and `fidelity.snapshot_restore` is false. That
+  is the same publication as a driver with no checkpoint profile, and the conformance ceiling is CL3, because
+  CL4 requires deterministic replay to pass. An environment with no descriptor-sized observation frame does not
+  bind the capability.
   A fake may still return a smaller array for data that is not a frame space (a scan, a float depth image) to keep
   receipts small and the gate under its time bound (a 480 x 640 x 3 number array cost 3.4 MB and 3.7 s per step); the real size
   goes into `RESULT.json` notes and, for a simulator, into the fidelity `gaps`. If the large data is what the device is for,
@@ -472,6 +478,7 @@ Read the failing finding, `<gate>.<CODE>`, in the gate output or in `check-repor
 | `G3.BACKEND_IMPORT` | the `backends` entry cannot be imported; fix the `.fake:Name` path |
 | `G3.FORBIDDEN`, `G3.SYNTAX` | remove the construct named in the message (section 6) |
 | `G3.GATE_TAMPERED` | package code changed an `mhs` module; remove it |
+| `G3.FRAME_CHECKPOINT` (warning) | `checkpoint_by_backend` declares `json_state_v1` and the observation is a recognised frame. The bridge publishes no checkpoint profile and the conformance ceiling is CL3. Drop the profile, or declare `{"profile": "none", "reason": "..."}` when the omission is intentional |
 | `<gate>.ABORTED` | package code exited the gate's process, or the report is not the gate's own; remove exits and `sys.argv` use |
 | `<gate>.TIMEOUT` | a call hangs (900 s gate bound); bound native waits; RESULT.json `blocked` `GATE_TIMEOUT` if it cannot be fixed |
 | `G4.REF_FORMAT`, `G4.REF_MISSING`, `G4.REF_LINE` | cite `path/in/clone:LINE` of a file and line that exist at the pinned commit; inside a git submodule the message says why it was not read (not declared, absent, not checked out, or checked out at another commit than the gitlink) |

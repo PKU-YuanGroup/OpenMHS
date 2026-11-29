@@ -965,8 +965,9 @@ class MCPProjection:
             "requires_permit": bool(capability.get("requires_permit")),
             "mhs_version": _ids.WIRE_VERSION,
         }
-        if str(capability.get("capability_id")) == "cap.world.render.v1":
-            # Catalogue class: exact and shared.  Step and reset keep the device fidelity.
+        if _is_frame_render_binding(capability):
+            # This bridge's frame render is exact and shared.  Any other render
+            # binding keeps the projection the main branch publishes.
             x_mhs["concurrency"] = "shared"
         if hardware_disabled:
             x_mhs["hardware_disabled"] = True
@@ -2037,17 +2038,21 @@ def _fit_bytes(text: str, limit: int) -> str:
     return data[: max(0, limit - 3)].decode("utf-8", "ignore").rstrip() + "..."
 
 
+def _is_frame_render_binding(capability: Mapping[str, Any]) -> bool:
+    from .bridge.gymnasium import is_frame_render_binding
+
+    return is_frame_render_binding(capability)
+
+
 def _published_determinism(capability: Mapping[str, Any], fidelity_kind: Any) -> Any:
     """Determinism the MCP tool publishes.
 
-    ``cap.world.render.v1`` follows its catalogue class (``exact``), not the
-    device fidelity.  Every other binding keeps the fidelity kind.
+    The frame render this Gymnasium bridge creates is ``exact``.  Every other
+    binding, including another ``cap.world.render.v1``, keeps the fidelity kind
+    the main branch publishes.
     """
 
-    if str(capability.get("capability_id")) == "cap.world.render.v1":
-        declared = capability.get("determinism")
-        if declared in ("exact", "seeded", "statistical", "none"):
-            return declared
+    if _is_frame_render_binding(capability):
         return "exact"
     return fidelity_kind
 

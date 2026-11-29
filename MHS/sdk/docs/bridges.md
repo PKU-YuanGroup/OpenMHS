@@ -307,10 +307,10 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   publish. Two fields that would share a camera name keep the first spelling; each later field gains `#2`,
   `#3`. When the observation contains a recognised frame, a container that does not match its space is
   `MHS.DEVICE.FAULTED` before anything is published. An environment with no recognised frame encodes its
-  observation as the parent bridge does. An isolated-process host sends a numeric array as dtype, shape and
-  C-order bytes of a known fixed-width dtype in native byte order. A declared frame, or a space description,
-  that cannot fit one host reply (16 MiB) is refused at definition (`MHS.ADAPTER.MANIFEST_INVALID`). A reply
-  lost after the call ran is `MHS.OUTCOME.UNKNOWN`.
+  observation as the parent bridge does: the main branch's encoding, `info` handling, world read, state hash
+  and caching, which re-read the live buffer. That choice is made once, when the bridge is built. An
+  environment served through the isolated process host does not get frame descriptors. Its observations are
+  published as on the main branch, and `cap.world.render.v1` is not bound for it.
 - `cap.world.render.v1` is bound only when a publishable frame is in the observation. It reads the frame the
   bridge already retained for the last observation. A render does not call `env.render()`; the endpoint reads
   state around every invocation as for any other capability. A renderer may advance or mutate native state,
@@ -323,7 +323,9 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   (`image_ref`, `width`, `height`, `media_type: image/png`) and does not resample. The store is required
   before any pixels are encoded. `width` and `height` must be the frame's own size; another `format` is
   `MHS.CAPABILITY.INPUT_INVALID`. The call does not advance the tick, the revision or the state hash. The
-  binding effect is `measurement.capture`, determinism `exact`, MCP concurrency `shared`. With no store the
+  binding effect is `measurement.capture`, determinism `exact`, MCP concurrency `shared`. MCP publishes
+  `exact` and `shared` only for the render binding this bridge creates. Any other render binding is projected
+  as on the main branch. With no store the
   capability stays advertised and the call is refused `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an
   endpoint artifact store`), the same outcome as a ROS image capture. Before the first reset an observation
   camera is a rejected `MHS.DEVICE.PRECONDITION_UNMET`. The bridge e-stop latch does not cover a render (it is
@@ -361,11 +363,17 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
 - A step input is `{"ticks", "action"}`. The bridge steps `ticks` times, stops at a terminal state unless
   `autoreset`, and returns `{observation, reward, terminated, truncated, tick, state_hash}`. The seed and reset
   classes are `cap.world.seed.v1` (`{seed}` -> `{seed, accepted}`) and `cap.world.reset.v1`. Protocol snapshot
-  and restore are offered when a checkpoint profile is configured and the observation has no descriptor frame.
-  A world whose observation contains a descriptor frame publishes `fidelity.snapshot_restore` false, the same
-  publication as a driver with no native state setter, and `mhs.snapshot` and `mhs.restore` are refused
-  `MHS.PROTOCOL.UNSUPPORTED_FEATURE` (`device declares fidelity.snapshot_restore=false`) before the snapshot
-  is validated or echoed. An environment with no recognised frame keeps the parent's snapshot and restore.
+  and restore are offered when a checkpoint profile is configured and the observation has no recognised frame.
+  A world whose observation contains a recognised frame does not use a checkpoint profile at all. The bridge
+  drops it, the world document has no `native_checkpoint`, and the device is published exactly as a driver
+  that declares no checkpoint profile (`fidelity.snapshot_restore` false, `snapshot_supported` false). The
+  gate warns `G3.FRAME_CHECKPOINT` when `checkpoint_by_backend` declares `json_state_v1` for that world.
+  `mhs.snapshot`, `mhs.restore` and restore validation that reach the bridge are refused
+  `MHS.PROTOCOL.UNSUPPORTED_FEATURE` (`device declares fidelity.snapshot_restore=false`). A list submitted to
+  `mhs.restore` is `MHS.RESOURCE.STATE_INVALID` (`snapshot must be an object`). The conformance ceiling is
+  CL3: CL4 requires deterministic replay to pass, and a sim gym with `snapshot_restore` false fails `FID-016`
+  and `FID-025` rather than skipping them. An environment with no recognised frame keeps the parent's
+  snapshot and restore.
 - Per-backend profiles: physics timing ([simulation-timing.md](simulation-timing.md), including resets that
   integrate physics), JSON checkpoints and their explicit opt-out ([gym-checkpoints.md](gym-checkpoints.md)),
   asynchronous environments and dm_env environments ([gym-live-routes.md](gym-live-routes.md)), and environments

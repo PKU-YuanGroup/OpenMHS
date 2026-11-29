@@ -42,7 +42,6 @@ if __name__ == "__main__":
     if sys.path and os.path.realpath(sys.path[0] or os.curdir) == _HERE:
         del sys.path[0]
 
-import base64  # noqa: E402
 import importlib  # noqa: E402
 import importlib.util  # noqa: E402
 import json  # noqa: E402
@@ -97,64 +96,6 @@ def _numpy_like(value):
     return module == "numpy" or module.startswith("numpy.")
 
 
-# Fixed-width dtypes the parent reconstructs.  bool_ is numpy's name for bool.
-_ARRAY_CODE = {
-    "bool": "?", "bool_": "?", "uint8": "B", "int8": "b", "uint16": "H", "int16": "h",
-    "uint32": "I", "int32": "i", "uint64": "Q", "int64": "q", "float32": "f", "float64": "d",
-}
-
-
-def _array_axes(value):
-    shape = getattr(value, "shape", None)
-    if shape is None:
-        return None
-    try:
-        return [int(item) for item in shape]
-    except (TypeError, ValueError):
-        return None
-
-
-def _compact_array(value):
-    """A tagged dtype/shape/bytes document, or None when a rank-0 value stays on ``tolist``.
-
-    A known fixed-width dtype is sent as C-order bytes in native endian.  A
-    multi-byte dtype whose byte order is not native, and an unknown dtype of
-    rank at least 1 (an object array of Python ints included), raise
-    ``TypeError`` before ``tolist``.  A string dtype such as ``"uint8"`` with
-    no byte order is accepted.
-    """
-    dtype = getattr(value, "dtype", None)
-    name = getattr(dtype, "name", None)
-    if not isinstance(name, str):
-        name = dtype if isinstance(dtype, str) else None
-    axes = _array_axes(value)
-    if name not in _ARRAY_CODE:
-        if axes:
-            raise TypeError("unsupported array dtype %r" % (name,))
-        return None
-    byteorder = getattr(dtype, "byteorder", None)
-    if name != "bool" and isinstance(byteorder, str) and byteorder in (">", "<"):
-        native = "<" if sys.byteorder == "little" else ">"
-        if byteorder != native:
-            raise TypeError("array byte order %s is not native" % byteorder)
-    if name == "bool_":
-        name = "bool"
-    if not axes:
-        return None
-    try:
-        raw = value.tobytes(order="C")
-    except TypeError:
-        raise
-    if not isinstance(raw, (bytes, bytearray)):
-        raise TypeError("frame bytes are not C-order addressable")
-    return {
-        "__mhs_array__": 1,
-        "dtype": name,
-        "shape": axes,
-        "data": base64.b64encode(bytes(raw)).decode("ascii"),
-    }
-
-
 def jsonable(value, lossy=False, depth=0, budget=None):
     """A JSON value (NaN and infinities kept) of ``value``; with ``lossy`` an unknown leaf becomes a type label."""
     if budget is None:
@@ -170,12 +111,8 @@ def jsonable(value, lossy=False, depth=0, budget=None):
         return int(value)
     if isinstance(value, float):
         return float(value)
-    if _numpy_like(value):
-        compact = _compact_array(value)
-        if compact is not None:
-            return jsonable(compact, lossy, depth + 1, budget)
-        if callable(getattr(value, "tolist", None)):
-            return jsonable(value.tolist(), lossy, depth + 1, budget)
+    if _numpy_like(value) and callable(getattr(value, "tolist", None)):
+        return jsonable(value.tolist(), lossy, depth + 1, budget)
     if isinstance(value, dict):
         out = {}
         for key, item in value.items():
@@ -233,55 +170,9 @@ def space_kind(space):
     return None
 
 
-def _bound_count(values):
-    """How many numbers a bound array will print, without calling ``tolist``."""
-    shape = getattr(values, "shape", None)
-    if shape is not None:
-        count = 1
-        empty = True
-        try:
-            for item in shape:
-                empty = False
-                count *= int(item)
-        except (TypeError, ValueError):
-            return 1
-        return 1 if empty else max(count, 1)
-    if isinstance(values, (list, tuple)):
-        return max(len(values), 1)
-    return 1
-
-
-def describe_estimate(space, depth=0):
-    """Bytes a :func:`describe_space` document will take, without building the bound lists.
-
-    Two dense VGA boxes are over the host line once each element is printed
-    twice (low and high).  The estimate uses the bound array's shape, so it
-    does not materialise those lists.  Deeper than 32 is the same refusal.
-    """
-    if depth > 32:
-        raise Refused("invalid", "the space description exceeds the host message limit")
-    kind = space_kind(space)
-    if kind == "Box":
-        # Six characters is a short JSON number plus a comma.  Real bounds are
-        # often longer.  Two lists, plus the object's own keys.
-        count = max(_bound_count(getattr(space, "low", None)), _bound_count(getattr(space, "high", None)),
-                    _bound_count(space))
-        return count * 6 * 2 + 128
-    if kind == "Dict":
-        members = getattr(space, "spaces", None)
-        total = 64
-        if hasattr(members, "items"):
-            for key, sub in members.items():
-                total += len(str(key)) + 8 + describe_estimate(sub, depth + 1)
-        return total
-    if kind == "Tuple":
-        return 32 + sum(describe_estimate(sub, depth + 1) for sub in space.spaces)
-    return 256
-
-
 def describe_space(space, depth=0):
-    if depth > 32:
-        raise Refused("invalid", "the space description exceeds the host message limit")
+    if depth > 8:
+        raise ValueError("spaces are nested too deeply")
     kind = space_kind(space)
     dtype = str(getattr(space, "dtype", "") or "")
     if kind == "Box":
@@ -371,7 +262,7 @@ class Channel(object):
                 return None
             self.buffer += chunk
 
-    def send(self, document, oversize="after_effect"):
+    def send(self, document):
         try:
             data = (json.dumps(document, separators=(",", ":")) + "\n").encode("utf-8")
         except (TypeError, ValueError) as exc:
@@ -380,16 +271,9 @@ class Channel(object):
                                           "message": "the reply cannot be encoded: %s" % str(exc)[:300]}})
                     + "\n").encode("utf-8")
         if len(data) > MAX_LINE:
-            # A step or reset that already ran reports an after-effect.  Init is
-            # not a step: an oversized space description is a definition refusal.
-            if oversize == "invalid":
-                exc = Refused("invalid", "the space description exceeds the host message limit")
-            elif document.get("ok") is True:
-                exc = AfterEffect("the reply exceeds %d bytes" % MAX_LINE)
-            else:
-                exc = ValueError("the reply exceeds %d bytes" % MAX_LINE)
-            data = (json.dumps({"id": document.get("id"), "ok": False, "error": describe_error(exc)},
-                               separators=(",", ":")) + "\n").encode("utf-8")
+            data = (json.dumps({"id": document.get("id"), "ok": False,
+                                "error": {"type": "ValueError", "message": "the reply exceeds %d bytes" % MAX_LINE}})
+                    + "\n").encode("utf-8")
         with self.write_lock:
             if self.gone:
                 return
@@ -485,18 +369,9 @@ class Host(object):
             raise Refused("invalid", "the entry returned None, not an environment")
         self.env = env
         self.config = {"stop": stop, "readback": readback}
-        # Estimate before describe_space builds per-element bound lists.  A pair
-        # of dense VGA boxes is over the line; constructing them is the spike.
-        action_space, observation_space = env.action_space, env.observation_space
-        if describe_estimate(action_space) + describe_estimate(observation_space) + 4096 > MAX_LINE:
-            raise Refused("invalid", "the space description exceeds the host message limit")
-        described = {"protocol": PROTOCOL, "pid": os.getpid(), "python": list(sys.version_info[:3]),
-                     "action_space": describe_space(action_space),
-                     "observation_space": describe_space(observation_space)}
-        encoded = json.dumps(described, separators=(",", ":")).encode("utf-8")
-        if len(encoded) + 64 > MAX_LINE:
-            raise Refused("invalid", "the space description exceeds the host message limit")
-        return described
+        return {"protocol": PROTOCOL, "pid": os.getpid(), "python": list(sys.version_info[:3]),
+                "action_space": describe_space(env.action_space),
+                "observation_space": describe_space(env.observation_space)}
 
     @staticmethod
     def apply_guard():
@@ -607,7 +482,7 @@ class Host(object):
         except BaseException as exc:  # noqa: BLE001 - a failed construction (SystemExit included) is an outcome
             self.channel.send({"id": rid, "ok": False, "error": describe_error(exc)})
             return
-        self.channel.send({"id": rid, "ok": True, "result": result}, oversize="invalid")
+        self.channel.send({"id": rid, "ok": True, "result": result})
         self.world = Lane("world", self.world_call, self.channel)
         self.control = Lane("control", self.control_call, self.channel)
         while True:

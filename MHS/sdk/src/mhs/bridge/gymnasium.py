@@ -80,14 +80,21 @@ state after a newer attempt or close recorded a failure.  A ``process`` profile 
 :mod:`mhs.bridge.sim_host`) drives an environment built in a child process the
 endpoint owns: exits inside the environment end only that process, every call
 is bounded, and the e-stop is the declared simulator stop confirmed by its
-declared read-back, or an unreached safe state.  A ``dm_env`` profile (``dm_env_v1``,
+declared read-back, or an unreached safe state.  An environment served through
+that host does not get frame descriptors.  Its observations are published as
+on the main branch, and ``cap.world.render.v1`` is not bound for it.  A ``dm_env`` profile (``dm_env_v1``,
 :mod:`mhs.bridge.dm_env_adapter`) maps dm_env ``TimeStep`` results; a TimeStep
 that reaches the tuple path without it is refused, never misread.
 
 Protocol snapshots require an explicit ``checkpoint`` JSON-state profile.
 The profile resolves declared methods on the supplied environment and exposes
 its bounded native checkpoint in the served world state. Method presence or
-profile configuration alone never establishes exact determinism.
+profile configuration alone never establishes exact determinism.  That profile
+is not used when the observation has a recognised frame: the bridge drops it
+before publication, the world document has no ``native_checkpoint``, and
+snapshot and restore are refused.  The device is then the same publication as
+a Gymnasium driver that declares no checkpoint profile, so its conformance
+ceiling is CL3.
 ``frame_min_samples`` is a positive integer not above 16384.  A driver may
 lower it; a larger value is ``MHS.ADAPTER.MANIFEST_INVALID`` at construction.
 A frame whose camera name is longer than 64 characters, or whose width or
@@ -117,21 +124,38 @@ not in ``_EFFECT_CALLS``, so a direct caller still receives the retained
 observation frame, and neither tick nor state hash changes.  The endpoint
 still refuses the call while its own latch is engaged, because the catalogue
 verb is ``invoke`` and a read is the only class the latch lets through.
+Whether an observation space has a recognised frame is decided once, when the
+bridge is built (when the environment first exists, and immediately for a
+pre-built environment).  The decision is not repeated if the space object is
+replaced later.  Only that decision enters the frame path: descriptors, the
+retained-frame cache, ``info`` copies of those frames, and the render binding.
+Every other space uses the main branch's observation encoding, ``info``
+handling, world read, state hash and caching.  Those reads see the live
+buffer.  A frame world's reset and step commit the bytes they publish, so a
+later write into a reused array does not change the served document.
 A recognised frame is a descriptor everywhere it is published: the reset and
 step receipts, the world resource and an ``info`` copy of the observation.
-The only ``info`` values this bridge re-encodes are copies of the observation
-under ``final_observation``, ``final_obs`` and ``terminal_observation`` (and
-the same keys inside ``final_info``), and a copy uses the same depth rule.  A
-picture nested deeper than two containers stays the JSON the parent bridge
-published.  Every other ``info`` value is that JSON as well.  An environment
-whose observation contains a descriptor frame does not support snapshot or
-restore.  It is published as a Gymnasium driver without a native state setter
-is published: ``fidelity.snapshot_restore`` is false, and ``mhs.snapshot`` and
-``mhs.restore`` are refused ``MHS.PROTOCOL.UNSUPPORTED_FEATURE`` (``device
-declares fidelity.snapshot_restore=false``) before the snapshot is validated
-or echoed.  An environment without a frame keeps the parent's snapshot and
-restore.  The native checkpoint, when one is configured, stays opaque setter
-data inside its size bound.
+The only ``info`` values the frame path re-encodes are copies of the
+observation under ``final_observation``, ``final_obs`` and
+``terminal_observation`` (and the same keys inside ``final_info``), and a
+copy uses the same depth rule.  A picture nested deeper than two containers
+stays the JSON the parent bridge published.  Every other ``info`` value on
+that path is that JSON as well.  An environment whose observation contains a
+recognised frame does not use a checkpoint profile.  It is published as a
+Gymnasium driver that declares none: no ``native_checkpoint`` parameter, no
+``native_checkpoint`` in the world document, ``fidelity.snapshot_restore``
+false, and ``snapshot_supported`` false.  ``mhs.snapshot``, ``mhs.restore``
+and restore validation are refused ``MHS.PROTOCOL.UNSUPPORTED_FEATURE``
+(``device declares fidelity.snapshot_restore=false``) before the snapshot is
+validated or echoed and before the e-stop latch.  The same code is used for
+the deprecated ``cap.world.snapshot.v1`` and ``cap.world.restore.v1`` routes.
+An environment without a frame keeps the parent's snapshot and restore,
+including the parent's refusal codes.  A list submitted to the endpoint's
+``mhs.restore`` is still ``MHS.RESOURCE.STATE_INVALID`` (``snapshot must be
+an object``): the server checks the type before it asks the bridge.  CL4
+requires a passing deterministic replay.  A frame world fails that the same
+way any Gymnasium driver with no checkpoint profile fails it, so the level
+stops at CL3.
 
 The module is import-safe without gymnasium; pass a pre-built ``env=`` (tests
 use fakes) or ``env_id=`` for ``gym.make``.
@@ -510,17 +534,31 @@ _INFO_OBSERVATION_KEYS = frozenset({"final_observation", "final_obs", "terminal_
 _INFO_NESTED_KEY = "final_info"
 #: ``mhs.driver.check.TOOL_LIMIT_BYTES``. Not imported: the driver package imports this bridge.
 _G8_TOOL_LIMIT_BYTES = 2048
-_HOST_LINE_SLACK = 4096
 _UNAVAILABLE_CALLER = (
     "use a frame whose width and height are at most 8192 and whose camera name "
     "is at most 64 characters, or read the environment outside this endpoint"
 )
 _NO_SNAPSHOT = "device declares fidelity.snapshot_restore=false"
-_HOST_DTYPE_BYTES = {
-    "bool": 1, "uint8": 1, "int8": 1, "uint16": 2, "int16": 2,
-    "uint32": 4, "int32": 4, "uint64": 8, "int64": 8, "float32": 4, "float64": 8,
-}
+#: Native string of the render binding this bridge creates for a frame world.
+#: MCP publishes ``exact`` and ``shared`` only for a binding that carries this
+#: marker together with ``measurement.capture`` and determinism ``exact``.
+FRAME_RENDER_NATIVE = "the retained frame of the last observation"
 _PNG_COLOR = {1: 0, 3: 2, 4: 6}
+
+
+def is_frame_render_binding(entry: Mapping[str, Any]) -> bool:
+    """True for the render binding :meth:`GymnasiumBridge.capabilities` adds.
+
+    Any other ``cap.world.render.v1`` (a manually bound renderer, another
+    family) is projected as on the main branch.
+    """
+
+    if str(entry.get("capability_id")) != "cap.world.render.v1":
+        return False
+    if entry.get("native") != FRAME_RENDER_NATIVE or entry.get("determinism") != "exact":
+        return False
+    semantics = entry.get("semantics")
+    return isinstance(semantics, Mapping) and semantics.get("effects") == ["measurement.capture"]
 
 
 def _dtype_name(dtype: Any) -> str:
@@ -796,49 +834,6 @@ def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_Fram
     return found
 
 
-def _host_reply_bytes(space: Any) -> int:
-    """Base64 size of every fixed-width numeric Box one step/reset reply would carry.
-
-    The sum, plus a small JSON envelope per box, is what the isolated host must
-    fit in one line.  One leaf under the limit is not enough: two leaves can
-    exceed it together.  A cycle is not re-entered.  Depth does not refuse the
-    space: a leaf the host wire cannot carry is still the size check below.
-    """
-
-    total = 256
-
-    def walk(node: Any, stack: set[int]) -> None:
-        nonlocal total
-        if node is None:
-            return
-        ident = id(node)
-        if ident in stack:
-            return
-        stack.add(ident)
-        try:
-            if _space_kind(node) == "box":
-                dtype = _dtype_name(getattr(node, "dtype", None))
-                if dtype == "bool_":
-                    dtype = "bool"
-                size = _HOST_DTYPE_BYTES.get(dtype)
-                shape = _shape(node)
-                if size and shape:
-                    raw = _element_count(tuple(shape)) * size
-                    total += 4 * ((raw + 2) // 3) + 96
-            kind = _space_kind(node)
-            if kind == "dict":
-                for _alias, _key, sub in _observation_entries(node):
-                    walk(sub, stack)
-            elif kind == "tuple":
-                for sub in getattr(node, "spaces", ()):
-                    walk(sub, stack)
-        finally:
-            stack.discard(ident)
-
-    walk(space, set())
-    return total
-
-
 def _png_bytes(data: bytes, shape: tuple[int, ...], max_bytes: int) -> tuple[bytes, int, int]:
     """Lossless PNG of ``data``.  ``(H, W)`` and ``(H, W, 1)`` are greyscale."""
 
@@ -1030,9 +1025,10 @@ class GymnasiumBridge(Bridge):
         self._render_frames: dict[str, tuple[bytes, tuple[int, ...]]] = {}
         self._served_observation: Any = None
         self._served_info: Any = None
-        #: Frame classification for ``(id(root space), threshold)``.  Two fields
-        #: that share one Box are two entries; bounds are memoised inside one pass.
-        self._frame_field_cache: dict[tuple[int, int], list[_FrameField]] = {}
+        #: Frame classification, frozen by :meth:`_decide_frame_world`.  Two fields
+        #: that share one Box are two entries; bounds are memoised inside that one pass.
+        self._frame_world: bool | None = None
+        self._frame_fields_frozen: list[_FrameField] | None = None
         self._enum_decision: dict[tuple, bool] = {}
         #: Fidelity the driver will publish, installed before ``capabilities`` so the
         #: camera-enum budget uses the same gaps the MCP tool description will.
@@ -1132,6 +1128,16 @@ class GymnasiumBridge(Bridge):
                 raise make_mhs_error("MHS.ADAPTER.MANIFEST_INVALID", f"invalid dm_env environment: {exc}",
                                      {"retryable": False}) from exc
             self._reset_kwargs = ()
+        # The frame decision is once.  A process host never publishes descriptors.
+        # A pre-built environment is classified now, after dm_env has wrapped it
+        # and before a checkpoint profile is bound, so a recognised frame drops
+        # that profile before snapshot_supported is observed.  A lazy environment
+        # is classified at the end of _ensure_env.
+        if self._process is not None:
+            self._frame_world = False
+            self._frame_fields_frozen = []
+        elif self._env is not None:
+            self._decide_frame_world()
         self._gym: Any = None
         self._step_limits: _limits.EffectiveLimits | None = None
         self._physics_timing = None
@@ -1664,47 +1670,47 @@ class GymnasiumBridge(Bridge):
                         or "space description exceeds" in text):
                     raise make_mhs_error("MHS.ADAPTER.MANIFEST_INVALID", text[:300], {"retryable": False}) from exc
                 raise make_mhs_error("MHS.DEVICE.NOT_READY", text[:300], {"retryable": False}) from exc
-        if self._env is not None:
-            return self._env
-        if self._modules is not None:  # test injection
-            self._env = self._build_env_from_module(self._modules)
-            return self._env
-        module = self._env_spec.get("module")
-        if module:
-            self._env = self._build_env_from_module(
-                importlib.import_module(str(module)), attr=str(self._env_spec.get("attr", "make")),
-                kwargs=self._env_spec.get("kwargs") or {},
-            )
-            return self._env
-        gym = self._import_gym()
-        if not self._env_id:
-            raise make_mhs_error(
-                "MHS.DEVICE.NOT_READY", "gymnasium bridge needs env_id, env_spec or a pre-built env",
-                {"retryable": False},
-            )
-        registering = self._env_spec.get("env_module")
-        if registering:
-            try:   # the driver's env_module registers env_id when it is imported (gymnasium.register at import time)
-                importlib.import_module(str(registering))
-            except Exception as exc:  # noqa: BLE001
-                raise make_mhs_error(
-                    "MHS.DEVICE.NOT_READY", f"import of env_module {str(registering)!r} failed ({type(exc).__name__})",
-                    {"retryable": False},
-                ) from exc
-        if registering:
-            # The import registered env_id in gymnasium's registry or, for a legacy environment, in gym's: make it
-            # where it was registered (a gymnasium.make of a gym-only id raises NameNotFound).
-            gym = _registry_holding(self._env_id) or gym
-        kwargs = dict(self._env_spec.get("kwargs") or {})
-        if self._render_mode is not None:
-            kwargs.setdefault("render_mode", self._render_mode)
-        try:
-            self._env = gym.make(self._env_id, **kwargs)
-        except Exception as exc:  # noqa: BLE001
-            raise make_mhs_error(
-                "MHS.DEVICE.NOT_READY", f"gym.make({self._env_id!r}) failed ({type(exc).__name__})",
-                {"retryable": False},
-            ) from exc
+        if self._env is None:
+            if self._modules is not None:  # test injection
+                self._env = self._build_env_from_module(self._modules)
+            else:
+                module = self._env_spec.get("module")
+                if module:
+                    self._env = self._build_env_from_module(
+                        importlib.import_module(str(module)), attr=str(self._env_spec.get("attr", "make")),
+                        kwargs=self._env_spec.get("kwargs") or {},
+                    )
+                else:
+                    gym = self._import_gym()
+                    if not self._env_id:
+                        raise make_mhs_error(
+                            "MHS.DEVICE.NOT_READY", "gymnasium bridge needs env_id, env_spec or a pre-built env",
+                            {"retryable": False},
+                        )
+                    registering = self._env_spec.get("env_module")
+                    if registering:
+                        try:   # the driver's env_module registers env_id when it is imported
+                            importlib.import_module(str(registering))
+                        except Exception as exc:  # noqa: BLE001
+                            raise make_mhs_error(
+                                "MHS.DEVICE.NOT_READY",
+                                f"import of env_module {str(registering)!r} failed ({type(exc).__name__})",
+                                {"retryable": False},
+                            ) from exc
+                        # The import registered env_id in gymnasium's registry or, for a legacy environment, in
+                        # gym's: make it where it was registered (a gymnasium.make of a gym-only id raises NameNotFound).
+                        gym = _registry_holding(self._env_id) or gym
+                    kwargs = dict(self._env_spec.get("kwargs") or {})
+                    if self._render_mode is not None:
+                        kwargs.setdefault("render_mode", self._render_mode)
+                    try:
+                        self._env = gym.make(self._env_id, **kwargs)
+                    except Exception as exc:  # noqa: BLE001
+                        raise make_mhs_error(
+                            "MHS.DEVICE.NOT_READY", f"gym.make({self._env_id!r}) failed ({type(exc).__name__})",
+                            {"retryable": False},
+                        ) from exc
+        self._decide_frame_world()
         return self._env
 
     def _build_env_from_module(self, module: Any, *, attr: str = "make", kwargs: Mapping[str, Any] | None = None) -> Any:
@@ -1754,7 +1760,14 @@ class GymnasiumBridge(Bridge):
 
     @property
     def snapshot_supported(self) -> bool:
-        """Configured protocol support, not a claim about hidden native state/RNG."""
+        """Configured protocol support, not a claim about hidden native state/RNG.
+
+        A recognised frame has already dropped the checkpoint profile, so this
+        is false for a frame world.  The report is the effective support.
+        """
+
+        if self._frame_world is None and (self._env is not None or self._process is not None):
+            self._decide_frame_world()
         return self._checkpoint is not None
 
     # -- spaces ------------------------------------------------------------
@@ -2043,14 +2056,9 @@ class GymnasiumBridge(Bridge):
         return self._step_limits
 
     # -- JSON <-> native ---------------------------------------------------
-    def _frame_fields(self) -> list[_FrameField]:
-        """Classify the observation space once per ``(space identity, threshold)``."""
+    def _classify_space(self, space: Any) -> list[_FrameField]:
+        """Descriptor-sized frames of ``space``.  Bounds are memoised for this pass."""
 
-        space = self.observation_space
-        key = (id(space) if space is not None else 0, self._frame_min_samples)
-        cached = self._frame_field_cache.get(key)
-        if cached is not None:
-            return cached
         memo: dict[int, bool] = {}
 
         def bounds_of(box: Any) -> bool:
@@ -2061,9 +2069,73 @@ class GymnasiumBridge(Bridge):
                 memo[ident] = found
             return found
 
-        found_fields = _classify_frames(space, self._frame_min_samples, bounds_of)
-        self._frame_field_cache[key] = found_fields
-        return found_fields
+        return _classify_frames(space, self._frame_min_samples, bounds_of)
+
+    def _decide_frame_world(self) -> bool:
+        """Freeze the frame decision.  A second call does not reclassify.
+
+        A process host is never a frame world.  A recognised frame drops the
+        checkpoint profile and any explicit opt-out, so publication matches a
+        driver that declared neither.  An invalid checkpoint configuration has
+        already failed in ``__init__`` before this runs.  The space object is
+        read from the environment directly: the ``observation_space`` property
+        admits native work and would re-enter this decision.
+        """
+
+        if self._frame_world is not None:
+            return self._frame_world
+        if self._process is not None:
+            self._frame_world = False
+            self._frame_fields_frozen = []
+            return False
+        env = self._env
+        if env is None:
+            return False
+        fields = self._classify_space(getattr(env, "observation_space", None))
+        self._frame_fields_frozen = fields
+        self._frame_world = bool(fields)
+        if self._frame_world:
+            self._checkpoint = None
+            self._checkpoint_opt_out = None
+        return self._frame_world
+
+    def serves_frames(self) -> bool:
+        """True when this bridge publishes frame descriptors.  Decided once."""
+
+        if self._frame_world is None:
+            if self._env is None and self._process is None:
+                self._ensure_env()
+            else:
+                self._decide_frame_world()
+        return bool(self._frame_world)
+
+    def _frame_fields(self) -> list[_FrameField]:
+        """The frames frozen at construction.  Empty when this is not a frame world."""
+
+        if not self.serves_frames():
+            return []
+        return list(self._frame_fields_frozen or [])
+
+    def _observation_json(self, value: Any, space: Any) -> Any:
+        """The main branch's observation encoder.  A frame world does not call this."""
+
+        kind = _space_kind(space)
+        if kind == "discrete":
+            return {"index": int(_plain_scalar(value))}
+        if kind in ("box", "multidiscrete", "multibinary"):
+            return {"values": jsonable(value)}
+        if kind == "dict" and isinstance(value, Mapping):
+            return {str(key): self._observation_json(value[key], space.spaces.get(key)) for key in value}
+        if kind == "tuple" and isinstance(value, (list, tuple)):
+            return {"items": [self._observation_json(item, sub) for item, sub in zip(value, space.spaces)]}
+        if space is not None and kind is None and isinstance(value, Mapping):
+            return jsonable(dict(value))
+        if isinstance(value, Mapping):
+            return {str(key): self._observation_json(item, None) for key, item in value.items()}
+        if isinstance(value, (list, tuple)) or hasattr(value, "tolist"):
+            plain = jsonable(value)
+            return {"values": plain} if isinstance(plain, list) else {"value": plain}
+        return {"value": jsonable(value)}
 
     def _fields_by_path(self) -> dict[tuple, _FrameField]:
         return {field.path: field for field in self._frame_fields()}
@@ -2246,6 +2318,13 @@ class GymnasiumBridge(Bridge):
 
     @_owns_native
     def observation_json(self) -> dict[str, Any]:
+        if not self.serves_frames():
+            # Main branch: re-read the live buffer, no mutation lock, no cache.
+            if self._restored_observation is not None:
+                return copy.deepcopy(self._restored_observation)
+            if self._last_observation is None:
+                return {}
+            return self._observation_json(self._last_observation, self.observation_space)
         with self._lock:
             return self._observation_document_locked()
 
@@ -2401,8 +2480,6 @@ class GymnasiumBridge(Bridge):
                 "description": "Set the seed used by the next reset.",
                 "determinism": determinism,
             })
-        # A frame the host wire cannot carry is a definition failure, not an empty camera list.
-        self._refuse_oversized_host_frame()
         try:
             # Discovery must not hide step and reset when the environment cannot
             # describe a camera, and it must not call env.render().
@@ -2411,11 +2488,11 @@ class GymnasiumBridge(Bridge):
             raise
         except Exception:  # noqa: BLE001
             render_cameras = []
-        if render_cameras:
+        if render_cameras and self.serves_frames():
             entries.append({
                 "capability_id": "cap.world.render.v1",
                 "resource": "world",
-                "native": "the retained frame of the last observation",
+                "native": FRAME_RENDER_NATIVE,
                 "description": "Encode one camera frame as a lossless PNG. Does not advance the environment.",
                 "determinism": "exact",
                 "semantics": {"effects": ["measurement.capture"]},
@@ -2436,29 +2513,6 @@ class GymnasiumBridge(Bridge):
             if isinstance(raw, (list, tuple)) and raw:
                 return [str(item) for item in raw]
         return ["the environment is the system of record; no physical device is modelled"]
-
-    def _refuse_oversized_host_frame(self) -> None:
-        """Refuse at definition when the step/reset reply cannot fit in one host line.
-
-        The budget is the sum of every fixed-width box, not the single largest one.
-        """
-
-        if self._process is None:
-            return
-        try:
-            space = self.observation_space
-        except MHSError:
-            raise
-        except Exception:  # noqa: BLE001 - a space that cannot be read must not hide step and reset
-            return
-        encoded = _host_reply_bytes(space)
-        from mhs.bridge.sim_host import MAX_LINE
-        if encoded + _HOST_LINE_SLACK > MAX_LINE:
-            raise make_mhs_error(
-                "MHS.ADAPTER.MANIFEST_INVALID",
-                "the declared frame is too large for the isolated host; the step/reset reply cannot carry it",
-                {"retryable": False},
-            )
 
     def _enum_fits(self, names: list[str]) -> bool:
         """True when the camera enum keeps the driver-owned MCP tool within G8's 2048 bytes.
@@ -2643,26 +2697,47 @@ class GymnasiumBridge(Bridge):
 
     @_owns_native
     def world_state(self) -> dict[str, Any]:
-        if self._checkpoint is None:
-            # Observation, descriptors and tick are one result.  The lock covers
-            # the copy, so a step cannot publish its tick against the previous frame.
-            with self._lock:
+        if not self.serves_frames():
+            if self._checkpoint is None:
                 return self._public_world_state()
-        # A native getter cannot produce a coherent checkpoint alongside an
-        # opaque setter/step. Refuse promptly; never queue a receipt's read
-        # behind a worker whose caller may already have timed out.
-        if not self._lock.acquire(blocking=False):
-            raise make_mhs_error("MHS.DEVICE.BUSY", "checkpoint state is being captured or mutated",
-                                 {"retryable": True})
-        try:
-            state = self._public_world_state()
-            state["native_checkpoint"] = self._capture_checkpoint()
-            return self._checkpoint_json(state)
-        finally:
-            self._lock.release()
+            # A native getter cannot produce a coherent checkpoint alongside an
+            # opaque setter/step. Refuse promptly; never queue a receipt's read
+            # behind a worker whose caller may already have timed out.
+            if not self._lock.acquire(blocking=False):
+                raise make_mhs_error("MHS.DEVICE.BUSY", "checkpoint state is being captured or mutated",
+                                     {"retryable": True})
+            try:
+                state = self._public_world_state()
+                state["native_checkpoint"] = self._capture_checkpoint()
+                return self._checkpoint_json(state)
+            finally:
+                self._lock.release()
+        # Observation, descriptors and tick are one result.  The lock covers
+        # the copy, so a step cannot publish its tick against the previous frame.
+        with self._lock:
+            return self._frame_world_state()
 
     def _public_world_state(self) -> dict[str, Any]:
-        """World document.  The caller holds ``_lock`` for the whole read."""
+        """The main branch's world document.  A frame world uses :meth:`_frame_world_state`."""
+
+        info: Any
+        try:
+            info = jsonable(dict(self._last_info))
+        except MappingError:
+            info = {}
+        return {
+            "observation": self.observation_json(),
+            "reward": jsonable(self._last_reward) if self._last_reward is not None else None,
+            "terminated": bool(self._terminated),
+            "truncated": bool(self._truncated),
+            "tick": self._tick,
+            "episode": self._episode,
+            "seed": self._seed,
+            "info": info,
+        }
+
+    def _frame_world_state(self) -> dict[str, Any]:
+        """Frame-world document.  The caller holds ``_lock``.  No native checkpoint."""
 
         return {
             "observation": self._observation_document_locked(),
@@ -2676,8 +2751,16 @@ class GymnasiumBridge(Bridge):
         }
 
     def _state_hash(self) -> str:
-        if self._checkpoint is not None:
-            return canonical.state_hash(self.world_state())
+        if not self.serves_frames():
+            if self._checkpoint is not None:
+                return canonical.state_hash(self.world_state())
+            return canonical.digest({
+                "observation": self.observation_json(),
+                "tick": self._tick,
+                "episode": self._episode,
+                "terminated": bool(self._terminated),
+                "truncated": bool(self._truncated),
+            })
         with self._lock:
             return canonical.digest({
                 "observation": self._observation_document_locked(),
@@ -2691,6 +2774,10 @@ class GymnasiumBridge(Bridge):
     def call(self, capability_id: str, args: Mapping[str, Any] | None = None, ctx: Any = None) -> Any:
         args = dict(args or {})
         context = BridgeContext.coerce(ctx)
+        # A frame world has no checkpoint.  Refuse before the e-stop fence and
+        # before the deprecated restore route inspects the snapshot.
+        if capability_id in {"cap.world.snapshot.v1", "cap.world.restore.v1"}:
+            self._refuse_frame_snapshot()
         # Captured before any native work. The server cancels before it engages the e-stop.
         # A direct caller has no cancel event: the bridge latch refuses an effectful call
         # admitted after the e-stop, and an e-stop that lands later fails the epoch check.
@@ -2794,8 +2881,22 @@ class GymnasiumBridge(Bridge):
                         {"retryable": False},
                     ) from exc
                 reward_total += self._apply_step_result(result)
+            if self.serves_frames():
+                # Commit the frame and the tick under one lock.
+                output: dict[str, Any] | None = {
+                    "observation": self._observation_document_locked(),
+                    "reward": reward_total,
+                    "terminated": bool(self._terminated),
+                    "truncated": bool(self._truncated),
+                    "tick": self._tick,
+                    "state_hash": self._state_hash(),
+                }
+            else:
+                output = None
+        if output is None:
+            # Main branch: the receipt is read after the mutation lock is released.
             output = {
-                "observation": self._observation_document_locked(),
+                "observation": self.observation_json(),
                 "reward": reward_total,
                 "terminated": bool(self._terminated),
                 "truncated": bool(self._truncated),
@@ -2962,6 +3063,24 @@ class GymnasiumBridge(Bridge):
                     "MHS.DEVICE.FAULTED", "unexpected env.step result shape", {"retryable": False}
                 ) from exc
         info_value = dict(info or {}) if isinstance(info, Mapping) else {"info": info}
+        if not self.serves_frames():
+            # Main branch: assign the live observation before the reward check,
+            # and do not cache an encoding.
+            self._last_observation = observation
+            self._restored_observation = None
+            reward_value = float(_plain_scalar(reward)) if reward is not None else 0.0
+            if not math.isfinite(reward_value):
+                raise make_mhs_error("MHS.DEVICE.FAULTED", "env.step returned a non-finite reward",
+                                     {"retryable": False})
+            self._last_reward = reward_value
+            self._terminated = bool(terminated)
+            self._truncated = bool(truncated)
+            self._last_info = info_value
+            if advance:
+                self._tick += 1
+                if self._checkpoint is None:
+                    self._total_steps += 1
+            return reward_value
         # Encode before any tick or episode change.  A bad observation faults
         # this tick and the caller does not run the rest.
         prepared = self._prepare_result(observation, info_value)
@@ -3014,9 +3133,9 @@ class GymnasiumBridge(Bridge):
             self._reset(seed, options=dict(options) if options else None)
             self._async_fault = None
             self._host_fault = None
-            observation = self._observation_document_locked()
-            seed_out = int(self._seed or 0)
-        return {"observation": observation, "seed": seed_out}
+            if self.serves_frames():
+                return {"observation": self._observation_document_locked(), "seed": int(self._seed or 0)}
+        return {"observation": self.observation_json(), "seed": int(self._seed or 0)}
 
     def _reset_call_integrating(self, seed: Any, options: Any, context: BridgeContext) -> dict[str, Any]:
         """An explicit reset that integrates physics: its measured ticks go to the reset receipt."""
@@ -3047,11 +3166,11 @@ class GymnasiumBridge(Bridge):
                 finally:
                     report.end_reset(verified=verified, ticks=ticks)
                 reason = "reset"
-                observation = self._observation_document_locked()
-                seed_out = int(self._seed or 0)
+                if self.serves_frames():
+                    return {"observation": self._observation_document_locked(), "seed": int(self._seed or 0)}
             finally:
                 report.close(reason)
-        return {"observation": observation, "seed": seed_out}
+        return {"observation": self.observation_json(), "seed": int(self._seed or 0)}
 
     def _reset(self, seed: int | None, *, options: Mapping[str, Any] | None = None) -> int | None:
         """Reset; with physics timing, verify the clock and return the physics ticks the reset integrated."""
@@ -3159,6 +3278,18 @@ class GymnasiumBridge(Bridge):
             info = result[1] if len(result) > 1 and isinstance(result[1], Mapping) else {}
         else:
             observation, info = result, {}
+        if not self.serves_frames():
+            self._last_observation = observation
+            self._restored_observation = None
+            self._last_reward = 0.0
+            self._terminated = False
+            self._truncated = False
+            self._last_info = dict(info or {})
+            self._tick = 0
+            self._episode += 1
+            if seed is not None:
+                self._seed = int(seed)
+            return
         info_value = dict(info or {})
         prepared = self._prepare_result(observation, info_value)
         self._last_observation = observation
@@ -3218,14 +3349,14 @@ class GymnasiumBridge(Bridge):
         read and before the setter runs.
         """
 
-        if self._frame_fields():
+        if self.serves_frames():
             raise make_mhs_error("MHS.PROTOCOL.UNSUPPORTED_FEATURE", _NO_SNAPSHOT, {"retryable": False})
 
     @_owns_native
     def snapshot(self, device_id: str | None = None) -> dict[str, Any]:
+        self._refuse_frame_snapshot()
         with self._lock:
             self.ensure_open()
-            self._refuse_frame_snapshot()
             self._checkpoint_access()
             return {"world": self.world_state()}
 
@@ -3297,6 +3428,8 @@ class GymnasiumBridge(Bridge):
                                  {"retryable": False, "details": {"preempted_by_estop": True}})
 
     def restore(self, snapshot: Any) -> dict[str, Any]:
+        # Before the latch and before the snapshot is inspected.  A non-frame
+        # world keeps the parent's order: the latch, then validation.
         self._refuse_frame_snapshot()
         if self._effects_latched():
             raise make_mhs_error("MHS.SAFETY.ESTOP_ENGAGED",
