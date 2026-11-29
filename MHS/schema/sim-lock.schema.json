@@ -86,14 +86,21 @@
         },
         "run_env": {
           "type": "object",
-          "description": "Variables set in the gate and serve containers, not in the install container, for an upstream that finds its files through a variable. At most 16. A name matches ^[A-Z][A-Z0-9_]{1,63}$ and is not, and does not start with, PATH, HOME, PYTHON, LD_, DYLD_, MHS_, DOCKER_, UV_, PIP_, MUJOCO_GL, PYOPENGL_PLATFORM, SDL_, XDG_RUNTIME_DIR, VK_ or DISPLAY. A value is at most 256 printable ASCII characters, may contain spaces, and contains no $, backtick or other whitespace. Passed as -e NAME=VALUE arguments, never through a shell.",
+          "description": "Variables set in the gate and serve containers, not in the install container, for an upstream that finds its files through a variable. At most 16. A name matches ^[A-Z][A-Z0-9_]{1,63}$ and is not, and does not start with, PATH, HOME, PYTHON, LD_ (except LD_LIBRARY_PATH, whose value is a list of directories under /assets or /env), DYLD_, MHS_, DOCKER_, UV_, PIP_, MUJOCO_GL, PYOPENGL_PLATFORM, SDL_, XDG_RUNTIME_DIR, VK_ or DISPLAY. A value is at most 256 printable ASCII characters, may contain spaces, and contains no $, backtick or other whitespace. Passed as -e NAME=VALUE arguments, never through a shell.",
           "maxProperties": 16,
           "additionalProperties": false,
           "propertyNames": {
-            "pattern": "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_)(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}$"
+            "pattern": "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH$))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}$"
+          },
+          "properties": {
+            "LD_LIBRARY_PATH": {
+              "type": "string",
+              "pattern": "^(?:/assets|/env)(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*(?::(?:/assets|/env)(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*){0,7}$",
+              "description": "Where the upstream's own native libraries are: one to eight absolute directories under /assets or /env, separated by ':'. Never a system directory, a relative path or an empty entry (the current directory)."
+            }
           },
           "patternProperties": {
-            "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_)(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}$": {
+            "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH$))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}$": {
               "type": "string",
               "maxLength": 256,
               "pattern": "^[ -#%-_a-~]*$"

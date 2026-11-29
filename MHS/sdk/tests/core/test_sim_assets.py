@@ -46,7 +46,7 @@ SCHEMA = "sim-lock.schema.json"
 REPO_URL = "https://github.com/example/robot"
 VULKAN_BASE = "python:3.11-slim-trixie"
 FORBIDDEN_NAMES = (
-    "PATH", "PATHETIC", "HOME", "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH",
+    "PATH", "PATHETIC", "HOME", "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_AUDIT",
     "DYLD_INSERT_LIBRARIES", "MHS_SIM_HOME", "DOCKER_HOST", "UV_INDEX_STRATEGY", "PIP_INDEX_URL",
     "MUJOCO_GL", "MUJOCO_GL_EXTRA", "PYOPENGL_PLATFORM", "SDL_VIDEODRIVER", "XDG_RUNTIME_DIR",
     "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "DISPLAY", "DISPLAY_FOO", "A", "lower",
@@ -155,6 +155,27 @@ class RecordRulesTests(unittest.TestCase):
             document["environment"]["run_env"] = {"ASSET_ROOT": value}
             self.assertEqual(STORE.validate(document, SCHEMA), [], repr(value))
             self.assertEqual(check_record(document), [], repr(value))
+
+    def test_ld_library_path_is_the_one_ld_variable_and_only_names_asset_or_environment_directories(self) -> None:
+        # mujoco-py loads MuJoCo 2.1's libmujoco210.so from a directory the upstream downloads; the record names it.
+        for value in ("/assets/mujoco210/bin", "/env/lib/python3.10/site-packages/pkg/lib",
+                      "/assets/mujoco210/bin:/env/native", "/assets"):
+            document = self._copy()
+            document["environment"]["run_env"] = {"LD_LIBRARY_PATH": value}
+            self.assertEqual(STORE.validate(document, SCHEMA), [], value)
+            self.assertEqual(check_record(document), [], value)
+        for value in ("/usr/lib", "/assets/../etc", "assets/lib", "/assets/a::/assets/b", ":/assets/a", "/assets/a:",
+                      "/assets/a:/tmp/x", "/assetsfoo", "/env/lib /assets", "",
+                      ":".join(["/assets/d%d" % i for i in range(9)])):
+            document = self._copy()
+            document["environment"]["run_env"] = {"LD_LIBRARY_PATH": value}
+            self.assertTrue(STORE.validate(document, SCHEMA), repr(value))
+            self.assertTrue(check_record(document), repr(value))
+        for name in ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH_EXTRA", "LD_LIBRARY"):
+            document = self._copy()
+            document["environment"]["run_env"] = {name: "/assets/x"}
+            self.assertTrue(STORE.validate(document, SCHEMA), name)
+            self.assertTrue(check_record(document), name)
 
     def test_asset_paths_urls_and_duplicates_are_rejected(self) -> None:
         for path in ("../etc/passwd", "foo/../../etc", "/etc/passwd", "/tmp/x"):

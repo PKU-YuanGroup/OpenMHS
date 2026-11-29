@@ -55,7 +55,7 @@ The gate and `serve` mount the OpenMHS tree read-only at its own absolute path, 
 
 `serve` also mounts the state directory read-write at `/state`. `--state-dir DIR` overrides the default. `--site-limits FILE` is mounted read-only at that file's own path and passed to the endpoint. `--cpus` defaults to 2 and `--memory` to `2500m`.
 
-When the record has `assets`, the gate and `serve` also mount `<home>/assets/<slug>` read-only. The mount point is `environment.asset_mount`, or `/assets` when that field is absent. A path that starts with `~/` is under `/tmp`, because those containers run with `HOME=/tmp`: `~/.cache/foo` is `/tmp/.cache/foo`. The install container does not get this mount, and it does not get `run_env`.
+When the record has `assets`, the gate and `serve` also mount `<home>/assets/<slug>` read-only. The mount point is `environment.asset_mount`, or `/assets` when that field is absent. A path that starts with `~/` is under `/tmp`, because those containers run with `HOME=/tmp`: `~/.cache/foo` is `/tmp/.cache/foo`. The install container does not get this mount, and it does not get `run_env`. A `run_env` name may not start with `LD_`, with one exception: `LD_LIBRARY_PATH`, whose value is a list of one to eight absolute directories under `/assets` or `/env` separated by `:`, for an upstream that loads a native library it downloads or builds into its own package (mujoco-py and MuJoCo 2.1's `libmujoco210.so`).
 
 ## The image
 
