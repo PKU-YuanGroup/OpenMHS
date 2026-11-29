@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 from mhs.bridge import sim_host
-from mhs.bridge.sim_host import (HostAfterEffect, HostFenced, HostUnavailable, ProcessProfile,
+from mhs.bridge.sim_host import (ChildCallError, HostAfterEffect, HostFenced, HostUnavailable, ProcessProfile,
                                  ProcessProfileError)
 from mhs.driver.families import GymnasiumDriver
 from mhs.driver.spec import DriverDefinitionError
@@ -383,14 +383,35 @@ class BuiltinHostTests(unittest.TestCase):
         created.unfence()
         self.assertEqual(created.step([1.0, 0.0])[0][2], 2.0)    # the first step did take effect
 
-    def test_an_exit_from_close_still_finalizes_what_the_environment_owns(self) -> None:
-        log = _log(self)
-        created = host(self, profile=HALT, log=str(log), own_cycle=True, close="exit")
+    def test_a_close_that_fails_still_finalizes_what_the_environment_owns(self) -> None:
+        # An exit, and an AttributeError whose ``obj`` is the environment itself: neither the frames of the
+        # exception nor the exception object may keep the environment past the collection on the world lane.
+        for how in ("exit", "attribute"):
+            with self.subTest(close=how):
+                log = _log(self)
+                created = host(self, profile=HALT, log=str(log), own_cycle=True, close=how)
+                created.reset()
+                created.close()
+                text = log.read_text(encoding="utf-8")
+                self.assertIn(f"finalizer owned {WORLD}", text, text)
+                self.assertEqual(text.count("finalizer owned"), 1, text)
+
+    def test_an_exception_that_cannot_be_altered_is_the_outcome_and_the_lane_is_idle(self) -> None:
+        created = host(self, profile=HALT, step="frozen")
         created.reset()
-        created.close()
-        text = log.read_text(encoding="utf-8")
-        self.assertIn(f"finalizer owned {WORLD}", text, text)
-        self.assertEqual(text.count("finalizer owned"), 1, text)
+        with self.assertRaises(ChildCallError) as caught:
+            created.step([1.0, 0.0])
+        self.assertIn("_FrozenError", str(caught.exception))
+        self.assertIn("the simulator refused", str(caught.exception))
+        self.assertIs(created.ping()["world_active"], False)
+        self.assertEqual(created.stop(), {"world_active": False})
+        self.assertIs(created.readback(), True)
+
+    def test_a_constructor_that_raises_such_an_exception_fails_the_start(self) -> None:
+        created = host(self, profile=HALT, start=False, construct="frozen")
+        with self.assertRaisesRegex(HostUnavailable, "could not be built in the simulator host.*_FrozenError"):
+            created.start()
+        self.assertEqual(created.state()["state"], "failed")
 
     def test_close_finalizes_what_the_environment_owns_on_the_world_lane(self) -> None:
         log = _log(self)

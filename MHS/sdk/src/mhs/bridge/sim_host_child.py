@@ -55,7 +55,6 @@ import json  # noqa: E402
 import queue  # noqa: E402
 import signal  # noqa: E402
 import threading  # noqa: E402
-import traceback  # noqa: E402
 import types  # noqa: E402
 
 PROTOCOL = "mhs-sim-host/1"
@@ -86,6 +85,8 @@ class AfterEffect(Exception):
 
 
 def describe_error(exc):
+    if isinstance(exc, Described):
+        return dict(exc.wire)
     out = {"type": type(exc).__name__, "message": str(exc)[:500]}
     if isinstance(exc, Refused):
         out["refused"] = exc.kind
@@ -98,19 +99,20 @@ def describe_error(exc):
     return out
 
 
-def released(exc):
-    """``exc`` without the frames it and its causes hold, so that their locals end here and not later."""
-    pending, seen = [exc], set()
-    while pending:
-        current = pending.pop()
-        if current is None or id(current) in seen:
-            continue
-        seen.add(id(current))
-        if current.__traceback__ is not None:
-            traceback.clear_frames(current.__traceback__)     # a frame still running is left alone
-            current.__traceback__ = None
-        pending.extend((current.__cause__, current.__context__))
-    return exc
+class Described(Exception):
+    """An error already reduced to its wire form.  The exception it came from, and whatever that held, is gone."""
+
+    def __init__(self, wire):
+        Exception.__init__(self, wire.get("message", ""))
+        self.wire = wire
+
+
+def wire_of(exc):
+    """``describe_error`` that cannot fail (an exception whose ``__str__`` raises is still an outcome)."""
+    try:
+        return describe_error(exc)
+    except BaseException:  # noqa: BLE001
+        return {"type": type(exc).__name__, "message": "the error could not be described"}
 
 
 # -- values --------------------------------------------------------------------------------------------------------
@@ -481,15 +483,7 @@ class Host(object):
 
     def world_call(self, op, request):
         if op == "__construct__":
-            try:
-                self._construct_box["result"] = self._construct(request)
-            except BaseException as exc:  # noqa: BLE001 - construction failure is delivered to the main thread
-                self._construct_box["error"] = released(exc)
-            try:
-                gc.collect()
-            finally:
-                self._construct_done.set()
-            return None
+            return self._construct_on_lane(request)
         with self.lock:
             if self.exit_requested is not None and op != "close":
                 raise Refused("exited", "the environment requested interpreter exit earlier (%s); only close is "
@@ -503,39 +497,6 @@ class Host(object):
             self.world_active = True
         if self.builtin:
             return self._confined(op, request)
-        try:
-            return self._world_body(op, request)
-        finally:
-            with self.lock:
-                self.world_active = False
-
-    def _confined(self, op, request):
-        """One world call of the built-in profile, ended in one place.
-
-        The order is fixed for every way the call can end: first nothing native is left (the environment's
-        results and bound methods die with the body's frame, a raised exception gives up its frames), then the
-        collection runs on this lane, and only then is the call reported idle.  A finalizer of this call
-        therefore runs here and before a read-back can confirm the halt.
-        """
-        reply = error = None
-        try:
-            reply = self._world_body(op, request)
-        except BaseException as exc:  # noqa: BLE001 - raised again below, once its frames are released
-            error = released(exc)
-        try:
-            gc.collect()
-        except BaseException as exc:  # noqa: BLE001 - a failed collection is an outcome, never a lane left active
-            if error is None:
-                error = AfterEffect("the %s call ran, but the collection that ends it failed: %s: %s"
-                                    % (op, type(exc).__name__, str(exc)[:300]))
-        finally:
-            with self.lock:
-                self.world_active = False
-        if error is not None:
-            raise error
-        return reply
-
-    def _world_body(self, op, request):
         try:
             if op == "step":
                 action = to_native(request.get("action"), self.env.action_space)
@@ -564,11 +525,89 @@ class Host(object):
             finally:
                 with self.lock:
                     self.closed = True
-                if self.builtin:
-                    # The environment ends on the lane that built it.  Nothing here may keep it alive past the
-                    # collection below, or what it owns (a render context) is never finalized on this thread.
-                    close = None
-                    self.env = None
+            return {"closed": True}
+        except (SystemExit, KeyboardInterrupt) as exc:
+            with self.lock:
+                self.exit_requested = "%s(%r)" % (type(exc).__name__, getattr(exc, "code", None))
+            raise
+        finally:
+            with self.lock:
+                self.world_active = False
+
+    # -- the built-in profile's world lane ----------------------------------------------------------------------
+    def _construct_on_lane(self, request):
+        """Build the environment on the world lane; the main thread waits for ``_construct_done``."""
+        try:
+            try:
+                self._construct_box["result"] = self._construct(request)
+            except BaseException as exc:  # noqa: BLE001 - a construction failure is delivered to the main thread
+                self._construct_box["error"] = Described(wire_of(exc))
+            gc.collect()
+        finally:
+            self._construct_done.set()
+        return None
+
+    def _confined(self, op, request):
+        """One world call of the built-in profile, ended in one place.
+
+        The order is fixed for every way the call can end.  First nothing native is left: the environment's
+        results and bound methods die with the body's frame, and an exception is reduced to its wire form and
+        then dropped whole (its frames, and whatever the exception object itself refers to).  Then the
+        collection runs on this lane, and only then is the call reported idle.  A finalizer of this call
+        therefore runs here and before a read-back can confirm the halt.
+        """
+        reply = wire = None
+        try:
+            reply = self._world_body(op, request)
+        except BaseException as exc:  # noqa: BLE001 - re-raised below in its wire form
+            wire = wire_of(exc)
+        try:
+            gc.collect()
+        except BaseException as exc:  # noqa: BLE001 - a failed collection is an outcome, never a lane left active
+            if wire is None:
+                wire = describe_error(AfterEffect("the %s call ran, but the collection that ends it failed: %s: %s"
+                                                  % (op, type(exc).__name__, str(exc)[:300])))
+        finally:
+            with self.lock:
+                self.world_active = False
+        if wire is not None:
+            raise Described(wire)
+        return reply
+
+    def _world_body(self, op, request):
+        """What ``world_call`` does between admission and idle, in a frame of its own (built-in profile only)."""
+        try:
+            if op == "step":
+                action = to_native(request.get("action"), self.env.action_space)
+                result = self.env.step(action)
+                try:
+                    if not isinstance(result, tuple) or len(result) not in (4, 5):
+                        raise TypeError("env.step returned %s, not a 4- or 5-tuple" % type(result).__name__)
+                    items = list(result)
+                    return {"result": [jsonable(item) for item in items[:-1]] + [jsonable(items[-1], lossy=True)]}
+                except Exception as exc:  # noqa: BLE001 - the step ran: its effect is real, its result unknown
+                    raise AfterEffect("env.step returned, but its result cannot be sent: %s: %s"
+                                      % (type(exc).__name__, str(exc)[:300]))
+            if op == "reset":
+                result = self.env.reset(**(request.get("kwargs") or {}))
+                try:
+                    if isinstance(result, tuple) and len(result) == 2:
+                        return {"result": [jsonable(result[0]), jsonable(result[1], lossy=True)], "pair": True}
+                    return {"result": jsonable(result), "pair": False}
+                except Exception as exc:  # noqa: BLE001
+                    raise AfterEffect("env.reset returned, but its result cannot be sent: %s: %s"
+                                      % (type(exc).__name__, str(exc)[:300]))
+            close = getattr(self.env, "close", None)
+            try:
+                if callable(close):
+                    close()
+            finally:
+                with self.lock:
+                    self.closed = True
+                # The environment ends on the lane that built it.  Nothing here may keep it alive past the
+                # collection that follows, or what it owns (a render context) is not finalized on this thread.
+                close = None
+                self.env = None
             return {"closed": True}
         except (SystemExit, KeyboardInterrupt) as exc:
             with self.lock:

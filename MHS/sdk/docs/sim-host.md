@@ -106,8 +106,9 @@ settle wait bounds that, and the read-back confirms only after the step has retu
 e-stop is the same unreached safe state a declared stop reports when a world call does not settle (the bridge raises
 `MHS.OUTCOME.UNKNOWN` and reports `safe_state_achieved` false; an endpoint's receipt for it is
 `MHS.SAFETY.SAFE_STATE_UNREACHED` with the latch engaged). A direct read-back during that step returns false and does
-not confirm. A world call ends in one place, in a fixed order: the environment's native results and the frames of a
-raised exception are dropped, the collection runs on the world lane, and only then is the call reported idle. While
+not confirm. A world call ends in one place, in a fixed order: the environment's native results are dropped, a raised
+exception is reduced to its wire form and then dropped whole (its frames and whatever the exception object refers
+to), the collection runs on the world lane, and only then is the call reported idle. While
 a finalizer of that call still runs (garbage the step left behind, or an object its `info` owned), the call counts
 as running and the read-back stays false. A collection that itself fails is reported as the outcome of that call
 (the call took effect, its result is unknown) and the lane is idle again.

@@ -70,6 +70,17 @@ class Conn:
         return {"paused": [self.paused]}
 
 
+class _FrozenError(Exception):
+    """An exception that refers to the environment and refuses to be altered (like a frozen dataclass error)."""
+
+    def __init__(self, env):
+        Exception.__init__(self, "the simulator refused")
+        object.__setattr__(self, "env", env)
+
+    def __setattr__(self, name, value):
+        raise TypeError("cannot assign to field %r" % name)
+
+
 class _Held:
     """A cyclic object whose finalizer waits for ``<hold>/finalizer-release`` and then moves the world."""
 
@@ -83,7 +94,7 @@ class _Held:
             with open(os.path.join(self.hold, "finalizer-entered"), "w") as handle:
                 handle.write("in\n")
             release = os.path.join(self.hold, "finalizer-release")
-            deadline = time.time() + 20.0
+            deadline = time.time() + 300.0      # a watchdog only: the test releases it
             while not os.path.exists(release) and time.time() < deadline:
                 time.sleep(0.01)
             self.env.position[1] += 1.0       # a finalizer that changes the world after the step returned
@@ -121,6 +132,8 @@ class Env:
         construct = options.get("construct")
         if construct == "raise":
             raise ValueError("the simulator could not be launched")
+        if construct == "frozen":
+            raise _FrozenError(self)
         if construct == "exit":
             raise SystemExit(3)
         if construct == "hang":
@@ -184,6 +197,8 @@ class Env:
             time.sleep(delay)
         if what == "raise":
             raise ValueError("the step failed")
+        if what == "frozen":
+            raise _FrozenError(self)
         if what == "exit":
             raise SystemExit(4)
         if what == "die":
@@ -214,6 +229,8 @@ class Env:
             time.sleep(60)
         if self.options.get("close") == "exit":
             raise SystemExit(0)
+        if self.options.get("close") == "attribute":
+            self.renderer_missing.close()      # AttributeError: on Python 3.10+ its ``obj`` is this environment
 
 
 class Wrapper:
