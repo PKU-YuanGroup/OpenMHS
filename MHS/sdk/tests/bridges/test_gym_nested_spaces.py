@@ -4,9 +4,8 @@ Ported verifier probe ``scratch/verify-WP-05/round3/probes/r1_gym_nested.py``
 (minor): the members of a ``Dict`` nested inside a ``Dict`` got no schema, no
 limits and no native conversion, so ``{'arm': {'j': [500, 500]}}`` reached
 ``env.step`` although ``j`` is a ``Box([-1, -1], [1, 1])``.  A ``Tuple`` inside a
-``Dict`` now gets its structure (item count) and native conversion; the
-elements of a ``Tuple`` stay unbounded (the documented simulation-only
-residual, the same as a top-level ``Tuple``).
+``Dict`` gets its item count and native conversion.  Element schemas and
+limits for a ``Tuple`` are covered in ``test_gym_tuple_actions``.
 """
 
 from __future__ import annotations
