@@ -29,7 +29,7 @@ class URReachCases(unittest.TestCase):
         self.ids = {"device_id": device_id, "session_id": session}
         return client
 
-    def step(self, client, values, ticks=1):
+    def step(self, client, values, ticks=5):
         return client.invoke(
             "cap.world.step.v1",
             {"ticks": ticks, "action": {"values": values}},
@@ -39,14 +39,21 @@ class URReachCases(unittest.TestCase):
     def test_a_step_advances_the_world_and_returns_the_upstream_observation_size(self) -> None:
         client = self.serve()
         before = client.read("world", **self.ids)
-        receipt = self.step(client, [0.0] * 6, ticks=3)
+        receipt = self.step(client, [0.0] * 6)
         self.assertEqual(receipt["status"], "completed", receipt)
-        self.assertEqual(receipt["output"]["tick"], 3, receipt)
+        self.assertEqual(receipt["output"]["tick"], 5, receipt)
         after = client.read("world", **self.ids)
-        self.assertEqual(after["state"]["tick"], 3, after)
+        self.assertEqual(after["state"]["tick"], 5, after)
         self.assertEqual(len(after["state"]["observation"]["values"]), 15, after)
         self.assertEqual(set(after["state"]["info"]), {"dist"})
         self.assertNotEqual(before["state"]["tick"], after["state"]["tick"])
+
+    def test_ticks_must_be_a_positive_multiple_of_the_declared_decimation(self) -> None:
+        client = self.serve()
+        for ticks in (1, 3, 6):
+            receipt = self.step(client, [0.0] * 6, ticks=ticks)
+            self.assertEqual(receipt["status"], "rejected", receipt)
+            self.assertEqual(receipt["error"]["mhs_code"], "MHS.CAPABILITY.INPUT_INVALID", receipt)
 
     def test_reset_with_a_seed_reproduces_the_observation(self) -> None:
         client = self.serve()

@@ -11,17 +11,36 @@ catalogue's ``cap.world.step.v1``, ``cap.world.reset.v1`` and
 ``cap.world.seed.v1`` classes.
 
 The upstream environment builds its scene from MuJoCo Menagerie files under
-``$MUJOCO_MENAGERIE_PATH`` or ``~/mujoco_menagerie`` (ur_reach_env.py:11-23),
-and neither MuJoCo nor that checkout is installed for this package.  The gate
-therefore runs the package's own analytic stand-in, not the upstream
-simulator; the fake is F0 contract evidence only.
+``$MUJOCO_MENAGERIE_PATH`` or ``~/mujoco_menagerie`` (ur_reach_env.py:11-23).
+The ``sim`` backend below imports the environment package installed from the
+pinned subproject and constructs that same ``URReachEnv``; the Menagerie files
+are the upstream's published models, supplied by the package's sim asset manifest
+and named through ``MUJOCO_MENAGERIE_PATH``.  The fake remains the package's F0
+analytic stand-in and is not a physics claim.
 
 Every Fact cites the pinned clone at e58ea6178d8d8195beb92387ba365227840a96a9.
 No hardware was attached, no ROS graph was started and no MuJoCo simulation
-was run while writing this package.
+was run while writing this package; the sim-gate run is the evidence for the
+real environment.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
+
+
+def make_sim_env(*, render_mode=None, **options):
+    """Build the pinned upstream ``URReachEnv`` from its installed ``envs`` package.
+
+    This is the upstream constructor, called with the one keyword it accepts
+    (ur_reach_env.py:31); no class, model, observation, reward or action is
+    replaced.  The upstream ``_menagerie()`` lookup (ur_reach_env.py:11-23)
+    reads ``MUJOCO_MENAGERIE_PATH``, which run-env.json points at the read-only
+    asset mount of the unchanged Menagerie files.
+    """
+    if options:
+        raise TypeError(f"the pinned URReachEnv takes no options besides render_mode: {sorted(options)}")
+    from envs.ur_reach_env import URReachEnv
+
+    return URReachEnv(render_mode=render_mode)
 
 
 class URReach(GymnasiumDriver):
@@ -32,10 +51,27 @@ class URReach(GymnasiumDriver):
     mode = "simulated"
     risk = "R0"
     native = "mujoco_ur_rl_ros2.envs.ur_reach_env:URReachEnv"
-    backends = {"fake": ".fake:FakeURReachEnv", "sim": ".sim:make_env"}
+    backends = {"fake": ".fake:FakeURReachEnv", "sim": make_sim_env}
     # Pinned step integrates exactly five times; reset uses mj_resetData and
-    # mj_forward without mj_step. The deployment must have no external stepper.
+    # mj_forward without mj_step. Both backends publish the same timed step
+    # contract, so the reference generated from the fake shows the simulator's
+    # required `ticks` and multiple-of-five rule instead of an optional ticks
+    # value a client cannot use. The fake keeps the same bookkeeping clock
+    # attributes (model.opt.timestep and data.time) without running MuJoCo.
+    # The deployment must have no external stepper.
     timing_by_backend = {
+        "fake": {
+            "mode": "physics_ticks_v1",
+            "control_decimation": 5,
+            "physics_timestep_attr": "model.opt.timestep",
+            "physics_clock_attr": "data.time",
+            "native_autoreset": False,
+            "reset_advances_physics": False,
+            "source_refs": [
+                "mujoco_ur_rl_ros2/envs/ur_reach_env.py:81-98",
+                "mujoco_ur_rl_ros2/envs/ur_reach_env.py:100-119",
+            ],
+        },
         "sim": {
             "mode": "physics_ticks_v1",
             "control_decimation": 5,
@@ -47,7 +83,7 @@ class URReach(GymnasiumDriver):
                 "mujoco_ur_rl_ros2/envs/ur_reach_env.py:81-98",
                 "mujoco_ur_rl_ros2/envs/ur_reach_env.py:100-119",
             ],
-        }
+        },
     }
 
     tags = ["gymnasium", "mujoco", "simulation", "ur5e", "reach", "rl"]
@@ -116,6 +152,28 @@ class URReach(GymnasiumDriver):
             source="upstream_code",
             ref="mujoco_ur_rl_ros2/envs/ur_reach_env.py:121-129",
         ),
+        Fact(
+            "The reach environment imports numpy, mujoco and gymnasium at module scope.",
+            source="upstream_code",
+            ref="mujoco_ur_rl_ros2/envs/ur_reach_env.py:4-8",
+        ),
+        Fact(
+            "The envs package initialiser imports the reach, pick-place, dual-arm and shared-arm environments.",
+            source="upstream_code",
+            ref="mujoco_ur_rl_ros2/envs/__init__.py:1-4",
+        ),
+        Fact(
+            "The sibling shared-arm environment imports stable_baselines3's VecEnv at module scope, so importing the "
+            "envs package requires stable-baselines3 as well as the simulator imports.",
+            source="upstream_code",
+            ref="mujoco_ur_rl_ros2/envs/shared_arm_env.py:4",
+        ),
+        Fact(
+            "The environment modules are packages under mujoco_ur_rl_ros2/envs, and the subproject's setup.py installs "
+            "the packages found there while declaring only setuptools.",
+            source="upstream_code",
+            ref="mujoco_ur_rl_ros2/setup.py:9-18",
+        ),
     ]
 
     safe_state = (
@@ -135,7 +193,7 @@ class URReach(GymnasiumDriver):
                 "seed_control": "parameter",
                 "notes": "the fake seeds a Python random.Random from reset(seed); it exposes no state snapshot",
             },
-            "timestep_ms": 0,
+            "timestep_ms": 2.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
@@ -144,15 +202,15 @@ class URReach(GymnasiumDriver):
                 "the fake is a package stand-in: it does not run MuJoCo, load the universal_robots_ur5e/ur5e.xml "
                 "and robotiq_2f85/2f85.xml Menagerie models, or model contacts, a gripper or rigid-body dynamics",
                 "the upstream environment needs MuJoCo and a mujoco_menagerie checkout at $MUJOCO_MENAGERIE_PATH "
-                "or ~/mujoco_menagerie (ur_reach_env.py:11-23); neither is installed here and the gate never runs "
-                "upstream code",
+                "or ~/mujoco_menagerie (ur_reach_env.py:11-23); the fake never imports or runs that simulator",
                 "the fake returns a 15-number observation (six placeholder joint positions, six placeholder joint "
                 "velocities, three placeholder target coordinates) matching the upstream size, but the values are "
                 "test data and do not reproduce MuJoCo state",
                 "the fake does not model the upstream reward, termination or truncation criteria; it reports a "
                 "placeholder distance reward and returns terminated and truncated as false",
-                "the fake has no physics timestep, contacts, rendering or viewer and no wall-clock pacing; upstream _dt is the model "
-                "timestep times five (ur_reach_env.py:56)",
+                "the fake advances a bookkeeping physics clock at the pinned 2 ms model timestep and five "
+                "substeps per step (ur_reach_env.py:56,100-104), but it runs no MuJoCo contacts, rendering or "
+                "viewer and has no wall-clock pacing; the clock is accounting, not simulated dynamics",
                 "the fake exposes no get_state/set_state, so the bridge cannot take exact snapshots and declares "
                 "seeded rather than exact determinism",
             ],
@@ -162,23 +220,33 @@ class URReach(GymnasiumDriver):
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "seeded", "seed_control": "parameter",
-                "notes": "upstream reset seeds Gymnasium; cross-version reproducibility is not validated",
+                "notes": "the upstream reset seeds Gymnasium's np_random (ur_reach_env.py:81-82); MuJoCo is "
+                         "deterministic for a fixed state and action, but cross-version reproducibility is not "
+                         "validated",
             },
+            # The upstream multiplies model.opt.timestep by five for its control period
+            # (ur_reach_env.py:56); the compiled ur5e.xml sets no <option timestep>, so MuJoCo's default
+            # 0.002 s physics timestep applies.  timing_by_backend names model.opt.timestep and the bridge
+            # verifies this value at open time.
+            "timestep_ms": 2.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "MuJoCo deployment requires the pinned source, compatible numpy/gymnasium/mujoco/stable_baselines3 "
-                "and external Menagerie assets; no upstream simulator or real device has been run in this review",
+                "the real backend is the upstream URReachEnv built from the pinned subproject; the Menagerie arm and "
+                "gripper are the upstream's published models at a pinned revision (the sim asset manifest), not a "
+                "package-generated scene. The declaration was written without running the simulator here; the "
+                "sim-gate run is the evidence",
                 "physics_ticks_v1 requests physics ticks in multiples of five; one native control call integrates "
                 "five physics steps (ur_reach_env.py:56,100-104). The SDK reads model.opt.timestep and data.time; "
-                "independent clock advancement and hidden native autoreset are unsupported. This declaration and "
-                "synthetic clock tests do not establish actual MuJoCo deployment compatibility",
-                "contact, gripper and actuator fidelity depend on external Menagerie models whose versions are not "
-                "pinned by this repository; no calibration or hardware validation is claimed",
-                "no wall-clock pacing; human rendering is optional, rgb_array is not implemented by the selected "
-                "upstream render method, and state snapshots are not supported",
+                "independent clock advancement and hidden native autoreset are unsupported. The runtime clock "
+                "checks do not establish deployment compatibility by themselves",
+                "contact, gripper and actuator fidelity depend on the Menagerie model revision and the installed "
+                "MuJoCo release; no calibration or hardware validation is claimed",
+                "no wall-clock pacing; the gate constructs render_mode=None, so the passive viewer at "
+                "ur_reach_env.py:121-125 is never opened, the pinned class implements no rgb_array path, and state "
+                "snapshots are not supported",
             ],
         },
     }
