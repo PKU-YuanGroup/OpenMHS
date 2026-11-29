@@ -19,6 +19,7 @@ from mhs.server import Capability, Device, MHSServer, Resource, SafetyEnvelope
 from ._support import FIDELITY, STOP, Rpc, StubBridge, error_code, open_session, ulid, wait_until
 from .test_long_running import JOB, records_for, wait_done
 from tests.surfaces._support import client
+from tests.timing import seconds
 
 
 class HeldJob(StubBridge):
@@ -81,7 +82,7 @@ class OperationCancellabilityTests(unittest.TestCase):
         receipt = rpc("mhs.command", session_id=session, device_id=device.device_id,
                       capability_id=JOB, resource=resource, input={}, deadline_ms=15, command_id=ulid())
         self.assertIn(receipt["status"], {"running", "unknown"}, receipt)
-        self.assertTrue(bridge.entered.wait(1))
+        self.assertTrue(bridge.entered.wait(seconds()))
         operation = server._operations[receipt["operation_id"]]
         self.assertFalse(operation.done.is_set())
         self.assertEqual(operation.resource, resource)

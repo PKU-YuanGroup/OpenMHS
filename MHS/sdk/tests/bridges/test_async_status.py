@@ -22,6 +22,7 @@ from mhs import signals
 from mhs.bridge.base import AsyncRunner, BridgeContext, is_status_like
 from mhs.bridge.python import PythonObjectBridge
 from mhs.server import Resource
+from tests.timing import seconds
 
 BATH = "tests.bridges.support:AsyncBath"
 AXIS = "tests.bridges.support:Axis"
@@ -203,7 +204,7 @@ class AsyncEndToEndTests(unittest.TestCase):
 
         worker = threading.Thread(target=run)
         worker.start()
-        self.assertTrue(self.native.ramp_started.wait(2.0))
+        self.assertTrue(self.native.ramp_started.wait(seconds()))
         operation = self.harness.wait_running()
         self.harness.cancel(operation["operation_id"])
         worker.join(5.0)

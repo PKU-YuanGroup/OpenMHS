@@ -48,6 +48,7 @@ from mhs.server import Capability, Device, MHSServer, MHSStrictError, MHSStrictW
 
 from ._support import FIDELITY, Rpc, conveyor, error_code
 from ._limits_support import details
+from tests.timing import seconds
 
 ASPIRATE = "cap.fluid.aspirate.v1"
 GRASP = "cap.manipulation.grasp.v1"
@@ -1422,7 +1423,7 @@ class HardwareDeviceLockTests(unittest.TestCase):
                                                                                  deadline_ms=5000)))
         thread.start()
         try:
-            self.assertTrue(bridge.entered.wait(3), "the first command never reached the bridge")
+            self.assertTrue(bridge.entered.wait(seconds()), "the first command never reached the bridge")
             receipt = command(rpc, session, capability_id, {}, deadline_ms=3000)
         finally:
             bridge.gate.set()

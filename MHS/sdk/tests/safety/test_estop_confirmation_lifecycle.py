@@ -7,6 +7,7 @@ import unittest
 from mhs import canonical
 
 from ._support import NativeStopBridge, open_session, stub_server, wait_until
+from tests.timing import seconds
 
 
 class RetrySucceeds(NativeStopBridge):
@@ -259,7 +260,7 @@ class ConfirmationLifecycleTests(unittest.TestCase):
         thread = threading.Thread(target=lambda: holder.update(response=rpc.raw(
             "mhs.safety.reset", session_id=session, deadline_ms=2000)))
         thread.start()
-        self.assertTrue(bridge.reset_enter.wait(1))
+        self.assertTrue(bridge.reset_enter.wait(seconds()))
         second = rpc("mhs.safety.estop", session_id=session, reason="during reset", deadline_ms=1000)
         self.assertEqual(second["status"], "completed")
         if close_before_reassert:

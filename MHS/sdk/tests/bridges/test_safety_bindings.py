@@ -20,6 +20,7 @@ from mhs.bridge.base import BridgeContext
 from mhs.bridge.python import PythonObjectBridge
 from mhs.bridge.serial import FakeSerial, SerialBridge
 from mhs.server import Resource
+from tests.timing import seconds
 
 HEATER = "tests.bridges.support:Heater"
 
@@ -182,7 +183,7 @@ class AsyncSafetyTests(unittest.TestCase):
         worker = threading.Thread(target=run)
         worker.start()
         try:
-            self.assertTrue(native.ramp_started.wait(2.0))
+            self.assertTrue(native.ramp_started.wait(seconds()))
             started = time.monotonic()
             with self.assertRaises(signals.DriverFailed) as caught:
                 bridge.estop("stop now")

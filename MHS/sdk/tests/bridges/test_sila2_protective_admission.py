@@ -9,6 +9,7 @@ from tests.driver.sila2_support import bridge, connect, fixture, until
 from mhs.driver.behaviour import BehaviourRun
 from mhs.driver.check import _Context
 from tests.driver.sila2_support import FIXTURE
+from tests.timing import seconds
 
 
 class ObservedCancellation(threading.Event):
@@ -43,7 +44,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
                 cancel = ObservedCancellation()
                 worker, result, errors = launch(lambda event=cancel: driver.safe_state(BridgeContext(cancel_event=event)))
                 waiters.append((worker, result, errors))
-                self.assertTrue(cancel.observed.wait(1))
+                self.assertTrue(cancel.observed.wait(seconds()))
             self.assertIs(driver._protective, owner)
             self.assertEqual(driver.estop_epoch, epoch)
             self.assertEqual(len(stops(peer)), 1)
@@ -87,7 +88,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         cancel = ObservedCancellation(); epoch = driver.estop_epoch
         waiting, values, failures = launch(lambda: driver.safe_state(BridgeContext(cancel_event=cancel)))
         try:
-            self.assertTrue(cancel.observed.wait(1)); cancel.set(); waiting.join(.2)
+            self.assertTrue(cancel.observed.wait(seconds())); cancel.set(); waiting.join(.2)
             self.assertFalse(waiting.is_alive()); self.assertFalse(failures)
             self.assertFalse(values[0]['achieved'])
             self.assertEqual(driver.estop_epoch, epoch)
@@ -102,7 +103,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         cancel = ObservedCancellation(); epoch = driver.estop_epoch; owner = driver._protective
         waiting, values, failures = launch(lambda: driver.safe_state(BridgeContext(cancel_event=cancel)))
         try:
-            self.assertTrue(cancel.observed.wait(1))
+            self.assertTrue(cancel.observed.wait(seconds()))
             began = time.monotonic(); driver.close()
             self.assertLess(time.monotonic() - began, .1)
             waiting.join(.2)
@@ -129,7 +130,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         cancel = ObservedCancellation()
         waiting, values, failures = launch(lambda: driver.safe_state(BridgeContext(cancel_event=cancel)))
         try:
-            self.assertTrue(cancel.observed.wait(1)); release.set()
+            self.assertTrue(cancel.observed.wait(seconds())); release.set()
             first.join(1); waiting.join(1)
             self.assertFalse(errors); self.assertTrue(result[0]['achieved'])
             self.assertFalse(failures); self.assertFalse(values[0]['achieved'])
@@ -145,7 +146,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         entered, release_normal = peer.block('before:invoke:RunAcquisitionProtocol')
         normal, _, normal_errors = launch(lambda: driver.call(fixture.CAPS['RunAcquisitionProtocol'],
             fixture.EXAMPLES['RunAcquisitionProtocol'], BridgeContext(deadline_ms=25)))
-        self.assertTrue(entered.wait(1)); normal.join(.2); self.assertTrue(normal_errors)
+        self.assertTrue(entered.wait(seconds())); normal.join(.2); self.assertTrue(normal_errors)
         owner = driver._normal
         held, release_stop = peer.block('after:invoke:Stop')
         first, result, errors = launch(driver.safe_state)
@@ -153,7 +154,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         cancel = ObservedCancellation()
         waiting, values, failures = launch(lambda: driver.safe_state(BridgeContext(cancel_event=cancel)))
         try:
-            self.assertTrue(cancel.observed.wait(1)); release_stop.set(); first.join(1); waiting.join(1)
+            self.assertTrue(cancel.observed.wait(seconds())); release_stop.set(); first.join(1); waiting.join(1)
             self.assertFalse(errors); self.assertFalse(failures)
             self.assertFalse(result[0]['achieved']); self.assertFalse(values[0]['achieved'])
             self.assertIs(driver._normal, owner)
@@ -185,7 +186,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         self.assertTrue(driver.safe_state()['achieved'])
         entered, release = peer.block('after:property:DeviceState')
         normal, values, errors = launch(lambda: driver.read('main', ['DeviceState']))
-        self.assertTrue(entered.wait(1)); mark = len(stops(peer))
+        self.assertTrue(entered.wait(seconds())); mark = len(stops(peer))
         # The existing cleanup worker already waits on this condition. A new
         # waiter proves the status call has released the retirement lock.
         with driver._condition: count = len(driver._condition._waiters)
@@ -211,7 +212,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         peer.hook = contrary
         normal, _, errors = launch(lambda: driver.read('main', ['DeviceState']))
         try:
-            self.assertTrue(entered.wait(1)); mark = len(stops(peer))
+            self.assertTrue(entered.wait(seconds())); mark = len(stops(peer))
             start = time.monotonic(); status = driver.safety_status()
             self.assertLess(time.monotonic() - start, .2)
             self.assertFalse(status['safe_state']['achieved'])
@@ -242,7 +243,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         peer, driver = bridge(self); connect(driver); self.assertTrue(driver.safe_state()['achieved'])
         entered, release = peer.block('after:property:DeviceState')
         normal, _, _ = launch(lambda: driver.read('main', ['DeviceState']))
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         with driver._condition: count = len(driver._condition._waiters)
         status, results, errors = launch(driver.safety_status)
         try:

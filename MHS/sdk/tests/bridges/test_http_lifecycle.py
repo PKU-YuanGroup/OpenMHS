@@ -14,6 +14,7 @@ from mhs.errors import MHSError
 from tests.bridges.test_http import FakeOT2
 from tests.driver.test_http import FIXTURE, compiled, fixture
 from tests import test_http_artifacts as http_artifact_tests
+from tests.timing import seconds
 
 
 class ProofBoundary:
@@ -92,7 +93,7 @@ class HttpLifecycleTests(unittest.TestCase):
         run, run_done = self.background(lambda: bridge.call(fixture.RUN, {'protocol': 'controlled_protocol'}))
         self.addCleanup(play_release.set)
         self.addCleanup(list_release.set)
-        self.assertTrue(play_entered.wait(1))
+        self.assertTrue(play_entered.wait(seconds()))
         stop, stop_done = self.background(bridge.estop)
         self.assertTrue(list_entered.wait(1))
         self.assertEqual(peer.runs['run-1']['status'], 'stopped')
@@ -127,7 +128,7 @@ class HttpLifecycleTests(unittest.TestCase):
         peer, driver, _, _, client, device = control.make(options={'auto_complete': False})
         running = control.run_protocol(client, device, deadline_ms=20)
         self.assertIn(running['status'], ('accepted', 'running'))
-        self.assertTrue(peer.started.wait(1))
+        self.assertTrue(peer.started.wait(seconds()))
         receipt = client.cancel(running['operation_id'], deadline_ms=1000)
         self.assertEqual(receipt['status'], 'cancelled', receipt)
         self.assertEqual(client.get_operation(running['operation_id'])['status'], 'cancelled')
@@ -144,7 +145,7 @@ class HttpLifecycleTests(unittest.TestCase):
         run, done = self.background(lambda: bridge.call(
             fixture.RUN, {'protocol': 'controlled_protocol'}, ctx={'cancel_event': cancelled, 'deadline_ms': 2000}))
         self.addCleanup(release.set)
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         started = time.monotonic()
         cancelled.set()
         self.assertTrue(done.wait(.5), run)
@@ -168,7 +169,7 @@ class HttpLifecycleTests(unittest.TestCase):
         run, done = self.background(lambda: bridge.call(
             fixture.RUN, {'protocol': 'controlled_protocol'}, ctx={'cancel_event': cancelled, 'deadline_ms': 2000}))
         self.addCleanup(release.set)
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         cancelled.set()
         self.assertTrue(done.wait(.5))
         self.assertIsInstance(run.get('error'), BridgeOutcomeUnknown)
@@ -242,7 +243,7 @@ class HttpLifecycleTests(unittest.TestCase):
             with self.assertRaises(BridgeOutcomeUnknown):
                 bridge.call(fixture.RUN, {'protocol': 'controlled_protocol'})
         self.addCleanup(release.set)
-        self.assertTrue(entered.wait(1))
+        self.assertTrue(entered.wait(seconds()))
         bridge.close()
         self.assertEqual(bridge.safety_status()['pending_http'], 1)
         self.assertFalse(bridge._close_done.is_set())

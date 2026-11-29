@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from mhs.bridge.ros_transport import WebSocketTransport
+from tests.timing import seconds
 
 
 def fragments(value, *, ident="0", size=100, raw=None):
@@ -261,7 +262,7 @@ class RosFragmentTests(unittest.TestCase):
         worker = threading.Thread(target=run)
         worker.start()
         try:
-            self.assertTrue(entered.wait(1))
+            self.assertTrue(entered.wait(seconds()))
             transport.send({"op": "call_service", "service": "/stop"})
             self.assertEqual(peer.sent, [{"op": "call_service", "service": "/stop"}])
             with self.assertRaises(TimeoutError):

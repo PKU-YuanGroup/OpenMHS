@@ -23,6 +23,7 @@ from mhs.schema.store import default_store
 from mhs.server import MHSServer
 from tests.driver.test_http import FIXTURE,fixture
 from tests.bridges.test_http import FakeOT2
+from tests.timing import seconds
 
 
 class HttpStockTests(unittest.TestCase):
@@ -90,7 +91,7 @@ class HttpStockTests(unittest.TestCase):
     def test_stock_full_active_pause_resume_cancel(self):
         peer,driver,store,server,client,device=self.make(options={'auto_complete':False})
         running=self.run_protocol(client,device,deadline_ms=20)
-        self.assertIn(running['status'],('running','accepted'));self.assertTrue(peer.started.wait(1))
+        self.assertIn(running['status'],('running','accepted'));self.assertTrue(peer.started.wait(seconds()))
         paused=client.invoke(fixture.PAUSE,{},device_id=device)
         self.assertEqual(paused['status'],'completed',paused);self.assertEqual(paused['output']['status'],'paused')
         denied=client.invoke(fixture.RESUME,{},device_id=device);self.assertEqual(denied['status'],'rejected')
@@ -200,7 +201,7 @@ class HttpStockTests(unittest.TestCase):
         worker=threading.Thread(target=logs,daemon=True)
         try:
             with patch.object(ArtifactPublisher,'publish',block):
-                worker.start();self.assertTrue(entered.wait(1))
+                worker.start();self.assertTrue(entered.wait(seconds()))
                 other=MHSClient(server);other.hello();start=time.monotonic()
                 cancelled=other.invoke(fixture.CANCEL,{},device_id=device,session_id=sid,deadline_ms=200)
                 self.assertEqual(cancelled['status'],'completed',cancelled)

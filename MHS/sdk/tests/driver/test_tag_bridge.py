@@ -27,6 +27,7 @@ from mhs.driver.tag_check import address_findings, check_tag_surface
 from mhs.driver.tag_config import compile_tags, decode, encode, plain
 from mhs.testing import Recorder, log_of
 from tests.driver import support
+from tests.timing import seconds
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 MODBUS, EPICS, ALPACA = (FIXTURES / name for name in ("tag_modbus", "tag_epics", "tag_alpaca"))
@@ -484,7 +485,7 @@ class BridgeTests(unittest.TestCase):
 
         first = threading.Thread(target=write)
         first.start()
-        self.assertTrue(native.entered.wait(5))
+        self.assertTrue(native.entered.wait(seconds()))
         second = threading.Thread(target=queued)
         second.start()
         time.sleep(0.05)

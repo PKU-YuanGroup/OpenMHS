@@ -15,6 +15,7 @@ from mhs.bridge.ros import RosBridge, RecordingRosTransport, WebSocketTransport
 from mhs.bridge.transcript import TranscriptDivergence
 from mhs.server import Resource
 from tests.bridges import support
+from tests.timing import seconds
 
 CAP = "x-cap.test.move.v1"
 STOP = "x-cap.test.stop.v1"
@@ -394,7 +395,7 @@ class RosBridgeTests(unittest.TestCase):
         worker = threading.Thread(target=read)
         worker.start()
         try:
-            self.assertTrue(preparing.wait(1))
+            self.assertTrue(preparing.wait(seconds()))
             transport.feed({"op": "publish", "topic": "/state", "msg": {"value": 999}})
             self.assertTrue(consumed_old.wait(1))
         finally:
@@ -425,7 +426,7 @@ class RosBridgeTests(unittest.TestCase):
                 errors.append(exc)
         worker = threading.Thread(target=move)
         worker.start()
-        self.assertTrue(connecting.wait(1))
+        self.assertTrue(connecting.wait(seconds()))
         with self.assertRaises(signals.DriverFailed):
             bridge.estop()
         release.set()

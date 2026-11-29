@@ -19,6 +19,7 @@ from mhs import signals
 from mhs.bridge.mcp_client import McpClientBridge
 from mhs.bridge.mcp_stdio import OwnedStdioTransport, StdioBudget, StdioFailure, _Request
 from tests.driver.test_mcp_client import compiled, fixture
+from tests.timing import seconds
 
 
 def wait_for(predicate, seconds=2):
@@ -294,7 +295,7 @@ class StdioProtocolTests(OwnedPeerCase):
             return original(value,*args,**kwargs)
         with patch.object(mcp_stdio,'plain',pause):
             one,result=self.spawn(lambda:peer.exchange(wire('large'),lane='normal',timeout_ms=1500))
-            self.assertTrue(entered.wait(1))
+            self.assertTrue(entered.wait(seconds()))
             two,stopped=self.spawn(lambda:peer.exchange(wire('protect','run_control',{'action':'stop'}),lane='protective',timeout_ms=1200))
             try:self.assertTrue(wait_for(lambda:any(e.get('id')=='protect' for e in self.events(directory)),.4))
             finally:release.set();one.join(2);two.join(2)
@@ -464,7 +465,7 @@ class StdioOwnershipTests(OwnedPeerCase):
         def held():entered.set();release.wait(2);return original()
         with patch.object(peer,'_peer_source',held):
             worker,result=self.spawn(lambda:peer.exchange(wire(),lane='normal',timeout_ms=1000))
-            self.assertTrue(entered.wait(1));peer.close();release.set();worker.join(2)
+            self.assertTrue(entered.wait(seconds()));peer.close();release.set();worker.join(2)
         self.assertIsNone(peer.status()['pid']);self.assertTrue(peer.status()['retired'])
 
     def test_start_ack_failure_before_transport_registration_still_retires(self):
@@ -476,7 +477,7 @@ class StdioOwnershipTests(OwnedPeerCase):
         def partial(worker):
             result=start(worker)
             if worker.name=='mhs-mcp-normal':
-                self.assertTrue(entered.wait(1));raise RuntimeError('after actual start before peer registration')
+                self.assertTrue(entered.wait(seconds()));raise RuntimeError('after actual start before peer registration')
             return result
         try:
             with patch.object(peer,'exchange',delayed),patch.object(threading.Thread,'start',partial):

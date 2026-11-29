@@ -29,6 +29,7 @@ from ._support import (
     stub_server,
     wait_until,
 )
+from tests.timing import seconds
 
 
 def _guarded(*interlocks: dict) -> SafetyEnvelope:
@@ -249,7 +250,7 @@ class ResetRaceTests(unittest.TestCase):
     def test_estop_during_bridge_reset_survives_the_reset(self) -> None:
         server, rpc, device, bridge, session, entered = self._slow_reset_server(0.4)
         thread, holder = in_thread(lambda: rpc("mhs.safety.reset", session_id=session, deadline_ms=3000))
-        self.assertTrue(entered.wait(2.0), "the reset never reached bridge.reset()")
+        self.assertTrue(entered.wait(seconds()), "the reset never reached bridge.reset()")
         second = rpc("mhs.safety.estop", session_id=session, reason="second press", deadline_ms=1000)
         self.assertEqual(second["status"], "completed", second)
         self.assertTrue(second["output"]["latched"])
@@ -295,7 +296,7 @@ class ResetRaceTests(unittest.TestCase):
         server, rpc, device, bridge, session, entered = self._slow_reset_server(0.4)
         response = rpc.raw("mhs.safety.reset", session_id=session, deadline_ms=50)
         self.assertEqual(error_code(response), "MHS.OUTCOME.TIMEOUT", response)
-        self.assertTrue(entered.wait(2.0))
+        self.assertTrue(entered.wait(seconds()))
         rpc("mhs.safety.estop", session_id=session, reason="second press", deadline_ms=1000)
         self.assertTrue(wait_until(lambda: self._reset_receipts(server), timeout=3.0),
                         "the timed-out reset never finished")

@@ -14,6 +14,7 @@ from mhs.schema import validate
 from tests.bridges import support as bs
 from tests.driver import support
 from tests.driver.test_families import Pendulums, fake_mujoco_module
+from tests.timing import seconds
 
 
 def native_with_equality():
@@ -280,7 +281,7 @@ class MujocoCheckpointTests(unittest.TestCase):
         worker = threading.Thread(target=run)
         worker.start()
         try:
-            self.assertTrue(entered.wait(1))
+            self.assertTrue(entered.wait(seconds()))
             stop = self.client.rpc("mhs.safety.estop", {**self.ids, "command_id": canonical.ulid(), "reason": "test"})
             self.assertFalse(stop["output"]["safe_state_achieved"], stop)
             reset = self.client.rpc("mhs.safety.reset", {**self.ids, "command_id": canonical.ulid()})

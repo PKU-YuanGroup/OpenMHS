@@ -19,6 +19,7 @@ from mhs.mcp import serve_stdio, projection_tool_name
 from tests.bridges.test_mcp_stdio import OwnedPeerCase, wait_for
 from tests.driver.test_mcp_client import FIXTURE, fixture
 from tests import test_mcp_client_artifacts as prior
+from tests.timing import seconds
 
 
 class StdioStockContractTests(OwnedPeerCase):
@@ -255,7 +256,7 @@ class StdioStockContractTests(OwnedPeerCase):
                 result=original(publisher,*args,**kwargs);entered.set();release.wait(3);return result
             with patch.object(ArtifactPublisher,'publish',hold):
                 worker,result=self.spawn(lambda:self.invoke(client,device,'get_screenshot'))
-                self.assertTrue(entered.wait(2));before=time.monotonic()
+                self.assertTrue(entered.wait(seconds()));before=time.monotonic()
                 try:
                     if action=='stop':self.assertTrue(driver.inner.estop()['safe_state_achieved'])
                     elif action=='close':driver.close()

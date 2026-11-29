@@ -19,6 +19,7 @@ from tests.bridges.support import FakeCartPole
 from tests.bridges.test_gym_async import ACTION as ASYNC_ACTION
 from tests.bridges.test_gym_async import STOPPING, code, make
 from tests.bridges.test_sim_host import bridge as hosted_bridge
+from tests.timing import seconds
 
 STEP = "cap.world.step.v1"
 RESET = "cap.world.reset.v1"
@@ -227,7 +228,7 @@ class DirectCallerTests(unittest.TestCase):
         self.addCleanup(env.release.set)
         self.addCleanup(bridge.close)
         worker, outcome = _run(lambda: bridge.call(STEP, {"ticks": 4, "action": SYNC_ACTION}))
-        self.assertTrue(env.entered.wait(2))
+        self.assertTrue(env.entered.wait(seconds()))
         with self.assertRaises(Exception) as stopping:
             bridge.estop("between ticks")
         # The mutation lock is held by the native step, so this attempt cannot confirm.

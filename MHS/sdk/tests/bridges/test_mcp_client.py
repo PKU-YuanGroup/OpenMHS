@@ -9,6 +9,7 @@ from unittest.mock import patch
 from mhs import signals
 from mhs.bridge.mcp_client import McpClientBridge
 from tests.driver.test_mcp_client import compiled,fixture,ControlledPeer
+from tests.timing import seconds
 
 
 class McpLifecycleTests(unittest.TestCase):
@@ -101,7 +102,7 @@ class McpLifecycleTests(unittest.TestCase):
             peer.before=before;peer.after=after
             one=threading.Thread(target=normal);two=threading.Thread(target=lambda:results.append(bridge.estop()))
             try:
-                one.start();self.assertTrue(entered.wait(1));two.start();self.assertTrue(observed.wait(1))
+                one.start();self.assertTrue(entered.wait(seconds()));two.start();self.assertTrue(observed.wait(seconds()))
                 release.set();self.assertTrue(normal_done.wait(1));self.assertEqual(peer.trigger_status,'RUN')
                 deliver.set();one.join(1);two.join(1)
                 self.assertFalse(two.is_alive());self.assertTrue(results[0]['safe_state_achieved'],results)
@@ -148,7 +149,7 @@ class McpLifecycleTests(unittest.TestCase):
             except Exception as exc:errors.append(exc)
         worker=threading.Thread(target=invoke)
         try:
-            worker.start();self.assertTrue(entered.wait(1));cancel.set();worker.join(1)
+            worker.start();self.assertTrue(entered.wait(seconds()));cancel.set();worker.join(1)
             self.assertFalse(worker.is_alive());self.assertIsInstance(errors[0],signals.OutcomeUnknown)
             self.assertEqual(len(bridge._pending),1)
             self.assertFalse(bridge.safety_status()['safe_state']['achieved'])
@@ -181,7 +182,7 @@ class McpLifecycleTests(unittest.TestCase):
         try:
             with patch.object(threading.Thread,'start',partial):
                 with self.assertRaises(signals.OutcomeUnknown):self.call(bridge)
-            self.assertTrue(entered.wait(1));bridge.close();self.assertEqual(peer.close_calls,0)
+            self.assertTrue(entered.wait(seconds()));bridge.close();self.assertEqual(peer.close_calls,0)
             release.set();self.assertTrue(bridge._close_done.wait(1));self.assertEqual(peer.close_calls,1)
         finally:release.set();self.wait_retired(bridge)
         bridge,peer=self.make()
@@ -211,7 +212,7 @@ class McpLifecycleTests(unittest.TestCase):
         one=threading.Thread(target=lambda:results.append(('old',bridge.estop())))
         two=threading.Thread(target=lambda:results.append(('new',bridge.estop())))
         try:
-            one.start();self.assertTrue(entered.wait(1));two.start()
+            one.start();self.assertTrue(entered.wait(seconds()));two.start()
             until=time.monotonic()+1
             while bridge.estop_epoch<2 and time.monotonic()<until:time.sleep(.001)
             self.assertEqual(bridge.estop_epoch,2);release.set();one.join(1);two.join(1)

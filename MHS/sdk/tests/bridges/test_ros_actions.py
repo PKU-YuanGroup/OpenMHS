@@ -16,6 +16,7 @@ from mhs.bridge.ros import RecordingRosTransport, RosBridge
 from mhs.driver import Action, Field, RosDriver, close_server
 from mhs.errors import MHSError
 from tests.driver import support
+from tests.timing import seconds
 
 CAP = "x-cap.test.goal.v1"
 READ = "x-cap.test.observe.v1"
@@ -357,7 +358,7 @@ class RosActionTests(unittest.TestCase):
         with patch.object(bridge, "_acquire_transaction", side_effect=observed_acquire):
             write_thread, write_outcome = self.worker(lambda: bridge.write("main", {"setting": 3},
                                                      BridgeContext(command_id="queued-write")))
-            self.assertTrue(write_waiting.wait(1))
+            self.assertTrue(write_waiting.wait(seconds()))
             goal = next(msg for msg in transport.sent if is_goal(msg))
             transport.feed({**result("ros2-native", ident(goal)), "status": 0})
             action_thread.join(1)
@@ -469,7 +470,7 @@ class RosActionTests(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join, 1)
         self.addCleanup(release.set)
-        self.assertTrue(preparing.wait(1))
+        self.assertTrue(preparing.wait(seconds()))
         self.assertFalse(bridge.estop()["safe_state_achieved"])
         release.set()
         thread.join(1)

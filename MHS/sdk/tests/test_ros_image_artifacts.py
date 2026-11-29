@@ -22,6 +22,7 @@ from mhs.evidence import verify_bundle
 from mhs.mcp import MAX_FRAME_BYTES, MCPPolicy, MCPProjection
 from mhs.schema.store import default_store
 from tests.bridges.test_ros_images import RAW, COMPRESSED, Image, compressed_message, png_rows, raw_message
+from tests.timing import seconds
 
 CAP = "cap.sensing.image.v1"
 
@@ -553,7 +554,7 @@ class RosImageArtifactTests(unittest.TestCase):
         worker = threading.Thread(target=capture)
         try:
             with patch.object(server, "_notify", side_effect=notify), self.assertLogs("mhs.server", level="ERROR"):
-                worker.start(); self.assertTrue(entered.wait(1))
+                worker.start(); self.assertTrue(entered.wait(seconds()))
                 other = MHSClient(InProcessTransport(server)); other.hello()
                 replay = other.invoke(CAP, {}, device_id=device, session_id=sid, command_id=key)
                 self.assertEqual(replay["status"], "completed")
@@ -812,7 +813,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 workers = [threading.Thread(target=capture), threading.Thread(target=stop)]
                 try:
                     with patch.object(server, "_record_receipt", side_effect=record):
-                        workers[0].start(); self.assertTrue(entered.wait(1))
+                        workers[0].start(); self.assertTrue(entered.wait(seconds()))
                         workers[1].start()
                         self.assertTrue(sent.wait(1), "native /stop dispatch waited for artifact storage")
                         self.assertTrue(finished.wait(1), "empty publisher cleanup delayed stop completion")

@@ -14,6 +14,7 @@ from mhs.bridge.base import BridgeContext
 from mhs.bridge.pymmcore_camera import CameraFactory, PymmcoreCameraBridge
 from tests.bridges.pymmcore_fixture import CameraCore, CameraManager, CameraScenario
 from tests.bridges import test_pymmcore_camera as camera_tests
+from tests.timing import seconds
 
 
 class ObservedCore(CameraCore):
@@ -86,7 +87,7 @@ class CameraStopFreshnessTests(unittest.TestCase):
                 raise OSError("selected manager catches its final adapter stop failure")
         scenario.hooks.update(roi_after_running=hold_observation, stop=swallow_final_stop)
         caller, result = self.worker(lambda: self.capture(bridge, store, deadline_ms=30))
-        self.assertTrue(started.wait(1))
+        self.assertTrue(started.wait(seconds()))
         self.assertTrue(observed.wait(1))
         self.joined(caller)
         self.assertIn("error", result)

@@ -20,6 +20,7 @@ from mhs.testing.pylabrobot import (FakeDeck, FakeLiquidHandler, FakePlate, Fake
                                     TooLittleLiquidError, TooLittleVolumeError, well_names)
 
 from . import gate_support as gs
+from tests.timing import seconds
 
 TRANSFER, MIX, VOLUMES = "x-cap.acme.transfer.v1", "x-cap.acme.mix.v1", "x-cap.acme.tracked_volumes.v1"
 FIDELITY = {"engine": "custom:plr-test", "fidelity_level": "F0",
@@ -314,7 +315,7 @@ class PlrRuntimeTests(unittest.TestCase):
         worker = threading.Thread(target=lambda: outcome.setdefault("receipt", served.transfer(*args, **kwargs)),
                                   daemon=True)
         worker.start()
-        self.assertTrue(_GatedHandler.entered.wait(5))
+        self.assertTrue(_GatedHandler.entered.wait(seconds()))
         return worker, outcome
 
     def names(self, served: Served) -> list[str]:
@@ -512,7 +513,7 @@ class PlrRuntimeTests(unittest.TestCase):
         worker = threading.Thread(target=lambda: outcome.setdefault("receipt", served.invoke(MIX, payload)),
                                   daemon=True)
         worker.start()
-        self.assertTrue(_GatedHandler.entered.wait(5))
+        self.assertTrue(_GatedHandler.entered.wait(seconds()))
         self.estop(served)
         worker.join(5)
         _GatedHandler.release.set()

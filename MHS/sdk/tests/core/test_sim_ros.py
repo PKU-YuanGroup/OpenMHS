@@ -51,6 +51,7 @@ from mhs.simenv import (
 )
 from tests.core.test_sim_lock import COMMIT, DIGEST, REPO
 from tests.core.test_simenv import _Case, _Runner, _command, _envs, _has
+from tests.timing import seconds
 
 PILOT = REPO / "MHS" / "drivers" / "robots" / "robotis-git__turtlebot3_simulations"
 THERMOSTAT = REPO / "MHS" / "sdk" / "examples" / "thermostat"
@@ -1184,7 +1185,7 @@ class RecordTests(_Case):
             with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
                  patch("mhs.simenv.start_process", runner):
                 first.start()
-                self.assertTrue(runner.gate_entered.wait(30), "the first build did not reach the gate within 30s")
+                self.assertTrue(runner.gate_entered.wait(seconds()), "the first build did not reach the gate within 30s")
                 before = _signatures(self.home)
                 calls = len(runner.calls)
                 second.start()
