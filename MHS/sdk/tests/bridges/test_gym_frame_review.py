@@ -2226,10 +2226,10 @@ class RoundNineteenReviewTests(unittest.TestCase):
 
         bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
         bridge.call(RESET, {})
-        fields = bridge._frame_fields()
-        direct = module._Direct(bridge._plan())
-        encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
-        return module, fields, direct, encoded
+        plan = bridge._plan()
+        direct = module._Direct()
+        encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct, plan.kind)
+        return module, plan, direct, encoded
 
     def test_an_array_a_later_key_replaced_is_not_looked_for(self) -> None:
         try:
@@ -2241,7 +2241,7 @@ class RoundNineteenReviewTests(unittest.TestCase):
         space = Dict({"cam": frame_box((4, 4))})
         space.spaces[1] = Box(low=0, high=200, shape=(4, 4), dtype="uint8")
         space.spaces["1"] = Discrete(2)
-        module, fields, direct, encoded = self._encoded(space, {"cam": camera, 1: other, "1": 1})
+        module, plan, direct, encoded = self._encoded(space, {"cam": camera, 1: other, "1": 1})
         self.assertEqual(direct.made, 2)        # the camera, and the array under key 1 beside it
         self.assertEqual(direct.live, 1)        # ... which the key "1" replaced: it is gone, bytes and count
         self.assertEqual(encoded["1"], {"index": 1})
@@ -2254,7 +2254,7 @@ class RoundNineteenReviewTests(unittest.TestCase):
 
         module._rows = counted
         self.addCleanup(setattr, module, "_rows", original)
-        settled = module._settle(encoded, fields, direct)
+        settled = module._settle(encoded, plan, direct)
         self.assertEqual(settled["cam"]["frame"]["digest"], digest_of(camera.tobytes()))
         self.assertEqual(rows, [])              # the camera was settled at its field; nothing was searched for
 
@@ -2271,12 +2271,12 @@ class RoundNineteenReviewTests(unittest.TestCase):
             "b": Dict({"mask": Box(low=0, high=200, shape=(4, 4), dtype="uint8")}),
         })
         value = {"a": {"cam": camera}, "w": tuple(0 for _ in range(50)), "b": {"mask": other}}
-        module, fields, direct, encoded = self._encoded(space, value)
+        module, plan, direct, encoded = self._encoded(space, value)
         self.assertEqual((direct.made, direct.live), (2, 2))    # "mask" is at a position of the camera's kind
         self.assertIn(id(encoded), direct.holds)
         self.assertIn(id(encoded["b"]), direct.holds)           # the mapping that holds the other array
         self.assertNotIn(id(encoded["w"]), direct.holds)        # the wide part holds none
-        settled = module._settle(encoded, fields, direct)
+        settled = module._settle(encoded, plan, direct)
         self.assertEqual(settled["a"]["cam"]["frame"]["digest"], digest_of(camera.tobytes()))
         self.assertEqual(settled["b"], {"mask": {"values": other.tolist()}})
         self.assertEqual(direct.live, 0)
@@ -2330,9 +2330,9 @@ class RoundTwentyReviewTests(unittest.TestCase):
                 expected = parent.call(RESET, {})["observation"]
                 bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
                 bridge.call(RESET, {})
-                fields = bridge._frame_fields()
-                direct = module._Direct(bridge._plan())
-                encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
+                direct = module._Direct()
+                encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct,
+                                                   bridge._plan().kind)
                 self.assertEqual((direct.made, direct.live), (1, 1))        # the camera and nothing else
                 self.assertEqual(direct.holds, {id(encoded)})
                 self.assertEqual(encoded["items"][1:], expected["items"][1:])   # main's nodes already
@@ -2343,11 +2343,26 @@ class RoundTwentyReviewTests(unittest.TestCase):
     def test_the_kind_of_a_position_leaves_out_names_and_keeps_tuple_indexes(self) -> None:
         import mhs.bridge.gymnasium as module
 
-        self.assertEqual(module._place(()), ())
-        self.assertEqual(module._place((("key", "cam"),)), ("key",))
-        self.assertEqual(module._place((("index", 2), ("key", "top"))), (2, "key"))
-        self.assertNotEqual(module._place((("index", 0),)), module._place((("index", 1),)))
-        self.assertEqual(module._place((("key", "a"), ("key", "x"))), module._place((("key", "b"), ("key", "y"))))
+        def field(path: tuple, shape: tuple) -> Any:
+            return module._FrameField("observation", path, shape, True)
+
+        plan = module._Plan([
+            field((("key", "a"), ("key", "x")), (4, 4)),
+            field((("key", "b"), ("key", "y")), (2, 8)),
+            field((("index", 2), ("key", "top")), (4, 4)),
+        ])
+        root = plan.kind
+        self.assertEqual(root.shapes, frozenset())
+        self.assertEqual(root.key.key.shapes, {(4, 4), (2, 8)})      # any key, then any key: both cameras' shapes
+        self.assertIsNone(root.key.key.key)
+        self.assertEqual(root.indexes, (2,))                         # only item 2 of a root Tuple leads on
+        self.assertEqual(root.kinds[0].key.shapes, {(4, 4)})
+        self.assertEqual(root.kinds[0].indexes, ())
+        # ... and by exact names for settling
+        self.assertEqual(sorted(plan.named.keys), ["a", "b"])
+        self.assertIs(plan.named.keys["a"].keys["x"], plan.fields[0])
+        self.assertEqual(plan.named.indexes, (2,))
+        self.assertIs(plan.named.nodes[0].keys["top"], plan.fields[2])
 
 
 class RoundTwentyOneReviewTests(unittest.TestCase):
@@ -2377,9 +2392,9 @@ class RoundTwentyOneReviewTests(unittest.TestCase):
                 calls = {"with": 0, "without": 0}
 
                 class Counting(GymnasiumBridge):
-                    def _observation_json(self, value: Any, space: Any, direct: Any = None, place: Any = ()) -> Any:
+                    def _observation_json(self, value: Any, space: Any, direct: Any = None, where: Any = None) -> Any:
                         calls["with" if direct is not None else "without"] += 1
-                        return super()._observation_json(value, space, direct, place)
+                        return super()._observation_json(value, space, direct, where)
 
                 bridge = Counting(env=FrameEnv(space, [value]), frame_min_samples=1)
                 self.addCleanup(bridge.close)
@@ -2611,11 +2626,11 @@ class RoundTwentyFourReviewTests(unittest.TestCase):
         bridge.call(RESET, {})
         self.assertEqual(len(bridge._frame_fields()), declared)
         plan = bridge._plan()
-        self.assertIs(bridge._plan(), plan)                 # made once for the frozen fields
-        direct = module._Direct(plan)
+        self.assertIs(bridge._plan(), plan)                 # made once, when the fields were frozen
+        direct = module._Direct()
         tracemalloc.start()
         try:
-            encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
+            encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct, plan.kind)
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
@@ -2644,6 +2659,108 @@ class RoundTwentyFourReviewTests(unittest.TestCase):
         fields = bridge._frame_fields()
         self.assertEqual(len(fields), count)
         self.assertEqual(bridge.observation_json(), module.descriptorize(expected, fields))
+
+
+class RoundTwentyFiveReviewTests(unittest.TestCase):
+    """The plan exists when the fields are frozen, and settling keeps nothing per field."""
+
+    def test_the_first_publication_builds_nothing_for_the_declared_fields(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import tracemalloc
+
+        declared = 20000
+        space = Tuple(tuple(Box(0, 255, (1, 1), "uint8") for _ in range(declared)))
+        pixel = numpy.full((1, 1), 9, "uint8")
+        bridge = bridge_for(self, FrameEnv(space, [(pixel,)]), frame_min_samples=1)
+        bridge.call(RESET, {})
+        plan = bridge._frame_plan
+        self.assertIsNotNone(plan)                          # made by discovery, before any publication
+        tracemalloc.start()
+        try:
+            published = bridge.observation_json()           # the first one
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertIs(bridge._plan(), plan)
+        self.assertEqual(len(published["items"]), 1)
+        self.assertLess(peak, 16 * 1024)
+
+    def test_settling_a_complete_tuple_of_cameras_keeps_nothing_beside_the_result(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import tracemalloc
+
+        import mhs.bridge.gymnasium as module
+
+        count = 5000
+        space = Tuple(tuple(Box(0, 255, (1, 1), "uint8") for _ in range(count)))
+        value = tuple(numpy.full((1, 1), index % 251, "uint8") for index in range(count))
+        bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
+        bridge.call(RESET, {})
+        plan = bridge._plan()
+        direct = module._Direct()
+        encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct, plan.kind)
+        self.assertEqual(direct.live, count)
+        tracemalloc.start()
+        try:
+            before = tracemalloc.get_traced_memory()[0]
+            settled = module._settle(encoded, plan, direct)
+            current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(direct.live, 0)
+        self.assertEqual(settled["items"][7]["frame"]["digest"], digest_of(bytes([7])))
+        # What settling allocates is the descriptors that stay in the document: nothing else is alive when it
+        # returns beyond them, and at no moment was there more than a page above that.
+        self.assertLess(peak - (current - before), 8 * 1024)
+        self.assertEqual(direct.holds, {id(encoded)})
+
+    def test_a_position_can_be_a_frame_field_and_lead_to_deeper_ones(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        import mhs.bridge.gymnasium as module
+
+        class _Key:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def __hash__(self) -> int:
+                return id(self) >> 4
+
+            def __eq__(self, other: Any) -> bool:
+                return other is self
+
+            def __str__(self) -> str:
+                return self.name
+
+        # Two native keys spelled "cam": one declares a camera, the other a mapping with a camera in it.
+        flat, nested = _Key("cam"), _Key("cam")
+        space = Dict({"placeholder": Discrete(2)})
+        space.spaces.clear()
+        space.spaces[flat] = frame_box((4, 4))
+        space.spaces[nested] = Dict({"top": frame_box((2, 8))})
+        top = numpy.arange(16, dtype="uint8").reshape(2, 8)
+        value = {nested: {"top": top}}                      # the observation holds only the mapping
+        parent = _parent_bridge_class()(env=FrameEnv(space, [value]))
+        self.addCleanup(parent.close)
+        plain = parent.call(RESET, {})["observation"]
+        bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
+        bridge.call(RESET, {})
+        fields = bridge._frame_fields()
+        self.assertEqual(sorted(field.name for field in fields), ["observation.cam", "observation.cam.top"])
+        named = bridge._plan().named.keys["cam"]
+        self.assertIsNotNone(named.field)                   # the camera declared at "cam" itself
+        self.assertIn("top", named.keys)                    # ... and the one below it
+        published = bridge.observation_json()
+        self.assertEqual(published, module.descriptorize(plain, fields))
+        self.assertEqual(published["cam"]["top"]["frame"]["digest"], digest_of(top.tobytes()))
 
 
 class MultiBinary:
@@ -2759,13 +2876,13 @@ class RoundEighteenReviewTests(unittest.TestCase):
         value["mask"] = other
         bridge = bridge_for(self, FrameEnv(Dict(spaces), [value]), frame_min_samples=1)
         bridge.call(RESET, {})
-        fields = bridge._frame_fields()
-        direct = module._Direct(bridge._plan())
-        encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct)
+        plan = bridge._plan()
+        direct = module._Direct()
+        encoded = bridge._observation_json(bridge._last_observation, bridge.observation_space, direct, plan.kind)
         self.assertEqual(direct.live, 2)
         tracemalloc.start()
         try:
-            settled = module._settle(encoded, fields, direct)
+            settled = module._settle(encoded, plan, direct)
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
