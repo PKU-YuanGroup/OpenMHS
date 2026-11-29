@@ -1529,7 +1529,10 @@ class MCPProjection:
         last_n = min(last_n, EVIDENCE_MAX_N)
         command_id = arguments.get("command_id")
         bundle = self.client.export_evidence()
-        verify = self.client.verify_evidence(bundle)
+        from .evidence import verify_bundle
+
+        verify = verify_bundle(bundle).to_dict()
+        verify["verified_by"] = "client"
         receipts = [item for item in (bundle or {}).get("receipts") or [] if isinstance(item, Mapping)]
         if isinstance(command_id, str) and command_id:
             selected = [item for item in receipts if item.get("command_id") == command_id][-EVIDENCE_MAX_N:]
