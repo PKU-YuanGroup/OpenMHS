@@ -1501,6 +1501,123 @@ class ParentEndpointTests(unittest.TestCase):
             self.assertIn("does not recompute", restored["error"]["message"])
 
 
+class RoundEightReviewTests(unittest.TestCase):
+    """The four ways round 8's transform could differ from the main branch's publication."""
+
+    def test_each_context_has_one_encoding_of_a_frame(self) -> None:
+        rows = grid((4, 4), fill=3)
+
+        # A Dict field NAMED "values" that returns a bare list: main publishes {"values": rows}, which is
+        # not a frame node (the field's node would be {"values": {"values": rows}}).
+        def bare() -> FrameEnv:
+            return FrameEnv(Dict({"values": frame_box((4, 4))}), [copy.deepcopy(rows)])
+
+        parent, current = _bridges(self, bare, checkpoint=None)
+        current._frame_min_samples = 1
+        expected = parent.call(RESET, {})["observation"]
+        bridge = bridge_for(self, bare(), frame_min_samples=1)
+        self.assertTrue(bridge.serves_frames())
+        self.assertEqual(bridge.call(RESET, {})["observation"], expected)
+        self.assertEqual(expected, {"values": rows})
+
+        # A copy in info that is a {"values": rows} mapping: main's jsonable publishes a valid copy of a
+        # top-level frame as the bare rows, so this mapping is not a frame there.
+        class _InfoEnv(FrameEnv):
+            def reset(self, seed: Any = None, options: Any = None):
+                observation, _info = super().reset(seed, options)
+                return observation, {"final_observation": {"values": copy.deepcopy(rows)},
+                                     "terminal_observation": copy.deepcopy(rows)}
+
+        bridge = bridge_for(self, _InfoEnv(frame_box((4, 4)), [copy.deepcopy(rows)]), frame_min_samples=1)
+        out = bridge.call(RESET, {})
+        self.assertEqual(set(out["observation"]), {"frame"})
+        info = bridge.read("world")["info"]
+        self.assertEqual(info["final_observation"], {"values": rows})          # left as main publishes it
+        self.assertEqual(info["terminal_observation"], out["observation"])     # the bare rows are a frame
+
+    def test_the_shortcut_is_taken_only_at_the_frozen_path_and_for_an_exact_array(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover - the SDK itself does not need numpy
+            self.skipTest("numpy is not installed")
+        box = frame_box((4, 4))
+        space = Dict({"cam": box})
+        first = numpy.full((4, 4), 3, "uint8")
+        moved = numpy.full((4, 4), 5, "uint8")
+        env = FrameEnv(space, [{"cam": first}, {"new": moved}, {"new": moved}])
+        bridge = bridge_for(self, env, frame_min_samples=1)
+        self.assertEqual(bridge.call(RESET, {})["observation"]["cam"]["frame"]["digest"], digest_of(first.tobytes()))
+        # The backend moves the same Box object to another key after the classification froze "cam".
+        del space.spaces["cam"]
+        space.spaces["new"] = box
+        stepped = bridge.call(STEP, {"ticks": 1, "action": {"index": 0}})["observation"]
+        self.assertEqual(stepped, {"new": {"values": moved.tolist()}})              # main's publication
+
+        class ndarray(numpy.ndarray):  # noqa: N801 - a subclass that only carries the name
+            def tolist(self):  # type: ignore[override]
+                return [[3] * 4 for _ in range(4)]
+
+        ndarray.__module__ = "numpy"
+        impostor = numpy.full((4, 4), 9, "uint8").view(ndarray)
+        bridge = bridge_for(self, FrameEnv(frame_box((4, 4)), [impostor]), frame_min_samples=1)
+        digest = bridge.call(RESET, {})["observation"]["frame"]["digest"]
+        self.assertEqual(digest, digest_of(bytes([3]) * 16))    # what main's encoder publishes (tolist), not the buffer
+
+    def test_render_returns_the_frame_the_world_document_names(self) -> None:
+        try:
+            import numpy
+        except ImportError:  # pragma: no cover
+            self.skipTest("numpy is not installed")
+        # Two native keys with one served name: main publishes the later one under "1".
+        space = Dict({1: frame_box((4, 4)), "1": Box(0, 200, (4, 4), "uint8")})
+        threes, nines = numpy.full((4, 4), 3, "uint8"), numpy.full((4, 4), 9, "uint8")
+        env = FrameEnv(space, [{1: threes, "1": nines}], render_mode="rgb_array")
+        driver, server, client, device = serve(env, samples=1)
+        self.addCleanup(close_server, server)
+        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+        world = client.read("world", device_id=device)["state"]["observation"]
+        digest = world["1"]["frame"]["digest"]
+        self.assertEqual(digest, digest_of(nines.tobytes()))
+        receipt = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        blob = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
+        self.assertTrue(png_matches(blob, nines.tobytes(), (4, 4)))     # the frame the descriptor names
+        self.assertFalse(png_matches(blob, threes.tobytes(), (4, 4)))
+
+    def test_a_space_that_cannot_be_read_yet_opens_as_on_the_main_branch(self) -> None:
+        class _LateSpace:
+            """An environment whose observation space exists only after its first reset."""
+
+            render_mode = None
+
+            def __init__(self) -> None:
+                self.action_space = Discrete(2)
+                self._space = Discrete(3)
+                self._ready = False
+
+            @property
+            def observation_space(self) -> Any:
+                if not self._ready:
+                    raise RuntimeError("the space is built by the first reset")
+                return self._space
+
+            def reset(self, seed: Any = None, options: Any = None):
+                self._ready = True
+                return 1, {}
+
+            def step(self, action: Any):
+                return 2, 0.0, False, False, {}
+
+            def close(self) -> None:
+                pass
+
+        parent, current = _bridges(self, _LateSpace, checkpoint=None)
+        self.assertEqual(_outcome(lambda: current.call(RESET, {})), _outcome(lambda: parent.call(RESET, {})))
+        self.assertEqual(_outcome(lambda: current.call(STEP, {"ticks": 1, "action": {"index": 0}})),
+                         _outcome(lambda: parent.call(STEP, {"ticks": 1, "action": {"index": 0}})))
+        self.assertFalse(current.serves_frames())
+
+
 class RenderBindingTests(unittest.TestCase):
     def test_only_this_bridges_frame_render_is_recognised(self) -> None:
         frame = {

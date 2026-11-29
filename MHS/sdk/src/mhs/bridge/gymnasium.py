@@ -675,27 +675,31 @@ def _values_bytes(values: Any, shape: tuple[int, ...]) -> bytes | None:
     return bytes(buffer)
 
 
-def _node_frame_bytes(node: Any, shape: tuple[int, ...]) -> bytes | None:
+def _node_frame_bytes(node: Any, shape: tuple[int, ...], *, info: bool = False) -> bytes | None:
     """Bytes of one encoded node, or None when the node is not a well-formed frame.
 
-    Main's observation encoder publishes ``{"values": nested lists}``. Main's
-    ``jsonable`` info publishes the nested lists themselves. Both use the same
-    leaf rule. Any other node is left untouched.
+    Each context has one encoding of a frame. Main's observation encoder
+    publishes ``{"values": nested lists}``; main's ``jsonable`` publishes an
+    observation copy in ``info`` as the nested lists themselves. The other
+    form in either context is not what main publishes for a frame there (a
+    bare list under a Dict key named ``values``, a ``{"values": ...}`` mapping
+    as a copy), so it is left untouched like any other node.
     """
 
+    if info:
+        return _values_bytes(node, shape) if type(node) is list else None
     if isinstance(node, Mapping) and set(node) == {"values"}:
         return _values_bytes(node.get("values"), shape)
-    if type(node) is list:
-        return _values_bytes(node, shape)
     return None
 
 
-def _child_at(node: Any, kind: str, ident: Any) -> tuple[Any, Any] | None:
+def _child_at(node: Any, kind: str, ident: Any, *, info: bool = False) -> tuple[Any, Any] | None:
     """``(container, child)`` for one path step, or None when the step does not apply.
 
-    A key step reads ``str(key)`` from a mapping. An index step reads a list,
-    which is how ``jsonable`` publishes a Tuple, or ``{"items": [...]}``, which
-    is how the observation encoder publishes one.
+    A key step reads ``str(key)`` from a mapping. An index step reads what the
+    context publishes for a Tuple: ``{"items": [...]}`` from the observation
+    encoder, a list from ``jsonable`` in ``info``. The other form is not a
+    Tuple in that context.
     """
 
     if kind == "key":
@@ -708,10 +712,10 @@ def _child_at(node: Any, kind: str, ident: Any) -> tuple[Any, Any] | None:
     if kind == "index":
         if type(ident) is not int or isinstance(ident, bool) or ident < 0:
             return None
-        if type(node) is list:
-            if ident >= len(node):
-                return None
-            return node, node[ident]
+        if info:
+            if type(node) is list and ident < len(node):
+                return node, node[ident]
+            return None
         if isinstance(node, Mapping) and type(node.get("items")) is list:
             items = node["items"]
             if ident >= len(items):
@@ -720,10 +724,10 @@ def _child_at(node: Any, kind: str, ident: Any) -> tuple[Any, Any] | None:
     return None
 
 
-def _node_at(node: Any, path: tuple) -> Any:
+def _node_at(node: Any, path: tuple, *, info: bool = False) -> Any:
     current = node
     for kind, ident in path:
-        found = _child_at(current, kind, ident)
+        found = _child_at(current, kind, ident, info=info)
         if found is None:
             return None
         current = found[1]
@@ -731,10 +735,12 @@ def _node_at(node: Any, path: tuple) -> Any:
 
 
 def _native_at(value: Any, path: tuple) -> Any:
-    """The native value at a frame path, or None when a step does not apply.
+    """The native value main's encoder publishes at a frame path, or None when that cannot be told.
 
-    A key step reads the native key, then ``str(key)``. An index step reads a
-    list or a tuple. Strings and bytes are not indexed.
+    A key step takes the one native key whose ``str`` is the served name; two
+    native keys with one served name (``1`` and ``"1"``) are None, because the
+    encoder publishes only the last of them. An index step reads a list or a
+    tuple. Strings and bytes are not indexed.
     """
 
     current = value
@@ -742,12 +748,11 @@ def _native_at(value: Any, path: tuple) -> Any:
         if kind == "key":
             if not isinstance(current, Mapping):
                 return None
-            if ident in current:
-                current = current[ident]
-            elif str(ident) in current and str(ident) != ident:
-                current = current[str(ident)]
-            else:
+            wanted = str(ident)
+            matches = [key for key in current if str(key) == wanted]
+            if len(matches) != 1:
                 return None
+            current = current[matches[0]]
         elif kind == "index":
             if (isinstance(current, (str, bytes, bytearray))
                     or not isinstance(current, (list, tuple))):
@@ -760,20 +765,20 @@ def _native_at(value: Any, path: tuple) -> Any:
     return current
 
 
-def _replace_frame(node: Any, path: tuple, shape: tuple[int, ...]) -> Any:
+def _replace_frame(node: Any, path: tuple, shape: tuple[int, ...], *, info: bool = False) -> Any:
     """Copy-on-write replacement of one well-formed frame. An unchanged node is the same object."""
 
     if not path:
-        raw = _node_frame_bytes(node, shape)
+        raw = _node_frame_bytes(node, shape, info=info)
         if raw is None:
             return node
         return frame_descriptor(raw, shape)
     kind, ident = path[0]
-    found = _child_at(node, kind, ident)
+    found = _child_at(node, kind, ident, info=info)
     if found is None:
         return node
     container, child = found
-    replaced = _replace_frame(child, path[1:], shape)
+    replaced = _replace_frame(child, path[1:], shape, info=info)
     if replaced is child:
         return node
     if type(container) is list:
@@ -789,18 +794,20 @@ def _replace_frame(node: Any, path: tuple, shape: tuple[int, ...]) -> Any:
     return copied
 
 
-def descriptorize(encoded: Any, fields: Sequence[_FrameField]) -> Any:
+def descriptorize(encoded: Any, fields: Sequence[_FrameField], *, info: bool = False) -> Any:
     """Replace each well-formed frame in ``encoded`` with ``{"frame": {shape, dtype, digest}}``.
 
-    ``encoded`` is JSON the main branch already produced. A node that is not
-    that encoding of a well-formed frame is left as published. This is a size
-    reduction for a well-formed frame; a malformed value stays the main
-    branch's publication, and nothing else in the document changes.
+    ``encoded`` is JSON the main branch already produced: the observation
+    encoder's document, or with ``info`` an observation copy as ``jsonable``
+    publishes it. A node that is not that context's encoding of a well-formed
+    frame is left as published. This is a size reduction for a well-formed
+    frame; a malformed value stays the main branch's publication, and nothing
+    else in the document changes.
     """
 
     current = encoded
     for field in fields:
-        current = _replace_frame(current, field.path, field.shape)
+        current = _replace_frame(current, field.path, field.shape, info=info)
     return current
 
 
@@ -830,7 +837,7 @@ def _rewrite_info(info: Any, fields: Sequence[_FrameField], seen: set[int]) -> A
         for key, value in info.items():
             replaced = value
             if key in _INFO_OBSERVATION_KEYS:
-                replaced = descriptorize(value, fields)
+                replaced = descriptorize(value, fields, info=True)
             elif key == _INFO_NESTED_KEY:
                 replaced = _rewrite_info(value, fields, seen)
             if replaced is not value:
@@ -853,10 +860,10 @@ def native_frame_bytes(value: Any, shape: tuple[int, ...]) -> bytes | None:
     well-formed ``{"values": ...}`` node.
     """
 
-    module = getattr(type(value), "__module__", "")
-    if not isinstance(module, str) or not module.startswith("numpy"):
-        return None
-    if type(value).__name__ != "ndarray":
+    numpy = sys.modules.get("numpy")
+    if numpy is None or type(value) is not getattr(numpy, "ndarray", None):
+        # Exactly numpy.ndarray: a subclass, or a class that only carries the
+        # name, may answer ``tolist`` differently from the bytes it holds.
         return None
     if _dtype_name(getattr(value, "dtype", None)) != "uint8":
         return None
@@ -2126,7 +2133,13 @@ class GymnasiumBridge(Bridge):
         env = self._env
         if env is None:
             return False
-        fields = self._classify_space(getattr(env, "observation_space", None))
+        try:
+            fields = self._classify_space(getattr(env, "observation_space", None))
+        except Exception:  # noqa: BLE001 - frame discovery never decides whether a world opens
+            # The space cannot be read or classified now (an environment that
+            # builds it on its first reset): this is not a frame world, and
+            # everything it publishes is the main branch's.
+            fields = []
         self._frame_fields_frozen = fields
         self._frame_world = bool(fields)
         if self._frame_world:
@@ -2158,52 +2171,54 @@ class GymnasiumBridge(Bridge):
         return list(self._frame_fields_frozen or [])
 
     # -- JSON <-> native ---------------------------------------------------
-    def _observation_json(self, value: Any, space: Any, depth: int = 0, *, describe: bool = True) -> Any:
+    def _observation_json(self, value: Any, space: Any, path: tuple | None = (), *,
+                          describe: bool = True) -> Any:
+        # ``path`` is where this node sits under the observation root, in the
+        # steps of a frame field's path, or None once it is somewhere no frame
+        # field can be (under a value that has no declared space).
         kind = _space_kind(space)
         if kind == "discrete":
             return {"index": int(_plain_scalar(value))}
         if kind in ("box", "multidiscrete", "multibinary"):
-            # A uint8 ndarray of a recognised frame has the same descriptor as
-            # descriptorize() of the {"values": ...} node main's encoder would
-            # publish. Every other value stays on that encoder.
-            if kind == "box" and describe:
-                described = self._described_box(value, space, depth)
+            # A uint8 ndarray at a recognised frame's own path has the same
+            # descriptor as descriptorize() of the {"values": ...} node main's
+            # encoder would publish. Every other value stays on that encoder.
+            if kind == "box" and describe and path is not None:
+                described = self._described_box(value, path)
                 if described is not None:
                     return described
             return {"values": jsonable(value)}
         if kind == "dict" and isinstance(value, Mapping):
             return {str(key): self._observation_json(
-                value[key], space.spaces.get(key), depth + 1, describe=describe) for key in value}
+                value[key], space.spaces.get(key),
+                None if path is None else path + (("key", key),), describe=describe) for key in value}
         if kind == "tuple" and isinstance(value, (list, tuple)):
-            return {"items": [self._observation_json(item, sub, depth + 1, describe=describe)
-                              for item, sub in zip(value, space.spaces)]}
+            return {"items": [self._observation_json(
+                item, sub, None if path is None else path + (("index", index),), describe=describe)
+                for index, (item, sub) in enumerate(zip(value, space.spaces))]}
         if space is not None and kind is None and isinstance(value, Mapping):
             return jsonable(dict(value))
         if isinstance(value, Mapping):
-            return {str(key): self._observation_json(item, None, depth + 1, describe=describe)
+            return {str(key): self._observation_json(item, None, None, describe=describe)
                     for key, item in value.items()}
         if isinstance(value, (list, tuple)) or hasattr(value, "tolist"):
             plain = jsonable(value)
             return {"values": plain} if isinstance(plain, list) else {"value": plain}
         return {"value": jsonable(value)}
 
-    def _described_box(self, value: Any, space: Any, depth: int) -> dict[str, Any] | None:
-        """The frame descriptor of a NumPy uint8 box, or None to keep main's encoder.
+    def _described_box(self, value: Any, path: tuple) -> dict[str, Any] | None:
+        """The frame descriptor of a NumPy uint8 array at a frozen frame path, or None to keep main's encoder.
 
-        The space must be one classification already accepted at this depth, so
-        this path does not read the box bounds again. ``native_frame_bytes``
-        must accept the value. The digest is then the one ``descriptorize``
-        computes from main's ``{"values": ...}`` node.
+        ``path`` must be the path of a field the classification froze: the same
+        Box object met anywhere else is not that field. ``native_frame_bytes``
+        must accept the value (exactly ``numpy.ndarray``, uint8, the declared
+        shape). The digest is then the one ``descriptorize`` computes from
+        main's ``{"values": ...}`` node. When two native keys share one served
+        name the later one replaces this node in the document, and
+        ``descriptorize`` then sees whatever main published there.
         """
 
-        if depth > _MAX_FRAME_CONTAINER_DEPTH:
-            return None
-        module = getattr(type(value), "__module__", "")
-        if (not isinstance(module, str) or not module.startswith("numpy")
-                or type(value).__name__ != "ndarray"):
-            return None
-        field = next((item for item in self._frame_fields()
-                      if item.space_id == id(space) and item.depth == depth), None)
+        field = next((item for item in self._frame_fields() if item.path == path), None)
         if field is None:
             return None
         raw = native_frame_bytes(value, field.shape)
@@ -2468,8 +2483,10 @@ class GymnasiumBridge(Bridge):
         unavailable = _ObservationRequired("no frame available")
         with self._lock:
             self.ensure_open()
-            if self._last_observation is None or self._episode == 0:
+            if self._episode == 0:
                 raise missing
+            if self._last_observation is None and self._restored_observation is None:
+                raise unavailable      # a reset completed and returned no observation
             if camera is None:
                 camera = names[0]
             elif camera not in names:
@@ -2477,16 +2494,27 @@ class GymnasiumBridge(Bridge):
                                      {"retryable": False})
             field = next((item for item in self._frame_fields() if item.name == camera), None)
             raw = None
-            if field is not None and self._restored_observation is None:
-                raw = native_frame_bytes(_native_at(self._last_observation, field.path), field.shape)
-            if field is not None and raw is None:
-                if self._restored_observation is not None:
-                    encoded = copy.deepcopy(self._restored_observation)
-                else:
-                    encoded = self._observation_json(
-                        self._last_observation, self.observation_space, describe=False)
-                node = _node_at(encoded, field.path)
-                raw = None if node is None else _node_frame_bytes(node, field.shape)
+            if field is not None:
+                # The picture is the frame the world document names. Take the
+                # descriptor the bridge publishes for this field now, then the
+                # bytes: the native array when its digest is that descriptor's,
+                # else the bytes of main's own encoding of the node.
+                published = _node_at(self.observation_json(), field.path)
+                frame = published.get("frame") if isinstance(published, Mapping) and set(published) == {"frame"} \
+                    else None
+                digest = frame.get("digest") if isinstance(frame, Mapping) else None
+                if isinstance(digest, str):
+                    if self._restored_observation is None:
+                        native = native_frame_bytes(_native_at(self._last_observation, field.path), field.shape)
+                        if native is not None and frame_descriptor(native, field.shape)["frame"]["digest"] == digest:
+                            raw = native
+                    if raw is None and self._restored_observation is None:
+                        node = _node_at(self._observation_json(
+                            self._last_observation, self.observation_space, describe=False), field.path)
+                        candidate = None if node is None else _node_frame_bytes(node, field.shape)
+                        if candidate is not None \
+                                and frame_descriptor(candidate, field.shape)["frame"]["digest"] == digest:
+                            raw = candidate
             if field is None or raw is None:
                 raise unavailable
             shape = field.shape

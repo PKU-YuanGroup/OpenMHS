@@ -1746,7 +1746,7 @@ class _SimDriver(_FamilyDriver):
                             binding.operator_reasons[str(path)] = reason[:500]
                 except Exception as exc:  # noqa: BLE001
                     problems.append(f"the step contract cannot be derived: {_message(exc)}")
-            if _is_frame_render_binding(entry):
+            if cls.family == "gymnasium" and _is_frame_render_binding(entry):
                 # Only the render binding the Gymnasium frame bridge creates.
                 # A manually bound renderer, or another family's render, keeps
                 # the projection the main branch publishes.
