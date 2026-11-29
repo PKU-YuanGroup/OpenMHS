@@ -174,12 +174,14 @@ DEFAULTS['get_waveform'] = {'channel': 1, 'mode': 'screen', 'max_points': 1000, 
 EXAMPLES = {name: {} for name in TOOL_NAMES}
 EXAMPLES.update(run_control={'action': 'stop'}, configure_channel={'channel': 1},
                 get_measurement={'item': 'VPP'}, measure_between={'item': 'RRDelay'})
-# Budgets of the controlled MCP peer in fake.py (placeholders), not Rigol timings. The pinned server waits up to
-# 30 s per deep-memory chunk, 15 s per screen read and 20 s for a screenshot (server.py:544, 547, 599), its socket
-# timeout defaults to 10 s (server.py:61), and one tool issues several SCPI calls, so a real server could not meet
-# them. A native profile would need its own reviewed budgets; native admission is refused anyway.
+# Budgets of the controlled MCP peer in fake.py (placeholders), not Rigol timings. The protective transaction is
+# two exchanges (run_control, then get_status), each capped at the request timeout, so the stop is two of those
+# slices. Nothing in the pinned server states that controlled-peer stop: the 30 s deep-memory chunk, 15 s screen
+# read and 20 s screenshot waits (server.py:544, 547, 599) and the 10 s socket timeout (server.py:61) are per-tool
+# and per-socket. One tool issues several SCPI calls, so a real server could not meet these placeholders. A native
+# profile would need its own reviewed budgets; native admission is refused anyway.
 CONTROLLED_REQUEST_TIMEOUT_MS = 500  # placeholder (controlled-peer budget)
-CONTROLLED_STOP_TIMEOUT_MS = 500  # placeholder (controlled-peer budget)
+CONTROLLED_STOP_TIMEOUT_MS = 1000  # placeholder: two request slices; no pinned line states this stop
 CONTROLLED_OPERATION_MS = 1000  # placeholder (controlled-peer budget of get_waveform and get_screenshot)
 # Output size bounds of this package (a larger real result is refused, never truncated); not device sizes.
 TOOLS = {}
@@ -286,6 +288,8 @@ class RigolDhoMcp(McpClientDriver):
     model = 'DHO800/DHO900 series'
     display_name = 'Rigol DHO oscilloscope through rigol-dho-mcp (controlled MCP contract)'
     tags = ('mcp', 'oscilloscope', 'scpi', 'controlled-peer', 'native-blocked')
+    # Server wait for this stop. Same placeholder as CONTROLLED_STOP_TIMEOUT_MS: two request slices.
+    estop_latency_ms = CONTROLLED_STOP_TIMEOUT_MS
     safe_state = ('Acquisition stopped: run_control stop on the protective lane, then a fresh get_status reads '
                   'trigger_status STOP after all older requests retired; shown for the controlled peer only.')
     facts = [
