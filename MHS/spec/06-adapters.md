@@ -642,10 +642,8 @@ artifact store and returns `image_ref`, `width`, `height` and `media_type`
 encoded. `width` and `height` MUST be the frame's own size; `format` other than
 `png` is `MHS.CAPABILITY.INPUT_INVALID`. The call does not advance simulated
 time, the tick or the state hash. The binding's effect is `measurement.capture`,
-its determinism is `exact` and its MCP concurrency is `shared`. MCP publishes
-`exact` and `shared` only for the render binding this bridge creates. Any other
-render binding, including a manually bound one, is projected as on the main
-branch. With no artifact
+and its determinism is `exact`. The MCP projection treats the render tool like
+every other tool of the device. With no artifact
 store the capability stays advertised and the call is refused
 `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an endpoint artifact store`).
 Before the first reset every camera is refused

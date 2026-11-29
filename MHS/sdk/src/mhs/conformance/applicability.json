@@ -719,7 +719,7 @@
     "ADPT-060": {
       "id": "ADPT-060",
       "doc": "MHS/spec/06-adapters.md",
-      "line": 779,
+      "line": 777,
       "text": "**ADPT-060.** A recipe MUST live in the registry as a family recipe record, not",
       "area": "ADPT",
       "profiles": [
@@ -735,7 +735,7 @@
     "ADPT-061": {
       "id": "ADPT-061",
       "doc": "MHS/spec/06-adapters.md",
-      "line": 788,
+      "line": 786,
       "text": "**ADPT-061.** Adapter manifests MUST NOT contain secrets. Credentials are",
       "area": "ADPT",
       "profiles": [
@@ -751,7 +751,7 @@
     "ADPT-062": {
       "id": "ADPT-062",
       "doc": "MHS/spec/06-adapters.md",
-      "line": 791,
+      "line": 789,
       "text": "**ADPT-062.** A bridge MUST NOT execute an adapter-provided `command` from",
       "area": "ADPT",
       "profiles": [
@@ -767,7 +767,7 @@
     "ADPT-063": {
       "id": "ADPT-063",
       "doc": "MHS/spec/06-adapters.md",
-      "line": 797,
+      "line": 795,
       "text": "**ADPT-063.** Adapters MUST pin dependencies and MUST declare licences for the",
       "area": "ADPT",
       "profiles": [
@@ -783,7 +783,7 @@
     "ADPT-064": {
       "id": "ADPT-064",
       "doc": "MHS/spec/06-adapters.md",
-      "line": 801,
+      "line": 799,
       "text": "**ADPT-064.** A bridge MUST refuse a `native` symbol that is not reachable through a",
       "area": "ADPT",
       "profiles": [

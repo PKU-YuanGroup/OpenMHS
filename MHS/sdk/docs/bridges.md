@@ -323,9 +323,8 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   (`image_ref`, `width`, `height`, `media_type: image/png`) and does not resample. The store is required
   before any pixels are encoded. `width` and `height` must be the frame's own size; another `format` is
   `MHS.CAPABILITY.INPUT_INVALID`. The call does not advance the tick, the revision or the state hash. The
-  binding effect is `measurement.capture`, determinism `exact`, MCP concurrency `shared`. MCP publishes
-  `exact` and `shared` only for the render binding this bridge creates. Any other render binding is projected
-  as on the main branch. With no store the
+  binding effect is `measurement.capture` and its determinism is `exact`. The MCP projection treats the render
+  tool like every other tool of the device. With no store the
   capability stays advertised and the call is refused `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an
   endpoint artifact store`), the same outcome as a ROS image capture. Before the first reset an observation
   camera is a rejected `MHS.DEVICE.PRECONDITION_UNMET`. The bridge e-stop latch does not cover a render (it is

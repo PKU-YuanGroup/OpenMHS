@@ -2152,6 +2152,10 @@ class GymnasiumBridge(Bridge):
                 return _frame_descriptor(data, field.shape)
             return _unavailable_frame(field.shape, field.name, digest=canonical.digest_bytes(data))
         kind = _space_kind(space)
+        if fields and kind in ("discrete", "box", "multidiscrete", "multibinary") and isinstance(value, Mapping):
+            # A frame world publishes what its space declares.  A mapping where
+            # a leaf is declared could carry a picture under any name.
+            raise ValueError("observation container does not match its space")
         if kind == "discrete":
             return {"index": int(_plain_scalar(value))}
         if kind in ("box", "multidiscrete", "multibinary"):
@@ -2180,6 +2184,10 @@ class GymnasiumBridge(Bridge):
                 self._encode_node(item, sub, path + (("index", index),), fields, frames)
                 for index, (item, sub) in enumerate(zip(value, spaces))
             ]}
+        if kind == "tuple" and fields:
+            # Not a sequence where a Tuple is declared: a frame world faults.  (A
+            # world without a frame follows the parent and falls through.)
+            raise ValueError("observation container does not match its space")
         if space is not None and kind is None and isinstance(value, Mapping):
             return jsonable(dict(value))
         if isinstance(value, Mapping):
@@ -3086,9 +3094,8 @@ class GymnasiumBridge(Bridge):
         prepared = self._prepare_result(observation, info_value)
         reward_value = float(_plain_scalar(reward)) if reward is not None else 0.0
         if not math.isfinite(reward_value):
-            self._last_observation = observation
-            self._restored_observation = None
-            self._invalidate_frames()
+            # Nothing of this step is committed: the world keeps the observation,
+            # its frames and the tick it had, together.
             raise make_mhs_error("MHS.DEVICE.FAULTED", "env.step returned a non-finite reward", {"retryable": False})
         self._last_observation = observation
         self._restored_observation = None

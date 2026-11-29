@@ -400,7 +400,7 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
   served through the isolated process host: that host publishes observations as on the main branch and does not
   bind the capability. The call reads the frame the bridge already retained from the last observation. A render
   does not call `env.render()`; the endpoint reads state around every invocation as for any other capability.
-  MCP publishes `exact` and `shared` only for the render binding this bridge creates. A world whose observation
+  The MCP projection treats the render tool like every other tool of the device. A world whose observation
   contains a recognised frame does not use a checkpoint profile. The gate warns `G3.FRAME_CHECKPOINT` when
   `checkpoint_by_backend` declares `json_state_v1` and the observation is a recognised frame; the profile is
   not published, the world document has no `native_checkpoint`, and `fidelity.snapshot_restore` is false. That

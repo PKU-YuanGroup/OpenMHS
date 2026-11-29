@@ -1890,12 +1890,12 @@ def _g3_frame_checkpoint(ctx: _Context, gate: Gate) -> None:
     configs = getattr(ctx.cls, "checkpoint_by_backend", None)
     if not isinstance(configs, Mapping):
         return
-    named = sorted(
-        str(key) for key, value in configs.items()
-        if isinstance(value, Mapping) and value.get("profile") not in (None, "none")
-    )
-    if not named:
+    # Only the backend this gate run opened: another backend may have no frame
+    # and a checkpoint that works.
+    declared = configs.get(ctx.backend)
+    if not isinstance(declared, Mapping) or declared.get("profile") in (None, "none"):
         return
+    named = [str(ctx.backend)]
     bridge = getattr(ctx.instance, "inner", None) if ctx.instance is not None else None
     probe = getattr(bridge, "serves_frames", None)
     if not callable(probe):

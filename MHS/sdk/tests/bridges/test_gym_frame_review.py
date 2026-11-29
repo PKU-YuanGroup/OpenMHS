@@ -27,7 +27,7 @@ from mhs.driver import DriverDefinitionError, GymnasiumDriver, build_manifest, b
 from mhs.driver.check import TOOL_LIMIT_BYTES, Gate, _g3_frame_checkpoint
 from mhs.errors import MHSError
 from mhs.evidence import verify_bundle
-from mhs.mcp import MCPPolicy, MCPProjection, _published_determinism
+from mhs.mcp import MCPPolicy, MCPProjection
 from tests.bridges.test_gym_frames import (
     RESET, RENDER, STEP, Box, Dict, Discrete, FrameEnv, Screen, Tuple, code, digest_of,
     frame_box, grid, png_matches, publisher_context, serve,
@@ -140,12 +140,48 @@ class ObservationFaultTests(unittest.TestCase):
                 self.assertEqual(bridge._episode, 0)
                 self.assertEqual(bridge.read("world")["observation"], {})
         pair = Tuple((frame_box((4, 4, 3)), Discrete(2)))
-        env = FrameEnv(pair, [(image,)])
+        # A Tuple that is too short, a mapping where the Tuple is declared (the pixels would be published
+        # under a name of the backend's choice), and a mapping where a leaf is declared.
+        for name, observation in (("short", (image,)), ("mapping", {"pixels": image, "mode": 1}),
+                                  ("leaf-mapping", (image, {"pixels": grid((4, 4, 3), fill=4)}))):
+            with self.subTest(name=name):
+                env = FrameEnv(pair, [observation])
+                bridge = bridge_for(self, env, frame_min_samples=1)
+                with self.assertRaises(MHSError) as caught:
+                    bridge.call(RESET, {})
+                self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
+                self.assertEqual(bridge._episode, 0)
+                self.assertEqual(bridge.read("world")["observation"], {})
+        # The review's input: a one-element Tuple of a frame, and the backend returns plain rows under a key.
+        rows = grid((4, 4, 3), fill=4)
+        env = FrameEnv(Tuple((frame_box((4, 4, 3)),)), [{"pixels": rows}, {"pixels": rows}])
         bridge = bridge_for(self, env, frame_min_samples=1)
         with self.assertRaises(MHSError) as caught:
             bridge.call(RESET, {})
         self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
-        self.assertEqual(bridge._episode, 0)
+        self.assertEqual(bridge.read("world")["observation"], {})
+
+    def test_a_step_that_faults_commits_nothing_of_itself(self) -> None:
+        first, second = Screen((4, 4, 3), fill=1), Screen((4, 4, 3), fill=2)
+
+        class _BadReward(FrameEnv):
+            def step(self, action: Any):
+                observation, _reward, terminated, truncated, info = super().step(action)
+                return observation, float("nan"), terminated, truncated, info
+
+        env = _BadReward(frame_box((4, 4, 3)), [first, second, second])
+        bridge = bridge_for(self, env, frame_min_samples=1)
+        bridge.call(RESET, {})
+        before = bridge.read("world")
+        self.assertEqual(before["observation"]["frame"]["digest"], digest_of(first.data))
+        with self.assertRaises(MHSError) as caught:
+            bridge.call(STEP, {"ticks": 1, "action": {"index": 0}})
+        self.assertEqual(code(caught.exception), "MHS.DEVICE.FAULTED")
+        after = bridge.read("world")
+        # The frame, the tick and the state hash are still the ones of the last committed observation.
+        self.assertEqual(after["observation"], before["observation"])
+        self.assertEqual(after["tick"], before["tick"])
+        self.assertEqual(canonical.jcs(after), canonical.jcs(before))
 
     def test_a_frame_is_a_descriptor_only_within_two_containers(self) -> None:
         shape = (4, 4, 3)
@@ -417,11 +453,10 @@ class BudgetTests(unittest.TestCase):
         bad = client.invoke(RENDER, {"width": 8, "height": 8, "camera": "missing"}, device_id=device)
         self.assertEqual(bad["error"]["mhs_code"], "MHS.CAPABILITY.INPUT_INVALID")
         step = next(tool for tool in listed["result"]["tools"] if tool["name"].endswith("world_step"))
-        self.assertEqual(render["x-mhs"]["determinism"], "exact")
-        self.assertEqual(render["x-mhs"]["concurrency"], "shared")
-        self.assertIn("Determinism: exact", render["description"])
-        self.assertEqual(step["x-mhs"]["determinism"], "seeded")
-        self.assertNotIn("concurrency", step["x-mhs"])
+        # The MCP projection is the main branch's: the render tool carries the device's determinism like every
+        # other tool and no key of its own.
+        self.assertEqual(render["x-mhs"]["determinism"], step["x-mhs"]["determinism"])
+        self.assertEqual(set(render["x-mhs"]), set(step["x-mhs"]))
 
         single, server2, client2, device2 = serve(FrameEnv(frame_box((8, 8, 3)), [Screen((8, 8, 3))],
                                                           render_mode="rgb_array"), samples=1)
@@ -1391,6 +1426,9 @@ class ParentEndpointTests(unittest.TestCase):
         parent_step = parent_client.invoke(STEP, {"action": {"index": 0}}, device_id=parent_device)
         current_step = current_client.invoke(STEP, {"action": {"index": 0}}, device_id=current_device)
         self.assertEqual(_receipt_view(parent_step), _receipt_view(current_step))
+        # Two equal failures would also compare equal: the step must have run.
+        self.assertEqual(parent_step["status"], "completed", parent_step)
+        self.assertEqual(current_step["status"], "completed", current_step)
         self.assertEqual(
             _world_view(parent_client.read("world", device_id=parent_device)),
             _world_view(current_client.read("world", device_id=current_device)),
@@ -1477,6 +1515,34 @@ class ParentEndpointTests(unittest.TestCase):
         parent, current = self._pair(factory, tag="nested")
         self._assert_same(parent, current, reset_info={})
 
+    def test_a_valid_snapshot_restores_through_the_bridge_as_on_the_parent(self) -> None:
+        # The unrehashed case below is refused by the server before the bridge sees it.  This one passes the
+        # server's hash check and reaches the bridge's own validation and restore, on both revisions.
+        def factory() -> FrameEnv:
+            env = FrameEnv(Discrete(4), [0, 1, 2, 3])
+
+            def get_state() -> dict[str, Any]:
+                return {"index": env.index, "stats": [4, 5, 6]}
+
+            env.get_state = get_state  # type: ignore[method-assign]
+            return env
+
+        views = []
+        for parent_flag, tag in ((True, "restore-parent"), (False, "restore-current")):
+            _driver, client, device = _endpoint(
+                self, factory, parent=parent_flag, checkpoint=True, device_id=f"frames/{tag}")
+            self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+            snapshot = client.snapshot(device)
+            before = client.read("world", device_id=device)
+            self.assertEqual(client.invoke(STEP, {"action": {"index": 0}}, device_id=device)["status"], "completed")
+            self.assertNotEqual(_world_view(client.read("world", device_id=device)), _world_view(before))
+            restored = client.restore(snapshot, device)
+            self.assertEqual(restored["status"], "completed", restored)
+            after = client.read("world", device_id=device)
+            self.assertEqual(_world_view(after), _world_view(before))
+            views.append((_world_view(before), _world_view(after), restored["output"].get("state_hash")))
+        self.assertEqual(views[0], views[1])
+
     def test_an_unrehashed_snapshot_is_refused_by_the_endpoint(self) -> None:
         def factory() -> FrameEnv:
             env = FrameEnv(Discrete(4), [2])
@@ -1501,56 +1567,18 @@ class ParentEndpointTests(unittest.TestCase):
             self.assertIn("does not recompute", restored["error"]["message"])
 
 
-class RenderProjectionTests(unittest.TestCase):
-    def test_exact_and_shared_are_only_the_frame_render_binding(self) -> None:
+class RenderBindingTests(unittest.TestCase):
+    def test_only_this_bridges_frame_render_is_recognised(self) -> None:
         frame = {
             "capability_id": "cap.world.render.v1",
             "native": "the retained frame of the last observation",
             "determinism": "exact",
             "semantics": {"effects": ["measurement.capture"]},
         }
-        manual = {
-            "capability_id": "cap.world.render.v1",
-            "native": "env.render()",
-            "determinism": "seeded",
-            "semantics": {"effects": ["measurement.capture"]},
-            "exclusive": True,
-        }
-        other = {"capability_id": "cap.world.step.v1", "determinism": "seeded"}
+        manual = {**frame, "native": "env.render()", "determinism": "seeded", "exclusive": True}
         self.assertTrue(is_frame_render_binding(frame))
         self.assertFalse(is_frame_render_binding(manual))
-        self.assertEqual(_published_determinism(frame, "seeded"), "exact")
-        self.assertEqual(_published_determinism(manual, "seeded"), "seeded")
-        self.assertEqual(_published_determinism(other, "seeded"), "seeded")
-        # The helper is not the projection.  A render that is not this bridge's
-        # frame binding must not gain exact or shared when the tool is built.
-        projection = MCPProjection(client=None, policy=MCPPolicy(enabled=True, allow_hardware=False))
-        self.addCleanup(projection.close)
-        device = {
-            "device_id": "frames/manual-render",
-            "mode": "simulated",
-            "safety": {"risk_class": "R0"},
-            "fidelity": {"determinism": {"kind": "seeded"}, "gaps": []},
-        }
-        for capability, kind, shared in (
-            (frame, "exact", True),
-            (manual, "seeded", False),
-            (other, "seeded", False),
-        ):
-            tool = projection._capability_tool("mhs__probe", {
-                "capability": capability,
-                "device": device,
-                "ref_entry": {"name": "probe", "description": "probe"},
-                "verb": "invoke",
-                "limits": {},
-                "reference": {},
-            })
-            self.assertEqual(tool["x-mhs"]["determinism"], kind, capability["capability_id"])
-            if shared:
-                self.assertEqual(tool["x-mhs"].get("concurrency"), "shared")
-            else:
-                self.assertNotIn("concurrency", tool["x-mhs"])
-            self.assertIn(f"Determinism: {kind}", tool["description"])
+        self.assertFalse(is_frame_render_binding({"capability_id": "cap.world.step.v1", "determinism": "seeded"}))
 
 
 class FrameCheckpointWarningTests(unittest.TestCase):
@@ -1563,13 +1591,27 @@ class FrameCheckpointWarningTests(unittest.TestCase):
         self.addCleanup(frame.close)
         self.addCleanup(plain.close)
 
-        def findings(driver: GymnasiumDriver) -> list[str]:
+        def findings(driver: GymnasiumDriver, backend: str = "fake") -> list[str]:
             gate = Gate("G3", "driver definition")
-            _g3_frame_checkpoint(SimpleNamespace(cls=type(driver), instance=driver), gate)
+            _g3_frame_checkpoint(SimpleNamespace(cls=type(driver), instance=driver, backend=backend), gate)
             return [item.code for item in gate.findings]
 
         self.assertEqual(findings(frame), ["G3.FRAME_CHECKPOINT"])
         self.assertEqual(findings(plain), [])
+
+        class Mixed(GymnasiumDriver):   # a frame on the fake, a checkpoint only on a sim backend without one
+            pass
+
+        Mixed.device_id = "frames/warn-mixed"
+        Mixed.backends = {"fake": lambda: FrameEnv(frame_box((8, 8)), [Screen((8, 8), fill=1)]),
+                          "sim": lambda: FrameEnv(Discrete(2), [0])}
+        Mixed.safe_state = "the synthetic screen stays readable and the world does not advance without a step"
+        Mixed.frame_min_samples = 1
+        Mixed.checkpoint_by_backend = {"sim": {"profile": "json_state_v1", "getter": "get_state",
+                                               "setter": "set_state"}}
+        mixed = Mixed(backend="fake")
+        self.addCleanup(mixed.close)
+        self.assertEqual(findings(mixed, "fake"), [])     # the sim checkpoint is not dropped by the fake's frame
 
         class OptOut(GymnasiumDriver):
             pass
