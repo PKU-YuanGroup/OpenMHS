@@ -19,9 +19,10 @@ Every fact cites its source at commit `4752ffab487ebd387781ad7890aa540ae2780970`
 | The hz parameter of the Environment constructor defaults to 240 | upstream_code | ravens/environments/environment.py:50 |
 
 Limits: the driver declares none of its own.  The Gymnasium bridge types each element of `pose0` and `pose1` and
-publishes a vector limit for the position box and the rotation box from the fake's action space.  Those numbers
-copy `environment.py:89-103` and are marked placeholder in `fake.py`; the limit provenance names the fake, not an
-`upstream_code` citation.  The device is simulated at R0, so no operator bound is needed, and
+publishes one scalar limit per position coordinate (`action.pose0[0][0]` through `[2]`, and the same for `pose1`)
+and one scalar for each uniform rotation box (`action.pose0[1]`, `action.pose1[1]`) from the fake's action space.
+Those numbers copy `environment.py:89-103` and are marked placeholder in `fake.py`; the limit provenance names the
+fake, not an `upstream_code` citation.  The device is simulated at R0, so no operator bound is needed, and
 `site-limits.example.json` is absent.
 
 Fidelity: engine `pybullet`, level F1 (rigid-body dynamics with contacts), determinism `none` because

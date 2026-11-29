@@ -1,15 +1,11 @@
 """Differential check against the parent of the Tuple change.
 
-Outside one new acceptance, the working tree matches commit
-``ac0cb375da3fe1906e3e3c8fced5a46f749fbd27`` (never ``HEAD``). The acceptance
-is a list-valued bound on a path that ends in an index, every index on that
-path lies inside the combined ``minItems``/``maxItems`` of its array, and the
-addressed row is a fixed-length array of schemas whose type is exactly
-``number`` or exactly ``integer``. The parent modules are executed from
+The working tree matches commit ``ac0cb375da3fe1906e3e3c8fced5a46f749fbd27``
+(never ``HEAD``) for the limits compiler, the coverage walker and the G8 unit
+walk. There is no compiler acceptance. The parent modules are executed from
 ``git show`` in memory. The test skips when that commit is not in the object
 store, and it does not write into the worktree.
 
-The coverage walker and the G8 unit walk must match the parent exactly.
 A Tuple-free bridge may differ only by ``required: ["action"]`` on the step
 input schema and by refusing a non-finite Python float with
 ``MHS.PROTOCOL.PARSE_ERROR``.
@@ -161,170 +157,12 @@ def limit_view(module: Any, case: LimitCase) -> tuple:
     return ("compile", tuple(checks))
 
 
-def _expand(root: Mapping[str, Any], node: Any, depth: int = 0) -> list[dict[str, Any]]:
-    """``node`` plus the ``$ref`` and ``allOf`` schemas it points at. Independent of the compiler."""
-    if not isinstance(node, dict) or depth > 32:
-        return []
-    out = [node]
-    ref = node.get("$ref")
-    if isinstance(ref, str) and ref.startswith("#/"):
-        target: Any = root
-        for raw in [part for part in ref[1:].split("/") if part]:
-            key = raw.replace("~1", "/").replace("~0", "~")
-            target = target.get(key) if isinstance(target, dict) else None
-        out.extend(_expand(root, target, depth + 1))
-    branches = node.get("allOf")
-    if isinstance(branches, list):
-        for branch in branches:
-            out.extend(_expand(root, branch, depth + 1))
-    return out
-
-
-def _schema_types(node: Mapping[str, Any]) -> set[str]:
-    declared = node.get("type")
-    if isinstance(declared, str):
-        return {declared}
-    if isinstance(declared, list):
-        return {item for item in declared if isinstance(item, str)}
-    return set()
-
-
-def _is_array_schema(node: Mapping[str, Any]) -> bool:
-    types = _schema_types(node)
-    return "array" in types or (not types and ("items" in node or "prefixItems" in node))
-
-
-def _fixed_length(node: Mapping[str, Any]) -> int | None:
-    prefix = node.get("prefixItems")
-    if isinstance(prefix, list) and node.get("items") is False:
-        return len(prefix)
-    low, high = node.get("minItems"), node.get("maxItems")
-    if isinstance(low, int) and not isinstance(low, bool) and low == high:
-        return low
-    return None
-
-
-def _keyword_int(node: Mapping[str, Any], key: str) -> int | None:
-    value = node.get(key)
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
-
-
-def _tight(nodes: list[dict[str, Any]], key: str) -> int | None:
-    values = [item for node in nodes if (item := _keyword_int(node, key)) is not None]
-    if not values:
-        return None
-    return max(values) if key == "minItems" else min(values)
-
-
-def _step(root: Mapping[str, Any], nodes: list[dict[str, Any]], token: Any) -> list[dict[str, Any]]:
-    found: list[dict[str, Any]] = []
-    for node in nodes:
-        if isinstance(token, str):
-            properties = node.get("properties")
-            if isinstance(properties, dict) and isinstance(properties.get(token), dict):
-                found.extend(_expand(root, properties[token]))
-            continue
-        if not _is_array_schema(node):
-            continue
-        length = _fixed_length(node)
-        if isinstance(token, int) and not isinstance(token, bool) and length is not None and token >= length:
-            continue
-        prefix = node.get("prefixItems")
-        if (isinstance(token, int) and not isinstance(token, bool) and isinstance(prefix, list)
-                and token < len(prefix) and isinstance(prefix[token], dict)):
-            found.extend(_expand(root, prefix[token]))
-        elif isinstance(node.get("items"), dict):
-            found.extend(_expand(root, node["items"]))
-    return found
-
-
-def _at(schema: Mapping[str, Any], tokens: tuple[Any, ...]) -> list[dict[str, Any]]:
-    nodes = _expand(schema, schema)
-    for token in tokens:
-        nodes = _step(schema, nodes, token)
-        if not nodes:
-            return []
-    return nodes
-
-
-def _exact_numeric(nodes: list[dict[str, Any]]) -> bool:
-    declared: list[str] = []
-    for node in nodes:
-        if _is_array_schema(node):
-            return False
-        raw = node.get("type")
-        if raw is None:
-            continue
-        if raw not in ("number", "integer"):
-            return False
-        declared.append(raw)
-    return bool(declared) and all(item == declared[0] for item in declared)
-
-
-def _indexed_numeric_acceptance(module: Any, case: LimitCase) -> bool:
-    """True when ``case`` is the one new acceptance.
-
-    The walk below is not the compiler's helper. A shared bug cannot mark one
-    of the three counterexample families as this acceptance.
-    """
-    if len(case.rules) != 1:
-        return False
-    path, rule = next(iter(case.rules.items()))
-    if not isinstance(rule, dict):
-        return False
-    lists = [rule[key] for key in ("min", "max") if isinstance(rule.get(key), list)]
-    if not lists or any(len(item) != len(lists[0]) for item in lists):
-        return False
-    try:
-        tokens = module.parse_path(path)
-    except module.LimitConfigError:
-        return False
-    if not tokens or isinstance(tokens[-1], bool) or not isinstance(tokens[-1], int):
-        return False
-    if any(token is module.WILDCARD for token in tokens):
-        return False
-    size = len(lists[0])
-    for index, token in enumerate(tokens):
-        if isinstance(token, bool) or not isinstance(token, int):
-            continue
-        nodes = _at(case.schema, tokens[:index])
-        if not nodes:
-            return False
-        high = _tight(nodes, "maxItems")
-        low = _tight(nodes, "minItems")
-        if high is None or token < 0 or token >= high:
-            return False
-        if low is not None and low > high:
-            return False
-    row = _at(case.schema, tokens)
-    if not row:
-        return False
-    merged: dict[str, Any] = {}
-    for node in reversed(row):
-        merged.update(node)
-    length = _fixed_length(merged)
-    if length is None or length != size:
-        return False
-    row_max = _tight(row, "maxItems")
-    row_min = _tight(row, "minItems")
-    if row_max is not None and row_max != length:
-        return False
-    if row_min is not None and row_min != length:
-        return False
-    return all(_exact_numeric(_step(case.schema, row, position)) for position in range(length))
-
-
 def classify_limit(parent: Any, current: Any, case: LimitCase) -> str:
-    """``same``, ``allowed``, or a description of a regression."""
+    """``same``, or a description of a regression. No compiler difference is allowed."""
     parent_view = limit_view(parent, case)
     current_view = limit_view(current, case)
     if parent_view == current_view:
         return "same"
-    if (parent_view[0] == "refuse" and parent_view[1] == "array-bound-length"
-            and current_view[0] == "compile" and _indexed_numeric_acceptance(current, case)):
-        return "allowed"
     return f"parent={parent_view[0]}:{parent_view[1] if parent_view[0] == 'refuse' else 'compile'} current={current_view}"
 
 
@@ -338,8 +176,7 @@ def _compiled(module: Any, case: LimitCase) -> Any | None:
 def classify_coverage(parent: Any, current: Any, case: LimitCase) -> str:
     """Identical leaf sets. Unlimited leaves are compared only when both sides compile.
 
-    An accepted indexed vector changes the rule set, so its unlimited set can
-    differ without the walker differing. The walker itself is the parent walker.
+    The walker itself is the parent walker.
     """
     parent_leaves = parent.numeric_leaf_paths(case.schema)
     current_leaves = current.numeric_leaf_paths(case.schema)
@@ -434,7 +271,7 @@ def _explicit_limit_cases() -> list[LimitCase]:
         LimitCase("wrong-length-whole", {"type": "object", "properties": {"a": vector}},
                   {"a": {"max": [1]}}, samples),
         # Round 4's three families. The parent refuses each. A compiler that
-        # accepts one is a regression, not the new acceptance.
+        # accepts one is a regression.
         LimitCase("earlier-index-past-allof-maxitems", {"type": "object", "properties": {"a": {
             "type": "array",
             "allOf": [{"maxItems": 1}, {"items": {
@@ -460,6 +297,64 @@ def _explicit_limit_cases() -> list[LimitCase]:
             "type": "array", "minItems": 1, "maxItems": 1,
             "items": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": ["number"]}},
         }}}, {"a[0]": {"max": [1]}}, index_samples),
+        # Round 5's shapes. Each is a list on an index the parent refuses.
+        # The working tree must refuse the same declaration.
+        LimitCase("round5-short-prefix-row", {"type": "object", "properties": {"a": {
+            "type": "array", "prefixItems": [vector, vector], "items": False,
+        }}}, {"a[0]": {"max": [1, 2]}}, index_samples),
+        LimitCase("round5-allof-items-false", {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "allOf": [{"items": False}, {"prefixItems": [vector]}],
+        }}}, {"a[0]": {"max": [1, 2]}}, index_samples),
+        LimitCase("round5-anyof-excludes-index", {"type": "object", "properties": {"a": {
+            "type": "array", "maxItems": 2, "anyOf": [
+                {"const": [[0, 0]]},
+                {"prefixItems": [vector], "items": False},
+            ],
+        }}}, {"a[1]": {"max": [1, 2]}}, index_samples),
+        LimitCase("round5-oneof-excludes-index", {"type": "object", "properties": {"a": {
+            "type": "array", "maxItems": 2, "oneOf": [
+                {"maxItems": 1, "items": vector},
+                {"prefixItems": [vector, vector], "items": False},
+            ],
+        }}}, {"a[1]": {"max": [1, 2]}}, index_samples),
+        LimitCase("round5-const-excludes-index", {"type": "object", "properties": {"a": {
+            "type": "array", "maxItems": 2, "const": [[0, 0]], "items": vector,
+        }}}, {"a[1]": {"max": [1, 2]}}, index_samples),
+        LimitCase("round5-additional-properties-false", {"type": "object", "properties": {"a": {
+            "type": "object", "allOf": [
+                {"additionalProperties": False, "properties": {"p": number}},
+                {"type": "array", "minItems": 1, "maxItems": 1, "items": vector},
+            ],
+        }}}, {"a[0]": {"max": [1, 2]}}, index_samples),
+        LimitCase("round5-impossible-position", {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 1, "maxItems": 1, "items": {
+                "type": "array", "minItems": 2, "maxItems": 2, "items": {
+                    "type": "number", "exclusiveMinimum": 1, "maximum": 1,
+                },
+            },
+        }}}, {"a[0]": {"max": [1, 2]}}, index_samples),
+        LimitCase("round5-array-and-number", {"type": "object", "properties": {"a": {
+            "allOf": [
+                {"type": "array", "minItems": 1, "maxItems": 1, "items": vector},
+                {"type": "number"},
+            ],
+        }}}, {"a[0]": {"max": [1, 2]}}, index_samples),
+        LimitCase("round5-mixed-wildcard", {"type": "object", "properties": {"a": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [
+                vector,
+                {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "string"}},
+            ],
+            "items": False,
+        }}}, {"a[*][0]": {"max": [1]}}, _payloads({"a": [[0], ["label"]]}, {"a": [[0, 0], ["label"]]})),
+        LimitCase("round5-enum-one-row", {"type": "object", "properties": {"a": {
+            "type": "array", "enum": [[[0]], [[1]]],
+            "items": {"type": "array", "minItems": 1, "maxItems": 1, "items": number},
+        }}}, {"a[1]": {"max": [1]}}, _payloads({"a": [[0]]}, {"a": [[1]]})),
+        LimitCase("round5-const-short-row", {"type": "object", "properties": {"a": {
+            "type": "array", "maxItems": 2, "const": [[0]], "items": vector,
+        }}}, {"a[1]": {"max": [1]}}, index_samples),
     ]
 
 
@@ -883,42 +778,42 @@ class ParentLimitsDifferentialTests(unittest.TestCase):
             "items-ref-vector", "items-allof-vector", "index-ref-vector", "mixed-whole-array",
             "earlier-index-past-allof-maxitems", "prefix-longer-than-maxitems",
             "union-position-vector", "union-list-of-one",
+            "round5-short-prefix-row", "round5-allof-items-false", "round5-anyof-excludes-index",
+            "round5-oneof-excludes-index", "round5-const-excludes-index",
+            "round5-additional-properties-false", "round5-impossible-position",
+            "round5-array-and-number", "round5-mixed-wildcard", "round5-enum-one-row",
+            "round5-const-short-row",
         ):
             self.assertIn(required, names)
 
-    def test_limits_match_the_parent_except_the_indexed_numeric_vector(self) -> None:
+    def test_limits_match_the_parent(self) -> None:
         from mhs import limits as current
 
         failures = []
-        allowed = []
         coverage = []
         cases = limit_cases()
         for case in cases:
             kind = classify_limit(self.parent, current, case)
-            if kind == "allowed":
-                allowed.append(case.name)
-            elif kind != "same":
+            if kind != "same":
                 failures.append(f"{case.name}: {kind}")
             walked = classify_coverage(self.parent, current, case)
             if walked != "same":
                 coverage.append(f"{case.name}: {walked}")
         self.assertEqual(failures, [])
         self.assertEqual(coverage, [])
-        self.assertIn("index-ref-vector", allowed)
-        self.assertIn("allof-vector-within-bound", allowed)
+        # Round 5's eight shapes, the mixed-wildcard hand case, the enum hand
+        # case, and the const/maxItems example. Both revisions refuse each one.
         refused = (
-            "untyped-items-vector", "untyped-second-prefix", "number-then-array",
-            "scalar-past-maxitems", "vector-past-maxitems", "allof-vector-past-combined-maxitems",
-            "items-ref-vector", "mixed-whole-array", "wildcard-vector",
-            "earlier-index-past-allof-maxitems", "prefix-longer-than-maxitems",
-            "union-position-vector", "union-list-of-one",
+            "round5-short-prefix-row", "round5-allof-items-false", "round5-anyof-excludes-index",
+            "round5-oneof-excludes-index", "round5-const-excludes-index",
+            "round5-additional-properties-false", "round5-impossible-position",
+            "round5-array-and-number", "round5-mixed-wildcard", "round5-enum-one-row",
+            "round5-const-short-row",
         )
         by_name = {item.name: item for item in cases}
         for name in refused:
             self.assertEqual(classify_limit(self.parent, current, by_name[name]), "same", name)
-            self.assertFalse(_indexed_numeric_acceptance(current, by_name[name]), name)
-        for name in allowed:
-            self.assertTrue(_indexed_numeric_acceptance(current, by_name[name]), name)
+            self.assertEqual(limit_view(self.parent, by_name[name])[0], "refuse", name)
 
 
 class ParentGymnasiumDifferentialTests(unittest.TestCase):

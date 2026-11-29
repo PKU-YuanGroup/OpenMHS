@@ -104,9 +104,9 @@ class ManoHandLift(GymnasiumDriver):
             "snapshot and restore are not offered: the environment exposes no get_state/set_state",
             "the fake models the default right hand with the 20 degrees of freedom of HandModel20, not the "
             "optional HandModel45 or the left/both-hand configurations",
-            "the published action limits are taken from the fake's Tuple action space and are marked placeholder in "
-            "fake.py (base position -5.0..5.0, quaternion -1.0..1.0, HandModel20 joint bounds); their provenance "
-            "names that fake, not an upstream_code citation",
+            "the joint-mode Tuple is published as a fixed-length array with no per-position limit, because the "
+            "20-joint HandModel20 box is longer than the bridge's cap of 8 per-element scalar rules; the fake still "
+            "holds those placeholder bounds (base position -5.0..5.0, quaternion -1.0..1.0, joint bounds)",
             "the MANO model files and the hand-shape randomization are not modelled by the fake; the upstream "
             "package requires MANO_MODELS_DIR (README.md:25-29)",
         ],

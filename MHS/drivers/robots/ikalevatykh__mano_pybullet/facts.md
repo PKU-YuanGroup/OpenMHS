@@ -28,13 +28,12 @@ generated from the driver, not from this page.
 | The MANO models must be downloaded separately from the MANO website and pointed to by MANO_MODELS_DIR | vendor_doc | README.md:25-29 |
 | The README describes HandLiftEnv as the environment whose target is to lift an object | vendor_doc | README.md:46 |
 
-Limits: the driver declares none of its own. The Gymnasium bridge types each element of the joint-mode action
-Tuple and publishes vector limits at `action.items[0][0]` (base position), `action.items[0][1]` (base quaternion)
-and `action.items[0][2]` (HandModel20 joint angles) from the fake's action space. Those numbers match the facts
-above (base position -5.0 to 5.0, quaternion -1.0 to 1.0, joint limits from `mano_pybullet/hand_model.py:166-182`)
-and are marked placeholder in `fake.py`; the limit provenance names the fake, not an `upstream_code` citation.
-The device is simulated (R0), so no limit is `operator_required`. Observation Tuples are not bounded by this
-driver.
+Limits: the driver declares none of its own. The joint-mode action is a nested Tuple whose third element is the
+20-joint HandModel20 box. That box is longer than the bridge's cap of 8 per-element scalar rules, so the whole
+action is published as an undescribed Tuple: a fixed-length array and no per-position limit. The fake still holds
+the placeholder bounds (base position -5.0 to 5.0, quaternion -1.0 to 1.0, joint limits from
+`mano_pybullet/hand_model.py:166-182`). The device is simulated (R0), so no limit is `operator_required`.
+Observation Tuples are not bounded by this driver.
 
 Fidelity contract (`driver.py`, `fidelity = {...}`): engine `pybullet:mano_pybullet HandLiftEnv-v1`, level F1
 (rigid-body PyBullet dynamics with contacts), determinism `seeded` with `seed_control` `parameter`, timestep 16.67 ms

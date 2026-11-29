@@ -555,10 +555,10 @@ class UnreachableVectorTests(unittest.TestCase):
         self.assertEqual(caught.exception.rule, "array-bound-length")
         scalar = compile_limits(schema, [("binding", {"a[1]": {"max": 1}})])
         self.assertEqual(scalar.rules["a[1]"].max.value, 1)
-        # Index 0 is reachable and is a fixed array of numbers: the vector rule stands.
-        effective = compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
-        self.assertEqual(check({"a": [[0, 0]]}, effective), [])
-        self.assertEqual([item.path for item in check({"a": [[3, 0]]}, effective)], ["a[0][0]"])
+        # A list on an index is refused, including index 0 of a fixed numeric row.
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
         # An index past prefixItems when items is false is already unreachable.
         closed = {"type": "object", "properties": {"a": {
             "type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": False,
@@ -575,9 +575,9 @@ class UnreachableVectorTests(unittest.TestCase):
         with self.assertRaises(LimitConfigError) as caught:
             compile_limits(schema, [("binding", {"a[1]": {"max": [1, 2]}})])
         self.assertEqual(caught.exception.rule, "array-bound-length")
-        effective = compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
-        self.assertEqual(check({"a": [[0, 0]]}, effective), [])
-        self.assertEqual([item.path for item in check({"a": [[3, 0]]}, effective)], ["a[0][0]"])
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0]": {"max": [1, 2]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
         # A looser maxItems on the node does not hide a tighter allOf branch.
         looser = {"type": "object", "properties": {"a": {
             "type": "array", "maxItems": 5, "allOf": [{"maxItems": 1}], "items": vector,
@@ -597,9 +597,11 @@ class UnreachableVectorTests(unittest.TestCase):
         with self.assertRaises(LimitConfigError) as caught:
             compile_limits(schema, [("binding", {"a[1][0]": {"max": [1]}})])
         self.assertEqual(caught.exception.rule, "array-bound-length")
-        # Index 0 of the same shape is inside the combined bound.
-        kept = compile_limits(schema, [("binding", {"a[0][0]": {"max": [1]}})])
-        self.assertEqual(check({"a": [[[0]]]}, kept), [])
+        # Index 0 of the same shape is inside the combined bound, and a list on
+        # that index is still refused.
+        with self.assertRaises(LimitConfigError) as caught:
+            compile_limits(schema, [("binding", {"a[0][0]": {"max": [1]}})])
+        self.assertEqual(caught.exception.rule, "array-bound-length")
 
     def test_prefix_items_longer_than_max_items_are_not_a_fixed_row(self) -> None:
         schema = {"type": "object", "properties": {"a": {
@@ -773,9 +775,8 @@ class ResolvedVectorTests(unittest.TestCase):
 
     Rows marked ``head`` must match the parent commit, including bounds and the
     paths ``check`` reports. A whole-array vector matches the parent even when
-    a position is untyped or an array. An index path matches the parent when
-    the parent refused it. ``like-direct`` is the new acceptance: an index path
-    whose resolved positions are numeric scalars.
+    a position is untyped or an array. An index path matches the parent, which
+    refuses a list on an index.
     """
 
     @classmethod
@@ -808,10 +809,6 @@ class ResolvedVectorTests(unittest.TestCase):
         inner_ref = {"type": "object", **number, "properties": {"a": {
             "type": "array", "minItems": 1, "maxItems": 1,
             "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/n"}},
-        }}}
-        inner_direct = {"type": "object", "properties": {"a": {
-            "type": "array", "minItems": 1, "maxItems": 1,
-            "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
         }}}
         mixed = {"type": "object", "properties": {"a": {
             "type": "array", "minItems": 2, "maxItems": 2,
@@ -849,8 +846,6 @@ class ResolvedVectorTests(unittest.TestCase):
         samples = ({"a": [0, 0]}, {"a": [3, 0]})
         index_samples = ({"a": [[0, 0]]}, {"a": [[3, 0]]})
         # expect "head": the working tree matches the parent commit.
-        # expect "like-direct": an index path whose items are a $ref compiles as a direct numeric schema.
-        # The parent commit refused that index path (it rejected every vector on [N]).
         rows = (
             ("items $ref", "head", ref_items, vector, samples),
             ("items allOf", "head", allof_items, vector, samples),
@@ -864,19 +859,13 @@ class ResolvedVectorTests(unittest.TestCase):
             ("mixed number and array", "head", mixed, vector, samples),
             ("mixed number and array via $ref", "head", mixed_ref, vector, samples),
             ("mixed index path", "head", mixed_index, {"a[0]": {"max": [1, 2]}}, index_samples),
-            ("index path items $ref", "like-direct", inner_ref, {"a[0]": {"max": [1, 2]}}, index_samples),
+            ("index path items $ref", "head", inner_ref, {"a[0]": {"max": [1, 2]}}, index_samples),
         )
         for name, expect, schema, rules, payloads in rows:
             with self.subTest(name=name):
                 current = _rule_view(limits, schema, rules, payloads)
-                if expect == "head":
-                    self.assertEqual(current, _rule_view(self.head, schema, rules, payloads))
-                elif expect == "refuse":
-                    self.assertEqual(current, ("refuse", "array-bound-length"))
-                else:
-                    direct_view = _rule_view(limits, inner_direct, {"a[0]": {"max": [1, 2]}}, payloads)
-                    self.assertEqual(current[0], "compile")
-                    self.assertEqual(current, direct_view)
+                self.assertEqual(expect, "head")
+                self.assertEqual(current, _rule_view(self.head, schema, rules, payloads))
 
 
 if __name__ == "__main__":  # pragma: no cover

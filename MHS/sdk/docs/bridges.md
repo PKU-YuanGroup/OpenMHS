@@ -293,18 +293,24 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   driver's attribute of the same name) cites the upstream line that defines the space instead; see
   [driver-authoring.md](driver-authoring.md) section 5.
 - A `Dict` maps to named fields, and nested `Dict` members are bounded member by member. `Tuple` is
-  `{"items": [...]}`. Each element is described from its subspace, to the same depth as a nested `Dict`.
-  When every element has the same schema, the array uses that schema as `items` with `minItems` equal to
-  `maxItems`. When the elements differ, the array uses `prefixItems` and `items: false`. A `Discrete`
-  element is an integer in its range, a `Box` a number array of its length, and `MultiDiscrete` and
-  `MultiBinary` integer arrays. A nested `Dict` or `Tuple` is expanded the same way. Past the depth limit
-  the element is `{"not": {}}`. The bridge emits a limit for every bounded element (`action.items[i]`, and
-  `action.<field>[i]` for a `Tuple` inside a `Dict`), with the same provenance as the other derived limits.
-  A uniform vector on an indexed path is a scalar bound. A non-uniform vector is one value per position.
-  Those limits are enforced before `env.step`. Strict coverage does not apply them: a device of risk class
-  R1 or higher in hybrid mode still refuses a Tuple action with `MHS.SAFETY.LIMITS_UNSET`, because the
-  coverage walk treats the Tuple as one numeric array. The six shipped Tuple packages are R0 simulations,
-  so that gate does not apply to them. A `Tuple` whose elements use different schemas repeats each schema
+  `{"items": [...]}`. Each element is described from its subspace, to the same depth as a nested `Dict`,
+  when every element can be given a per-position schema and a limit. When every element has the same
+  schema, the array uses that schema as `items` with `minItems` equal to `maxItems`. When the elements
+  differ, the array uses `prefixItems` and `items: false`. A `Discrete` element is an integer in its range,
+  a `Box` a number array of its length, and `MultiDiscrete` and `MultiBinary` integer arrays. A nested
+  `Dict` or `Tuple` is expanded the same way. The bridge emits a limit for every bounded element
+  (`action.items[i]`, and `action.<field>[i]` for a `Tuple` inside a `Dict`), with the same provenance as
+  the other derived limits. A uniform vector on an indexed path is a scalar bound. A non-uniform vector on
+  an indexed path is one scalar bound per element, at most 8 elements (`action.items[i][j]`). A vector
+  whose path ends in a name stays one list. Those limits are enforced before `env.step`. A `Tuple` the
+  bridge cannot fully describe (an unknown space such as `Text`, a container past the depth limit, or a
+  non-uniform indexed vector longer than 8) publishes the whole action as an undescribed `Tuple`: a
+  fixed-length array, no per-position limit, and the same conversion. A `Dict` past the depth limit, with
+  no such `Tuple`, is still `{"not": {}}`. Compatibility: the coverage walk reports the typed Tuple array
+  as one numeric leaf, and a per-position rule does not cover that leaf. The strict input gate of a device
+  at risk class R1 or higher in hybrid mode admitted the untyped array. It now refuses the step with
+  `MHS.SAFETY.LIMITS_UNSET`. This fails closed. The six Tuple packages in the tree are R0 simulations, so
+  that gate does not apply to them. A `Tuple` whose elements use different schemas repeats each schema
   under `prefixItems`. That can push the MCP tool over the 2048-byte budget G8 enforces. The gate reports
   `G8.TOOL_DESCRIPTION` when the description alone is over the budget, and `G8.TOOL_SIZE` when the
   driver-owned name, description and input fields are. Equal element schemas are published once, as one

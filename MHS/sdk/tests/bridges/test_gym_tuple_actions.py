@@ -17,7 +17,7 @@ from typing import Any
 from tests.bridges import support
 
 from mhs import limits as _limits
-from mhs.bridge.gymnasium import GymnasiumBridge, _MAX_SPACE_DEPTH
+from mhs.bridge.gymnasium import GymnasiumBridge, _MAX_INDEXED_ELEMENTS, _MAX_SPACE_DEPTH
 from mhs.conformance.inprocess import client_for
 from mhs.conformance.synth import bindings_for, envelope_probes, valid_input
 from mhs.driver.check import TOOL_LIMIT_BYTES, Gate, _g8_tool, _schema_numbers
@@ -185,10 +185,13 @@ class TupleActionTests(unittest.TestCase):
         limits = bridge.action_limits()
         self.assertEqual(limits["action.items[0]"]["min"], 0)
         self.assertEqual(limits["action.items[0]"]["max"], 2)
-        self.assertEqual(limits["action.items[1]"]["min"], [-1.0, -2.0])
-        self.assertEqual(limits["action.items[1]"]["max"], [1.0, 2.0])
+        self.assertEqual(limits["action.items[1][0]"]["min"], -1.0)
+        self.assertEqual(limits["action.items[1][0]"]["max"], 1.0)
+        self.assertEqual(limits["action.items[1][1]"]["min"], -2.0)
+        self.assertEqual(limits["action.items[1][1]"]["max"], 2.0)
+        self.assertNotIn("action.items[1]", limits)
         served = self.published_limits(bridge)
-        self.assertEqual(served["action.items[1]"]["max"], [1.0, 2.0])
+        self.assertEqual(served["action.items[1][1]"]["max"], 2.0)
         self.reject(bridge, env, {"items": [None, [0.0, 0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
         self.reject(bridge, env, {"items": ["x", [0.0, 0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
         self.reject(bridge, env, {"items": [1.5, [0.0, 0.0]]}, "MHS.CAPABILITY.INPUT_INVALID")
@@ -284,8 +287,11 @@ class TupleActionTests(unittest.TestCase):
         self.assertEqual(items["prefixItems"][0]["maxItems"], 2)
         self.assertEqual(items["prefixItems"][1]["items"], {"type": "integer", "minimum": 0, "maximum": 1})
         limits = bridge.action_limits()
-        self.assertEqual(limits["action.items[0]"]["min"], [0, 0])
-        self.assertEqual(limits["action.items[0]"]["max"], [1, 3])
+        self.assertEqual(limits["action.items[0][0]"]["min"], 0)
+        self.assertEqual(limits["action.items[0][0]"]["max"], 1)
+        self.assertEqual(limits["action.items[0][1]"]["min"], 0)
+        self.assertEqual(limits["action.items[0][1]"]["max"], 3)
+        self.assertNotIn("action.items[0]", limits)
         self.assertEqual(limits["action.items[1]"]["min"], 0)
         self.assertEqual(limits["action.items[1]"]["max"], 1)
         self.reject(bridge, env, {"items": [[0, 4], [0, 0, 0]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
@@ -294,22 +300,27 @@ class TupleActionTests(unittest.TestCase):
         bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [[1, 3], [1, 0, 1]]}})
         self.assertEqual(env.actions[-1], ([1, 3], [1, 0, 1]))
 
-    def test_a_tuple_past_the_depth_limit_is_refused(self) -> None:
+    def test_a_tuple_past_the_depth_limit_is_published_as_an_undescribed_tuple(self) -> None:
         # The top-level Tuple does not consume a depth slot.  ``chain(9)`` still
-        # describes the leaf; ``chain(10)`` reaches a Tuple at depth
-        # ``_MAX_SPACE_DEPTH`` and refuses it.
+        # describes the leaf.  ``chain(10)`` reaches a Tuple at depth
+        # ``_MAX_SPACE_DEPTH`` and publishes the whole action as an undescribed
+        # Tuple: a fixed-length array, no per-position limit, and the step runs.
         self.assertEqual(_MAX_SPACE_DEPTH, 8)
         open_bridge, open_env = self.bridge(chain(9, support.Discrete(2)))
         self.assertEqual(deepest(open_bridge.action_schema()), {"type": "integer", "minimum": 0, "maximum": 1})
         self.assertTrue(open_bridge.action_limits())
         closed, env = self.bridge(chain(10, support.Discrete(2)))
-        self.assertEqual(deepest(closed.action_schema()), {"not": {}})
+        self.assertEqual(closed.action_schema()["properties"]["items"],
+                         {"type": "array", "minItems": 1, "maxItems": 1})
         self.assertEqual(closed.action_limits(), {})
         value: Any = 0
+        native: Any = 0
         for _ in range(10):
             value = [value]
-        self.reject(closed, env, {"items": value}, "MHS.CAPABILITY.INPUT_INVALID")
-        self.assertEqual(env.actions, [])
+            native = (native,)
+        closed.call("cap.world.step.v1", {"ticks": 1, "action": {"items": value}})
+        self.assertEqual(env.actions, [native])
+        self.assertIsInstance(env.actions[0][0], tuple)
         # A Dict at the same depth is still refused, so the Tuple walk did not shift it.
         nested: Any = support.Discrete(2)
         for _ in range(10):
@@ -676,24 +687,107 @@ class TupleActionTests(unittest.TestCase):
         bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [{"x": 1}, {"x": 0}]}})
         self.assertEqual(env.actions, [({"x": 1}, {"x": 0})])
 
-    def test_an_unrecognized_tuple_element_is_refused(self) -> None:
+    def test_an_unrecognized_tuple_element_is_published_as_an_undescribed_tuple(self) -> None:
         class Text:
-            """A space the bridge does not know. It must not publish an empty schema."""
+            """A space the bridge does not know."""
 
         bridge, env = self.bridge(Tuple([Text(), support.Discrete(2)]))
         items = bridge.action_schema()["properties"]["items"]
-        self.assertEqual(items["prefixItems"][0], {"not": {}})
-        self.reject(bridge, env, {"items": [None, 0]}, "MHS.CAPABILITY.INPUT_INVALID")
-        self.reject(bridge, env, {"items": ["a", 0]}, "MHS.CAPABILITY.INPUT_INVALID")
-        # A top-level space the bridge does not know stays an open object. Only elements are refused.
+        self.assertEqual(items, {"type": "array", "minItems": 2, "maxItems": 2})
+        self.assertEqual(bridge.action_limits(), {})
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": ["label", 0]}})
+        self.assertEqual(env.actions, [("label", 0)])
+        self.assertIsInstance(env.actions[0][1], int)
+        # A top-level space the bridge does not know stays an open object.
         top, _top_env = self.bridge(Text())
         self.assertEqual(top.action_schema(), {"type": "object", "properties": {}, "additionalProperties": True})
+
+    def test_a_named_nonuniform_box_stays_one_list(self) -> None:
+        space = Tuple([support.Dict({"joints": support.Box([-1.0, -2.0], [1.0, 2.0])})])
+        bridge, env = self.bridge(space)
+        limits = bridge.action_limits()
+        self.assertEqual(limits["action.items[0].joints"]["min"], [-1.0, -2.0])
+        self.assertEqual(limits["action.items[0].joints"]["max"], [1.0, 2.0])
+        self.reject(bridge, env, {"items": [{"joints": [0.0, 3.0]}]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [{"joints": [0.5, -2.0]}]}})
+        self.assertEqual(env.actions[-1][0]["joints"], [0.5, -2.0])
+
+    def test_a_nonuniform_box_over_the_element_cap_is_an_undescribed_tuple(self) -> None:
+        self.assertEqual(_MAX_INDEXED_ELEMENTS, 8)
+        short = support.Box([float(index) for index in range(8)], [float(index + 1) for index in range(8)])
+        bridge, _env = self.bridge(Tuple([short]))
+        self.assertEqual(sorted(bridge.action_limits()), [f"action.items[0][{index}]" for index in range(8)])
+        self.assertEqual(bridge.action_limits()["action.items[0][7]"]["max"], 8.0)
+        long = support.Box([float(index) for index in range(9)], [float(index + 1) for index in range(9)])
+        wide, wide_env = self.bridge(Tuple([long]))
+        self.assertEqual(wide.action_schema()["properties"]["items"],
+                         {"type": "array", "minItems": 1, "maxItems": 1})
+        self.assertEqual(wide.action_limits(), {})
+        wide.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [list(range(9))]}})
+        self.assertEqual(wide_env.actions[-1][0], list(range(9)))
+
+    def test_a_homogeneous_nonuniform_box_is_one_scalar_per_element(self) -> None:
+        box = support.Box([-1.0, -2.0], [1.0, 2.0])
+        bridge, env = self.bridge(Tuple([box]))
+        items = bridge.action_schema()["properties"]["items"]
+        self.assertNotIn("prefixItems", items)
+        limits = bridge.action_limits()
+        self.assertEqual(limits["action.items[0][0]"]["max"], 1.0)
+        self.assertEqual(limits["action.items[0][1]"]["max"], 2.0)
+        self.reject(bridge, env, {"items": [[0.0, 3.0]]}, "MHS.SAFETY.ENVELOPE_VIOLATION")
+        bridge.call("cap.world.step.v1", {"ticks": 1, "action": {"items": [[0.5, -2.0]]}})
+        self.assertEqual(env.actions[-1][0], [0.5, -2.0])
 
     def test_multibinary_limits_are_described_as_a_scalar_rule(self) -> None:
         text = GymnasiumBridge.action_limits.__doc__ or ""
         self.assertIn("MultiBinary", text)
         self.assertIn("scalar", text)
         self.assertNotIn("``MultiBinary`` element is", text)
+
+
+class MainTuplePublicationTests(unittest.TestCase):
+    """An undescribed Tuple publishes the parent commit's schema, limits and step."""
+
+    def test_the_three_round5_examples_match_the_parent(self) -> None:
+        from tests.safety_lib.test_tuple_parent_diff import PARENT_COMMIT, load_gym, load_limits
+
+        limits = load_limits(PARENT_COMMIT)
+        if limits is None:
+            self.skipTest(f"commit {PARENT_COMMIT} is not in the object store")
+        parent_module = load_gym(PARENT_COMMIT, limits)
+        if parent_module is None:
+            self.skipTest(f"commit {PARENT_COMMIT} has no gymnasium.py")
+        parent_cls = parent_module.GymnasiumBridge
+
+        class Text:
+            """A space neither revision describes."""
+
+        nested: Any = 0
+        for _ in range(10):
+            nested = [nested]
+        cases = (
+            ("ten-level", lambda: chain(10, support.Discrete(2)), {"items": nested}),
+            ("text-and-discrete", lambda: Tuple([Text(), support.Discrete(2)]), {"items": ["label", 0]}),
+            ("dict-text", lambda: Tuple([support.Dict({"label": Text()})]), {"items": [{"label": "label"}]}),
+            ("dict-sibling", lambda: support.Dict({
+                "gain": support.Discrete(3),
+                "note": Tuple([Text()]),
+            }), {"gain": 1, "note": ["label"]}),
+        )
+        for name, build, action in cases:
+            with self.subTest(name=name):
+                current_env = Env(build())
+                parent_env = Env(build())
+                current = GymnasiumBridge(env=current_env, env_origin=ORIGIN)
+                parent = parent_cls(env=parent_env, env_origin=ORIGIN)
+                self.addCleanup(current.close)
+                self.addCleanup(parent.close)
+                self.assertEqual(current.action_schema(), parent.action_schema())
+                self.assertEqual(current.action_limits(), parent.action_limits())
+                current.call("cap.world.step.v1", {"ticks": 1, "action": action})
+                parent.call("cap.world.step.v1", {"ticks": 1, "action": action})
+                self.assertEqual(current_env.actions, parent_env.actions)
+                self.assertEqual(current_env.resets, parent_env.resets)
 
 
 class SchemaWalkerTests(unittest.TestCase):

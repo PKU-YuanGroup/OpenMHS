@@ -7,8 +7,9 @@ serves ``cap.world.step.v1`` (``{ticks, action}``), ``cap.world.reset.v1`` (``{s
 ``cap.world.seed.v1`` (``{seed}``).
 
 The action space of the base ``Environment`` is a ``Dict`` of ``pose0`` and ``pose1``, each a ``Tuple`` of a position
-box and a four-value rotation box (``environment.py:89-103``). The bridge types each element and publishes a vector
-limit per box from the fake's action space (listed in ``gaps`` as placeholder numbers copied from that span).
+box and a four-value rotation box (``environment.py:89-103``). The bridge types each element and publishes one scalar
+limit per position coordinate, and one scalar for each uniform rotation box, from the fake's action space (listed in
+``gaps`` as placeholder numbers copied from that span).
 The observation is a ``Dict`` of RGB-D ``color``/``depth`` tuples (``environment.py:77-88``).  ``step`` returns the
 legacy four-tuple ``(obs, reward, done, info)`` (``environment.py:224-255``), so the bridge treats ``done`` as
 ``terminated`` and never reports truncation.  ``reset`` rebuilds the PyBullet scene and returns the first observation

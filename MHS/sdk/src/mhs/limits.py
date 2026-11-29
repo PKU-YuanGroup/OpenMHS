@@ -841,9 +841,6 @@ def _apply(resolver: _Resolver, builders: dict[str, _Builder], cumulative: dict[
         tokens = parse_path(raw_path)
     except LimitConfigError as exc:
         raise LimitConfigError(str(exc), rule=exc.rule, path=exc.path, source=label) from None
-    # Kept from before a trailing ``[*]`` is folded onto its array. A list-valued
-    # bound is accepted on an index only when these tokens address that index.
-    raw_tokens = tokens
     element_path = bool(tokens) and not isinstance(tokens[-1], str)
     try:
         if tokens[-1] is WILDCARD and resolver.field(tokens[:-1]).array:
@@ -876,7 +873,7 @@ def _apply(resolver: _Resolver, builders: dict[str, _Builder], cumulative: dict[
     except LimitConfigError as exc:
         raise LimitConfigError(f"{raw_path}: {exc}", rule=exc.rule, path=raw_path, source=label,
                                member=exc.member) from None
-    _check_rule(rule, field_, raw_path, label, element_path, raw_tokens, resolver)
+    _check_rule(rule, field_, raw_path, label, element_path)
     origin = Origin(label, rule.source or source.default_source, rule.ref, rule.reason)
     if rule.per is not None:
         _merge_cumulative(cumulative, key, rule, origin, source, raw_path, narrowed,
@@ -940,96 +937,7 @@ def _pairs(builder: "_Builder", value: Any, other: Any, kind: str) -> Iterator[t
             yield new, old
 
 
-def _keyword_int(node: Mapping[str, Any], key: str) -> int | None:
-    """A JSON Schema integer keyword, or None when it is absent or a boolean."""
-    value = node.get(key)
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
-
-
-def _tight_items(nodes: list[tuple[Mapping[str, Any], str]], key: str) -> int | None:
-    """The tightest ``minItems`` (largest) or ``maxItems`` (smallest) across ``nodes``.
-
-    Shallow schema merge keeps the first value, so a later ``allOf`` branch can
-    be tighter than the merged keyword. The bound here is the tightest declared
-    keyword, not the merged one. None when no node declares it.
-    """
-    values = [item for node, _pointer in nodes if (item := _keyword_int(node, key)) is not None]
-    if not values:
-        return None
-    return max(values) if key == "minItems" else min(values)
-
-
-def _nodes_at(resolver: _Resolver, tokens: tuple[Token, ...]) -> list[tuple[Mapping[str, Any], str]]:
-    """Schemas at ``tokens``, following ``$ref`` and ``allOf``. Empty when the path does not resolve."""
-    nodes = resolver.expand(resolver.root, "")
-    for token in tokens:
-        nodes = resolver.step(nodes, token)
-        if not nodes:
-            return []
-    return nodes
-
-
-def _exact_numeric_position(nodes: list[tuple[Mapping[str, Any], str]]) -> bool:
-    """True when every schema at one array position is exactly ``number`` or exactly ``integer``.
-
-    A union (``type`` as a list, including a one-element list) is not exact.
-    ``$ref`` and ``allOf`` are already expanded into ``nodes``. A position with
-    no declared type, or one position that is an array, is not a numeric scalar.
-    Declared types must agree with each other.
-    """
-    declared: list[str] = []
-    for node, _pointer in nodes:
-        if _is_array(node):
-            return False
-        raw = node.get("type")
-        if raw is None:
-            continue
-        if raw not in ("number", "integer"):
-            return False
-        declared.append(raw)
-    return bool(declared) and all(item == declared[0] for item in declared)
-
-
-def _indexed_numeric_vector(resolver: _Resolver, tokens: tuple[Token, ...], field_: LimitField, size: int) -> bool:
-    """The one acceptance beyond the parent: a list-valued bound on an indexed path.
-
-    ``tokens`` are the path before a trailing wildcard is collapsed. The list
-    length is compared with the row before any position is visited, so a short
-    vector on a long array does not walk that array. Anything that fails here
-    is refused with the parent's message.
-    """
-    if not tokens or isinstance(tokens[-1], bool) or not isinstance(tokens[-1], int):
-        return False
-    if not field_.array or field_.nested or field_.length is None or size != field_.length:
-        return False
-    for index, token in enumerate(tokens):
-        if isinstance(token, bool) or not isinstance(token, int):
-            continue
-        nodes = _nodes_at(resolver, tokens[:index])
-        if not nodes:
-            return False
-        high = _tight_items(nodes, "maxItems")
-        low = _tight_items(nodes, "minItems")
-        if high is None or token < 0 or token >= high:
-            return False
-        if low is not None and low > high:
-            return False
-    row = _nodes_at(resolver, tokens)
-    if not row:
-        return False
-    row_max = _tight_items(row, "maxItems")
-    row_min = _tight_items(row, "minItems")
-    if row_max is not None and row_max != field_.length:
-        return False
-    if row_min is not None and row_min != field_.length:
-        return False
-    return all(_exact_numeric_position(resolver.step(row, position)) for position in range(field_.length))
-
-
-def _check_rule(rule: LimitRule, field_: LimitField, raw_path: str, label: str, element_path: bool,
-                tokens: tuple[Token, ...] = (), resolver: _Resolver | None = None) -> None:
+def _check_rule(rule: LimitRule, field_: LimitField, raw_path: str, label: str, element_path: bool) -> None:
     def fail(message: str, rule_id: str, member: str | None = None) -> LimitConfigError:
         return LimitConfigError(f"{raw_path}: {message}", rule=rule_id, path=raw_path, source=label, member=member)
 
@@ -1038,8 +946,6 @@ def _check_rule(rule: LimitRule, field_: LimitField, raw_path: str, label: str, 
         if key == "names" and not field_.array:
             raise fail("names apply to an array field", "array-bound-length", key)
         if key == "names":
-            continue
-        if (resolver is not None and _indexed_numeric_vector(resolver, tokens, field_, len(getattr(rule, key)))):
             continue
         if element_path or not field_.array:
             raise fail(f"per-element {key} needs an array field (not a single value)", "array-bound-length", key)
