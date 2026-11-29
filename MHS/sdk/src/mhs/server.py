@@ -3694,18 +3694,12 @@ class MHSServer:
                         self._finish_inflight(device.device_id, command_id, digest)
                         return _reject(exc, digest=digest, input_payload={"snapshot": state})
                 validator = getattr(bridge, "validate_restore", None)
-                normalized_state: Mapping[str, Any] | None = None
                 if callable(validator):
                     try:
-                        # The validator sees a copy and does not rewrite it.  A
-                        # refusal carries no submitted state: the receipt must
-                        # not echo an observation this bridge would not publish.
-                        normalized_state = self._restore_document(device, validator(copy.deepcopy(state)))
+                        validator(state)
                     except MHSError as exc:
                         self._finish_inflight(device.device_id, command_id, digest)
-                        return _reject(exc, digest=digest)
-                expected_hash = (self._state_document_hash(device, normalized_state)
-                                 if normalized_state is not None else claimed_hash)
+                        return _reject(exc, digest=digest, input_payload={"snapshot": state})
                 previous_state: dict[str, Any] = {}
                 previous_hash: str | None = None
                 try:
@@ -3735,8 +3729,7 @@ class MHSServer:
                 try:
                     return self._restore_and_receipt(
                         device=device, bridge=bridge, state=state, command_id=command_id,
-                        claimed_hash=claimed_hash, expected_hash=expected_hash,
-                        previous_state=previous_state,
+                        claimed_hash=claimed_hash, previous_state=previous_state,
                         previous_hash=previous_hash, revision_before=revision_before,
                         digest=digest, reject=_reject, session=session, primary=primary, estop_seq=estop_seq,
                     )
@@ -3762,7 +3755,6 @@ class MHSServer:
         state: dict[str, Any],
         command_id: str,
         claimed_hash: str,
-        expected_hash: str,
         previous_state: dict[str, Any],
         previous_hash: str | None,
         revision_before: int,
@@ -3788,7 +3780,7 @@ class MHSServer:
             failure = exc
         with self._lock:
             interrupted = int((self._estop_state.get(device.device_id) or {}).get("seq", 0)) != estop_seq
-        if failure is not None or interrupted or actual_hash != expected_hash:
+        if failure is not None or interrupted or actual_hash != claimed_hash:
             # The bridge did not reach the declared checkpoint.  Never report
             # completed; try to roll back, and report truthfully if we cannot.
             rolled_back = False
@@ -3826,10 +3818,6 @@ class MHSServer:
                bump=True, revision_before=revision_before)
 
         self._bump_revision(device, session)
-        # The state this receipt returns is the one just read back.  Its
-        # state_hash is the hash of that document, which the check above
-        # already required to equal the snapshot.
-        returned_state = _plain(actual_document)
         receipt = self._receipt(
             session=session,
             device=device,
@@ -3839,7 +3827,7 @@ class MHSServer:
             input_payload={"snapshot": state},
             input_digest=digest,
             status="completed",
-            output={"restored": True, "state": returned_state, "state_hash": actual_hash},
+            output={"restored": True, "state": _plain(state), "state_hash": claimed_hash},
             effects=[{"kind": "simulation.restore", "summary": "state restored from snapshot",
                       "reversible": True, "severity": "R0"}],
             revision_before=revision_before,
@@ -3848,23 +3836,6 @@ class MHSServer:
             self._retain_receipt((device.device_id, command_id), digest, receipt)
         self._finish_inflight(device.device_id, command_id, digest)
         return receipt
-
-    def _restore_document(self, device: Device, validated: Any) -> dict[str, Any] | None:
-        """The resource map a ``validate_restore`` result describes.
-
-        Gymnasium returns the world document.  MuJoCo returns ``{"world": doc}``.
-        Either form is the normalized state the post-restore hash is compared to.
-        The submitted envelope is what the receipt records.
-        """
-
-        if not isinstance(validated, Mapping) or not validated:
-            return None
-        resource_ids = {resource.resource_id for resource in device.resources}
-        if resource_ids and resource_ids.issubset(set(validated)):
-            return {resource_id: validated[resource_id] for resource_id in resource_ids}
-        if len(device.resources) == 1:
-            return {device.primary_resource.resource_id: dict(validated)}
-        return None
 
     def _validate_snapshot_state(self, device: Device, state: Any) -> dict[str, Any]:
         """A checkpoint is the exact declared resource document, not native-only data."""
