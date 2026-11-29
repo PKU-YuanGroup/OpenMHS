@@ -103,8 +103,17 @@ environment. From then on `step` and `reset` are refused with the same fenced-ho
 `close` stays accepted. The read-back value is `True` only when the flag is set and no world call is running. The
 read-back does not wait: a step that was already running finishes (it cannot be interrupted), the bridge's existing
 settle wait bounds that, and the read-back confirms only after the step has returned. Past `settle_timeout_s` the
-e-stop is the same unreached safe state a declared stop reports when a world call does not settle (`MHS.OUTCOME.UNKNOWN`,
-`safe_state_achieved` false). A direct read-back during that step returns false and does not confirm.
+e-stop is the same unreached safe state a declared stop reports when a world call does not settle (the bridge raises
+`MHS.OUTCOME.UNKNOWN` and reports `safe_state_achieved` false; an endpoint's receipt for it is
+`MHS.SAFETY.SAFE_STATE_UNREACHED` with the latch engaged). A direct read-back during that step returns false and does
+not confirm. A world call includes the collection that follows it: while a finalizer of that call still runs, the
+call counts as running and the read-back stays false.
+
+Two budgets apply and they are separate. `settle_timeout_s` bounds how long the host waits for a world call in
+flight. The endpoint's e-stop receipt has its own deadline (the stop capability's declared latency, one second
+unless the driver states another): when a step in flight outlasts that deadline the receipt reports the safe state
+as not reached, with the latch engaged, even if the host confirms the halt a moment later. That is the conservative
+answer; a later `mhs.safety.reset` succeeds once the read-back confirms.
 
 `mhs.safety.reset` is the release, the same `unfence` an attribute-path host uses. It clears the halt flag and the
 fence. World calls are accepted again and the read-back is no longer `True`. The simulation is not rewound. There is
@@ -113,7 +122,9 @@ no separate simulator pause left engaged: the flag is the stop.
 Only a built-in halt profile changes how the child is threaded. The environment is constructed on the world lane.
 Automatic garbage collection is off in the child, and that lane runs `gc.collect()` after construction and after each
 world call (`step`, `reset`, `close`), so a finalizer of an object dropped on that lane runs there before the call's
-reply. Two limits are outside this confinement: a library thread that enables or runs collection itself, and an
+reply. `close` drops the child's own references to the environment before that last collection, so what the
+environment owns (a render context held through a reference cycle) is finalized on the world lane too; after `close`
+the child refuses further world calls. Two limits are outside this confinement: a library thread that enables or runs collection itself, and an
 abnormal exit (SIGKILL) that skips finalizers. A factory that registers a signal handler fails construction, because
 the world lane is not the main thread; the same factory still runs on an attribute-path profile, which constructs on
 the main thread. An attribute-path profile keeps the main branch's construction thread, lanes, garbage collection and

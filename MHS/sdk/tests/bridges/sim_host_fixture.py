@@ -70,10 +70,36 @@ class Conn:
         return {"paused": [self.paused]}
 
 
+class _Held:
+    """A cyclic object whose finalizer waits for ``<hold>/finalizer-release`` and then moves the world."""
+
+    def __init__(self, env, hold):
+        self.cycle = self
+        self.env = env
+        self.hold = hold
+
+    def __del__(self):
+        try:
+            with open(os.path.join(self.hold, "finalizer-entered"), "w") as handle:
+                handle.write("in\n")
+            release = os.path.join(self.hold, "finalizer-release")
+            deadline = time.time() + 20.0
+            while not os.path.exists(release) and time.time() < deadline:
+                time.sleep(0.01)
+            self.env.position[1] += 1.0       # a finalizer that changes the world after the step returned
+        except Exception:
+            pass
+
+
 class Env:
     def __init__(self, **options):
         self.options = options
         self.conn = Conn(self)
+        if options.get("own_cycle") and options.get("log"):
+            # A resource the environment owns through a reference cycle: only a collector that runs after the
+            # environment itself is unreachable can finalize it.
+            self.owned = _Cycle(options["log"], "owned")
+            self.owned.owner = self
         self.position = [0.0, 0.0]
         self.steps = 0
         self.action_space = Box([-1.0, -1.0], [1.0, 1.0])
@@ -155,6 +181,8 @@ class Env:
         else:
             self.conn.paused = True       # like a pause-after-step environment
         observation = self.observation()
+        if self.options.get("finalizer_hold"):
+            _Held(self, self.options["finalizer_hold"])     # unreachable at once; the next collection finds it
         if what == "bad_result":
             observation = object()
         return observation, -abs(self.position[0]), False, False, {"steps": self.steps, "object": object()}

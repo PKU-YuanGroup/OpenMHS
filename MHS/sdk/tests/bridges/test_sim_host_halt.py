@@ -1,11 +1,15 @@
 """The built-in halt of the isolated simulator host: a declared stop that lives in the child.
 
 Real child processes, the synthetic environment in :mod:`tests.bridges.sim_host_fixture`. An attribute-path profile
-is compared with ``origin/main`` in memory (``notes`` and ``descriptor``) and is also covered by the untouched cases
-in :mod:`tests.bridges.test_sim_host`.
+must publish what the main branch published before the built-in existed: a fingerprint of its notes, descriptor
+and read-back label is checked everywhere (a source export has no git), and where the pinned commit is in the
+object store the two modules are also compared value by value. The untouched cases in
+:mod:`tests.bridges.test_sim_host` cover the behaviour.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import signal
@@ -32,6 +36,26 @@ HALT = {
     "stop_timeout_s": 1.0, "settle_timeout_s": 2.0,
 }
 SEED = "cap.world.seed.v1"
+# The main branch before the built-in halt, and what its attribute-path profile published for ``PROFILE``.
+MAIN_COMMIT = "79c20f81f674c66ec2b22689b69b8c335f1a0d93"
+MAIN_PROFILE_SHA256 = "11210a37ca4d92912d828120d394e0cb48a06c0503b1f76535ee2153408fbe90"
+
+
+def _published(profile) -> dict:
+    return {"notes": list(profile.notes()), "descriptor": profile.descriptor(),
+            "readback_label": profile.readback_label}
+
+
+def _main_sim_host():
+    """``sim_host.py`` of the pinned main-branch commit, or None when the object store does not have it."""
+    spec = f"{MAIN_COMMIT}:MHS/sdk/src/mhs/bridge/sim_host.py"
+    try:
+        probe = subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", spec], capture_output=True)
+    except OSError:
+        return None
+    if probe.returncode != 0:
+        return None
+    return subprocess.check_output(["git", "-C", str(ROOT), "show", spec], text=True)
 
 
 def _log(test) -> Path:
@@ -52,18 +76,25 @@ def _wait_inside_step(test, created, hold: Path) -> None:
         lambda: (hold / "entered").is_file() and created.ping().get("world_active") is True, 5.0))
 
 
-def _release_once_fenced(created, hold: Path) -> None:
-    """Write the release file once the endpoint has fenced the host.
+def _release_after_the_childs_stop_reply(created, hold: Path) -> list:
+    """Release the held step only when the child has answered the stop; return the list its replies go to.
 
-    ``state()`` is local: a ping would occupy the control lane the stop itself needs. The child's own fence is
-    what :meth:`test_readback_stays_false_until_the_step_in_flight_returns` waits on, through ``stop``'s reply.
+    The reply says whether a world call was running when the halt arrived in the child, so the caller can
+    assert that the stop really met a step in flight (a parent-side fence is set before the request is written
+    and would also be seen with an idle child).
     """
 
-    def release() -> None:
-        if wait_for(lambda: created.state().get("fenced") is True, 5.0):
-            (hold / "release").write_text("go\n", encoding="utf-8")
+    replies: list = []
+    stop = created.stop
 
-    threading.Thread(target=release, daemon=True).start()
+    def stop_then_release():
+        reply = stop()
+        replies.append(reply)
+        (hold / "release").write_text("go\n", encoding="utf-8")
+        return reply
+
+    created.stop = stop_then_release
+    return replies
 
 
 class BuiltinProfileTests(unittest.TestCase):
@@ -118,25 +149,33 @@ class BuiltinProfileTests(unittest.TestCase):
 
         self.assertEqual(set(_Both._process_configs()), {"fake", "sim"})
 
-    def test_an_attribute_path_profile_matches_origin_main(self) -> None:
-        # Differential: load origin/main's sim_host.py and compare the public profile text. The existing
-        # attribute-path cases in test_sim_host.py are unchanged and must keep passing.
+    def test_an_attribute_path_profile_publishes_what_the_main_branch_published(self) -> None:
+        # Runs without git: the fingerprint was taken from the main branch at MAIN_COMMIT.
+        new = ProcessProfile.resolve(PROFILE)
+        self.assertIsNone(new.stop_builtin)
+        self.assertEqual(new.descriptor()["stop"], "conn.pause")
+        self.assertEqual(new.descriptor()["readback"],
+                         {"equals": True, "field": "paused", "path": "conn.properties"})
+        self.assertEqual(new.readback_label, "conn.properties().paused")
+        self.assertNotIn("builtin:halt", " ".join(new.notes()))
+        blob = json.dumps(_published(new), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        self.assertEqual(hashlib.sha256(blob.encode("utf-8")).hexdigest(), MAIN_PROFILE_SHA256,
+                         "an attribute-path profile no longer publishes the main branch's notes or descriptor")
+
+    def test_an_attribute_path_profile_matches_the_pinned_main_module(self) -> None:
         import sys
         import types
-        source = subprocess.check_output(
-            ["git", "show", "origin/main:MHS/sdk/src/mhs/bridge/sim_host.py"], cwd=ROOT, text=True)
-        module = types.ModuleType("sim_host_origin_main")
+        source = _main_sim_host()
+        if source is None:
+            self.skipTest(f"commit {MAIN_COMMIT} is not in the object store (a source export or a shallow "
+                          "clone); the fingerprint test covers the same values")
+        module = types.ModuleType("sim_host_main_" + MAIN_COMMIT[:12])
         module.__file__ = str(sim_host.__file__)
         sys.modules[module.__name__] = module
         self.addCleanup(sys.modules.pop, module.__name__, None)
         exec(compile(source, module.__file__, "exec"), module.__dict__)  # noqa: S102 - the pinned main module
-        old = module.ProcessProfile.resolve(PROFILE)
-        new = ProcessProfile.resolve(PROFILE)
-        self.assertIsNone(new.stop_builtin)
-        self.assertEqual(new.notes(), old.notes())
-        self.assertEqual(new.descriptor(), old.descriptor())
-        self.assertEqual(new.readback_label, old.readback_label)
-        self.assertNotIn("builtin:halt", " ".join(new.notes()))
+        self.assertEqual(_published(ProcessProfile.resolve(PROFILE)),
+                         _published(module.ProcessProfile.resolve(PROFILE)))
 
 
 class BuiltinHostTests(unittest.TestCase):
@@ -218,9 +257,10 @@ class BuiltinHostTests(unittest.TestCase):
         worker.start()
         _wait_inside_step(self, created, hold)
         self.assertIs(created.readback(), False)     # not halted yet, and a world call is running
-        _release_once_fenced(created, hold)
+        replies = _release_after_the_childs_stop_reply(created, hold)
         self.assertEqual(made.estop("during a step"),
                          {"stop": "builtin:halt", "readback": "builtin:halt", "confirmed": True})
+        self.assertEqual(replies[0], {"world_active": True})     # the halt met the step inside the child
         self.assertTrue(wait_for(lambda: created.ping().get("world_active") is False, 5.0))
         worker.join(5.0)
         self.assertIs(created.readback(), True)
@@ -296,6 +336,43 @@ class BuiltinHostTests(unittest.TestCase):
         text = log.read_text(encoding="utf-8")
         for line in (f"close {WORLD}", f"finalizer close {WORLD}"):
             self.assertIn(line, text, text)
+
+    def test_readback_stays_false_while_a_finalizer_of_the_step_still_runs(self) -> None:
+        hold = _hold(self)
+        created = host(self, profile=HALT, finalizer_hold=str(hold))
+        created.reset()
+        results: list = []
+        errors: list[BaseException] = []
+
+        def run() -> None:
+            try:
+                results.append(created.step([1.0, 0.0]))
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        # env.step has returned; the collection that ends the world call is inside the finalizer.
+        self.assertTrue(wait_for(lambda: (hold / "finalizer-entered").is_file(), 5.0))
+        self.assertEqual(created.stop(), {"world_active": True})
+        self.assertIs(created.readback(), False)
+        (hold / "finalizer-release").write_text("go\n", encoding="utf-8")
+        self.assertTrue(created.wait_world_idle(5.0))
+        worker.join(5.0)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 1)
+        self.assertIs(created.readback(), True)      # only now: nothing of that step can change the world
+
+    def test_close_finalizes_what_the_environment_owns_on_the_world_lane(self) -> None:
+        log = _log(self)
+        created = host(self, profile=HALT, log=str(log), own_cycle=True)
+        created.reset()
+        created.step([0.0, 0.0])
+        self.assertNotIn("finalizer owned", log.read_text(encoding="utf-8"))   # alive while the world is
+        self.assertEqual(created.close(), "settled")
+        text = log.read_text(encoding="utf-8")
+        self.assertIn(f"finalizer owned {WORLD}", text, text)
+        self.assertEqual(text.count("finalizer owned"), 1, text)
 
     def test_an_attribute_path_profile_still_constructs_on_the_main_thread(self) -> None:
         log = _log(self)

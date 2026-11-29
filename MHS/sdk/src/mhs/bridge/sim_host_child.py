@@ -481,6 +481,8 @@ class Host(object):
                 raise Refused("fenced", "a stop fenced this host; world calls wait for the endpoint's safety reset")
             if op not in ("step", "reset", "close"):
                 raise Refused("invalid", "unknown world call %r" % op)
+            if self.builtin and self.closed and op != "close":
+                raise Refused("invalid", "the environment is closed")
             self.world_active = True
         try:
             if op == "step":
@@ -510,16 +512,23 @@ class Host(object):
             finally:
                 with self.lock:
                     self.closed = True
+                if self.builtin:
+                    # The environment ends on the lane that built it.  Nothing here may keep it alive past the
+                    # collection below, or what it owns (a render context) is never finalized on this thread.
+                    close = None
+                    self.env = None
             return {"closed": True}
         except (SystemExit, KeyboardInterrupt) as exc:
             with self.lock:
                 self.exit_requested = "%s(%r)" % (type(exc).__name__, getattr(exc, "code", None))
             raise
         finally:
+            if self.builtin:
+                # The collection belongs to the world call: a finalizer can still change the world, so the
+                # read-back must not confirm the halt before it has run.
+                gc.collect()
             with self.lock:
                 self.world_active = False
-            if self.builtin:
-                gc.collect()
 
     def stop(self):
         with self.lock:

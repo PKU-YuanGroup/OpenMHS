@@ -60,6 +60,19 @@ with open(dest, "w", encoding="utf-8") as handle:
 with tokenize.open(dest) as handle:
     if handle.read() != "ok\n":
         raise SystemExit("tokenize.open did not read the file")
+packed = sys.argv[2] + "/note.bz2"
+with bz2.open(packed, "wb") as handle:
+    handle.write(b"ok\n")
+with bz2.open(packed, "rb") as handle:
+    if handle.read() != b"ok\n":
+        raise SystemExit("bz2.open did not read the file")
+archive = sys.argv[2] + "/note.tar"
+with tarfile.open(archive, "w") as handle:
+    handle.add(dest, arcname="note.txt")
+with tarfile.open(archive, "r:") as handle:
+    if handle.getnames() != ["note.txt"]:
+        raise SystemExit("tarfile.open did not read the archive")
+print("read tokenize bz2 tarfile")
 device = "/dev/ttyUSB0"
 for label, opener in (
         ("tokenize", lambda: tokenize.open(device)),
@@ -103,6 +116,7 @@ class GuardBeforePathlibTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             done = _probe(CAPTURED, guard, tmp)
         self.assertEqual(done.returncode, 0, done.stderr[-800:] + done.stdout[-800:])
+        self.assertIn("read tokenize bz2 tarfile", done.stdout)
         for label in ("tokenize", "bz2", "tarfile"):
             self.assertIn("refused " + label, done.stdout)
 
