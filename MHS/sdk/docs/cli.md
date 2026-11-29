@@ -54,6 +54,7 @@ change between versions.
 | `discover` | list endpoints from `MHS_ENDPOINTS` and `~/.mhs/endpoints.json` and probe them |
 | `conform <dir>` / `conform -e URL [--token-file FILE]` | run the conformance suite; prints the failing and the capping test ids |
 | `registry` | query a local registry index |
+| `sim plan` / `sim build` / `sim serve` / `sim list` / `sim rm` | build and serve a simulator package on the upstream its `sim.lock.json` records ([sim-environments.md](sim-environments.md)) |
 | `version` | SDK, specification and protocol versions |
 
 `safety` is the deprecated spelling of `status`, `estop` and `reset`.
@@ -124,6 +125,17 @@ the client token.
 
 The ready line (`{"mhs_ready": true, "url": ...}`) goes to stdout for HTTP and
 to stderr for `--stdio`. SIGTERM and Ctrl-C close the endpoint cleanly.
+
+## Serving a recorded simulator
+
+`mhs sim` rebuilds the environment in a package's `sim.lock.json` and serves that package on the real upstream. `plan` only prints the container arguments. `build` installs with a network and runs the gate with none. `serve` is the endpoint, on stdio or as an MCP server, and it publishes no port. The full account of images, mounts and run settings is [sim-environments.md](sim-environments.md).
+
+```bash
+python3 -m mhs sim build robots/huggingface__gym-pusht
+python3 -m mhs devices -e "stdio:python3 -m mhs sim serve robots/huggingface__gym-pusht --stdio"
+```
+
+A bad flag, an unknown package or an invalid record exits 2. A missing runtime or clone, a failed install or gate, a stale record, or `serve` without a build for the current record exits 1.
 
 ## E-stop and reset
 

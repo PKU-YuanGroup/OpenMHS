@@ -1608,13 +1608,17 @@ class MHSServer:
             _REQUEST_PRINCIPAL.reset(token)
 
     # -- public: transports -------------------------------------------
-    def run_stdio(self, *, auth_token: str | None = None) -> None:
+    def run_stdio(self, *, auth_token: str | None = None, stdout: Any = None) -> None:
         """Serve JSON-RPC over stdin/stdout (NDJSON, T1) until stdin closes.
 
         ``auth_token`` authenticates the pipe: every request is that
         ``auth_tokens`` principal (the process that holds the pipe started the
         endpoint with it).  An unknown token raises ``MHS.AUTH.UNAUTHENTICATED``
-        before anything is served.
+        before anything is served.  ``stdout`` is the binary stream frames are
+        written to (default ``sys.stdout.buffer``).  A caller that has pointed
+        file descriptor 1 at stderr passes the duplicate it kept for frames.
+        This method does not move file descriptors: an in-process caller that
+        passes no stream keeps today's stdout.
 
         The reader thread (the caller) never waits behind a device: an
         ``mhs.safety.estop`` (or ``mhs.command`` on ``cap.motion.estop.v1``) is
@@ -1632,15 +1636,15 @@ class MHSServer:
             if pipe_principal is None:
                 raise MHSError("MHS.AUTH.UNAUTHENTICATED", "the bearer token is not known to this endpoint")
         stdin = sys.stdin.buffer
-        stdout = sys.stdout.buffer
+        output = sys.stdout.buffer if stdout is None else stdout
         write_lock = threading.Lock()
         max_request_bytes = 1024 * 1024
 
         def write(message: Any) -> None:
             data = protocol.encode_json(message) + b"\n"
             with write_lock:
-                stdout.write(data)
-                stdout.flush()
+                output.write(data)
+                output.flush()
 
         def emit(message: Any) -> None:
             try:

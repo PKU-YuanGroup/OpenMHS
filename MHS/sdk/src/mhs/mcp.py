@@ -2422,14 +2422,23 @@ def main(argv: list[str] | None = None) -> int:
         if not token:
             sys.stderr.write(f"[mhs.mcp] --token-file {args.token_file!r} is empty\n")
             return 2
+    # This process's stdout is the MCP channel. Claim before the child
+    # endpoint (``--command`` / ``--reference``) is started, and before any
+    # library imported from here can write to descriptor 1.
+    from mhs._server.stdio_channel import claim_stdio_protocol, release_stdio_protocol
+
+    channel = claim_stdio_protocol()
     try:
-        client = _make_client(args, token)
-    except Exception as exc:  # noqa: BLE001 - connecting failed before the MCP handshake
-        sys.stderr.write(f"[mhs.mcp] cannot connect to MHS endpoint: {exc}\n")
-        return 1
-    projection = MCPProjection(client, endpoint=args.endpoint or args.reference, policy=policy,
-                               describe_inputs=True)
-    return serve_stdio(projection)
+        try:
+            client = _make_client(args, token)
+        except Exception as exc:  # noqa: BLE001 - connecting failed before the MCP handshake
+            sys.stderr.write(f"[mhs.mcp] cannot connect to MHS endpoint: {exc}\n")
+            return 1
+        projection = MCPProjection(client, endpoint=args.endpoint or args.reference, policy=policy,
+                                   describe_inputs=True)
+        return serve_stdio(projection, stdout=channel)
+    finally:
+        release_stdio_protocol()
 
 
 if __name__ == "__main__":  # pragma: no cover

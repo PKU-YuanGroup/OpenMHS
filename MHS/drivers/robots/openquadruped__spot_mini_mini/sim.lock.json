@@ -43,7 +43,8 @@
    "pyglet==1.5.0",
    "scipy==1.15.3",
    "setuptools==80.10.2"
-  ]
+  ],
+  "source_on_path": true
  },
  "upstream": {
   "commit": "c7e4905be176c63fa0e68a09c177b937e916fa60"

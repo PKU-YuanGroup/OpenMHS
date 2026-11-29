@@ -2,7 +2,7 @@
 
 The CLI is one of the three control surfaces (with the MCP projection and
 code files).  It is a thin layer over :mod:`mhs.client`, :mod:`mhs.adapter`,
-:mod:`mhs.run`, :mod:`mhs.discovery` and :mod:`mhs.conformance`; the endpoint
+:mod:`mhs.run`, :mod:`mhs.discovery`, :mod:`mhs.conformance` and :mod:`mhs.simenv`; the endpoint
 enforces every safety rule, so the CLI has no more authority than any other
 client.  Every endpoint command takes ``--json`` (the machine-readable
 contract; human output is for people and may change).
@@ -1019,7 +1019,29 @@ def _token_map(args: argparse.Namespace) -> dict[str, dict[str, Any]]:
     return tokens
 
 
-def _serve_mcp(server: Any, args: argparse.Namespace) -> int:
+def _claim_protocol(args: argparse.Namespace) -> Any:
+    """The protocol stream for ``--stdio`` or ``--mcp``, or ``None`` for HTTP.
+
+    HTTP must keep descriptor 1: ``mhs serve --port`` prints its ready line
+    there. Usage errors are raised by the caller before this runs, so a
+    rejected invocation does not move the process's stdout.
+    """
+    if not (args.stdio or args.mcp):
+        return None
+    from mhs._server.stdio_channel import claim_stdio_protocol
+
+    return claim_stdio_protocol()
+
+
+def _release_protocol(channel: Any) -> None:
+    if channel is None:
+        return
+    from mhs._server.stdio_channel import release_stdio_protocol
+
+    release_stdio_protocol()
+
+
+def _serve_mcp(server: Any, args: argparse.Namespace, stdout: Any = None) -> int:
     from .client import InProcessTransport, MHSClient
     from .mcp import MCPPolicy, MCPProjection, serve_stdio
 
@@ -1033,14 +1055,12 @@ def _serve_mcp(server: Any, args: argparse.Namespace) -> int:
     client.hello()
     projection = MCPProjection(client, endpoint=str(args.target), policy=policy, describe_inputs=True)
     try:
-        return serve_stdio(projection)
+        return serve_stdio(projection, stdout=stdout)
     finally:
         projection.close()
 
 
 def _serve_reference(args: argparse.Namespace) -> int:
-    from .reference import build_endpoint, build_server, serve as serve_reference
-
     for flag, value in (("--backend", args.backend), ("--site-limits", args.site_limits),
                         ("--state-dir", args.state_dir), ("--token-file", args.token_file),
                         ("--operator-token-file", args.operator_token_file), ("--allow-hardware", args.allow_hardware),
@@ -1052,25 +1072,33 @@ def _serve_reference(args: argparse.Namespace) -> int:
         raise UsageError("the replay endpoint needs --bundle <recorded evidence bundle .json>")
     if args.bundle and not Path(args.bundle).is_file():
         raise UsageError(f"--bundle {args.bundle!r} is not a file")
-    options ={"test_profile": args.test_profile, "bundle": args.bundle, "noise": args.noise, "seed": args.seed}
-    if args.mcp:
-        spec = build_endpoint(args.target, endpoint_id=args.endpoint_id or f"mhs://localhost/{args.target}",
-                              **options)
-        try:
-            return _serve_mcp(build_server(spec, log_ready=False), args)
-        finally:
-            spec.close()
-    port = None if args.stdio else (args.port if args.port is not None else 7400)
-    if port == 0:
-        import socket
+    # Claim before the reference package builds the endpoint. A caller that
+    # already passed ``stdout`` into ``serve`` keeps ownership of the release.
+    channel = _claim_protocol(args)
+    try:
+        from .reference import build_endpoint, build_server, serve as serve_reference
 
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.bind((args.host, 0))
-            port = int(sock.getsockname()[1])
-    endpoint_id = args.endpoint_id or (f"mhs://localhost/{args.target}" if args.stdio else f"mhs://localhost:{port}")
-    spec = build_endpoint(args.target, endpoint_id=endpoint_id, **options)
-    serve_reference(spec, host=args.host, port=port, stdio=args.stdio)
-    return EXIT_OK
+        options = {"test_profile": args.test_profile, "bundle": args.bundle, "noise": args.noise, "seed": args.seed}
+        if args.mcp:
+            spec = build_endpoint(args.target, endpoint_id=args.endpoint_id or f"mhs://localhost/{args.target}",
+                                  **options)
+            try:
+                return _serve_mcp(build_server(spec, log_ready=False), args, channel)
+            finally:
+                spec.close()
+        port = None if args.stdio else (args.port if args.port is not None else 7400)
+        if port == 0:
+            import socket
+
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind((args.host, 0))
+                port = int(sock.getsockname()[1])
+        endpoint_id = args.endpoint_id or (f"mhs://localhost/{args.target}" if args.stdio else f"mhs://localhost:{port}")
+        spec = build_endpoint(args.target, endpoint_id=endpoint_id, **options)
+        serve_reference(spec, host=args.host, port=port, stdio=args.stdio, stdout=channel)
+        return EXIT_OK
+    finally:
+        _release_protocol(channel)
 
 
 def _install_sigterm() -> Any:
@@ -1157,49 +1185,70 @@ def _serve_driver(args: argparse.Namespace) -> int:
         from .artifacts import LocalArtifactStore
         artifact_store = LocalArtifactStore()
         options["artifact_store"] = artifact_store
+    # Before load(): importing the driver, its backend or the upstream can
+    # write to descriptor 1. HTTP does not claim, so its ready line stays
+    # on the process stdout.
+    channel = _claim_protocol(args)
     loaded = False
+    server = None
     try:
-        server = load(args.target, backend=args.backend or "fake", site_limits=args.site_limits,
-                      allow_hardware=args.allow_hardware, state_dir=args.state_dir, **options)
-        loaded = True
-    except LoadError as exc:
-        print(f"mhs serve: refused ({exc.reason}): {exc}", file=sys.stderr)
-        return _load_error_exit(exc)
-    except PermissionError as exc:
-        print(f"mhs serve: refused: {exc}", file=sys.stderr)
-        return EXIT_AUTH
-    except ValueError as exc:
-        print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
-        return EXIT_REJECTED
-    finally:
-        if artifact_store is not None and not loaded:
-            artifact_store.close()
-    try:
-        if args.mcp:
-            return _serve_mcp(server, args)
-        if args.stdio:
-            server.run_stdio()
-            return EXIT_OK
-        port = args.port if args.port is not None else 7400
         try:
-            handle = server.start_http(args.host, port)
-        except OSError as exc:
-            print(f"mhs serve: cannot listen on {args.host}:{port}: {exc}", file=sys.stderr)
-            return EXIT_TRANSPORT
-        try:
-            threading.Event().wait()
+            server = load(args.target, backend=args.backend or "fake", site_limits=args.site_limits,
+                          allow_hardware=args.allow_hardware, state_dir=args.state_dir, **options)
+            loaded = True
+        except LoadError as exc:
+            print(f"mhs serve: refused ({exc.reason}): {exc}", file=sys.stderr)
+            return _load_error_exit(exc)
+        except PermissionError as exc:
+            print(f"mhs serve: refused: {exc}", file=sys.stderr)
+            return EXIT_AUTH
+        except ValueError as exc:
+            print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
+            return EXIT_REJECTED
         finally:
-            handle.shutdown()
-        return EXIT_OK
-    except KeyboardInterrupt:
-        return EXIT_OK
+            if artifact_store is not None and not loaded:
+                artifact_store.close()
+        try:
+            if args.mcp:
+                return _serve_mcp(server, args, channel)
+            if args.stdio:
+                server.run_stdio(stdout=channel)
+                return EXIT_OK
+            port = args.port if args.port is not None else 7400
+            try:
+                handle = server.start_http(args.host, port)
+            except OSError as exc:
+                print(f"mhs serve: cannot listen on {args.host}:{port}: {exc}", file=sys.stderr)
+                return EXIT_TRANSPORT
+            try:
+                threading.Event().wait()
+            finally:
+                handle.shutdown()
+            return EXIT_OK
+        except KeyboardInterrupt:
+            return EXIT_OK
+        finally:
+            close_server(server)
     finally:
-        close_server(server)
+        _release_protocol(channel)
 
 
 # ---------------------------------------------------------------------------
 # misc
 # ---------------------------------------------------------------------------
+
+
+def _cmd_sim(args: argparse.Namespace) -> int:
+    """``mhs sim``: plan, build and serve a package on the upstream its record names."""
+    from .simenv import SimError, SimUsage, execute
+
+    try:
+        return execute(args)
+    except SimUsage as exc:
+        raise UsageError(str(exc)) from exc
+    except SimError as exc:
+        print(f"mhs sim: {exc}", file=sys.stderr)
+        return EXIT_REJECTED
 
 
 def _cmd_version(_args: argparse.Namespace) -> int:
@@ -1461,6 +1510,60 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--check", action="store_true", help="build: report a stale market.json without writing")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(func=_cmd_market)
+
+    p = sub.add_parser(
+        "sim",
+        help="build and serve a simulator package on the upstream its sim.lock.json records",
+        description="Run a simulator package on the real upstream recorded in sim.lock.json. "
+                    "plan prints the image and the container arguments and changes nothing. "
+                    "build exports the pinned commit, installs it (the only step with a network) and runs the gate "
+                    "with no network. serve replaces this process with that container (stdio or the MCP projection) "
+                    "and publishes no port. list and rm manage built environments; rm keeps the state directory. "
+                    "See MHS/sdk/docs/sim-environments.md.",
+    )
+    p.set_defaults(func=_cmd_sim)
+    sim_sub = p.add_subparsers(dest="sim_command", metavar="<plan|build|serve|list|rm>", required=True)
+    sim_common = argparse.ArgumentParser(add_help=False)
+    sim_common.add_argument("--home", default=None, metavar="DIR",
+                            help="simulator home (default: $MHS_SIM_HOME or ~/.mhs/sim)")
+    sim_common.add_argument("--runtime", default=None, metavar="NAME",
+                            help="container runtime (default: $MHS_SIM_RUNTIME or docker)")
+    sim_json = argparse.ArgumentParser(add_help=False)
+    sim_json.add_argument("--json", action="store_true", help="print the machine-readable result")
+
+    sp = sim_sub.add_parser("plan", parents=[sim_common, sim_json],
+                            help="print the image, the install script and the container arguments")
+    sp.add_argument("package", help="market id, unique name, or driver directory")
+    sp.add_argument("--source", default=None, metavar="DIR",
+                    help="a clone that holds the pinned commit, used only to export the source")
+
+    sp = sim_sub.add_parser("build", parents=[sim_common, sim_json],
+                            help="build the recorded environment and check it with the gate")
+    sp.add_argument("package", help="market id, unique name, or driver directory")
+    sp.add_argument("--source", default=None, metavar="DIR",
+                    help="a clone that holds the pinned commit, used only to export the source")
+    sp.add_argument("--rebuild", action="store_true",
+                    help="discard the built source and environment and start again")
+
+    sp = sim_sub.add_parser("serve", parents=[sim_common],
+                            help="serve the package on the recorded simulator (stdio by default)")
+    sp.add_argument("package", help="market id, unique name, or driver directory")
+    sp.add_argument("--stdio", action="store_true",
+                    help="newline-delimited JSON-RPC on stdin/stdout (the default)")
+    sp.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
+    sp.add_argument("--state-dir", default=None, metavar="DIR",
+                    help="e-stop latch and evidence (default: <home>/state/<slug>)")
+    sp.add_argument("--site-limits", default=None, metavar="FILE",
+                    help="operator overlay, mounted read-only and passed to the endpoint")
+    sp.add_argument("--cpus", default="2", help="container CPU limit (default 2)")
+    sp.add_argument("--memory", default="2500m", help="container memory limit (default 2500m)")
+
+    sim_sub.add_parser("list", parents=[sim_common, sim_json],
+                       help="list built environments and whether they still match the record")
+
+    sp = sim_sub.add_parser("rm", parents=[sim_common],
+                            help="remove the source, environment and build record (keeps the state directory)")
+    sp.add_argument("package", help="market id, unique name, or driver directory")
 
     p = sub.add_parser("version", help="print the SDK, specification and protocol versions")
     p.set_defaults(func=_cmd_version)

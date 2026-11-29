@@ -60,7 +60,8 @@
    "typing-extensions==4.16.0",
    "websockets==16.1.1",
    "zipp==4.1.2"
-  ]
+  ],
+  "writable_env": true
  },
  "upstream": {
   "commit": "097a8d649ae2232d3c0ed5eb83dc0e4f77483019"

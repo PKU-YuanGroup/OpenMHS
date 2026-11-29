@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
   "title": "OpenMHS simulator run record (sim.lock.json)",
-  "description": "How a simulator package passed its gate on the real upstream simulator (--backend sim): the environment it was installed in, the dependency versions that resolved, and the digest of that passing report. Written after the run; CI cannot repeat it and never trusts it. It is stale, and the market ignores it, once the package's fake gate digest (RESULT.json gate.digest) or its upstream commit no longer match.",
+  "description": "How a simulator package passed its gate on the real upstream simulator (--backend sim): the environment it was installed in, the dependency versions that resolved, and the digest of that passing report. Written after the run; CI cannot repeat it and never trusts it. It is stale, and the market ignores it, once the package's fake gate digest (RESULT.json gate.digest) or its upstream commit no longer match. Optional members of environment (display, writable_env, source_on_path, build_env) record how that run was started. A record without them stays valid.",
   "type": "object",
   "required": ["openmhs", "backend", "environment", "upstream", "gate", "fake_gate_digest", "checked_at"],
   "additionalProperties": false,
@@ -21,7 +21,23 @@
         "python": { "type": "string", "pattern": "^3\\.[0-9]+(\\.[0-9]+)?$" },
         "install": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "The install commands run in the source tree of the pinned commit." },
         "constraints": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Version pins chosen by the package author (requirement specifiers), applied to every install command." },
-        "resolved": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Every installed distribution as name==version, as the installer reported it after the install." }
+        "resolved": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Every installed distribution as name==version, as the installer reported it after the install." },
+        "display": { "const": "xvfb", "description": "The gate and the endpoint ran under Xvfb. The only value is xvfb." },
+        "writable_env": { "type": "boolean", "description": "The installed environment was writable during the gate and while serving, because the upstream writes into its own installed package." },
+        "source_on_path": { "type": "boolean", "description": "The exported source of the pinned commit was on PYTHONPATH, because the upstream is not an installable package." },
+        "build_env": {
+          "type": "object",
+          "description": "Variables of the install, for a tree versioned by setuptools-scm, hatch-vcs or pbr. A key is SETUPTOOLS_SCM_PRETEND_VERSION, SETUPTOOLS_SCM_PRETEND_VERSION_FOR_<DISTRIBUTION> or PBR_VERSION. A value is a version string: no whitespace, at most 64 characters.",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^(SETUPTOOLS_SCM_PRETEND_VERSION(_FOR_[A-Z0-9_]+)?|PBR_VERSION)$": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^\\S+$"
+            }
+          }
+        }
       }
     },
     "upstream": {

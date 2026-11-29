@@ -41,7 +41,8 @@
    "typing-extensions==4.16.0",
    "websockets==16.1.1",
    "zipp==4.1.2"
-  ]
+  ],
+  "source_on_path": true
  },
  "upstream": {
   "commit": "161db49e9eafd34be31e5bdada72d8e2f796c16a"

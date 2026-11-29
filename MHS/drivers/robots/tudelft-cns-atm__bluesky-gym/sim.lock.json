@@ -86,7 +86,10 @@
    "typing-extensions==4.16.0",
    "tzdata==2026.6",
    "zmq==0.0.0"
-  ]
+  ],
+  "build_env": {
+   "SETUPTOOLS_SCM_PRETEND_VERSION": "0.0.0+g8d7d79c63"
+  }
  },
  "upstream": {
   "commit": "8d7d79c63a3dab5de0e7bd8c2afb74737377f2e5"

@@ -65,7 +65,8 @@
    "tqdm==4.70.1",
    "typing-extensions==4.16.0",
    "tzdata==2026.6"
-  ]
+  ],
+  "source_on_path": true
  },
  "upstream": {
   "commit": "23283d7b5629f1653567b2437bb28aac1cc17169"
