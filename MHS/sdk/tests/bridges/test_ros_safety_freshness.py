@@ -44,7 +44,7 @@ class SafetyFreshnessTests(unittest.TestCase):
                 self.assertFalse(stop['output']['safe_state_achieved'],stop)
                 self.assertFalse(driver.inner.safety_status()['safe_state']['achieved'])
                 self.assertNotEqual(client.reset().get('result',{}).get('status'),'completed')
-                release.set();self.assertTrue(rearmed.wait(seconds()))
+                release.set();self.assertTrue(rearmed.wait(1))
                 self.assertEqual(state['value'],'On')
                 self.assertFalse(driver.inner.safety_status()['safe_state']['achieved'])
                 self.assertFalse(client.server._operations[running['operation_id']].done.is_set())
@@ -167,7 +167,7 @@ class SafetyFreshnessTests(unittest.TestCase):
         transport.feed(service_response(request))
         with driver.inner._condition:
             self.assertTrue(driver.inner._condition.wait_for(
-                lambda:driver.inner._pending[request['id']].event.is_set(),seconds()))
+                lambda:driver.inner._pending[request['id']].event.is_set(),1))
         self.assertFalse(driver.inner.safety_status()['safe_state']['achieved'])
         self.assertTrue(client.estop()['output']['safe_state_achieved'])
         self.assertEqual(state['value'],'Off')
@@ -205,7 +205,7 @@ class SafetyFreshnessTests(unittest.TestCase):
         transport.feed(service_response(held[0]))
         with bridge._condition:
             self.assertTrue(bridge._condition.wait_for(
-                lambda:bridge._pending[held[0]['id']].event.is_set(),seconds()))
+                lambda:bridge._pending[held[0]['id']].event.is_set(),1))
         self.assertTrue(bridge.safe_state()['achieved'])
         # Reconciliation is explicit; a successfully confirmed second reset
         # may clear the retained first callback only after its terminal reply.

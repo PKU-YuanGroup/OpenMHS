@@ -25,7 +25,7 @@ class McpLifecycleTests(unittest.TestCase):
         return bridge.call(fixture.CAPS[name],args if args is not None else {'action':'run'},context)
 
     def wait_retired(self,bridge):
-        with bridge._condition:self.assertTrue(bridge._condition.wait_for(lambda:not bridge._pending,timeout=seconds()))
+        with bridge._condition:self.assertTrue(bridge._condition.wait_for(lambda:not bridge._pending,timeout=1))
 
     def test_discovery_cannot_add_tools_duplicate_drift_or_instructions(self):
         for mode in ('unknown','duplicate','schema'):
@@ -103,7 +103,7 @@ class McpLifecycleTests(unittest.TestCase):
             one=threading.Thread(target=normal);two=threading.Thread(target=lambda:results.append(bridge.estop()))
             try:
                 one.start();self.assertTrue(entered.wait(seconds()));two.start();self.assertTrue(observed.wait(seconds()))
-                release.set();self.assertTrue(normal_done.wait(seconds()));self.assertEqual(peer.trigger_status,'RUN')
+                release.set();self.assertTrue(normal_done.wait(1));self.assertEqual(peer.trigger_status,'RUN')
                 deliver.set();one.join(1);two.join(1)
                 self.assertFalse(two.is_alive());self.assertTrue(results[0]['safe_state_achieved'],results)
                 self.assertEqual(peer.trigger_status,'STOP')

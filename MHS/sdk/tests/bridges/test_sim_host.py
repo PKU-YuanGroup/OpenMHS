@@ -24,7 +24,6 @@ from mhs.bridge import sim_host
 from mhs.bridge.gymnasium import GymnasiumBridge
 from mhs.bridge.sim_host import (ChildCallError, HostAfterEffect, HostBusy, HostFenced, HostTimeout,
                                  HostUnavailable, ProcessHost, ProcessProfile, ProcessProfileError)
-from tests.timing import seconds
 
 HERE = Path(__file__).resolve().parent
 STEP, RESET = "cap.world.step.v1", "cap.world.reset.v1"
@@ -220,7 +219,7 @@ class HostTests(unittest.TestCase):
         created.reset()
         worker = threading.Thread(target=lambda: created.step([0.0, 0.0]), daemon=True)
         worker.start()
-        self.assertTrue(wait_for(lambda: created.ping().get("world_active") is True, seconds()))
+        self.assertTrue(wait_for(lambda: created.ping().get("world_active") is True, 3.0))
         self.assertEqual(created.stop(), {"world_active": True})
         self.assertTrue(created.wait_world_idle(3.0))
         worker.join(3.0)
@@ -401,7 +400,7 @@ class BridgeTests(unittest.TestCase):
         worker = threading.Thread(target=lambda: made.call(STEP, {"ticks": 1, "action": {"values": [0.1, 0.1]}}),
                                   daemon=True)
         worker.start()
-        self.assertTrue(wait_for(lambda: created.ping().get("world_active") is True, seconds()))
+        self.assertTrue(wait_for(lambda: created.ping().get("world_active") is True, 3.0))
         self.assertTrue(made.estop("during a step")["confirmed"])
         worker.join(3.0)
         self.assertIs(created.readback(), True)

@@ -142,7 +142,7 @@ class ResetNeverResumesTests(unittest.TestCase):
         thread, holder = in_thread(lambda: rpc(
             "mhs.command", session_id=operator, capability_id=LONG, input={"ms": 3000},
             deadline_ms=5000))
-        self.assertTrue(wait_until(lambda: bridge.state["moving"], timeout=seconds()))
+        self.assertTrue(wait_until(lambda: bridge.state["moving"], timeout=2.0))
         rpc("mhs.safety.estop", session_id=operator, reason="operator panic", deadline_ms=1000)
         thread.join(3.0)
         self.assertEqual(holder["result"]["status"], "cancelled")
@@ -181,7 +181,7 @@ class ResetNeverResumesTests(unittest.TestCase):
         thread, holder = in_thread(lambda: rpc(
             "mhs.command", session_id=session, capability_id="x-cap.test.stubborn.v1", input={},
             deadline_ms=5000))
-        self.assertTrue(wait_until(lambda: bridge.count("x-cap.test.stubborn.v1") == 1, timeout=seconds()))
+        self.assertTrue(wait_until(lambda: bridge.count("x-cap.test.stubborn.v1") == 1, timeout=2.0))
         rpc("mhs.safety.estop", session_id=session, reason="x", deadline_ms=1000)
         refused = rpc("mhs.safety.reset", session_id=session, deadline_ms=1000)
         self.assertEqual(refused["status"], "rejected", refused)
@@ -213,7 +213,7 @@ class ResetNeverResumesTests(unittest.TestCase):
             thread, holder = in_thread(lambda: rpc(
                 "mhs.command", session_id=session, capability_id="cap.motion.home.v1", input={},
                 deadline_ms=5000))
-            self.assertTrue(wait_until(lambda: bridge.count("cap.motion.home.v1") == 1, timeout=seconds()))
+            self.assertTrue(wait_until(lambda: bridge.count("cap.motion.home.v1") == 1, timeout=2.0))
             rpc("mhs.safety.estop", session_id=session, reason="x", deadline_ms=1000)
             refused = rpc("mhs.safety.reset", session_id=session, deadline_ms=1000)
             self.assertEqual(refused["status"], "rejected", refused)
@@ -437,7 +437,7 @@ class ResetWhileStopPathRunsTests(unittest.TestCase):
         self.assertTrue(wait_until(lambda: bridge.count("estop") >= 2, timeout=0.9),
                         f"the retry stayed held back past the reset's deadline: {bridge.calls}")
         self.assertEqual(bridge.count("reset_done"), 0, "bridge.reset() returned too early for the test")
-        self.assertTrue(wait_until(lambda: bridge.count("reset_done") == 1, timeout=seconds()))
+        self.assertTrue(wait_until(lambda: bridge.count("reset_done") == 1, timeout=3.0))
         self.assertTrue(wait_until(lambda: ResetRaceTests._reset_receipts(server), timeout=2.0))
         late = ResetRaceTests._reset_receipts(server)[-1]
         self.assertEqual(late["status"], "failed", late)  # bridge.reset() ran

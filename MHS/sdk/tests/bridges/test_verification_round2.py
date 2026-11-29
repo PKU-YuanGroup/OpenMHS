@@ -345,7 +345,7 @@ class EstopWireOrderTests(unittest.TestCase):
         worker = threading.Thread(target=run)
         try:
             worker.start()
-            self.assertTrue(passed.wait(seconds()))
+            self.assertTrue(passed.wait(2.0))
             estop = threading.Thread(target=lambda: bridge.estop("probe q2 scpi"))
             estop.start()
             estop.join(0.5)

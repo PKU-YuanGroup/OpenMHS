@@ -11,7 +11,6 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from tests.timing import seconds
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -278,11 +277,11 @@ class DeadlineTests(unittest.TestCase):
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
         try:
-            self.assertTrue(wait_until(lambda: bool(self.server._operations), timeout=seconds()))
+            self.assertTrue(wait_until(lambda: bool(self.server._operations), timeout=3.0))
             # WP-04 4a1: an operation cancelled before its worker reached the
             # bridge is receipted cancelled without a bridge call; this test is
             # about an operation that is already inside the (gated) bridge call.
-            self.assertTrue(wait_until(lambda: self.bridge.counts.get(EXCLUSIVE, 0) >= 1, timeout=seconds()))
+            self.assertTrue(wait_until(lambda: self.bridge.counts.get(EXCLUSIVE, 0) >= 1, timeout=3.0))
             operation_id = next(iter(self.server._operations))
             started = time.monotonic()
             cancelled = self.server.handle({"jsonrpc": "2.0", "id": "cancel",

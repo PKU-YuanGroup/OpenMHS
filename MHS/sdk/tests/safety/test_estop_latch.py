@@ -60,7 +60,7 @@ class HungEstopTests(unittest.TestCase):
         started = time.monotonic()
         thread, holder = in_thread(lambda: self.rpc.raw(
             "mhs.safety.estop", session_id=self.session, reason="operator", deadline_ms=1000))
-        self.assertTrue(wait_until(lambda: self.server._latched[device_id], timeout=seconds(), step=0.0005))
+        self.assertTrue(wait_until(lambda: self.server._latched[device_id], timeout=1.0, step=0.0005))
         latched_after = time.monotonic() - started
         self.assertLess(latched_after, 0.05, f"latched only after {latched_after * 1000:.1f} ms")
         thread.join(2.0)
@@ -377,7 +377,7 @@ class ResetHoldTests(unittest.TestCase):
         self.addCleanup(release.set)
         rpc("mhs.safety.estop", session_id=session, reason="first", deadline_ms=1000)
         state = server._estop_state[device.device_id]
-        self.assertTrue(wait_until(lambda: not _stop_path_running(state), timeout=seconds()))
+        self.assertTrue(wait_until(lambda: not _stop_path_running(state), timeout=2.0))
         thread, holder = in_thread(lambda: rpc("mhs.safety.reset", session_id=session, deadline_ms=5000))
         self.assertTrue(entered.wait(seconds()), f"the reset never reached bridge.reset(): {holder}")
         second = rpc("mhs.safety.estop", session_id=session, reason="second", deadline_ms=1000)
@@ -772,7 +772,7 @@ class MotionEstopCapabilityTests(unittest.TestCase):
         long_thread, holder = in_thread(lambda: rpc(
             "mhs.command", session_id=session, capability_id="x-cap.test.long.v1",
             input={"ms": 2000}, deadline_ms=5000))
-        self.assertTrue(wait_until(lambda: bridge.state["moving"], timeout=seconds()))
+        self.assertTrue(wait_until(lambda: bridge.state["moving"], timeout=2.0))
         receipt = rpc("mhs.command", session_id=session, capability_id="cap.motion.estop.v1",
                       input={"reason": "operator"}, deadline_ms=1000)
         self.assertEqual(receipt["status"], "completed", receipt)

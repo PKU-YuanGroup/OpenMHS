@@ -77,7 +77,7 @@ class UnboundHardwareSafetyTests(unittest.TestCase):
                 self.assertTrue(stop["output"]["latched"])
                 self.assertFalse(self.status(client)["estop"]["confirmed"])
                 peer.release.set()
-                self.assertTrue(peer.finished.wait(seconds()))
+                self.assertTrue(peer.finished.wait(1))
                 self.assertEqual(peer.target, 3.25)
                 self.assertEqual(peer.stops, 0)
                 self.assertFalse(self.status(client)["estop"]["confirmed"])

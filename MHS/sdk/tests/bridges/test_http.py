@@ -43,7 +43,7 @@ class HttpBridgeTests(unittest.TestCase):
 
     def settled(self, bridge):
         with bridge._condition:
-            self.assertTrue(bridge._condition.wait_for(lambda:not bridge._pending,timeout=seconds()))
+            self.assertTrue(bridge._condition.wait_for(lambda:not bridge._pending,timeout=2))
 
     def test_full_upload_create_play_poll_and_exact_requests(self):
         bridge,peer=self.make()
@@ -97,7 +97,7 @@ class HttpBridgeTests(unittest.TestCase):
         self.assertTrue(status_entered.wait(seconds()))
         stopped,stop_done=self.background(bridge.estop)
         with bridge._condition:
-            self.assertTrue(bridge._condition.wait_for(lambda:bridge._latched,timeout=seconds()))
+            self.assertTrue(bridge._condition.wait_for(lambda:bridge._latched,timeout=1))
         status_release.set();self.assertTrue(scope_entered.wait(seconds()))
         self.assertFalse(stop_done.is_set());self.assertFalse(done.is_set())
         scope_release.set();self.assertTrue(stop_done.wait(1));self.assertTrue(done.wait(1))

@@ -333,7 +333,7 @@ class McpStockTests(unittest.TestCase):
             self.assertTrue(driver.inner._pending);self.assertFalse(driver.safety_status()['safe_state']['achieved'])
             self.assertEqual(store._grants,{})
             release.set()
-            with driver.inner._condition:self.assertTrue(driver.inner._condition.wait_for(lambda:not driver.inner._pending,timeout=seconds()))
+            with driver.inner._condition:self.assertTrue(driver.inner._condition.wait_for(lambda:not driver.inner._pending,timeout=1))
             self.assertEqual(store._grants,{});self.assertTrue(driver.inner.estop()['safe_state_achieved'])
         finally:
             release.set()

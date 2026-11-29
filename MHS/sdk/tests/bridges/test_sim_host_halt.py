@@ -26,7 +26,6 @@ from mhs.driver.families import GymnasiumDriver
 from mhs.driver.spec import DriverDefinitionError
 
 from tests.bridges.test_sim_host import PROFILE, RESET, STEP, bridge, code, host, wait_for
-from tests.timing import seconds
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -77,7 +76,7 @@ def _hold(test) -> Path:
 def _wait_inside_step(test, created, hold: Path) -> None:
     """The step body has started: the entered file exists and the child reports a world call."""
     test.assertTrue(wait_for(
-        lambda: (hold / "entered").is_file() and created.ping().get("world_active") is True, seconds()))
+        lambda: (hold / "entered").is_file() and created.ping().get("world_active") is True, 5.0))
 
 
 def _release_after_the_childs_stop_reply(created, hold: Path) -> list:
@@ -265,7 +264,7 @@ class BuiltinHostTests(unittest.TestCase):
         self.assertEqual(made.estop("during a step"),
                          {"stop": "builtin:halt", "readback": "builtin:halt", "confirmed": True})
         self.assertEqual(replies[0], {"world_active": True})     # the halt met the step inside the child
-        self.assertTrue(wait_for(lambda: created.ping().get("world_active") is False, seconds()))
+        self.assertTrue(wait_for(lambda: created.ping().get("world_active") is False, 5.0))
         worker.join(5.0)
         self.assertIs(created.readback(), True)
         self.assertEqual(errors, [])
@@ -317,7 +316,7 @@ class BuiltinHostTests(unittest.TestCase):
         threading.Thread(target=run, daemon=True).start()
         _wait_inside_step(self, created, hold)
         os.kill(created.describe()["pid"], signal.SIGKILL)
-        self.assertTrue(wait_for(lambda: bool(errors), seconds()))
+        self.assertTrue(wait_for(lambda: bool(errors), 5.0))
         self.assertIsInstance(errors[0], HostUnavailable)
         self.assertTrue(errors[0].sent)
         self.assertTrue(wait_for(lambda: created.state()["state"] == "dead"))
@@ -361,7 +360,7 @@ class BuiltinHostTests(unittest.TestCase):
 
                 worker = threading.Thread(target=run, daemon=True)
                 worker.start()
-                self.assertTrue(wait_for(lambda: (hold / "finalizer-entered").is_file(), seconds()))
+                self.assertTrue(wait_for(lambda: (hold / "finalizer-entered").is_file(), 30.0))
                 self.assertEqual(created.stop(), {"world_active": True})
                 self.assertIs(created.readback(), False)
                 (hold / "finalizer-release").write_text("go\n", encoding="utf-8")

@@ -8,7 +8,6 @@ import unittest
 
 from mhs.driver import QcodesDriver, Field, Action, DriverDefinitionError, build_manifest, close_server
 from tests.driver.support import serve
-from tests.timing import seconds
 
 FIDELITY = {"engine": "controlled Parameter double", "fidelity_level": "F0",
             "determinism": {"kind": "none", "seed_control": "none"}, "timestep_ms": 0,
@@ -104,7 +103,7 @@ class QcodesFamilyTests(unittest.TestCase):
         self.assertEqual(raw.channel.frequency.steps, [4.])
         raw.channel.frequency.release.set()
         with driver.inner._activity:
-            self.assertTrue(driver.inner._activity.wait_for(lambda: not driver.inner._executions, seconds()))
+            self.assertTrue(driver.inner._activity.wait_for(lambda: not driver.inner._executions, 2))
         self.assertEqual(raw.channel.frequency.value, 8.)
         self.assertFalse(driver.inner.safety_status()["safe_state"]["achieved"])
         self.assertTrue(client.estop()["output"]["safe_state_achieved"])

@@ -94,7 +94,7 @@ class CameraStopFreshnessTests(unittest.TestCase):
         with bridge._activity:
             acquisition, stop = bridge._jobs["acquisition"], bridge._jobs["stop"]
         release_start.set()
-        self.assertTrue(acquisition.done.wait(seconds()))
+        self.assertTrue(acquisition.done.wait(1))
         status = bridge.safety_status()
         self.assertIsNone(status["request_owner"])
         self.assertEqual(status["pending_native"], ["stop"])
@@ -175,11 +175,11 @@ class CameraStopFreshnessTests(unittest.TestCase):
     def committing_stop(self):
         scenario, bridge, store, old_stop, release_old = self.stale_stop()
         release_old.set()
-        self.assertTrue(old_stop.done.wait(seconds()))
+        self.assertTrue(old_stop.done.wait(1))
         released, allow_release, wait_release = self.barrier()
         scenario.hooks["release"] = lambda *_: wait_release()
         caller, result = self.worker(bridge.safe_state)
-        self.assertTrue(released.wait(seconds()))
+        self.assertTrue(released.wait(1))
         self.assertFalse(bridge.safety_status()["safe_state"]["achieved"])
         return scenario, bridge, store, caller, result, allow_release
 

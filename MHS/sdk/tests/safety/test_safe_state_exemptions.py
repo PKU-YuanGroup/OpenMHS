@@ -23,7 +23,6 @@ from ._support import (
     stub_server,
     wait_until,
 )
-from tests.timing import seconds
 
 
 class ConveyorStopTests(unittest.TestCase):
@@ -75,7 +74,7 @@ class StubExemptionTests(unittest.TestCase):
         thread, holder = in_thread(lambda: rpc(
             "mhs.command", session_id=session, capability_id=LONG, input={"ms": 600},
             deadline_ms=5000))
-        self.assertTrue(wait_until(lambda: bridge.state["moving"], timeout=seconds()))
+        self.assertTrue(wait_until(lambda: bridge.state["moving"], timeout=2.0))
         receipt = rpc("mhs.command", session_id=session, capability_id=STOP, input={}, deadline_ms=1000)
         self.assertEqual(receipt["status"], "completed", receipt)
         self.assertNotEqual(error_code(receipt), "MHS.DEVICE.BUSY")

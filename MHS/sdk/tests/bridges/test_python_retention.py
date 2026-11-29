@@ -104,7 +104,7 @@ class FixtureHelpers:
 
     def settled(self, bridge):
         with bridge._activity:
-            self.assertTrue(bridge._activity.wait_for(lambda: not bridge._executions, timeout=seconds()))
+            self.assertTrue(bridge._activity.wait_for(lambda: not bridge._executions, timeout=2))
 
     def reset_result(self, client):
         return client.reset().get("result", {})
@@ -310,7 +310,7 @@ class RetentionTests(FixtureHelpers, unittest.TestCase):
         try:
             self.assertTrue(raw.off_entered.wait(1))
             raw.parameter.release.set()
-            self.assertTrue(raw.parameter.finished.wait(seconds()))
+            self.assertTrue(raw.parameter.finished.wait(1))
             raw.off_release.set()
             worker.join(2)
             self.assertTrue(errors)

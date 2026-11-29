@@ -621,7 +621,7 @@ class RosImageArtifactTests(unittest.TestCase):
         workers = [threading.Thread(target=capture), threading.Thread(target=export), threading.Thread(target=read)]
         try:
             with patch.object(server, "_record_receipt", side_effect=record):
-                workers[0].start(); self.assertTrue(recorded.wait(seconds()))
+                workers[0].start(); self.assertTrue(recorded.wait(1))
                 self.assertNotIn((device, key), server._receipts)
                 workers[1].start(); workers[2].start()
                 # Same-session replay sees only the existing in-flight operation.

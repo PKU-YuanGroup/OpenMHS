@@ -238,7 +238,7 @@ class CameraLifecycleTests(unittest.TestCase):
             with self.assertRaises(Exception): self.capture(bridge, store)
             with self.assertRaises(Exception): bridge.reset()
             self.assertIs(bridge._jobs["acquisition"], retained)
-        release.set(); self.assertTrue(retained.done.wait(seconds())); self.settle(bridge)
+        release.set(); self.assertTrue(retained.done.wait(1)); self.settle(bridge)
         self.assertEqual(store._grants, {})
         bridge.safe_state(); bridge.reset()
         self.assertFalse(bridge.safety_status()["safe_state"]["achieved"])
@@ -274,7 +274,7 @@ class CameraLifecycleTests(unittest.TestCase):
             with self.assertRaises(Exception): bridge.safe_state()
             self.assertIs(bridge._jobs["stop"], retained)
         self.assertEqual(scenario.counts("stop"), before)
-        release.set(); self.assertTrue(retained.done.wait(seconds())); self.settle(bridge)
+        release.set(); self.assertTrue(retained.done.wait(1)); self.settle(bridge)
         bridge.safe_state(); bridge.reset()
         self.assertEqual(scenario.counts("start"), 1)
 

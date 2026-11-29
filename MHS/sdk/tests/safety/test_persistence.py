@@ -147,7 +147,7 @@ class LatchPersistenceTests(_StateDirCase):
         started = time.monotonic()
         thread, holder = in_thread(lambda: rpc.raw("mhs.safety.estop", session_id=session,
                                                    reason="hung", deadline_ms=1000))
-        self.assertTrue(wait_until(lambda: self._latched_on_disk(), timeout=seconds(), step=0.0005))
+        self.assertTrue(wait_until(lambda: self._latched_on_disk(), timeout=1.0, step=0.0005))
         self.assertLess(time.monotonic() - started, 0.05)
         thread.join(2.0)
         receipt = holder["result"]["result"]

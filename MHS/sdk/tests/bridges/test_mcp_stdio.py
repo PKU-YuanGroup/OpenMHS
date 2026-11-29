@@ -56,7 +56,7 @@ class OwnedPeerCase(unittest.TestCase):
         peer,directory=self.peer(plan,budget)
         config=compiled();config['request_timeout_ms']=timeout;config['stop_timeout_ms']=1200
         bridge=McpClientBridge(config,transport=peer)
-        self.addCleanup(lambda:self.assertTrue(bridge._close_done.wait(seconds())))
+        self.addCleanup(lambda:self.assertTrue(bridge._close_done.wait(4)))
         self.addCleanup(bridge.close)
         return bridge,peer,directory
 

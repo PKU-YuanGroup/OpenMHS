@@ -113,7 +113,7 @@ class FrankaPeer:
 
     def wait_goal(self, name, count=1):
         with self.condition:
-            if not self.condition.wait_for(lambda: len(self.named_goals(name)) >= count, timeout=seconds()):
+            if not self.condition.wait_for(lambda: len(self.named_goals(name)) >= count, timeout=1):
                 raise AssertionError(f"did not receive goal {count} for {name}")
             return copy.deepcopy(self.named_goals(name)[count - 1])
 

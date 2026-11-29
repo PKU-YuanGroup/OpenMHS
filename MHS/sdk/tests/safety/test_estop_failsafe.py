@@ -38,7 +38,6 @@ from ._support import (
     ulid,
     wait_until,
 )
-from tests.timing import seconds
 
 ESTOP_CLASS = "cap.motion.estop.v1"
 
@@ -315,7 +314,7 @@ class StopAllTests(unittest.TestCase):
         thread.start()
         try:
             started = time.monotonic()
-            self.assertTrue(wait_until(lambda: server._latched[devices[1].device_id], timeout=seconds()))
+            self.assertTrue(wait_until(lambda: server._latched[devices[1].device_id], timeout=2.0))
             self.assertLess(time.monotonic() - started, 0.3, "the second device waited for the first one's stop path")
             self.assertTrue(thread.is_alive() and not self.release.is_set(), "the first stop path was still pending")
             self.assertTrue(server._latched[devices[0].device_id], "a latch is set before any bridge I/O")

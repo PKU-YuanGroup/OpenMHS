@@ -239,7 +239,7 @@ class RosActionTests(unittest.TestCase):
                     {"goal_id": {"id": goal_id[0]}, "status": 3}]}}, result("ros1-actionlib", "another-goal")]
         bridge, transport = self.bridge("ros1-actionlib", handler)
         thread, outcome = self.worker(lambda: bridge.call(CAP, {"target": "home"}))
-        self.assertTrue(sent.wait(seconds()))
+        self.assertTrue(sent.wait(1))
         time.sleep(0.025)
         self.assertTrue(thread.is_alive())
         transport.feed(result("ros1-actionlib", goal_id[0]))
@@ -349,7 +349,7 @@ class RosActionTests(unittest.TestCase):
                 return service_response(message)
         bridge, transport = self.bridge(handler=handler)
         action_thread, action_outcome = self.worker(lambda: bridge.call(CAP, {"target": "home"}))
-        self.assertTrue(goal_sent.wait(seconds()))
+        self.assertTrue(goal_sent.wait(1))
         acquire = bridge._acquire_transaction
         def observed_acquire(context, deadline, epoch):
             if context.command_id == "queued-write":
@@ -397,7 +397,7 @@ class RosActionTests(unittest.TestCase):
                 transport.feed(result("ros2-native", state["goal"], 6))
                 with bridge._condition:
                     self.assertTrue(bridge._condition.wait_for(
-                        lambda: bridge._actions[state["goal"]].error is not None, timeout=seconds()))
+                        lambda: bridge._actions[state["goal"]].error is not None, timeout=1))
                 transport.feed(service_response(state["held"]))
                 thread.join(1)
                 self.assertEqual(outcome["error"].code, "MHS.SAFETY.SAFE_STATE_UNREACHED")
@@ -529,7 +529,7 @@ class RosActionTests(unittest.TestCase):
                         return result(profile, goal_ids[0], 2 if profile == "ros1-actionlib" else 5)
                 bridge, transport = self.bridge(profile, handler)
                 running, first = self.worker(lambda: bridge.call(CAP, {"target": "first"}))
-                self.assertTrue(sent.wait(seconds()))
+                self.assertTrue(sent.wait(1))
                 queued, second = self.worker(lambda: bridge.call(CAP, {"target": "queued"}))
                 time.sleep(0.01)
                 self.assertFalse(bridge.estop()["safe_state_achieved"])

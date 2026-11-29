@@ -152,12 +152,12 @@ class RosActionSafetyRetirementTests(unittest.TestCase):
         with bridge._condition:
             self.assertTrue(bridge._condition.wait_for(
                 lambda: ident in bridge._actions and bridge._actions[ident].response is not None,
-                timeout=seconds()), ident)
+                timeout=1), ident)
 
     def wait_history_error(self, bridge):
         with bridge._condition:
             self.assertTrue(bridge._condition.wait_for(
-                lambda: bridge._safety_history_error is not None, timeout=seconds()))
+                lambda: bridge._safety_history_error is not None, timeout=1))
         self.assertFalse(bridge.safety_status()["safe_state"]["achieved"])
 
     def unknown_then_terminal(self, peer, bridge):
@@ -400,7 +400,7 @@ class RosActionSafetyRetirementTests(unittest.TestCase):
                             message["status"] = "4"
                         peer.transport.feed(message)
                         with bridge._condition:
-                            self.assertTrue(bridge._condition.wait_for(lambda: record.error is not None, timeout=seconds()))
+                            self.assertTrue(bridge._condition.wait_for(lambda: record.error is not None, timeout=1))
                     for _ in range(ros_actions.MAX_SAFETY_HISTORY + 2):
                         with self.assertRaises((MHSError, signals.DriverFailed, signals.OutcomeUnknown)):
                             bridge.safe_state(BridgeContext(deadline_ms=100))

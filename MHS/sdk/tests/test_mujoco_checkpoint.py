@@ -227,7 +227,7 @@ class MujocoCheckpointTests(unittest.TestCase):
             self.assertFalse(future.done())
         finally:
             release.set()
-            self.assertTrue(done.wait(seconds()))
+            self.assertTrue(done.wait(2))
         self.assertFalse(self.driver.inner.safety_status()["safe_state"]["achieved"])
 
     def test_synchronous_native_setter_retains_lane_after_caller_deadline(self):

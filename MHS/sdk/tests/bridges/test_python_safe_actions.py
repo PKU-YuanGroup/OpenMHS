@@ -49,7 +49,7 @@ class SafeActionTests(unittest.TestCase):
 
     def settle(self, driver):
         with driver.inner._activity:
-            self.assertTrue(driver.inner._activity.wait_for(lambda:not driver.inner._executions,seconds()))
+            self.assertTrue(driver.inner._activity.wait_for(lambda:not driver.inner._executions,2))
 
     def test_stock_estop_dispatches_achieved_by_and_preserves_ack(self):
         raw,driver,client=self.attach()

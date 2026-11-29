@@ -38,7 +38,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
             self.assertIs(bridge._jobs["acquisition"], retained)
         finally:
             release.set()
-            self.assertTrue(retained.done.wait(seconds()))
+            self.assertTrue(retained.done.wait(1))
         self.settle(bridge)
         before = scenario.trace.count(("stop", "Camera"))
         bridge.safe_state()
@@ -81,7 +81,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
                 self.capture(bridge, store)
         finally:
             release.set()
-            self.assertTrue(retained.done.wait(seconds()))
+            self.assertTrue(retained.done.wait(1))
         self.settle(bridge)
         self.assertEqual(bridge.safe_state(), {"achieved": True})
         self.assertIsNone(bridge._claim)
@@ -211,7 +211,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
             return original(thread)
         with patch.object(threading.Thread, "start", delayed):
             owner, result = self.worker(lambda: self.capture(bridge, store))
-            self.assertTrue(published.wait(seconds()))
+            self.assertTrue(published.wait(1))
             closer, close_result = self.worker(bridge.close)
             try:
                 closer.join(.3)
@@ -245,7 +245,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
             return original(thread)
         with patch.object(threading.Thread, "start", delayed):
             owner, result = self.worker(lambda: self.capture(bridge, store))
-            self.assertTrue(published.wait(seconds()))
+            self.assertTrue(published.wait(1))
             second, second_result = self.worker(lambda: self.capture(bridge, store))
             try:
                 second.join(.3)
@@ -275,7 +275,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
             return result
         with patch.object(PymmcoreCameraBridge, "_run", hold_after_real_observation):
             resetter, result = self.worker(bridge.reset)
-            self.assertTrue(reconciled.wait(seconds()))
+            self.assertTrue(reconciled.wait(1))
             before = list(scenario.trace)
             second_error = None
             try:

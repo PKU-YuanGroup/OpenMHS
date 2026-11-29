@@ -20,7 +20,6 @@ from mhs.errors import MHSError
 from tests.bridges import test_ros_action_safety as fixture
 from tests.bridges.test_ros_action_safety_retirement import RetirementPeer
 from tests.driver import support
-from tests.timing import seconds
 
 
 class FifoTransport(RecordingRosTransport):
@@ -43,7 +42,7 @@ class FifoTransport(RecordingRosTransport):
     def drain(self):
         self.marker_processed.clear()
         self.feed({"op": "test_fifo_marker"})
-        if not self.marker_processed.wait(seconds()):
+        if not self.marker_processed.wait(0.5):
             raise AssertionError("receiver did not process the FIFO marker")
 
 
@@ -119,7 +118,7 @@ class RosActionSafetySettlementTests(unittest.TestCase):
                     else:
                         with bridge._condition:
                             self.assertTrue(bridge._condition.wait_for(
-                                lambda: pending.error is not None, timeout=seconds()))
+                                lambda: pending.error is not None, timeout=0.5))
                     with bridge._condition:
                         observed.append((pending.ident, pending.error))
 

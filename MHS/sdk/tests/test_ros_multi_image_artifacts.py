@@ -27,7 +27,6 @@ from mhs.client import InProcessTransport, MHSClient
 from mhs.driver import close_server
 from tests.bridges.test_ros_images import raw_message, png_rows, compressed_message, Image
 from tests import test_ros_image_artifacts as image_support
-from tests.timing import seconds
 
 CAP = "cap.sensing.image.v1"
 
@@ -210,12 +209,12 @@ class RosMultiImageArtifactTests(unittest.TestCase):
             native.feed({"op": "publish", "topic": topic or request["topic"], "id": ident or request["id"],
                          "msg": copy.deepcopy(sample or state["samples"][name])})
         try:
-            workers[0].start(); self.assertTrue(entered["color"].wait(seconds()))
+            workers[0].start(); self.assertTrue(entered["color"].wait(1))
             workers[1].start()
             feed("color", topic="/camera/depth", sample=state["samples"]["ir"])
             feed("color", ident="unknown-subscription", sample=state["samples"]["ir"])
             feed("color")
-            self.assertTrue(entered["depth"].wait(seconds()))
+            self.assertTrue(entered["depth"].wait(1))
             feed("depth", ident=requests["color"]["id"], sample=state["samples"]["color"])
             feed("depth")
             for worker in workers: worker.join(2)

@@ -126,7 +126,7 @@ class RosBridgeTests(unittest.TestCase):
             bridge.call(CAP, {"x": 9})
         transport.feed(response(old, {"success": True, "position": 4}))
         with bridge._condition:
-            self.assertTrue(bridge._condition.wait_for(lambda:bridge._pending[old["id"]].event.is_set(), seconds()))
+            self.assertTrue(bridge._condition.wait_for(lambda:bridge._pending[old["id"]].event.is_set(), 1))
         transport.handler = lambda msg: response(msg)
         bridge.reset()
         transport.handler = lambda msg: [response(old, {"success": True, "position": 4}),
@@ -250,7 +250,7 @@ class RosBridgeTests(unittest.TestCase):
                 failures.append(exc)
         worker = threading.Thread(target=run)
         worker.start()
-        self.assertTrue(sent.wait(seconds()))
+        self.assertTrue(sent.wait(1))
         queued = threading.Thread(target=run)
         queued.start()
         time.sleep(0.02)
