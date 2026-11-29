@@ -137,7 +137,7 @@ class SilaStopSettlementTests(unittest.TestCase):
         owner = driver._normal
         stopper, results, errors = launch(driver.safe_state)
         try:
-            self.assertTrue(invoked.wait(seconds()))
+            self.assertTrue(invoked.wait(1))
             began = time.monotonic()
             driver.close()
             stopper.join(.2)
@@ -163,7 +163,7 @@ class SilaStopSettlementTests(unittest.TestCase):
         cancellation = threading.Event()
         stopper, results, errors = launch(lambda: driver.safe_state(BridgeContext(cancel_event=cancellation)))
         try:
-            self.assertTrue(invoked.wait(seconds()))
+            self.assertTrue(invoked.wait(1))
             cancellation.set()
             stopper.join(.2)
             self.assertFalse(stopper.is_alive())

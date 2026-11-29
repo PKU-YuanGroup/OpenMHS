@@ -53,7 +53,7 @@ class SilaRaceTests(unittest.TestCase):
             try:
                 self.assertTrue(entered.wait(seconds())); normal.join(.2); self.assertTrue(failures)
                 stop, results, errors = launch(driver.safe_state)
-                self.assertTrue(observed.wait(seconds()))
+                self.assertTrue(observed.wait(1))
                 self.assertFalse(peer.active, 'first stop observed no effect before delayed invocation')
                 release.set(); until(self, lambda: driver._normal is None)
                 self.assertTrue(peer.active)
@@ -73,7 +73,7 @@ class SilaRaceTests(unittest.TestCase):
         entered, release = peer.block('after:observe')
         worker, results, errors = launch(driver.safe_state)
         try:
-            self.assertTrue(entered.wait(seconds()))
+            self.assertTrue(entered.wait(1))
             peer.device_state, peer.active = 'Operate', True
             self.assertEqual(driver.read('main', ['DeviceState'])['DeviceState'], 'Operate')
             peer.ack_only = True
@@ -90,7 +90,7 @@ class SilaRaceTests(unittest.TestCase):
             before = sum(r['operation'] == 'invoke' for r in peer.requests)
             worker, results, errors = launch(driver.reset)
             try:
-                self.assertTrue(entered.wait(seconds()))
+                self.assertTrue(entered.wait(1))
                 if close: driver.close()
                 else:
                     peer.active, peer.device_state = True, 'Operate'

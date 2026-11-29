@@ -580,7 +580,7 @@ class BridgeTests(unittest.TestCase):
         outcome = {}
         worker = threading.Thread(target=lambda: outcome.setdefault("stop", bridge.estop("test")))
         worker.start()
-        self.assertTrue(native.entered.wait(seconds()))
+        self.assertTrue(native.entered.wait(5))
         bridge.close()
         native.closed = False                                                # let the in-flight write finish
         native.release.set()

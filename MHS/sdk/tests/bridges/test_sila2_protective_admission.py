@@ -32,7 +32,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         entered, release = peer.block('after:invoke:Stop')
         worker, result, errors = launch(driver.safe_state)
         self.addCleanup(release.set)
-        self.assertTrue(entered.wait(seconds()))
+        self.assertTrue(entered.wait(1))
         return peer, driver, release, worker, result, errors
 
     def test_each_waiter_keeps_old_epoch_then_owns_a_fresh_stop_and_typed_proof(self):
@@ -150,7 +150,7 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         owner = driver._normal
         held, release_stop = peer.block('after:invoke:Stop')
         first, result, errors = launch(driver.safe_state)
-        self.assertTrue(held.wait(seconds()))
+        self.assertTrue(held.wait(1))
         cancel = ObservedCancellation()
         waiting, values, failures = launch(lambda: driver.safe_state(BridgeContext(cancel_event=cancel)))
         try:

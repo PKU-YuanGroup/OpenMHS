@@ -144,7 +144,7 @@ class SilaStopRecordingTests(unittest.TestCase):
         worker = threading.Thread(target=lambda: outcome.update(receipt=ep.session.estop()))
         mark = ep.log.mark()
         try:
-            worker.start(); self.assertTrue(entered.wait(seconds()))
+            worker.start(); self.assertTrue(entered.wait(1))
             self.assertIsNotNone(driver.inner._protective)
             observed = ep.session.read()
             self.assertNotIn('error', observed)

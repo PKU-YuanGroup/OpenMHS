@@ -393,7 +393,7 @@ class RosActionTests(unittest.TestCase):
                     bridge.call(CAP, {"target": "home"}, BridgeContext(cancel_event=cancelled))
                 state.update(stopped=True, hold=True)
                 thread, outcome = self.worker(bridge.reset)
-                self.assertTrue(waiting.wait(seconds()))
+                self.assertTrue(waiting.wait(1))
                 transport.feed(result("ros2-native", state["goal"], 6))
                 with bridge._condition:
                     self.assertTrue(bridge._condition.wait_for(

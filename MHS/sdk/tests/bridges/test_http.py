@@ -98,7 +98,7 @@ class HttpBridgeTests(unittest.TestCase):
         stopped,stop_done=self.background(bridge.estop)
         with bridge._condition:
             self.assertTrue(bridge._condition.wait_for(lambda:bridge._latched,timeout=1))
-        status_release.set();self.assertTrue(scope_entered.wait(seconds()))
+        status_release.set();self.assertTrue(scope_entered.wait(1))
         self.assertFalse(stop_done.is_set());self.assertFalse(done.is_set())
         scope_release.set();self.assertTrue(stop_done.wait(1));self.assertTrue(done.wait(1))
         self.assertTrue(stopped['value']['safe_state_achieved']);self.assertIsInstance(run.get('error'),signals.Cancelled)
@@ -250,7 +250,7 @@ class HttpBridgeTests(unittest.TestCase):
             descriptor=original(pub,*args,**kwargs);entered.set();release.wait(2);return descriptor
         with patch.object(ArtifactPublisher,'publish',blocked):
             result,done=self.background(lambda:bridge.call(fixture.LOGS,ctx={'extra':{CONTEXT_KEY:publisher}}))
-            self.assertTrue(entered.wait(seconds()));start=time.monotonic()
+            self.assertTrue(entered.wait(1));start=time.monotonic()
             self.assertTrue(bridge.estop()['safe_state_achieved']);self.assertLess(time.monotonic()-start,.2)
             release.set();self.assertTrue(done.wait(1))
         self.assertIn('error',result);self.assertEqual(store._grants,{})

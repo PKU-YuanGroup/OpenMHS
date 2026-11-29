@@ -310,7 +310,7 @@ class HttpLifecycleTests(unittest.TestCase):
         bridge._condition = boundary
         result, done = self.background(bridge.estop)
         self.addCleanup(boundary.release.set)
-        self.assertTrue(boundary.entered.wait(seconds()))
+        self.assertTrue(boundary.entered.wait(1))
         peer.auto_complete = False
         with peer._lock:
             peer.runs['run-1']['status'] = 'running'
@@ -344,7 +344,7 @@ class HttpLifecycleTests(unittest.TestCase):
         bridge._stop = boundary
         result, done = self.background(bridge.reset)
         self.addCleanup(release.set)
-        self.assertTrue(entered.wait(seconds()))
+        self.assertTrue(entered.wait(1))
         peer.auto_complete = False
         with peer._lock:
             peer.runs['run-1']['status'] = 'running'

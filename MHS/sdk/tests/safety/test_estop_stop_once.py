@@ -21,7 +21,6 @@ import unittest
 from mhs.bridge.ros_transport import RecordingRosTransport
 from mhs.driver import Action, Driver, Field, RosDriver, action, close_server, estop
 from tests.driver.support import serve
-from tests.timing import seconds
 
 LAND = "x-cap.test.land.v1"
 DISARM = "x-cap.test.disarm.v1"
@@ -354,7 +353,7 @@ class RosStopOnceTests(unittest.TestCase):
         client = self.serve(driver)
         bridge = driver.inner
         bridge._start_reader()
-        self.assertTrue(bridge._reader_entered.wait(seconds()), "ROS reader did not start")
+        self.assertTrue(bridge._reader_entered.wait(2), "ROS reader did not start")
         goal = PendingAction(ident="mhs-action-interrupted", name="/uav1/action/go",
                              action_type="test_msgs/action/Go", profile="ros2-native", sent=True)
         with bridge._condition:

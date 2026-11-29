@@ -213,7 +213,7 @@ class ConfirmationLifecycleTests(unittest.TestCase):
         thread = threading.Thread(target=lambda: holder.update(response=rpc.raw(
             "mhs.safety.estop", session_id=session, reason="close during initial stop", deadline_ms=2000)))
         thread.start()
-        self.assertTrue(entered.wait(seconds()))
+        self.assertTrue(entered.wait(1))
         server.close()
         release.set()
         thread.join(2)

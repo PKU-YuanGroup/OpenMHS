@@ -18,7 +18,7 @@ class SilaResetStopOrderTests(unittest.TestCase):
         entered, release = peer.block('before:observe')
         worker, results, errors = launch(driver.reset)
         self.addCleanup(release.set)
-        self.assertTrue(entered.wait(seconds()))
+        self.assertTrue(entered.wait(1))
         self.assertTrue(driver._latched)
         return peer, driver, release, worker, results, errors
 

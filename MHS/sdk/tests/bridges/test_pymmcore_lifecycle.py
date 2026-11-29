@@ -103,7 +103,7 @@ class CameraOwnerBoundaryTests(unittest.TestCase):
                     raise TimeoutError("reset observation barrier")
         scenario.hooks["running"] = hold_reset
         owner, result = self.worker(bridge.reset)
-        self.assertTrue(entered.wait(seconds()))
+        self.assertTrue(entered.wait(1))
         try:
             with self.assertRaises(Exception):
                 bridge.estop("new generation")
