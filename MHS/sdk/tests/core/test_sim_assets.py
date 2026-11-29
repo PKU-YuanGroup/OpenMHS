@@ -362,9 +362,16 @@ class PlannerTests(_Case):
         home = self.home / "unused"
         path_keys = {"home", "src", "env", "state", "cache_uv", "constraints", "build_record", "log"}
         with_lfs = 0
+        with_ros = 0
         for path in locks:
             planned = plan(path.parent, home=home)
             declared = json.loads(path.read_text(encoding="utf-8"))["environment"]
+            if "ros" in declared:
+                # A ROS record has its own plan (a workspace step, a ROS image): tests/core/test_sim_ros.py.
+                with_ros += 1
+                self.assertIn("ros", planned, str(path))
+                self.assertIn("FROM ros:", planned["image"]["dockerfile"], str(path))
+                continue
             self.assertEqual(set(planned["settings"]),
                              {"display", "writable_env", "source_on_path", "build_env"}, str(path))
             # A record that states none of the fetch fields plans exactly what it planned before they existed.
