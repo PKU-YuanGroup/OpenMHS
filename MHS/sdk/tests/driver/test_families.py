@@ -340,7 +340,27 @@ class CartPole(GymnasiumDriver):
     safe_state = "simulation paused"
 
 
+class DeclaredStepCartPole(CartPole):
+    """Declares its step action (for a duration), as a package does for a slow simulator."""
+
+    device_id = "gym/cartpole-declared"
+    actions = {"cap.world.step.v1": Action(name="step", long_running=True, cancellable=False, max_duration_ms=60000)}
+
+
 class GymnasiumFamilyTests(unittest.TestCase):
+    def test_a_declared_step_action_keeps_the_family_descriptions_and_the_required_action(self) -> None:
+        plain, declared = CartPole(backend="fake"), DeclaredStepCartPole(backend="fake")
+        self.addCleanup(plain.close)
+        self.addCleanup(declared.close)
+        want = binding(build_manifest(plain), "cap.world.step.v1")
+        got = binding(build_manifest(declared), "cap.world.step.v1")
+        # the declaration changes what it declares ...
+        self.assertEqual(got["constraints"]["max_duration_ms"], 60000)
+        # ... and nothing about the inputs: same schema, descriptions and required action as the undeclared step
+        self.assertEqual(got["input_schema"], want["input_schema"])
+        self.assertIn("action", got["input_schema"]["required"])
+        self.assertTrue(got["input_schema"]["properties"]["ticks"].get("description"))
+
     def test_contract_is_derived_from_the_spaces(self) -> None:
         driver = CartPole(backend="fake")
         self.addCleanup(driver.close)

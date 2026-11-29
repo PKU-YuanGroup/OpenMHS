@@ -42,7 +42,7 @@ Every fact cites its source at commit `54b50b8de3d2d58f88f8d4036aafc0858ed3d1e5`
 Limits: the driver declares none. The only bound is the environment's action space, which the Gymnasium bridge
 derives from `Box(-1, 1)` (`action.values` per element, with the source `upstream_code` and the ref
 `pybullet_multigoal_gym/robots/kuka.py:113`), and `ticks` (1 to `max_ticks`, 10000 by default). The
-device is simulated (R1, simulation stepping), so no limit is `operator_required` and no `site-limits.example.json`
+device is simulated (R0, isolated simulation stepping), so no limit is `operator_required` and no `site-limits.example.json`
 is needed.
 
 Fidelity contract (`driver.py`, `fidelity = {...}`): the default (fake) backend's engine is
@@ -62,7 +62,8 @@ The `sim` backend is `_build_sim_env` in `driver.py`: it calls the upstream's do
 (`:4`), the headless path the README documents (`README.md:64`). No upstream class, module, method or object is
 patched or replaced.
 
-Safety: simulated R1 device (simulation stepping, MHS/spec/04-safety.md section 2.1). The e-stop is the runtime's
+Safety: simulated R0 device (isolated simulation stepping, MHS/spec/04-safety.md section 2.1, which corrects the
+earlier R1 example this package followed until 2026-11-28). The e-stop is the runtime's
 software latch (no native stop exists); after it no step or reset is accepted until `mhs.safety.reset` clears the
 latch (a simulator needs no operator for that), and the state stays readable. There is no hardware backend, no
 physical e-stop and no hardware run.

@@ -15,7 +15,7 @@
     "system_deps": [],
     "gpu": true,
     "platform": "any",
-    "notes": "The upstream simulator requires Linux x86_64 and an NVIDIA GPU with CUDA 12.8+ (README.md:14-20) and pulls CUDA-enabled wheels of warp-lang, newton and torch (pyproject.toml:27-30, ~10 GB). The gate and the fake backend need none of it: fake.py is pure Python and package code never imports the clone. Install the upstream only to serve a real environment, which was not run."
+    "notes": "The README requirements table lists Linux x86_64 and an NVIDIA GPU with CUDA 12.8+ (README.md:14-20). The install pulls CUDA-enabled wheels of warp-lang, newton and torch (pyproject.toml:27-30). oceanscale/devices.py:37-40 returns cpu when Warp reports no CUDA device. sim.lock.json records a 2026-11-28 CPU run of the sim backend. The gate and the fake backend import none of the clone: fake.py is pure Python. Notes in RESULT.json from before that run that say the simulator was not run are historical."
   },
   "backends": {
     "fake": ".fake:FakeROVEnv"

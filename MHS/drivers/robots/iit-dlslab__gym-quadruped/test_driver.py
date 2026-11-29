@@ -8,7 +8,7 @@ nothing here compares the fake with the upstream environment.
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
@@ -16,6 +16,7 @@ INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 ZERO_ACTION = [0.0] * 12
 ONE_ACTION = [1.0] * 12
+ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 
 
 class DriverGate(unittest.TestCase):
@@ -58,6 +59,32 @@ class QuadrupedCases(unittest.TestCase):
             self.assertEqual(refused["status"], "rejected", len(values))
             self.assertEqual(refused["error"]["mhs_code"], INPUT_INVALID, len(values))
         self.assertEqual(self.state(client)["tick"], 1)          # the refused steps changed nothing
+
+    def test_each_actuator_keeps_its_go2_ctrlrange(self) -> None:
+        client = self.serve()
+        self.assertEqual(self.reset(client, seed=7)["status"], "completed")
+        hip = [0.0] * 12
+        hip[0] = 23.7                                             # FL_hip, closed end of go2.xml:10
+        thigh = [0.0] * 12
+        thigh[1] = -23.7                                          # FL_thigh inherits the same default motor
+        calf = [0.0] * 12
+        calf[2] = 45.43                                           # FL_calf, closed end of the knee class (go2.xml:24)
+        for values in (hip, thigh, calf):
+            self.assertEqual(self.step(client, values)["status"], "completed")
+        over_thigh = [0.0] * 12
+        over_thigh[1] = 23.8                                      # outside the hip/thigh range, inside the calf range
+        refused = self.step(client, over_thigh)
+        self.assertEqual(refused["status"], "rejected")
+        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE)
+        over_calf = [0.0] * 12
+        over_calf[2] = 45.5
+        refused = self.step(client, over_calf)
+        self.assertEqual(refused["status"], "rejected")
+        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE)
+        inside_calf = [0.0] * 12
+        inside_calf[2] = 24.0
+        self.assertEqual(self.step(client, inside_calf)["status"], "completed")
+        self.assertEqual(self.state(client)["tick"], 4)           # the two refused steps did not advance
 
     def test_a_torque_changes_the_joint_state(self) -> None:
         client = self.serve()
@@ -131,12 +158,22 @@ class QuadrupedCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("mujoco:gym_quadruped.QuadrupedEnv(go2, flat)", "F1"))
+                         ("analytic:FakeQuadrupedEnv (placeholder torque integration, no MuJoCo)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (2.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
-        self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+        self.assertTrue(any("absence of dynamics" in gap for gap in fidelity["gaps"]))
+        self.assertTrue(any("quadruped_env.py:281" in gap for gap in fidelity["gaps"]))
+        driver = load_driver(HERE, backend="fake")
+        self.addCleanup(driver.close)
+        sim = driver.fidelity_for("sim")
+        self.assertEqual((sim["engine"], sim["fidelity_level"]),
+                         ("mujoco:gym_quadruped.QuadrupedEnv(go2, flat)", "F1"))
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (2.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertTrue(any("quadruped_env.py:280-281" in gap for gap in sim["gaps"]))
+        self.assertNotEqual(sim["fidelity_level"], fidelity["fidelity_level"])
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

@@ -5,27 +5,63 @@ module only reads the record and decides whether it still describes the package.
 ``fake_gate_digest`` equals ``RESULT.json`` ``gate.digest`` and its upstream commit equals the card's pin; any change
 of the driver, the SDK result or the pin makes it stale, and the market then ignores it.
 
-``environment`` may name how that run was started (``display``, ``writable_env``, ``source_on_path``, ``build_env``).
-:func:`run_settings` returns those settings, and for a record written before the fields existed it reads the same
-facts from ``notes``: notes that contain ``Xvfb`` (a virtual display), notes that start with ``the installed
-environment was writable during the gate``, and notes that contain ``the source tree of the pinned commit is on
-PYTHONPATH``. ``build_env`` was never written in notes, so only the field supplies it.
+``environment`` may name how that run was started (``display``, ``writable_env``, ``source_on_path``, ``build_env``)
+and, when the upstream needs more than pip, what the build fetches on the host (``graphics``, ``lfs``, ``assets``,
+``asset_mount``, ``run_env``). :func:`run_settings` returns every one of those, which is what the planner needs.
+For a record written before the run-setting fields existed it reads the same three facts from ``notes``: notes that
+contain ``Xvfb`` (a virtual display), notes that start with ``the installed environment was writable during the
+gate``, and notes that contain ``the source tree of the pinned commit is on PYTHONPATH``. ``build_env`` and the
+fetch fields were never written in notes, so only the field supplies them.
+
+:func:`check_record` states the rules the schema does not say as a sentence, including a ``graphics: vulkan`` record
+whose ``base_image`` is Debian bookworm. The schema rejects that record too; the check is what a person reads.
 """
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Mapping
+from urllib.parse import urlsplit
 
 SIM_LOCK_FILE = "sim.lock.json"
 SIM_LOCK_SCHEMA = "sim-lock.schema.json"
 
-__all__ = ["SIM_LOCK_FILE", "SIM_LOCK_SCHEMA", "market_sim", "read_sim_lock", "run_settings", "staleness"]
+__all__ = [
+    "SIM_LOCK_FILE",
+    "SIM_LOCK_SCHEMA",
+    "check_record",
+    "container_asset_mount",
+    "market_sim",
+    "read_sim_lock",
+    "run_settings",
+    "staleness",
+]
 
 #: ``notes`` phrases of records written before ``environment`` carried run settings.
 _NOTE_DISPLAY = "Xvfb"
 _NOTE_WRITABLE = "the installed environment was writable during the gate"
 _NOTE_SOURCE = "the source tree of the pinned commit is on PYTHONPATH"
+
+#: A run variable may not be, or start with, any of these. ``PYTHON`` covers ``PYTHONPATH`` and ``PYTHONHOME``.
+_RUN_ENV_FORBIDDEN = (
+    "PATH", "HOME", "PYTHON", "LD_", "DYLD_", "MHS_", "DOCKER_", "UV_", "PIP_",
+    "MUJOCO_GL", "PYOPENGL_PLATFORM", "SDL_", "XDG_RUNTIME_DIR", "VK_", "DISPLAY",
+)
+_RUN_ENV_NAME = re.compile(
+    r"^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_)(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)"
+    r"(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)"
+    r"[A-Z][A-Z0-9_]{1,63}$"
+)
+#: Printable ASCII, spaces allowed, ``$`` and backtick excluded. No tab, newline or other whitespace.
+_RUN_ENV_VALUE = re.compile(r"^[ -#%-_a-~]{0,256}$")
+_ASSET_PATH = re.compile(
+    r"^(?!\.{1,2}$)(?!\.{1,2}/)(?!.*/\.{1,2}(?:/|$))[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*$"
+)
+_MOUNT_PART = r"(?:[A-Za-z0-9][A-Za-z0-9._+-]*|\.[A-Za-z0-9][A-Za-z0-9._+-]*)"
+_ASSET_MOUNT = re.compile(rf"^/assets(?:/{_MOUNT_PART})*$|^~/{_MOUNT_PART}(?:/{_MOUNT_PART})*$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_PYTHON = re.compile(r"^3\.[0-9]+(?:\.[0-9]+)?$")
 
 
 def _json(path: Path) -> Any:
@@ -75,13 +111,69 @@ def market_sim(package_dir: Path) -> dict[str, Any] | None:
             "python": environment.get("python"), "checked_at": lock.get("checked_at")}
 
 
-def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
-    """How to start the recorded run: display, writable environment, source on ``PYTHONPATH``, build variables.
+def _environment(lock: Mapping[str, Any]) -> Mapping[str, Any]:
+    environment = lock.get("environment")
+    return environment if isinstance(environment, Mapping) else {}
 
-    A field that is present wins, including a false boolean. Otherwise the ``notes`` phrases of records written
-    before the fields existed supply the first three. ``build_env`` has no notes form; an absent field is ``{}``.
+
+def _upstream(lock: Mapping[str, Any]) -> Mapping[str, Any]:
+    upstream = lock.get("upstream")
+    return upstream if isinstance(upstream, Mapping) else {}
+
+
+def _python_minor(value: Any) -> str | None:
+    if not isinstance(value, str) or not _PYTHON.fullmatch(value):
+        return None
+    major, minor, *_rest = value.split(".")
+    return f"{major}.{minor}"
+
+
+def _https_url(value: Any) -> bool:
+    """An ``https`` URL with a host and no whitespace. Userinfo is refused: the build would send it."""
+    if not isinstance(value, str) or not value or any(ord(char) < 33 or ord(char) > 126 for char in value):
+        return False
+    parts = urlsplit(value)
+    if parts.scheme != "https" or not parts.hostname:
+        return False
+    if parts.username is not None or parts.password is not None:
+        return False
+    return True
+
+
+def _positive_int(value: Any) -> bool:
+    return type(value) is int and value >= 1
+
+
+def container_asset_mount(value: str | None) -> str:
+    """The asset root's path inside the gate and serve containers.
+
+    The default is ``/assets``. A declared path ``~/rest`` is ``/tmp/rest`` because those containers run with
+    ``HOME=/tmp``. ``~/.cache/foo`` is therefore ``/tmp/.cache/foo``.
     """
-    environment = lock.get("environment") if isinstance(lock.get("environment"), Mapping) else {}
+    if not value:
+        return "/assets"
+    if value.startswith("~/"):
+        rest = value[2:].lstrip("/")
+        return "/tmp/" + rest if rest else "/tmp"
+    return value
+
+
+#: ``environment.checkout_name``: one directory name, never a path.
+_CHECKOUT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
+    """Everything the planner needs to start the recorded run.
+
+    The four run settings (display, writable environment, source on ``PYTHONPATH``, build variables) and the
+    fetch settings (``graphics``, ``lfs``, ``assets``, ``asset_mount``, ``run_env``, and ``upstream.repo_url``).
+    A field that is present wins, including a false boolean. Otherwise the ``notes`` phrases of records written
+    before the fields existed supply the first three. ``build_env`` and the fetch fields have no notes form.
+    ``checkout_name`` is the name the tree uses for its own checkout, or ``None``.
+    An absent fetch field is ``None`` (``graphics``, ``lfs``, ``asset_mount``, ``repo_url``) or an empty
+    collection (``assets``, ``run_env``, ``build_env``). This does not decide validity; :func:`check_record` does.
+    """
+    environment = _environment(lock)
     notes = lock.get("notes") if isinstance(lock.get("notes"), str) else ""
     if "display" in environment:
         display = environment.get("display")
@@ -95,11 +187,212 @@ def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
         source = bool(environment.get("source_on_path"))
     else:
         source = _NOTE_SOURCE in notes
-    raw = environment.get("build_env") if isinstance(environment.get("build_env"), Mapping) else {}
-    build_env = {str(key): value for key, value in raw.items() if isinstance(value, str)}
+    raw_build = environment.get("build_env") if isinstance(environment.get("build_env"), Mapping) else {}
+    build_env = {str(key): value for key, value in raw_build.items() if isinstance(value, str)}
+    graphics = environment.get("graphics") if "graphics" in environment else None
+    lfs = _lfs_settings(environment)
+    assets = _asset_settings(environment)
+    asset_mount = environment.get("asset_mount") if isinstance(environment.get("asset_mount"), str) else None
+    if "asset_mount" not in environment:
+        asset_mount = None
+    run_env = _run_env_settings(environment)
+    repo = _upstream(lock).get("repo_url")
+    checkout = environment.get("checkout_name")
     return {
         "display": display if display == "xvfb" else None,
         "writable_env": writable,
         "source_on_path": source,
         "build_env": build_env,
+        "graphics": graphics if graphics == "vulkan" else None,
+        "lfs": lfs,
+        "assets": assets,
+        "asset_mount": asset_mount,
+        "run_env": run_env,
+        "repo_url": repo if isinstance(repo, str) else None,
+        "checkout_name": checkout if isinstance(checkout, str) and _CHECKOUT_NAME.match(checkout) else None,
     }
+
+
+def _lfs_settings(environment: Mapping[str, Any]) -> dict[str, int] | None:
+    if "lfs" not in environment:
+        return None
+    raw = environment.get("lfs")
+    if not isinstance(raw, Mapping):
+        return None
+    objects, nbytes = raw.get("objects"), raw.get("bytes")
+    if _positive_int(objects) and _positive_int(nbytes):
+        return {"objects": objects, "bytes": nbytes}
+    return None
+
+
+def _asset_settings(environment: Mapping[str, Any]) -> list[dict[str, Any]]:
+    raw = environment.get("assets")
+    if not isinstance(raw, list):
+        return []
+    items = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        kept = {
+            "url": item.get("url"),
+            "sha256": item.get("sha256"),
+            "bytes": item.get("bytes"),
+            "path": item.get("path"),
+        }
+        if "unpack" in item:
+            kept["unpack"] = item.get("unpack")
+        items.append(kept)
+    return items
+
+
+def _run_env_settings(environment: Mapping[str, Any]) -> dict[str, str]:
+    raw = environment.get("run_env") if isinstance(environment.get("run_env"), Mapping) else {}
+    return {str(key): value for key, value in raw.items() if isinstance(key, str) and isinstance(value, str)}
+
+
+def check_record(lock: Mapping[str, Any]) -> list[str]:
+    """Why ``environment``'s fetch fields cannot be built, as sentences. Empty means they can.
+
+    The schema rejects the same records. This check is what ``mhs sim`` prints, and it is the place that says a
+    ``graphics: vulkan`` record on a bookworm ``base_image`` is invalid. It also rejects an asset ``path`` that
+    escapes, a URL that is not ``https``, a duplicated path, and a ``run_env`` name or value the schema forbids.
+    """
+    if not isinstance(lock, Mapping):
+        return ["sim.lock.json is not an object"]
+    environment = lock.get("environment")
+    if not isinstance(environment, Mapping):
+        return ["sim.lock.json environment is not an object"]
+    problems: list[str] = []
+    _check_graphics(environment, problems)
+    _check_lfs(environment, _upstream(lock), problems)
+    _check_assets(environment, problems)
+    _check_run_env(environment, problems)
+    return problems
+
+
+def _check_graphics(environment: Mapping[str, Any], problems: list[str]) -> None:
+    if "graphics" not in environment:
+        return
+    graphics = environment.get("graphics")
+    if graphics != "vulkan":
+        problems.append(f"environment.graphics {graphics!r} is invalid; the only value is vulkan")
+        return
+    minor = _python_minor(environment.get("python"))
+    expected = f"python:{minor}-slim-trixie" if minor else "python:<minor>-slim-trixie"
+    base = environment.get("base_image")
+    if base == expected:
+        return
+    if isinstance(base, str) and "bookworm" in base:
+        problems.append(
+            f"environment.graphics is vulkan and base_image {base} is Debian bookworm, which is invalid; "
+            f"a vulkan record's base_image must be {expected}"
+        )
+    else:
+        problems.append(
+            f"environment.graphics is vulkan, so base_image must be {expected} (got {base!r})"
+        )
+
+
+def _check_lfs(environment: Mapping[str, Any], upstream: Mapping[str, Any], problems: list[str]) -> None:
+    if "lfs" not in environment:
+        return
+    raw = environment.get("lfs")
+    if not isinstance(raw, Mapping):
+        problems.append("environment.lfs is not an object of objects and bytes")
+        return
+    extra = sorted(key for key in raw if key not in ("objects", "bytes"))
+    if extra:
+        problems.append(f"environment.lfs has an unknown member {extra[0]!r}")
+    for key in ("objects", "bytes"):
+        if not _positive_int(raw.get(key)):
+            problems.append(f"environment.lfs.{key} must be an integer of at least 1")
+    repo = upstream.get("repo_url")
+    if "repo_url" not in upstream or not _https_url(repo):
+        problems.append(
+            "environment.lfs needs upstream.repo_url to be an https URL with a host and no userinfo "
+            f"(got {repo!r})"
+        )
+
+
+def _check_assets(environment: Mapping[str, Any], problems: list[str]) -> None:
+    has_mount = "asset_mount" in environment
+    has_assets = "assets" in environment
+    if has_mount and not has_assets:
+        problems.append("environment.asset_mount is only allowed together with environment.assets")
+    if has_mount:
+        mount = environment.get("asset_mount")
+        if not isinstance(mount, str) or not _ASSET_MOUNT.fullmatch(mount) or ".." in mount.split("/"):
+            problems.append(
+                f"environment.asset_mount {mount!r} must be /assets or a path under it, or a path that starts with ~/"
+            )
+    if not has_assets:
+        return
+    raw = environment.get("assets")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 64:
+        problems.append("environment.assets must be an array of 1 to 64 items")
+        return
+    seen: dict[str, int] = {}
+    for index, item in enumerate(raw):
+        where = f"environment.assets[{index}]"
+        if not isinstance(item, Mapping):
+            problems.append(f"{where} is not an object")
+            continue
+        url = item.get("url")
+        if not _https_url(url):
+            problems.append(f"{where} url {url!r} is not https")
+        digest = item.get("sha256")
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            problems.append(f"{where} sha256 must be 64 lower-case hex characters")
+        if not _positive_int(item.get("bytes")):
+            problems.append(f"{where} bytes must be an integer of at least 1")
+        path = item.get("path")
+        if not isinstance(path, str) or not _ASSET_PATH.fullmatch(path):
+            problems.append(
+                f"{where} path {path!r} must be relative, with no leading slash and no '..' component"
+            )
+        elif path in seen:
+            problems.append(f"{where} path {path!r} duplicates environment.assets[{seen[path]}]")
+        else:
+            seen[path] = index
+        if "unpack" in item and item.get("unpack") not in ("zip", "tar"):
+            problems.append(f"{where} unpack {item.get('unpack')!r} must be zip or tar")
+        unknown = sorted(key for key in item if key not in ("url", "sha256", "bytes", "path", "unpack"))
+        if unknown:
+            problems.append(f"{where} has an unknown member {unknown[0]!r}")
+    paths = list(seen)
+    for path in paths:
+        for other in paths:
+            if other != path and other.startswith(path + "/"):
+                problems.append(f"environment.assets path {path!r} overlaps {other!r}")
+                break
+
+
+def _check_run_env(environment: Mapping[str, Any], problems: list[str]) -> None:
+    if "run_env" not in environment:
+        return
+    raw = environment.get("run_env")
+    if not isinstance(raw, Mapping):
+        problems.append("environment.run_env is not an object")
+        return
+    if len(raw) > 16:
+        problems.append(f"environment.run_env has {len(raw)} variables; the maximum is 16")
+    for key, value in raw.items():
+        if not isinstance(key, str) or not _RUN_ENV_NAME.fullmatch(key):
+            why = _run_env_name_why(key)
+            problems.append(f"environment.run_env name {key!r} is not allowed ({why})")
+        if not isinstance(value, str) or not _RUN_ENV_VALUE.fullmatch(value):
+            problems.append(
+                f"environment.run_env {key} must be at most 256 printable ASCII characters, "
+                "with no '$', backtick or whitespace other than a space"
+            )
+
+
+def _run_env_name_why(key: Any) -> str:
+    if not isinstance(key, str):
+        return "a name is a string"
+    for prefix in _RUN_ENV_FORBIDDEN:
+        if key == prefix or key.startswith(prefix):
+            return f"it is or starts with {prefix}"
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", key):
+        return "a name matches ^[A-Z][A-Z0-9_]{1,63}$"
+    return "it is reserved"

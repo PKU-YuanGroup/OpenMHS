@@ -38,6 +38,27 @@ Inputs:
 | `ticks` | integer |  |  |  | Transitions to advance; the action is applied at every tick |
 | `action` | object |  | yes |  | The action applied at each tick, shaped by the environment's action space |
 | `action.values` | array |  | yes |  |  |
+| `action.values[0]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_av_aloha/assets/aloha.xml:37) |  |
+| `action.values[10]` | number |  |  | -1.57 .. 1.57; (upstream_code: gym_av_aloha/assets/aloha.xml:49) |  |
+| `action.values[11]` | number |  |  | -1.8675 .. 2.23402; (upstream_code: gym_av_aloha/assets/aloha.xml:53) |  |
+| `action.values[12]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_av_aloha/assets/aloha.xml:57) |  |
+| `action.values[13]` | number |  |  | 0.0 .. 1.0; (upstream_code: gym_av_aloha/env/robot.py:104) |  |
+| `action.values[14]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_av_aloha/assets/aloha.xml:37) |  |
+| `action.values[15]` | number |  |  | -1.5 .. 1.25664; (upstream_code: gym_av_aloha/assets/aloha.xml:41) |  |
+| `action.values[16]` | number |  |  | -1.76278 .. 1.6057; (upstream_code: gym_av_aloha/assets/aloha.xml:45) |  |
+| `action.values[17]` | number |  |  | -1.57 .. 1.57; (upstream_code: gym_av_aloha/assets/aloha.xml:49) |  |
+| `action.values[18]` | number |  |  | -1.8675 .. 2.23402; (upstream_code: gym_av_aloha/assets/aloha.xml:61) |  |
+| `action.values[19]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_av_aloha/assets/aloha.xml:65) |  |
+| `action.values[1]` | number |  |  | -1.5 .. 1.25664; (upstream_code: gym_av_aloha/assets/aloha.xml:41) |  |
+| `action.values[20]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_av_aloha/assets/aloha.xml:69) |  |
+| `action.values[2]` | number |  |  | -1.76278 .. 1.6057; (upstream_code: gym_av_aloha/assets/aloha.xml:45) |  |
+| `action.values[3]` | number |  |  | -1.57 .. 1.57; (upstream_code: gym_av_aloha/assets/aloha.xml:49) |  |
+| `action.values[4]` | number |  |  | -1.8675 .. 2.23402; (upstream_code: gym_av_aloha/assets/aloha.xml:53) |  |
+| `action.values[5]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_av_aloha/assets/aloha.xml:57) |  |
+| `action.values[6]` | number |  |  | 0.0 .. 1.0; (upstream_code: gym_av_aloha/env/robot.py:104) |  |
+| `action.values[7]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_av_aloha/assets/aloha.xml:37) |  |
+| `action.values[8]` | number |  |  | -1.5 .. 1.25664; (upstream_code: gym_av_aloha/assets/aloha.xml:41) |  |
+| `action.values[9]` | number |  |  | -1.76278 .. 1.6057; (upstream_code: gym_av_aloha/assets/aloha.xml:45) |  |
 
 Outputs:
 
@@ -115,14 +136,17 @@ Outputs:
 - reset(seed, options) passes seed and options to gym.Env.reset, resets the physics, optionally randomizes the light and prompt, restores the fixed arm poses and returns observation and info (upstream_code: gym_av_aloha/env/sim_env.py:307-344)
 - CubeTransferEnv.reset draws the cube position uniformly from x [-0.05, 0.05], y [0.05, 0.15], z 0 with the global np.random generator (upstream_code: gym_av_aloha/env/tasks/cube_transfer_env.py:94-105)
 - step applies the action as control over n_ctrl_steps, each advancing SIM_PHYSICS_ENV_STEP_RATIO physics steps, and returns observation, reward, terminated, truncated and info (upstream_code: gym_av_aloha/env/sim_env.py:269-288)
+- step interpolates the previous control to the action with np.linspace over n_ctrl_steps+1 points, drops the first point, and at each substep calls set_ctrl, which clips, then self.physics.step(nstep=SIM_PHYSICS_ENV_STEP_RATIO) (upstream_code: gym_av_aloha/env/sim_env.py:269-277)
 - terminated is reward == max_reward and info is_success is the same comparison (upstream_code: gym_av_aloha/env/sim_env.py:282-286)
 - SIM_PHYSICS_DT is 0.002 s and SIM_DT is 0.04 s from 20 physics steps (upstream_code: gym_av_aloha/env/sim_config.py:19-22)
 - The default fps is 25 (upstream_code: gym_av_aloha/env/sim_env.py:38)
 - step_dt is 1/fps and n_ctrl_steps is round(step_dt/SIM_DT) (upstream_code: gym_av_aloha/env/sim_env.py:66-67)
 - SimRobotArm.set_joint_ctrl clips joint control to the actuator ctrlrange (upstream_code: gym_av_aloha/env/robot.py:91-94)
+- AVAlohaEnv.set_ctrl sends indices 0:6 to the left joints, 6 to the left gripper, 7:13 to the right joints, 13 to the right gripper and, when enable_av, 14:21 to the middle joints (upstream_code: gym_av_aloha/env/sim_env.py:249-257)
+- SimRobotArm.set_gripper_ctrl clips the gripper command to 0..1 and then unnormalizes it onto the gripper actuator ctrlrange (upstream_code: gym_av_aloha/env/robot.py:99-105)
 - The environment's render_fps is 1/SIM_DT and its only render mode is rgb_array (upstream_code: gym_av_aloha/env/sim_env.py:27)
 - The upstream package requires Python ^3.10 and mujoco 3.3.3, dm-control ^1.0.31 and datasets 3.3.2 (upstream_code: pyproject.toml:9-12)
 
 Tags: aloha, bimanual, mujoco, simulation, reinforcement-learning, gymnasium.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:2aeafa4a57a7c11342416ed19c807b00575cf08b54687814e3244a5b4a011e9b`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:f14e33ea45caeee4c72966fc54c4a1f302fb57f050e8484d7dd7e6cffea0afb5`.
