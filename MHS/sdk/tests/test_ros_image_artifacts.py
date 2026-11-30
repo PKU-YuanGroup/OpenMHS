@@ -809,7 +809,7 @@ class RosImageArtifactTests(unittest.TestCase):
                     value = original(receipt)
                     if receipt.get("artifacts"):
                         entered.set()
-                        self.assertTrue(release.wait(3))
+                        self.assertTrue(release.wait(seconds()))
                     return value
                 def capture():
                     results["capture"] = client.invoke(CAP, {}, device_id=camera_device, session_id=sid,
@@ -825,17 +825,17 @@ class RosImageArtifactTests(unittest.TestCase):
                     with patch.object(server, "_record_receipt", side_effect=record):
                         workers[0].start(); self.assertTrue(entered.wait(seconds()))
                         workers[1].start()
-                        self.assertTrue(sent.wait(1), "native /stop dispatch waited for artifact storage")
-                        self.assertTrue(finished.wait(1), "empty publisher cleanup delayed stop completion")
+                        self.assertTrue(sent.wait(seconds()), "native /stop dispatch waited for artifact storage")
+                        self.assertTrue(finished.wait(seconds()), "empty publisher cleanup delayed stop completion")
                         stopped = results["stop"]
                         self.assertEqual(stopped["status"], "completed", stopped)
                         self.assertTrue(server._operations[stopped["operation_id"]].done.is_set())
                         self.assertFalse(release.is_set())
                         self.assertTrue(workers[0].is_alive())
                         release.set()
-                        for worker in workers: worker.join(2)
+                        for worker in workers: worker.join(seconds())
                     self.assertEqual(results["capture"]["status"], "completed")
                 finally:
                     release.set()
                     for worker in workers:
-                        if worker.ident is not None: worker.join(2)
+                        if worker.ident is not None: worker.join(seconds())

@@ -34,8 +34,13 @@ capture is bounded by the same limits, and a grant expires the same way. The
 bytes are not retrievable over stdio or HTTP. No JSON-RPC method, resource or
 other reader returns them. `MHSServer.read_artifact` stays a local API that is
 deliberately absent from JSON-RPC dispatch. MCP resources and the in-process
-client remain the only readers. `mhs sim serve --artifacts` passes this flag
-into the simulator container
+client remain the only readers. On the host, `--artifacts-dir DIR` names an
+existing parent directory and is valid only together with `--artifacts`. The
+store creates a private temporary directory inside that parent and removes only
+that directory. `mhs sim serve --artifacts` appends
+`--artifacts --artifacts-dir /tmp` to the in-container command. The launcher
+names `/tmp` explicitly, so a record's `TMPDIR` does not move the store. That
+`/tmp` is the serve container's tmpfs
 ([sim-environments.md](sim-environments.md)).
 
 The store retains at most 32 MiB of blob bytes and 128 grants by default. One

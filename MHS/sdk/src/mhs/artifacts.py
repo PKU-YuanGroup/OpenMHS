@@ -123,7 +123,15 @@ class LocalArtifactStore:
             raise ValueError("max_total_bytes must cover max_artifact_bytes")
         self._temp = tempfile.TemporaryDirectory(prefix="openmhs-artifacts-", dir=directory)
         self._root = Path(self._temp.name)
-        os.chmod(self._root, 0o700)
+        try:
+            os.chmod(self._root, 0o700)
+        except OSError:
+            # Remove it before the error leaves. A later finalizer warning would name the directory.
+            try:
+                self._temp.cleanup()
+            except OSError:
+                pass
+            raise
         self._clock = clock
         self._lock = threading.RLock()
         self._endpoint: str | None = None

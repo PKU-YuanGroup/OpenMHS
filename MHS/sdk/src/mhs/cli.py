@@ -1191,8 +1191,13 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         raise UsageError("--token-file and --operator-token-file authenticate HTTP clients: use them with --port")
     mcp_only = [flag for flag, value in (("--mcp-config", args.mcp_config), ("--operator-tools", args.operator_tools),
                                          ("--allow-external-sessions", args.allow_external_sessions)) if value]
+    if getattr(args, "artifacts_dir", None) and not getattr(args, "artifacts", False):
+        raise UsageError("--artifacts-dir requires --artifacts")
     if getattr(args, "artifacts", False) and (not (args.mcp or args.stdio) or args.target in _REFERENCE_NAMES):
         raise UsageError("--artifacts requires a driver directory or adapter with --stdio or --mcp")
+    artifacts_dir = getattr(args, "artifacts_dir", None)
+    if artifacts_dir is not None and not Path(artifacts_dir).is_dir():
+        raise UsageError(f"--artifacts-dir {artifacts_dir!r} is not an existing directory")
     if mcp_only and not args.mcp:
         raise UsageError(f"{', '.join(mcp_only)} apply to --mcp only")
     previous = _install_sigterm()
@@ -1233,21 +1238,29 @@ def _serve_driver(args: argparse.Namespace) -> int:
     if deployment is not None:
         options["simulation_deployment"] = deployment
     artifact_store = None
-    if getattr(args, "artifacts", False):
-        from .artifacts import LocalArtifactStore
-        artifact_store = LocalArtifactStore()
-        options["artifact_store"] = artifact_store
-    # Before load(): importing the driver, its backend or the upstream can
-    # write to descriptor 1. HTTP does not claim, so its ready line stays
-    # on the process stdout.
-    channel = _claim_protocol(args)
-    loaded = False
+    channel = None
     server = None
+    # The CLI closes the store unless load() returned the server that owns it.
+    owned = False
     try:
+        if getattr(args, "artifacts", False):
+            from .artifacts import LocalArtifactStore
+
+            try:
+                artifact_store = LocalArtifactStore(directory=getattr(args, "artifacts_dir", None))
+            except OSError:
+                print("mhs serve: the driver cannot be served: the artifact store cannot be created",
+                      file=sys.stderr)
+                return EXIT_REJECTED
+            options["artifact_store"] = artifact_store
+        # Before load(): importing the driver, its backend or the upstream can
+        # write to descriptor 1. HTTP does not claim, so its ready line stays
+        # on the process stdout.
+        channel = _claim_protocol(args)
         try:
             server = load(args.target, backend=args.backend or "fake", site_limits=args.site_limits,
                           allow_hardware=args.allow_hardware, state_dir=args.state_dir, **options)
-            loaded = True
+            owned = True
         except LoadError as exc:
             print(f"mhs serve: refused ({exc.reason}): {exc}", file=sys.stderr)
             return _load_error_exit(exc)
@@ -1257,9 +1270,6 @@ def _serve_driver(args: argparse.Namespace) -> int:
         except ValueError as exc:
             print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
             return EXIT_REJECTED
-        finally:
-            if artifact_store is not None and not loaded:
-                artifact_store.close()
         try:
             if args.mcp:
                 return _serve_mcp(server, args, channel)
@@ -1282,6 +1292,8 @@ def _serve_driver(args: argparse.Namespace) -> int:
         finally:
             close_server(server)
     finally:
+        if artifact_store is not None and not owned:
+            artifact_store.close()
         _release_protocol(channel)
 
 
@@ -1365,6 +1377,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
     p.add_argument("--artifacts", action="store_true",
                    help="--stdio or --mcp: enable bounded temporary image artifacts for this endpoint")
+    p.add_argument("--artifacts-dir", default=None, metavar="DIR",
+                   help="--artifacts: existing directory that holds the private temporary store")
     p.add_argument("--host", default="127.0.0.1",
                    help="HTTP bind address (a non-loopback address needs --token-file)")
     p.add_argument("--token-file", default=None, metavar="FILE",
@@ -1622,7 +1636,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="newline-delimited JSON-RPC on stdin/stdout (the default)")
     sp.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
     sp.add_argument("--artifacts", action="store_true",
-                    help="append --artifacts to the in-container mhs serve command")
+                    help="append --artifacts --artifacts-dir /tmp to the in-container mhs serve command")
     sp.add_argument("--state-dir", default=None, metavar="DIR",
                     help="e-stop latch and evidence (default: <home>/state/<slug>)")
     sp.add_argument("--site-limits", default=None, metavar="FILE",

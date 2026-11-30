@@ -563,9 +563,14 @@ class RosPlanTests(_Case):
                     given = self._ros_plan(mode=mode, site_limits=site, artifacts=True)
                     flag = "--mcp" if mode == "mcp" else "--stdio"
                     endpoint = _endpoint_argv(given["ros"]["serve_script"])
-                    self.assertEqual(endpoint, [*_endpoint_argv(baseline["ros"]["serve_script"]), "--artifacts"])
+                    self.assertEqual(
+                        endpoint,
+                        [*_endpoint_argv(baseline["ros"]["serve_script"]),
+                         "--artifacts", "--artifacts-dir", "/tmp"],
+                    )
                     self.assertEqual(endpoint.count("--artifacts"), 1)
-                    self.assertEqual(given["ros"]["serve_script"].count(_octal("--artifacts")), 1)
+                    self.assertEqual(endpoint.count("--artifacts-dir"), 1)
+                    self.assertEqual(given["ros"]["serve_script"].count(_octal("--artifacts-dir")), 1)
                     self.assertNotIn("--artifacts", given["ros"]["serve_script"])
                     self.assertNotIn(_octal("--artifacts"), given["ros"]["gate_script"])
                     self.assertNotIn("--artifacts", _endpoint_argv(given["ros"]["gate_script"]))
@@ -586,6 +591,28 @@ class RosPlanTests(_Case):
                     self.assertNotIn("--artifacts", given["serve"]["argv"])
                     self.assertNotIn("--artifacts", format_plan(given))
                     self.assertIn(_octal("--artifacts"), format_plan(given))
+        lock = self._lock(
+            base_image="ros:humble-ros-base",
+            system_packages=["ros-humble-nav-msgs"],
+            install=["pip install websocket-client"],
+            constraints=[],
+            ros=copy.deepcopy(_ROS),
+            run_env={"TMPDIR": "/state"},
+        )
+        lock["deployment_digest"] = "sha256:" + "d" * 64
+        omitted = plan(self.pkg, lock, home=self.home)
+        self.assertEqual(omitted, plan(self.pkg, lock, home=self.home, artifacts=False))
+        self.assertNotIn("--artifacts-dir", _endpoint_argv(omitted["ros"]["serve_script"]))
+        self.assertEqual(omitted["ros"]["serve_script_path"],
+                         plan(self.pkg, lock, home=self.home, artifacts=False)["ros"]["serve_script_path"])
+        given = plan(self.pkg, lock, home=self.home, artifacts=True)
+        endpoint = _endpoint_argv(given["ros"]["serve_script"])
+        self.assertEqual(endpoint[-3:], ["--artifacts", "--artifacts-dir", "/tmp"])
+        self.assertEqual(
+            [item for item in _envs(given["serve"]["argv"]) if item.startswith("TMPDIR=")],
+            ["TMPDIR=/state"],
+        )
+        self.assertEqual(given["record_digest"], omitted["record_digest"])
 
     def test_a_companions_root_is_passed_to_the_gate_only(self) -> None:
         plain = self._planned()
@@ -1220,8 +1247,8 @@ class RecordTests(_Case):
                     if mounted.read_bytes() != data:
                         raise AssertionError("the gate ran before the input held the bytes build read")
                     self.gate_entered.set()
-                    if not self.release_gate.wait(30):
-                        raise AssertionError("the gate was not released within 30s")
+                    if not self.release_gate.wait(seconds()):
+                        raise AssertionError("the gate was not released")
                     return subprocess.CompletedProcess(argv, self.gate_code, self.gate_stdout, "")
                 return super().__call__(argv, replace=replace, **kwargs)
 
@@ -1253,8 +1280,8 @@ class RecordTests(_Case):
                 before = _signatures(self.home)
                 calls = len(runner.calls)
                 second.start()
-                second.join(30)
-                self.assertFalse(second.is_alive(), "the second build did not return within 30s")
+                second.join(seconds())
+                self.assertFalse(second.is_alive(), "the second build did not return")
                 self.assertNotEqual(first.ident, second.ident)
                 self.assertNotIn("second_error", outcome)
                 refused = outcome.get("refused", "")
@@ -1264,11 +1291,11 @@ class RecordTests(_Case):
                 self.assertEqual(_signatures(self.home), before)
                 self.assertEqual(len(runner.calls), calls)
                 runner.release_gate.set()
-                first.join(30)
+                first.join(seconds())
         finally:
             runner.release_gate.set()
-            first.join(30)
-        self.assertFalse(first.is_alive(), "the first build did not return within 30s")
+            first.join(seconds())
+        self.assertFalse(first.is_alive(), "the first build did not return")
         self.assertNotIn("error", outcome)
         self.assertTrue(outcome["built"]["ok"])
         published = self.home / "build" / "inputs" / f"{hashlib.sha256(data).hexdigest()}.json"
@@ -1319,8 +1346,8 @@ class RecordTests(_Case):
         selector = selectors.DefaultSelector()
         selector.register(proc.stdout, selectors.EVENT_READ)
         try:
-            ready = selector.select(timeout=15)
-            self.assertTrue(ready, "the lock holder did not report held within 15s")
+            ready = selector.select(timeout=seconds())
+            self.assertTrue(ready, "the lock holder did not report held")
             self.assertEqual(proc.stdout.readline(), b"held\n")
             with self.assertRaises(SimError) as caught:
                 _acquire_build_lock(self.home, "pkg", "pkg")
@@ -1329,7 +1356,7 @@ class RecordTests(_Case):
         finally:
             selector.close()
             proc.kill()
-            proc.wait(timeout=15)
+            proc.wait(timeout=seconds())
             proc.stdout.close()
         held = _acquire_build_lock(self.home, "pkg", "pkg")
         try:
@@ -1476,6 +1503,36 @@ class RecordTests(_Case):
         self.assertEqual(launch.captured, pilot)
         self.assertEqual(json.loads(launch.captured)["deployment_id"], "turtlebot3-fake")
         self.assertEqual(_load_document(deployed)["deployment_id"], "turtlebot3-edited")
+        plain = _endpoint_argv(script_path.read_text(encoding="utf-8"))
+        self.assertNotIn("--artifacts", plain)
+        self.assertNotIn("--artifacts-dir", plain)
+
+    def test_serve_puts_artifacts_in_the_mounted_entry_script(self) -> None:
+        deployed = self.pkg / "sim.deployment.json"
+        original = deployed.read_bytes()
+        self._record(RosRunner(
+            install_stdout="websocket-client==1.8.0\n",
+            gate_stdout=json.dumps({"passed": True, "sdk_version": "0.9.0.dev0", "gates": []}),
+        ))
+
+        def launched(artifacts: bool) -> tuple[list[str], list[str]]:
+            launch = _ServeLaunch(deployed, original)
+            with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
+                 patch("mhs.simenv.start_process", launch):
+                code = serve(self.pkg, home=self.home, runtime="docker", artifacts=artifacts)
+            self.assertEqual(code, 0)
+            mounts = [item for item in launch.argv if str(item).endswith(":/mhs-ros-serve.sh:ro")]
+            self.assertEqual(len(mounts), 1)
+            script = Path(str(mounts[0]).split(":")[0]).read_text(encoding="utf-8")
+            return _endpoint_argv(script), launch.argv
+
+        plain, plain_argv = launched(False)
+        self.assertNotIn("--artifacts", plain)
+        self.assertNotIn("--artifacts-dir", plain)
+        self.assertFalse(any(str(item).startswith("TMPDIR=") for item in plain_argv))
+        armed, armed_argv = launched(True)
+        self.assertEqual(armed[-3:], ["--artifacts", "--artifacts-dir", "/tmp"])
+        self.assertFalse(any(str(item).startswith("TMPDIR=") for item in armed_argv))
 
     def test_the_gate_mounts_the_bytes_the_lock_names(self) -> None:
         original = b'{"deployment": 1}\n'
