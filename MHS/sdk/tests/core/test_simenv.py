@@ -97,29 +97,6 @@ def _has(argv: list[str], flag: str, value: str | None = None) -> bool:
                for index in range(len(argv)))
 
 
-def origin_main_simenv() -> Any:
-    """``mhs.simenv`` as it is on ``origin/main``.
-
-    A plan with ``artifacts`` left off has to match this module, including a record that sets
-    ``TMPDIR``, ``TEMP`` or ``TMP``. Loading it does not change the worktree.
-    """
-    cached = getattr(origin_main_simenv, "module", None)
-    if cached is not None:
-        return cached
-    import types
-
-    repo = Path(__file__).resolve().parents[4]
-    module = types.ModuleType("mhs._origin_main_simenv")
-    module.__package__ = "mhs"
-    module.__file__ = "<origin/main:MHS/sdk/src/mhs/simenv.py>"
-    source = subprocess.check_output(
-        ["git", "-C", str(repo), "show", "origin/main:MHS/sdk/src/mhs/simenv.py"],
-    )
-    exec(compile(source, module.__file__, "exec"), module.__dict__)
-    origin_main_simenv.module = module  # type: ignore[attr-defined]
-    return module
-
-
 class _Case(unittest.TestCase):
     def setUp(self) -> None:
         self._saved = {key: os.environ.pop(key, None) for key in _ENV_KEYS}
@@ -454,7 +431,6 @@ class PlannerTests(_Case):
                         1,
                     ),
                 )
-        origin = origin_main_simenv()
         for name in ("TMPDIR", "TEMP", "TMP"):
             message = (
                 f"--artifacts is refused for a record that sets {name}: "
@@ -465,9 +441,6 @@ class PlannerTests(_Case):
                     with self.subTest(name=name, value=value, mode=mode):
                         lock = self._lock(run_env={name: value, "ASSET_ROOT": "/assets/models"})
                         omitted = plan(self.pkg, lock, home=self.home, mode=mode)
-                        previous = origin.plan(self.pkg, lock, home=self.home, mode=mode)
-                        self.assertEqual(omitted, previous)
-                        self.assertEqual(format_plan(omitted), origin.format_plan(previous))
                         self.assertNotIn("--artifacts", omitted["serve"]["argv"])
                         with self.assertRaises(SimUsage) as caught:
                             plan(self.pkg, lock, home=self.home, mode=mode, artifacts=True)
@@ -485,10 +458,48 @@ class PlannerTests(_Case):
                         self.assertFalse((self.home / "state").exists())
                         with self.assertRaises(SimError) as missing:
                             serve(self.pkg, home=self.home, mode=mode)
-                        with self.assertRaises(origin.SimError) as origin_missing:
-                            origin.serve(self.pkg, home=self.home, mode=mode)
-                        self.assertEqual(str(missing.exception), str(origin_missing.exception))
                         self.assertIn("no built environment", str(missing.exception))
+        # Checked-in plan of one fixture. Nothing here runs git or reads another commit.
+        fixture = {
+            "openmhs": "0.9",
+            "backend": "sim",
+            "environment": {
+                "platform": "linux/arm64",
+                "base_image": "python:3.10-slim-bookworm",
+                "python": "3.10",
+                "install": ["pip install ."],
+                "constraints": ["pymunk<7"],
+                "resolved": ["gymnasium==1.4.0"],
+            },
+            "upstream": {"commit": "a" * 40},
+            "gate": {
+                "sdk_version": "0.9.0.dev0",
+                "digest": "sha256:" + "c" * 64,
+                "evidence_state": "contract_checked",
+                "warnings": [],
+            },
+            "fake_gate_digest": "sha256:" + "b" * 64,
+            "checked_at": "2026-11-17",
+        }
+        bare = plan(self.pkg, fixture, home=self.home, mode="stdio")
+        self.assertEqual(
+            bare["record_digest"],
+            "sha256:b906294650caf6dbefad49dcb46ed46244e57b81427c6b2f167832189c1e8a83",
+        )
+        package = str(self.pkg.resolve())
+        tail = [
+            "/env/bin/python", "-m", "mhs", "serve", package, "--backend", "sim", "--stdio",
+            "--state-dir", "/state",
+        ]
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            with self.subTest(variable=name):
+                recorded = copy.deepcopy(fixture)
+                recorded["environment"]["run_env"] = {name: "/state"}
+                omitted = plan(self.pkg, recorded, home=self.home, mode="stdio")
+                endpoint = _command(omitted["serve"]["argv"])
+                self.assertEqual(endpoint, tail)
+                self.assertNotIn("--artifacts", endpoint)
+                self.assertEqual(_envs(omitted["serve"]["argv"]).count(f"{name}=/state"), 1)
         # tempfile tries TMPDIR, then TEMP, then TMP. The message names the first that is set.
         ranked = self._lock(run_env={"TMP": "/state", "TEMP": "", "TMPDIR": "anywhere"})
         with self.assertRaises(SimUsage) as first:

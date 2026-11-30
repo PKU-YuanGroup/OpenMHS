@@ -140,71 +140,81 @@ class StdioArtifactTests(unittest.TestCase):
 
     def test_an_interrupt_after_load_closes_the_server_and_the_store(self) -> None:
         # KeyboardInterrupt is the exception _install_sigterm raises for SIGTERM.
-        # The interrupt is the first line event after load() assigns server. No line is skipped:
-        # a try header between the assignment and the handler used to leave the finally unrun.
+        # "handoff" is the first line event after load() assigns server, before serving
+        # is entered: the exit status is 130 and the finally still closes. "serving" is
+        # an interrupt inside the mode, which returns 0. No line of cleanup is skipped.
         from mhs._server.stdio_channel import release_stdio_protocol, stdio_protocol_claimed
 
         for mode in ("--stdio", "--mcp"):
-            with self.subTest(mode=mode):
-                counts = {"server": 0, "store": 0, "store_through_server": 0, "channel": 0}
-                holder: dict = {}
+            for when, expected in (("handoff", 130), ("serving", 0)):
+                with self.subTest(mode=mode, when=when):
+                    counts = {"server": 0, "store": 0, "store_through_server": 0, "channel": 0}
+                    holder: dict = {}
 
-                class _Server:
-                    def close(self) -> None:
-                        counts["server"] += 1
-                        holder["in_server_close"] = True
-                        try:
-                            holder["store"].close()
-                        finally:
-                            holder["in_server_close"] = False
+                    class _Server:
+                        def close(self) -> None:
+                            counts["server"] += 1
+                            holder["in_server_close"] = True
+                            try:
+                                holder["store"].close()
+                            finally:
+                                holder["in_server_close"] = False
 
-                    def run_stdio(self, stdout=None) -> int:
-                        raise AssertionError("stdio serve started")
+                        def run_stdio(self, stdout=None) -> int:
+                            if when == "serving" and mode == "--stdio":
+                                raise KeyboardInterrupt
+                            raise AssertionError("stdio serve started")
 
-                def fake_load(*_args, **kwargs):
-                    store = kwargs["artifact_store"]
-                    original = store.close
+                    def fake_load(*_args, **kwargs):
+                        store = kwargs["artifact_store"]
+                        original = store.close
 
-                    def counting_close() -> None:
-                        counts["store"] += 1
-                        if holder.get("in_server_close"):
-                            counts["store_through_server"] += 1
-                        original()
+                        def counting_close() -> None:
+                            counts["store"] += 1
+                            if holder.get("in_server_close"):
+                                counts["store_through_server"] += 1
+                            original()
 
-                    store.close = counting_close
-                    holder["store"] = store
-                    return _Server()
+                        store.close = counting_close
+                        holder["store"] = store
+                        return _Server()
 
-                def trace(frame, event, _arg):
-                    if event != "line" or frame.f_code.co_name != "_serve_driver":
+                    def trace(frame, event, _arg):
+                        if event != "line" or frame.f_code.co_name != "_serve_driver":
+                            return trace
+                        if frame.f_locals.get("server") is not None:
+                            raise KeyboardInterrupt
                         return trace
-                    if frame.f_locals.get("server") is not None:
-                        raise KeyboardInterrupt
-                    return trace
 
-                def counting_release() -> None:
-                    counts["channel"] += 1
-                    release_stdio_protocol()
+                    def counting_release() -> None:
+                        counts["channel"] += 1
+                        release_stdio_protocol()
 
-                with tempfile.TemporaryDirectory() as directory:
-                    sys.settrace(trace)
-                    try:
-                        with patch("mhs.adapter.load", side_effect=fake_load), \
-                             patch("mhs.cli._serve_mcp", side_effect=AssertionError("mcp serve started")), \
-                             patch("mhs._server.stdio_channel.release_stdio_protocol", counting_release):
-                            code = main(["serve", directory, mode, "--artifacts"])
-                        self.assertEqual(code, 0)
-                        self.assertEqual(
-                            counts,
-                            {"server": 1, "store": 1, "store_through_server": 1, "channel": 1},
-                        )
-                        self.assertTrue(holder["store"]._closed)
-                        self.assertFalse(holder["store"]._root.exists())
-                        self.assertFalse(stdio_protocol_claimed())
-                    finally:
-                        sys.settrace(None)
-                        if stdio_protocol_claimed():
-                            release_stdio_protocol()
+                    def mcp(*_args, **_kwargs):
+                        if when == "serving" and mode == "--mcp":
+                            raise KeyboardInterrupt
+                        raise AssertionError("mcp serve started")
+
+                    with tempfile.TemporaryDirectory() as directory:
+                        if when == "handoff":
+                            sys.settrace(trace)
+                        try:
+                            with patch("mhs.adapter.load", side_effect=fake_load), \
+                                 patch("mhs.cli._serve_mcp", side_effect=mcp), \
+                                 patch("mhs._server.stdio_channel.release_stdio_protocol", counting_release):
+                                code = main(["serve", directory, mode, "--artifacts"])
+                            self.assertEqual(code, expected)
+                            self.assertEqual(
+                                counts,
+                                {"server": 1, "store": 1, "store_through_server": 1, "channel": 1},
+                            )
+                            self.assertTrue(holder["store"]._closed)
+                            self.assertFalse(holder["store"]._root.exists())
+                            self.assertFalse(stdio_protocol_claimed())
+                        finally:
+                            sys.settrace(None)
+                            if stdio_protocol_claimed():
+                                release_stdio_protocol()
 
     def test_a_store_close_that_raises_after_load_failure_releases_the_channel(self) -> None:
         from mhs.adapter import LoadError

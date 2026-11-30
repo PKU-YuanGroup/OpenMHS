@@ -1235,10 +1235,14 @@ def _serve_driver(args: argparse.Namespace) -> int:
     artifact_store = None
     channel = None
     server = None
+    serving = False
     # load() and the assignment sit in the try whose finally closes them.
     # Serving continues in that same body, so no line lies between the
     # assignment and the protection. The channel release is its own finally:
     # a failing close cannot skip it. Until load() returns, the CLI owns the store.
+    # Owning a server is not the same as having entered serving. An interrupt
+    # before ``serving`` is set returns 130; an interrupt after it returns 0.
+    # The finally closes the server either way.
     try:
         if getattr(args, "artifacts", False):
             from .artifacts import LocalArtifactStore
@@ -1257,6 +1261,7 @@ def _serve_driver(args: argparse.Namespace) -> int:
         try:
             server = load(args.target, backend=args.backend or "fake", site_limits=args.site_limits,
                           allow_hardware=args.allow_hardware, state_dir=args.state_dir, **options)
+            serving = True
             if args.mcp:
                 return _serve_mcp(server, args, channel)
             if args.stdio:
@@ -1291,7 +1296,7 @@ def _serve_driver(args: argparse.Namespace) -> int:
             print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
             return EXIT_REJECTED
         except KeyboardInterrupt:
-            if server is None:
+            if not serving:
                 raise
             return EXIT_OK
     finally:

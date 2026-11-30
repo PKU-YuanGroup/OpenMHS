@@ -50,7 +50,7 @@ from mhs.simenv import (
     serve,
 )
 from tests.core.test_sim_lock import COMMIT, DIGEST, REPO
-from tests.core.test_simenv import _Case, _Runner, _command, _envs, _has, origin_main_simenv
+from tests.core.test_simenv import _Case, _Runner, _command, _envs, _has
 from tests.timing import seconds
 
 PILOT = REPO / "MHS" / "drivers" / "robots" / "robotis-git__turtlebot3_simulations"
@@ -600,7 +600,6 @@ class RosPlanTests(_Case):
                     self.assertNotIn("--artifacts", given["serve"]["argv"])
                     self.assertNotIn("--artifacts", format_plan(given))
                     self.assertIn(_octal("--artifacts"), format_plan(given))
-        origin = origin_main_simenv()
         for name in ("TMPDIR", "TEMP", "TMP"):
             message = (
                 f"--artifacts is refused for a record that sets {name}: "
@@ -619,9 +618,6 @@ class RosPlanTests(_Case):
                         )
                         lock["deployment_digest"] = "sha256:" + "d" * 64
                         omitted = plan(self.pkg, lock, home=self.home, mode=mode)
-                        previous = origin.plan(self.pkg, lock, home=self.home, mode=mode)
-                        self.assertEqual(omitted, previous)
-                        self.assertEqual(format_plan(omitted), origin.format_plan(previous))
                         self.assertNotIn("--artifacts", _endpoint_argv(omitted["ros"]["serve_script"]))
                         with self.assertRaises(SimUsage) as caught:
                             plan(self.pkg, lock, home=self.home, mode=mode, artifacts=True)
@@ -637,11 +633,61 @@ class RosPlanTests(_Case):
                         self.assertEqual(str(served.exception), message)
                         self.assertFalse((self.home / "build").exists())
                         self.assertFalse((self.home / "state").exists())
-                        with self.assertRaises(SimError) as missing:
+                        with self.assertRaises(SimError):
                             serve(self.pkg, home=self.home, mode=mode)
-                        with self.assertRaises(origin.SimError) as origin_missing:
-                            origin.serve(self.pkg, home=self.home, mode=mode)
-                        self.assertEqual(str(missing.exception), str(origin_missing.exception))
+        # Checked-in plan of one fixture. Nothing here runs git or reads another commit.
+        fixture = {
+            "openmhs": "0.9",
+            "backend": "sim",
+            "environment": {
+                "platform": "linux/arm64",
+                "base_image": "ros:humble-ros-base",
+                "python": "3.10",
+                "system_packages": ["ros-humble-nav-msgs"],
+                "install": ["pip install websocket-client"],
+                "constraints": ["websocket-client<2"],
+                "resolved": ["websocket-client==1.8.0"],
+                "ros": {
+                    "distro": "humble",
+                    "packages": ["turtlebot3_fake_node"],
+                    "processes": [[
+                        "ros2", "run", "turtlebot3_fake_node", "turtlebot3_fake_node",
+                        "--ros-args", "--params-file", "{src}/turtlebot3_fake_node/param/burger.yaml",
+                    ]],
+                    "rosbridge": {"port": 9090},
+                    "ready": {"topics": ["/odom"], "timeout_s": 30},
+                },
+            },
+            "upstream": {"commit": "a" * 40},
+            "gate": {
+                "sdk_version": "0.9.0.dev0",
+                "digest": "sha256:" + "c" * 64,
+                "evidence_state": "contract_checked",
+                "warnings": [],
+            },
+            "fake_gate_digest": "sha256:" + "b" * 64,
+            "deployment_digest": "sha256:" + "d" * 64,
+            "checked_at": "2026-11-17",
+        }
+        bare = plan(self.pkg, fixture, home=self.home, mode="stdio")
+        self.assertEqual(
+            bare["record_digest"],
+            "sha256:4c23034ec3924f65b0bd6f92f51606be6af627dc04f26e13f5f07e68f39d412e",
+        )
+        package = str(self.pkg.resolve())
+        tail = [
+            "/env/venv/bin/python", "-m", "mhs", "serve", package, "--backend", "sim", "--stdio",
+            "--state-dir", "/state", "--simulation-endpoint", "ws://127.0.0.1:9090",
+        ]
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            with self.subTest(variable=name):
+                recorded = copy.deepcopy(fixture)
+                recorded["environment"]["run_env"] = {name: "/state"}
+                omitted = plan(self.pkg, recorded, home=self.home, mode="stdio")
+                endpoint = _endpoint_argv(omitted["ros"]["serve_script"])
+                self.assertEqual(endpoint, tail)
+                self.assertNotIn("--artifacts", endpoint)
+                self.assertEqual(_envs(omitted["serve"]["argv"]).count(f"{name}=/state"), 1)
 
     def test_a_companions_root_is_passed_to_the_gate_only(self) -> None:
         plain = self._planned()
