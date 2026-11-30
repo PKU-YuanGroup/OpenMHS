@@ -36,7 +36,8 @@ over stdio or HTTP. No JSON-RPC method, resource or other reader returns them.
 `MHSServer.read_artifact` stays a local API that is deliberately absent from
 JSON-RPC dispatch. MCP resources and the in-process client remain the only
 readers. The store is a private temporary directory in the process temporary
-directory. It is removed on normal shutdown and on interrupts that unwind.
+directory. Normal shutdown and interrupts that unwind attempt to remove it; the
+server releases its state directory even when that removal fails.
 `mhs sim serve --artifacts` appends `--artifacts` to the in-container command
 ([sim-environments.md](sim-environments.md)).
 

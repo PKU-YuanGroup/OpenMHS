@@ -1596,7 +1596,8 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     only thing it changes. ``companions_root`` is the gate's ``--companions-root`` for this plan. The default
     leaves the gate command unchanged. ``artifacts`` appends ``--artifacts`` to the in-container ``mhs serve``
     command. The default leaves that command unchanged. A record whose ``environment.run_env`` sets ``TMPDIR``,
-    ``TEMP`` or ``TMP`` is refused when ``artifacts`` is set, so the store stays on the serve container's ``/tmp``.
+    ``TEMP`` or ``TMP`` is refused when ``artifacts`` is set, so that the record cannot move the store off the serve
+    container's ``/tmp`` (the usual choice of Python's temporary directory there, not a guarantee).
     A ROS plan names ``build/inputs/<sha256>.json`` and ``build/inputs/<sha256>.sh`` and does not create them.
     """
     if mode not in ("stdio", "mcp"):
@@ -2892,7 +2893,7 @@ def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
     immutable ``build/inputs/<sha256>`` files. An edit after that read is not what the endpoint opens.
     ``artifacts`` passes ``--artifacts`` through to the in-container ``mhs serve``. The default does not.
     A record whose ``environment.run_env`` sets ``TMPDIR``, ``TEMP`` or ``TMP`` is refused when ``artifacts``
-    is set, so the store stays on ``/tmp``.
+    is set, so that the record cannot move the store off ``/tmp`` (the usual choice there, not a guarantee).
     """
     package_dir = Path(package_dir).resolve()
     if site_limits is not None and not Path(site_limits).expanduser().is_file():
