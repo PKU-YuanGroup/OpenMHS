@@ -3,12 +3,12 @@
 Every fact cites the clone at commit `14fd6f022ff6647defc24e73563b95aa36670f43`; the same facts are written in
 `driver.py` (`facts = [...]`), and the reference file is generated from the driver, not from this page.
 
-The shared declarations and the fake keep the origin/main identity `libero-coffee-table`
-(`Libero_Coffee_Table_Manipulation`, `FakeLiberoCoffeeTableManipulation`). The sim device is
-`libero-living-room-tabletop`. `ControlEnv` requires a BDDL problem (`env_wrapper.py:49-59`), and the pinned BDDL
+The shared declarations, the fake and the sim backend serve `libero-coffee-table`
+(`Libero_Coffee_Table_Manipulation`, `FakeLiberoCoffeeTableManipulation`,
+`mhs://localhost/libero-coffee-table`). `ControlEnv` requires a BDDL problem (`env_wrapper.py:49-59`), and the pinned BDDL
 tree has no coffee-table task to construct (`bddl_generation_utils.py:411`; `bddl_base_domain.py:191-195`), so the
 sim factory builds the README's default `libero_10` task 0 (`README.md:106-126`;
-`libero_suite_task_map.py:38-39`). The living-room rows below describe that sim device.
+`libero_suite_task_map.py:38-39`). The living-room rows below describe that task. The sim backend keeps the class device id.
 
 | fact | source | ref |
 |---|---|---|
@@ -55,13 +55,14 @@ sim factory builds the README's default `libero_10` task 0 (`README.md:106-126`;
 
 ## Limits
 
-The 7-value requirement and `Limit.operator_required` apply to the sim identity alone. The pinned clone names the
-default controller `OSC_POSE` (`env_wrapper.py:17`) and the README steps a seven-element zero action
-(`README.md:131`), and `BDDLBaseDomain.step` forwards that vector without clipping it (`bddl_base_domain.py:800-809`).
+The 7-value requirement and `Limit.operator_required` apply to the sim backend alone, on the class device id
+`mhs://localhost/libero-coffee-table`. The pinned clone names the default controller `OSC_POSE`
+(`env_wrapper.py:17`) and the README steps a seven-element zero action (`README.md:131`), and
+`BDDLBaseDomain.step` forwards that vector without clipping it (`bddl_base_domain.py:800-809`).
 `scripts/get_dataset_info.py:151-154` checks that recorded dataset actions lie in [-1, 1]. That check is not
 `env.step`, so the sim binding publishes `operator_required` and `site-limits.example.json` fills an illustrative
-symmetric range for `mhs://localhost/libero-living-room-tabletop`. The fake schema stays an unbounded nonempty
-numeric vector and does not use that overlay.
+symmetric range for `mhs://localhost/libero-coffee-table`. The acceptance gate addresses its test overlay to that
+same class id. The fake schema stays an unbounded nonempty numeric vector.
 
 Catalogue schema, refused as `MHS.CAPABILITY.INPUT_INVALID` rather than an envelope limit:
 

@@ -4,12 +4,12 @@ DEVIATION FROM THE CARD: the card proposes the ``MujocoDriver`` family helper an
 classes as entry symbols; its first is ``Libero_Coffee_Table_Manipulation``.  The card has no ``models`` entry and
 none of the entry classes is a raw MJCF model: each parses a BDDL task file and builds a robosuite/MuJoCo scene in
 its constructor (``bddl_base_domain.py:42-160``, ``:297``), so a ``MujocoDriver`` cannot carry it.  This package is a
-direct ``Driver``.  The shared declarations and the ``fake`` backend keep the origin/main identity:
-``libero-coffee-table`` and ``FakeLiberoCoffeeTableManipulation``.  The ``sim`` backend serves the living-room
-device.  ``ControlEnv`` requires a BDDL problem file (``env_wrapper.py:49-59``).  The pinned tree ships no
-coffee-table task (the class is reachable through ``bddl_generation_utils.py:411``, and
-``bddl_base_domain.py:191-195`` requires the parsed name to equal the class name), so the factory builds the README's
-default ``libero_10`` task 0 (``README.md:106-126``; ``libero_suite_task_map.py:38-39``).
+direct ``Driver``.  The shared declarations, the ``fake`` backend and the ``sim`` backend keep the origin/main
+identity: ``libero-coffee-table`` and ``FakeLiberoCoffeeTableManipulation``.  ``ControlEnv`` requires a BDDL
+problem file (``env_wrapper.py:49-59``).  The pinned tree ships no coffee-table task (the class is reachable
+through ``bddl_generation_utils.py:411``, and ``bddl_base_domain.py:191-195`` requires the parsed name to equal
+the class name), so the factory builds the README's default ``libero_10`` task 0 (``README.md:106-126``;
+``libero_suite_task_map.py:38-39``).
 
 ``cap.world.reset.v1`` calls ``seed(seed)`` then ``reset()`` (the README's order, ``README.md:124-126``) and returns
 the observation dictionary and the seed.  ``cap.world.step.v1`` calls ``step(action)`` once per tick with the
@@ -18,7 +18,9 @@ the observation dictionary and the seed.  ``cap.world.step.v1`` calls ``step(act
 The fake schema accepts any nonempty numeric vector.  The sim model requires seven values and
 ``Limit.operator_required``: the clone does not state an OSC_POSE ``env.step`` envelope (``env_wrapper.py:17``;
 ``bddl_base_domain.py:800-809``; ``scripts/get_dataset_info.py:151-154`` checks recorded data).
-``site-limits.example.json`` is bound to the sim identity ``libero-living-room-tabletop``.
+``site-limits.example.json`` addresses the same device id the class publishes,
+``mhs://localhost/libero-coffee-table``.  The acceptance gate builds its overlay for that class id, so the sim
+binding does not take a second id.
 
 The device is simulated (R0): there is no hardware backend and no physical stop path.  The ``fake`` backend
 (``fake.py``) is a physics-free F0 stand-in with placeholder arrays.  The ``sim`` backend builds ``OffScreenRenderEnv``
@@ -179,8 +181,9 @@ def _state_hash(observation: Any, tick: int, reward: float, terminated: bool) ->
 class LiberoCoffeeTable(Driver):
     """The LIBERO coffee-table environment served through the world reset/step capabilities.
 
-    The fake and the class contract keep this identity.  A sim instance publishes the living-room device in
-    ``_driver_model``: that is the task ``_make_sim_env`` can construct.
+    The fake, the class contract and the sim backend keep this device id.  A sim instance still describes the
+    living-room task ``_make_sim_env`` constructs, and it adds that task's action length and operator-required
+    bound, but it does not publish a second device id: a site overlay is applied only to the id the class declares.
     """
 
     device_id = "libero-coffee-table"
@@ -387,13 +390,18 @@ class LiberoCoffeeTable(Driver):
         return contract
 
     def _driver_model(self):
-        """Class contract for the fake.  The sim instance publishes the living-room device and its action bound."""
+        """Class contract for the fake.  The sim instance adds the living-room action bound on the same device id.
+
+        The acceptance gate keys its test overlay by the class device id (``mhs://localhost/libero-coffee-table``).
+        ``build_server`` applies a site overlay to the id this model publishes.  Replacing ``device_id`` here used
+        to serve the bound on ``libero-living-room-tabletop``, so the overlay never filled ``action.values`` and
+        every in-range step was ``MHS.SAFETY.LIMITS_UNSET``.  The display name still names the task the factory builds.
+        """
 
         model = super()._driver_model()
         if self.backend != "sim":
             return model
         model = deepcopy(model)
-        model.device_id = "libero-living-room-tabletop"
         model.display_name = "LIBERO living-room tabletop manipulation environment"
         model.model = "LIBERO Living Room Tabletop Manipulation"
         model.native_symbol = (

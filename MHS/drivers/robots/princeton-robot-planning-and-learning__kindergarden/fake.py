@@ -1,4 +1,4 @@
-"""Fake ``mujoco`` module for the kindergarden RBY1A package: the MuJoCo API the bridge calls, over a placeholder.
+"""Fake ``mujoco`` module for the kindergarden TidyBot package: the MuJoCo API the bridge calls, over a placeholder.
 
 The MuJoCo bridge imports ``mujoco`` lazily and takes the module from ``backends["fake"]``; here that is the callable
 :func:`fake_mujoco`, which returns a small stand-in module.  The stand-in parses the pinned MJCF file with the standard
@@ -19,7 +19,7 @@ import types
 import xml.etree.ElementTree as ET
 
 _FLOAT_MAX = 1.7976931348623157e308
-#: placeholder: MuJoCo's library default when a model states no <option timestep>; rby1a_model_v1.2.xml states none
+#: placeholder: used when the served model states no <option timestep>; tidybot.xml states none.  Not read from MuJoCo.
 _TIMESTEP_S = 0.002
 #: placeholder: fraction of the control target one fake step moves an actuated coordinate toward
 _STEP_FRACTION = 0.01

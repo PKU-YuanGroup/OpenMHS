@@ -13,8 +13,26 @@ from mhs.testing import check_driver, client_for
 HERE = Path(__file__).resolve().parent
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
+LIMITS_UNSET = "MHS.SAFETY.LIMITS_UNSET"
 #: Test data, not a fact: the README example uses a seven-element zero action (README.md:131).
 ACTION = {"values": [0.0] * 7}
+CLASS_DEVICE = "mhs://localhost/libero-coffee-table"
+
+
+class _SimStandIn:
+    """A native object so the sim contract can be served without constructing MuJoCo."""
+
+    def seed(self, seed):
+        return None
+
+    def reset(self):
+        return {"robot0_eef_pos": [0.0, 0.0, 0.0]}
+
+    def step(self, action):
+        return {"robot0_eef_pos": [float(action[0]) if len(action) else 0.0, 0.0, 0.0]}, 0.0, False, {}
+
+    def close(self):
+        return None
 
 
 class DriverGate(unittest.TestCase):
@@ -91,7 +109,7 @@ class LiberoCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual(self.ids["device_id"], "mhs://localhost/libero-coffee-table")
+        self.assertEqual(self.ids["device_id"], CLASS_DEVICE)
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
                          ("libero:coffee_table_manipulation", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
@@ -106,6 +124,45 @@ class LiberoCases(unittest.TestCase):
         wide = self.step(client, ticks=1, action={"values": [1.1, -1.1]})
         self.assertEqual(wide["status"], "completed", wide)
         self.assertEqual(self.state(client)["tick"], 2)
+
+    def test_the_sim_bound_is_filled_by_an_overlay_on_the_class_device_id(self) -> None:
+        bare = load(HERE, backend="sim", native=_SimStandIn())
+        self.addCleanup(close_server, bare)
+        client = client_for(bare)
+        device_id = client.hello()["devices"][0]["device_id"]
+        self.assertEqual(device_id, CLASS_DEVICE)
+        session = client.open_session(device_ids=[device_id])["session_id"]
+        ids = {"device_id": device_id, "session_id": session}
+        refused = client.invoke("cap.world.step.v1", {"ticks": 1, "action": {"values": [1.0] * 7}}, **ids)
+        self.assertEqual((refused["status"], refused["error"]["mhs_code"]), ("rejected", LIMITS_UNSET))
+
+        overlay = {
+            "openmhs": "0.9",
+            "site": "acceptance gate (G6)",
+            "devices": {device_id: {"cap.world.step.v1": {"action.values": {
+                "min": 1.0, "max": 1.0, "source": "operator",
+                "reason": "acceptance gate test overlay (G6)",
+            }}}},
+        }
+        filled = load(HERE, backend="sim", native=_SimStandIn(), site_limits=overlay)
+        self.addCleanup(close_server, filled)
+        client = client_for(filled)
+        device_id = client.hello()["devices"][0]["device_id"]
+        session = client.open_session(device_ids=[device_id])["session_id"]
+        receipt = client.invoke("cap.world.step.v1", {"ticks": 1, "action": {"values": [1.0] * 7}},
+                                device_id=device_id, session_id=session)
+        self.assertEqual(receipt["status"], "completed", receipt)
+
+        example = load(HERE, backend="sim", native=_SimStandIn(),
+                       site_limits=str(HERE / "site-limits.example.json"))
+        self.addCleanup(close_server, example)
+        client = client_for(example)
+        device_id = client.hello()["devices"][0]["device_id"]
+        self.assertEqual(device_id, CLASS_DEVICE)
+        session = client.open_session(device_ids=[device_id])["session_id"]
+        receipt = client.invoke("cap.world.step.v1", {"ticks": 1, "action": ACTION},
+                                device_id=device_id, session_id=session)
+        self.assertEqual(receipt["status"], "completed", receipt)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

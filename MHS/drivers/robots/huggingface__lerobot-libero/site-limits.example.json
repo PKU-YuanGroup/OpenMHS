@@ -1,10 +1,10 @@
 {
   "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
   "openmhs": "0.9",
-  "site": "Illustrative LIBERO living-room step envelope only",
+  "site": "Illustrative OSC_POSE step envelope for the served libero-coffee-table device",
   "issued_by": {"id": "operator:example"},
   "devices": {
-    "mhs://localhost/libero-living-room-tabletop": {
+    "mhs://localhost/libero-coffee-table": {
       "cap.world.step.v1": {
         "action.values": {
           "min": -1,
