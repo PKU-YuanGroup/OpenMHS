@@ -34,24 +34,44 @@ tick is one environment call of five physics steps, and that cannot read a physi
 could not satisfy them: with the physics timestep the product understates the duration
 five times.
 
-Now the first sentence decides. `timestep_ms` names the interval one tick advances:
+Now the first sentence decides. `timestep_ms` names the interval advanced by the tick
+unit that the step binding exposes:
 
-- the physics timestep, when the adapter accepts `ticks` in physics steps and accounts
-  for the physics steps each control call integrates;
-- the control period, when a tick is one control call and the adapter cannot account for
-  the physics steps inside it. Its `gaps` say that a tick is a control step, how many
-  physics steps it integrates, and that they are not counted.
+- the physics timestep, when the binding accepts `ticks` in physics steps; the adapter
+  then accounts for the physics steps each native call completes;
+- the duration of one native call, when a tick is one call of fixed simulated duration.
+  When the call integrates several physics steps that is the control period, and `gaps`
+  say that a tick is a control step, how many physics steps it integrates, and that the
+  adapter does not count them;
+- `0`, when a tick is an event of varying simulated duration. The table entry no longer
+  says "analytic": an event-bounded propagation of integrated dynamics is event-driven
+  too. The notes describe the event, and no duration is computed from a tick count.
 
-Both numbers stay in `operating_notes` and the binding notes, as before. Naming the
-physics timestep while a tick advances a control period is now stated as an error. An
-event-driven model keeps `timestep_ms: 0` (the table entry no longer says "analytic":
-an event-bounded propagation of integrated dynamics is event-driven too) and reports no
-duration computed from ticks.
+Both numbers, and the steps per call, stay in `operating_notes` and the binding notes.
+The receipt requirement is stated for the count that is known: the command-local count
+of completed ticks, a duration only for a positive `timestep_ms`, an unresolved count
+identified as such.
 
 Not chosen: holding every simulator of the second kind back until its adapter can count
 physics steps (most Gymnasium environments expose no clock to count with), and keeping
 the physics timestep with the mismatch stated as a gap (a client that multiplies would
 be wrong, and nothing machine-readable would tell it so).
+
+## What this does not settle
+
+- **Receipts of a backend without a timing declaration.** FID-015 also asks a step
+  receipt for the command-local count of completed ticks and the simulated duration.
+  The reference SDK reports them only with `physics_ticks_v1`. A stock Gymnasium backend
+  without that declaration returns the episode's `tick` in the step output (it restarts
+  at an autoreset) and no simulated duration. This change makes the manifest value of
+  such a backend right; its receipts still fall short of the rule, as they did before,
+  and `MHS/sdk/docs/simulation-timing.md` says so.
+- **The capability catalogue's wording.** `cap.world.step.v1` is summarised as advancing
+  "a bounded number of fixed timesteps", which does not describe an event-driven tick
+  (`timestep_ms: 0`, allowed before this change for analytic models and now for any
+  event-driven model). The catalogue text is part of the catalogue digest that every
+  package's `reference.json` records, so it is reworded with the next catalogue
+  revision and not here.
 
 ## What this does to packages already recorded
 

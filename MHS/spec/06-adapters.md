@@ -542,7 +542,7 @@ bindings:
   cap.world.state.v1  -> gymnasium.Env.unwrapped.state   # list -> observation
   cap.world.render.v1 -> the current observation, encoded as a lossless PNG
 fidelity: {engine: <engine-name>, fidelity_level: F0/F1, determinism: seeded,
-           seed_control: reset_required, timestep_ms: <dt>, reset: full,
+           seed_control: reset_required, timestep_ms: <simulated ms per declared tick, FID-015>, reset: full,
            snapshot_restore: false, gaps: [...]}
 safety: risk R0/R1; software e-stop = stop stepping; no permits
 pitfalls: reset returns (obs, info) — map tuple explicitly; action space discrete vs Box;
@@ -661,7 +661,8 @@ bindings:
   cap.world.step.v1            -> mj_step after mj_forward
   cap.world.state.v1           -> qpos/qvel/ctrl flattened into state schema
 fidelity: {engine: mujoco, fidelity_level: F1, determinism: exact,
-           timestep_ms: m.opt.timestep*1000, reset: full, snapshot_restore: true,
+           timestep_ms: m.opt.timestep*1000,   # one mj_step per tick, so the tick is the physics timestep
+           reset: full, snapshot_restore: true,
            gaps: ["no actuator saturation", "no sensor noise"]}
 shim: needed to translate qpos to declared joints and to clamp ctrl to actuator ranges
 pitfalls: do not expose qpos order as a contract; declare joint order in resource state.

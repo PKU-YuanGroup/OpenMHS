@@ -106,7 +106,9 @@ physics steps here. A backend without a `timing_by_backend` declaration keeps th
 older contract, one native environment call per tick: when that call integrates
 several physics steps, its `fidelity.timestep_ms` names the control period, its notes
 name the physics timestep and the steps per call, and its `gaps` say that the steps
-inside a tick are not counted (FID-015). A conflicting backend
+inside a tick are not counted (FID-015). Such a backend's receipts carry no
+command-local tick count and no simulated duration, so it does not meet FID-015's
+receipt requirements. For a backend with `physics_ticks_v1`, a conflicting backend
 fidelity override or a claim of pacing is rejected. Timed fake/sim manifests must
 come from their own constructed instances, not a projection of another backend.
 

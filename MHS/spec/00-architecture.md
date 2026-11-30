@@ -845,7 +845,7 @@ The manifest below is the shipped example `MHS/schema/examples/adapter.gymnasium
       },
       "fidelity": {
         "engine": "gymnasium-classic-control",
-        "fidelity_level": "F0",
+        "fidelity_level": "F1",
         "determinism": {
           "kind": "seeded",
           "seed_control": "reset_required",
@@ -855,7 +855,7 @@ The manifest below is the shipped example `MHS/schema/examples/adapter.gymnasium
         "realtime_factor": 0,
         "reset": "full",
         "snapshot_restore": false,
-        "gaps": ["Rigid-body approximation only", "No actuator saturation model", "Observation noise not modeled"]
+        "gaps": ["Rigid-body approximation only", "No contact resolution", "No actuator saturation model", "Observation noise not modeled"]
       }
     }
   ],
