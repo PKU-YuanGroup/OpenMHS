@@ -27,6 +27,57 @@ _USAGE = ("mhs: usage error: --artifacts requires a driver directory or adapter 
           "with --stdio or --mcp")
 
 
+#: The child of test_a_stop_signal_during_the_close_does_not_interrupt_it: argv is the mode and the signal's name.
+_STOP_DURING_CLOSE = r'''
+import json, os, signal, sys, tempfile
+from unittest.mock import patch
+
+mode, name = sys.argv[1], sys.argv[2]
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT, signal.SIGTERM})
+
+from mhs._server.stdio_channel import stdio_protocol_claimed
+from mhs.cli import main
+
+steps, holder, seen = [], {}, []
+
+
+class Server:
+    def close(self):
+        steps.append("close begins")
+        seen.append(signal.getsignal(getattr(signal, name)))      # the handler that will receive it
+        os.kill(os.getpid(), getattr(signal, name))
+        holder["store"].close()                                   # an interrupt would skip this
+        steps.append("close ends")
+
+    def run_stdio(self, stdout=None):
+        return 0                                                  # the client closed the pipe
+
+
+def fake_load(*_args, **kwargs):
+    holder["store"] = kwargs["artifact_store"]
+    return Server()
+
+
+before = [signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)]
+with tempfile.TemporaryDirectory() as directory:
+    with patch("mhs.adapter.load", side_effect=fake_load), \
+         patch("mhs.cli._serve_mcp", side_effect=lambda *a, **k: 0):
+        code = main(["serve", directory, mode, "--artifacts"])
+after = [signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)]
+cells = getattr(seen[0], "__closure__", None) or () if seen else ()
+stops = next((c.cell_contents for c in cells if hasattr(c.cell_contents, "noted")), None)
+sys.stderr.write(json.dumps({
+    "code": code, "steps": steps, "store_closed": bool(holder["store"]._closed),
+    "store_gone": not holder["store"]._root.exists(), "channel_claimed": bool(stdio_protocol_claimed()),
+    "handlers_restored": after == before,
+    "delivered": bool(stops is not None and getattr(stops, "noted", 0) == 1),
+}) + "\n")
+sys.exit(code)
+'''
+
+
 def _child_env() -> dict[str, str]:
     env = dict(os.environ)
     previous = env.get("PYTHONPATH")
@@ -215,6 +266,33 @@ class StdioArtifactTests(unittest.TestCase):
                             sys.settrace(None)
                             if stdio_protocol_claimed():
                                 release_stdio_protocol()
+
+    @unittest.skipUnless(os.name == "posix", "the case delivers a signal to a child process of its own")
+    def test_a_stop_signal_during_the_close_does_not_interrupt_it(self) -> None:
+        # A stdio client closes the pipe and then terminates the process, so SIGTERM arrives
+        # while the server closes.  The close runs to its end, the exit status is the pending
+        # one, and the handlers that were installed before are back afterwards.  The case runs
+        # in a child: the signal is delivered there, with dispositions the child sets itself,
+        # so the runner's handlers and mask neither decide the result nor change.  Ctrl-C is
+        # not part of the change and is not tested.
+        import json
+        import subprocess
+
+        for mode in ("--stdio", "--mcp"):
+            for name in ("SIGTERM",):
+                with self.subTest(mode=mode, signal=name):
+                    done = subprocess.run(
+                        [sys.executable, "-c", _STOP_DURING_CLOSE, mode, name],
+                        env=_child_env(), capture_output=True, text=True, timeout=seconds(),
+                    )
+                    lines = [line for line in done.stderr.splitlines() if line.startswith("{")]
+                    self.assertTrue(lines, f"exit {done.returncode}: {done.stderr[-400:]}")
+                    self.assertEqual(json.loads(lines[-1]), {
+                        "code": 0, "steps": ["close begins", "close ends"], "store_closed": True,
+                        "store_gone": True, "channel_claimed": False, "handlers_restored": True,
+                        "delivered": True,
+                    })
+                    self.assertEqual(done.returncode, 0, done.stderr[-400:])
 
     def test_a_store_close_that_raises_after_load_failure_releases_the_channel(self) -> None:
         from mhs.adapter import LoadError
