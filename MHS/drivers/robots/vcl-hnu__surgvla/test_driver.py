@@ -7,6 +7,8 @@ environment is not installed where the gate runs, so nothing here compares the f
 import unittest
 from pathlib import Path
 
+import importlib.util
+
 from mhs.adapter import close_server, load
 from mhs.testing import check_driver, client_for
 
@@ -22,6 +24,27 @@ class DriverGate(unittest.TestCase):
     def test_gate(self) -> None:
         report = check_driver(HERE, backend="fake")
         self.assertEqual(report["failed"], [], report)
+
+
+class SimDeclaration(unittest.TestCase):
+    """The declarations the sim backend needs, read without importing gym, pybullet or the clone."""
+
+    def test_the_sim_backend_is_declared(self) -> None:
+        spec = importlib.util.spec_from_file_location("surgvla_driver_declaration", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        driver = module.SurgVLAECMReach
+        # Importing surrol.gym runs the register call (surrol/gym/__init__.py:1,43-47); sim stays out of backends
+        # so the bridge calls gym.make(env_id) instead of a package factory.
+        self.assertEqual(driver.env_module, "surrol.gym")
+        self.assertNotIn("sim", driver.backends)
+        sim = driver.fidelity_by_backend["sim"]
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("pybullet 3.2.7", "F1"))
+        self.assertEqual(sim["determinism"]["kind"], "none")
+        self.assertIn("reusing a reset seed does not fix the goal draw", sim["determinism"]["notes"])
+        self.assertEqual(sim["timestep_ms"], 100.0)
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("partial", False))
+        self.assertGreaterEqual(len(sim["gaps"]), 5)
 
 
 class ECMReachCases(unittest.TestCase):
@@ -129,7 +152,9 @@ class ECMReachCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("pybullet", "F1"))
+        # The fake is a kinematic stand-in with no dynamics, so the class-level contract is F0.
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:kinematic (fake.py)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (1000.0 / 240.0, 0, "lockstep"))

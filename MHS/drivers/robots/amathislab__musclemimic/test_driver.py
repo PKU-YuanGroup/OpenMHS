@@ -1,8 +1,10 @@
 """Acceptance run of the MuscleMimic MyoFullBody package: the gate, plus cases for this driver.
 
 Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): MuJoCo, JAX, flax and the
-external musclemimic_models package are not installed where the gate runs, and the model file is not in this clone,
-so nothing here compares the fake with the upstream environment.
+external musclemimic_models package are not installed in this workspace, and the model file is not in this clone, so
+nothing here constructs the real environment.  The driver also declares a ``sim`` backend (``_build_sim_env`` in
+driver.py) that builds the upstream ``MyoFullBody`` and resets it once; the orchestrator's ``--backend sim`` run
+exercises it.
 """
 
 import unittest
