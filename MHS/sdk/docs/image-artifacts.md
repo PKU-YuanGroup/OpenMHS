@@ -5,7 +5,7 @@ artifacts. The capability output remains `image_ref`, actual `width`, actual
 `height`, and `media_type`. Image bytes are retrieved separately through MCP
 resources. CameraInfo, header fields and startup dimensions are not images.
 
-## Enable local retrieval
+## Enable artifact publication
 
 ```sh
 python3 -m mhs serve path/to/camera-driver --backend fake --mcp --artifacts
@@ -29,18 +29,15 @@ applications can pass `artifact_store=LocalArtifactStore(...)` to
 `read_artifact(uri, session_id=original_session_id)`.
 
 A `--stdio` endpoint with this store completes a capture. The receipt carries
-the `mhs+artifact://` reference, the artifact size and the media type. The
-capture is bounded by the same limits, and a grant expires the same way. The
-bytes are not retrievable over stdio or HTTP. No JSON-RPC method, resource or
-other reader returns them. `MHSServer.read_artifact` stays a local API that is
-deliberately absent from JSON-RPC dispatch. MCP resources and the in-process
-client remain the only readers. On the host, `--artifacts-dir DIR` names an
-existing parent directory and is valid only together with `--artifacts`. The
-store creates a private temporary directory inside that parent and removes only
-that directory. `mhs sim serve --artifacts` appends
-`--artifacts --artifacts-dir /tmp` to the in-container command. The launcher
-names `/tmp` explicitly, so a record's `TMPDIR` does not move the store. That
-`/tmp` is the serve container's tmpfs
+the `mhs+artifact://` reference, the artifact size and the media type. Over
+stdio the endpoint publishes references only. The capture is bounded by the
+same limits, and a grant expires the same way. The bytes are not retrievable
+over stdio or HTTP. No JSON-RPC method, resource or other reader returns them.
+`MHSServer.read_artifact` stays a local API that is deliberately absent from
+JSON-RPC dispatch. MCP resources and the in-process client remain the only
+readers. The store is a private temporary directory in the process temporary
+directory. It is removed on normal shutdown and on interrupts that unwind.
+`mhs sim serve --artifacts` appends `--artifacts` to the in-container command
 ([sim-environments.md](sim-environments.md)).
 
 The store retains at most 32 MiB of blob bytes and 128 grants by default. One
@@ -48,9 +45,10 @@ artifact defaults to at most 2 MiB; an explicit programmatic
 `LocalArtifactStore(max_artifact_bytes=...)` can raise that bound to at most
 16 MiB. The default total budget stays 32 MiB and still covers all staged and
 committed blobs. A grant expires after 300 seconds. Expired entries
-are pruned on store activity; shutdown removes the store's own temporary
-directory. It neither reads nor deletes existing files in a supplied parent
-directory. There is no persistent artifact index or restart recovery. Capacity
+are pruned on store activity. The store's own temporary directory is removed
+on normal shutdown and on interrupts that unwind. It neither reads nor deletes
+existing files in a supplied parent directory. There is no persistent artifact
+index or restart recovery. Capacity
 exhaustion refuses a new capture instead of evicting an unexpired image.
 
 MCP image tools return a normal command receipt and, with MCP 2025-06-18 or

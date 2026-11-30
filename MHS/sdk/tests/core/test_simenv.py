@@ -400,15 +400,14 @@ class PlannerTests(_Case):
                 given = plan(self.pkg, lock, home=self.home, mode=mode, site_limits=site, artifacts=True)
                 self.assertEqual(
                     given["serve"]["argv"],
-                    [*baseline["serve"]["argv"], "--artifacts", "--artifacts-dir", "/tmp"],
+                    [*baseline["serve"]["argv"], "--artifacts"],
                 )
                 self.assertEqual(given["gate"]["argv"], baseline["gate"]["argv"])
                 self.assertEqual(given["install"]["argv"], baseline["install"]["argv"])
                 self.assertEqual(given["record_digest"], baseline["record_digest"])
                 command = _command(given["serve"]["argv"])
-                self.assertEqual(command[-3:], ["--artifacts", "--artifacts-dir", "/tmp"])
+                self.assertEqual(command[-1:], ["--artifacts"])
                 self.assertEqual(command.count("--artifacts"), 1)
-                self.assertEqual(command.count("--artifacts-dir"), 1)
                 if site is not None:
                     self.assertLess(command.index("--site-limits"), command.index("--artifacts"))
                 else:
@@ -422,19 +421,26 @@ class PlannerTests(_Case):
                         1,
                     ),
                 )
-        lock = self._lock(run_env={"TMPDIR": "/state"})
-        omitted = plan(self.pkg, lock, home=self.home)
-        self.assertEqual(omitted, plan(self.pkg, lock, home=self.home, artifacts=False))
-        self.assertNotIn("--artifacts-dir", omitted["serve"]["argv"])
-        self.assertNotIn("--artifacts", format_plan(omitted))
-        given = plan(self.pkg, lock, home=self.home, artifacts=True)
-        command = _command(given["serve"]["argv"])
-        self.assertEqual(command[-3:], ["--artifacts", "--artifacts-dir", "/tmp"])
-        self.assertEqual(
-            [item for item in _envs(given["serve"]["argv"]) if item.startswith("TMPDIR=")],
-            ["TMPDIR=/state"],
-        )
-        self.assertEqual(given["record_digest"], omitted["record_digest"])
+        message = ("--artifacts is refused for a record that sets TMPDIR: "
+                   "the store must stay on the serve container's /tmp")
+        for value in ("/state", "", "anywhere"):
+            with self.subTest(tmpdir=value):
+                lock = self._lock(run_env={"TMPDIR": value, "ASSET_ROOT": "/assets/models"})
+                omitted = plan(self.pkg, lock, home=self.home)
+                self.assertEqual(omitted, plan(self.pkg, lock, home=self.home, artifacts=False))
+                self.assertNotIn("--artifacts", omitted["serve"]["argv"])
+                self.assertNotIn("--artifacts", format_plan(omitted))
+                self.assertEqual(omitted["record_digest"], plan(self.pkg, lock, home=self.home)["record_digest"])
+                with self.assertRaises(SimUsage) as caught:
+                    plan(self.pkg, lock, home=self.home, artifacts=True)
+                self.assertEqual(str(caught.exception), message)
+                self._write(lock)
+                with self.assertRaises(SimUsage) as served:
+                    serve(self.pkg, home=self.home, artifacts=True)
+                self.assertEqual(str(served.exception), message)
+                with self.assertRaises(SimError) as missing:
+                    serve(self.pkg, home=self.home)
+                self.assertIn("no built environment", str(missing.exception))
 
     def test_a_symlink_clone_is_mounted_at_the_path_the_gate_resolves(self) -> None:
         outside = Path(self.tmp.name) / "outside"
@@ -1070,7 +1076,6 @@ class ServeTests(_Case):
         self.assertFalse((self.home / "build" / "inputs").exists())
         plain = _command(argv)
         self.assertNotIn("--artifacts", plain)
-        self.assertNotIn("--artifacts-dir", plain)
         self.assertFalse(any(item.startswith("TMPDIR=") for item in _envs(argv)))
         with_artifacts = _Runner()
         with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
@@ -1078,7 +1083,7 @@ class ServeTests(_Case):
             code = serve(self.pkg, home=self.home, artifacts=True)
         self.assertEqual(code, 0)
         armed = with_artifacts.replaced or []
-        self.assertEqual(_command(armed)[-3:], ["--artifacts", "--artifacts-dir", "/tmp"])
+        self.assertEqual(_command(armed)[-1:], ["--artifacts"])
         self.assertFalse(any(item.startswith("TMPDIR=") for item in _envs(armed)))
         limits = self.root / "limits.json"
         limits.write_text("{}", encoding="utf-8")

@@ -716,11 +716,6 @@ def _mounted_at(mounts: Sequence[str], container: str) -> bool:
     return False
 
 
-# The in-container store parent. Named here so a record's TMPDIR, which may be the
-# host-backed /state mount, cannot move the blobs off the serve container's /tmp tmpfs.
-_SERVE_ARTIFACT_ARGV = ("--artifacts", "--artifacts-dir", "/tmp")
-
-
 def _ros_exec(package_dir: Path, root: Path, port: int, *, mode: str, site: Path | None,
               serve: bool, companions_root: Path | None = None, artifacts: bool = False) -> list[str]:
     endpoint = f"ws://127.0.0.1:{int(port)}"
@@ -731,7 +726,7 @@ def _ros_exec(package_dir: Path, root: Path, port: int, *, mode: str, site: Path
             "--state-dir", "/state",
             "--simulation-endpoint", endpoint,
             *(["--site-limits", str(site)] if site is not None else []),
-            *(_SERVE_ARTIFACT_ARGV if artifacts else []),
+            *(["--artifacts"] if artifacts else []),
         ]
     return [
         "/env/venv/bin/python", "-m", "mhs.driver", "check", str(package_dir),
@@ -1577,10 +1572,10 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
 
     ``mode`` is ``stdio`` (the default) or ``mcp``. ``source`` is recorded for :func:`build`; the export is the
     only thing it changes. ``companions_root`` is the gate's ``--companions-root`` for this plan. The default
-    leaves the gate command unchanged. ``artifacts`` appends ``--artifacts --artifacts-dir /tmp`` to the
-    in-container ``mhs serve`` command. The default leaves that command unchanged. A ROS plan names
-    ``build/inputs/<sha256>.json`` and
-    ``build/inputs/<sha256>.sh`` and does not create them.
+    leaves the gate command unchanged. ``artifacts`` appends ``--artifacts`` to the in-container ``mhs serve``
+    command. The default leaves that command unchanged. A record whose ``environment.run_env`` sets ``TMPDIR``
+    is refused when ``artifacts`` is set, so the store stays on the serve container's ``/tmp``. A ROS plan names
+    ``build/inputs/<sha256>.json`` and ``build/inputs/<sha256>.sh`` and does not create them.
     """
     if mode not in ("stdio", "mcp"):
         raise SimUsage(f"unknown serve mode {mode!r} (stdio or mcp)")
@@ -1596,6 +1591,12 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     fetched = run_settings(document)
     if document.get("environment", {}).get("display") not in (None, "xvfb") and "display" in environment:
         raise SimUsage("environment.display must be xvfb")
+    # The serve container mounts a tmpfs at /tmp and sets no TMPDIR. A record that
+    # points TMPDIR at the host-backed /state mount would put captured images there.
+    run_env = environment.get("run_env")
+    if artifacts and isinstance(run_env, Mapping) and "TMPDIR" in run_env:
+        raise SimUsage("--artifacts is refused for a record that sets TMPDIR: "
+                       "the store must stay on the serve container's /tmp")
     build_env = _checked_build_env(fetched)
     # Four keys only. A record with none of the fetch fields keeps the plan it had before they existed.
     settings = {
@@ -1727,7 +1728,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         "/env/bin/python", "-m", "mhs", "serve", str(package_dir),
         "--backend", "sim", "--mcp" if mode == "mcp" else "--stdio", "--state-dir", "/state",
         *(["--site-limits", str(site)] if site is not None else []),
-        *(_SERVE_ARTIFACT_ARGV if artifacts else []),
+        *(["--artifacts"] if artifacts else []),
     ])
     serve_argv = _run_argv(
         runtime_name, str(platform), tag, serve_command,
@@ -2868,8 +2869,8 @@ def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
     and signals pass straight through. A ROS record reads ``sim.deployment.json`` once before planning,
     checks a completed lock's ``deployment_digest``, and publishes those bytes and the entry script as
     immutable ``build/inputs/<sha256>`` files. An edit after that read is not what the endpoint opens.
-    ``artifacts`` passes ``--artifacts --artifacts-dir /tmp`` through to the in-container ``mhs serve``.
-    The default does not. The endpoint process's ``TMPDIR`` is left as the record set it.
+    ``artifacts`` passes ``--artifacts`` through to the in-container ``mhs serve``. The default does not.
+    A record whose ``environment.run_env`` sets ``TMPDIR`` is refused, so the store stays on ``/tmp``.
     """
     package_dir = Path(package_dir).resolve()
     if site_limits is not None and not Path(site_limits).expanduser().is_file():

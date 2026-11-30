@@ -222,7 +222,7 @@ class RosImageArtifactTests(unittest.TestCase):
             staged.append(descriptor)
             if len(staged) == 1:
                 entered.set()
-                if not release.wait(3):
+                if not release.wait(seconds()):
                     raise AssertionError("controlled image publication was not released")
             return descriptor
         with patch.object(ArtifactPublisher, "publish", blocked):
@@ -238,7 +238,7 @@ class RosImageArtifactTests(unittest.TestCase):
             self.assertNotIn("artifacts", second)
             release.set()
             for receipt in (first, second):
-                self.assertTrue(server._operations[receipt["operation_id"]].done.wait(2))
+                self.assertTrue(server._operations[receipt["operation_id"]].done.wait(seconds()))
         finals = []
         for early in (first, second):
             response = self.request(projection, "tools/call", {"name": "mhs__operations", "arguments": {
@@ -555,7 +555,7 @@ class RosImageArtifactTests(unittest.TestCase):
             saved = server._receipts.get((device, key))
             if args[0] == "state" and saved and saved[1].get("artifacts"):
                 entered.set()
-                self.assertTrue(release.wait(2))
+                self.assertTrue(release.wait(seconds()))
                 raise OSError("notification failed after publication")
             return original(*args, **kwargs)
         def capture():
@@ -570,13 +570,13 @@ class RosImageArtifactTests(unittest.TestCase):
                 self.assertEqual(replay["status"], "completed")
                 uri = replay["output"]["image_ref"]
                 before = other.read_artifact(uri, session_id=sid)["data"]
-                release.set(); worker.join(2)
+                release.set(); worker.join(seconds())
             self.assertFalse(worker.is_alive())
             self.assertEqual(results[0]["status"], "completed")
             self.assertEqual(other.read_artifact(uri, session_id=sid)["data"], before)
             self.assertTrue(store._grants)
         finally:
-            release.set(); worker.join(2)
+            release.set(); worker.join(seconds())
 
     def test_failed_artifact_commit_has_no_completed_evidence_or_grant(self):
         _, _, store, server, client, device = self.make()
@@ -615,7 +615,7 @@ class RosImageArtifactTests(unittest.TestCase):
             result = original(receipt)
             if receipt.get("artifacts"):
                 recorded.set()
-                self.assertTrue(release.wait(3))
+                self.assertTrue(release.wait(seconds()))
             return result
         def capture():
             receipts.append(client.invoke(CAP, {}, device_id=device, session_id=sid,
@@ -631,7 +631,7 @@ class RosImageArtifactTests(unittest.TestCase):
         workers = [threading.Thread(target=capture), threading.Thread(target=export), threading.Thread(target=read)]
         try:
             with patch.object(server, "_record_receipt", side_effect=record):
-                workers[0].start(); self.assertTrue(recorded.wait(1))
+                workers[0].start(); self.assertTrue(recorded.wait(seconds()))
                 self.assertNotIn((device, key), server._receipts)
                 workers[1].start(); workers[2].start()
                 # Same-session replay sees only the existing in-flight operation.
@@ -646,7 +646,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 self.assertTrue(server._latched[device])
                 self.assertFalse(release.is_set(), "e-stop cannot wait for artifact publication")
                 release.set()
-                for worker in workers: worker.join(2)
+                for worker in workers: worker.join(seconds())
             self.assertTrue(all(not worker.is_alive() for worker in workers))
             self.assertEqual(receipts[0]["status"], "completed")
             self.assertTrue(blobs[0]["data"])
@@ -654,7 +654,7 @@ class RosImageArtifactTests(unittest.TestCase):
         finally:
             release.set()
             for worker in workers:
-                if worker.ident is not None: worker.join(2)
+                if worker.ident is not None: worker.join(seconds())
 
     @unittest.skipIf(Image is None, "optional Pillow unavailable")
     def test_compressed_image_trailing_streams_are_not_publishable(self):

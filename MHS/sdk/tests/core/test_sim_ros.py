@@ -565,12 +565,11 @@ class RosPlanTests(_Case):
                     endpoint = _endpoint_argv(given["ros"]["serve_script"])
                     self.assertEqual(
                         endpoint,
-                        [*_endpoint_argv(baseline["ros"]["serve_script"]),
-                         "--artifacts", "--artifacts-dir", "/tmp"],
+                        [*_endpoint_argv(baseline["ros"]["serve_script"]), "--artifacts"],
                     )
                     self.assertEqual(endpoint.count("--artifacts"), 1)
-                    self.assertEqual(endpoint.count("--artifacts-dir"), 1)
-                    self.assertEqual(given["ros"]["serve_script"].count(_octal("--artifacts-dir")), 1)
+                    self.assertEqual(endpoint[-1], "--artifacts")
+                    self.assertEqual(given["ros"]["serve_script"].count(_octal("--artifacts")), 1)
                     self.assertNotIn("--artifacts", given["ros"]["serve_script"])
                     self.assertNotIn(_octal("--artifacts"), given["ros"]["gate_script"])
                     self.assertNotIn("--artifacts", _endpoint_argv(given["ros"]["gate_script"]))
@@ -591,28 +590,29 @@ class RosPlanTests(_Case):
                     self.assertNotIn("--artifacts", given["serve"]["argv"])
                     self.assertNotIn("--artifacts", format_plan(given))
                     self.assertIn(_octal("--artifacts"), format_plan(given))
-        lock = self._lock(
-            base_image="ros:humble-ros-base",
-            system_packages=["ros-humble-nav-msgs"],
-            install=["pip install websocket-client"],
-            constraints=[],
-            ros=copy.deepcopy(_ROS),
-            run_env={"TMPDIR": "/state"},
-        )
-        lock["deployment_digest"] = "sha256:" + "d" * 64
-        omitted = plan(self.pkg, lock, home=self.home)
-        self.assertEqual(omitted, plan(self.pkg, lock, home=self.home, artifacts=False))
-        self.assertNotIn("--artifacts-dir", _endpoint_argv(omitted["ros"]["serve_script"]))
-        self.assertEqual(omitted["ros"]["serve_script_path"],
-                         plan(self.pkg, lock, home=self.home, artifacts=False)["ros"]["serve_script_path"])
-        given = plan(self.pkg, lock, home=self.home, artifacts=True)
-        endpoint = _endpoint_argv(given["ros"]["serve_script"])
-        self.assertEqual(endpoint[-3:], ["--artifacts", "--artifacts-dir", "/tmp"])
-        self.assertEqual(
-            [item for item in _envs(given["serve"]["argv"]) if item.startswith("TMPDIR=")],
-            ["TMPDIR=/state"],
-        )
-        self.assertEqual(given["record_digest"], omitted["record_digest"])
+        message = ("--artifacts is refused for a record that sets TMPDIR: "
+                   "the store must stay on the serve container's /tmp")
+        for value in ("/state", "", "anywhere"):
+            with self.subTest(tmpdir=value):
+                lock = self._lock(
+                    base_image="ros:humble-ros-base",
+                    system_packages=["ros-humble-nav-msgs"],
+                    install=["pip install websocket-client"],
+                    constraints=[],
+                    ros=copy.deepcopy(_ROS),
+                    run_env={"TMPDIR": value},
+                )
+                lock["deployment_digest"] = "sha256:" + "d" * 64
+                omitted = plan(self.pkg, lock, home=self.home)
+                again = plan(self.pkg, lock, home=self.home, artifacts=False)
+                self.assertEqual(omitted, again)
+                self.assertEqual(format_plan(omitted), format_plan(again))
+                self.assertNotIn("--artifacts", _endpoint_argv(omitted["ros"]["serve_script"]))
+                self.assertEqual(omitted["ros"]["serve_script_path"], again["ros"]["serve_script_path"])
+                self.assertEqual(omitted["record_digest"], again["record_digest"])
+                with self.assertRaises(SimUsage) as caught:
+                    plan(self.pkg, lock, home=self.home, artifacts=True)
+                self.assertEqual(str(caught.exception), message)
 
     def test_a_companions_root_is_passed_to_the_gate_only(self) -> None:
         plain = self._planned()
@@ -1276,7 +1276,7 @@ class RecordTests(_Case):
             with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
                  patch("mhs.simenv.start_process", runner):
                 first.start()
-                self.assertTrue(runner.gate_entered.wait(seconds()), "the first build did not reach the gate within 30s")
+                self.assertTrue(runner.gate_entered.wait(seconds()), "the first build did not reach the gate")
                 before = _signatures(self.home)
                 calls = len(runner.calls)
                 second.start()
@@ -1505,7 +1505,6 @@ class RecordTests(_Case):
         self.assertEqual(_load_document(deployed)["deployment_id"], "turtlebot3-edited")
         plain = _endpoint_argv(script_path.read_text(encoding="utf-8"))
         self.assertNotIn("--artifacts", plain)
-        self.assertNotIn("--artifacts-dir", plain)
 
     def test_serve_puts_artifacts_in_the_mounted_entry_script(self) -> None:
         deployed = self.pkg / "sim.deployment.json"
@@ -1528,10 +1527,9 @@ class RecordTests(_Case):
 
         plain, plain_argv = launched(False)
         self.assertNotIn("--artifacts", plain)
-        self.assertNotIn("--artifacts-dir", plain)
         self.assertFalse(any(str(item).startswith("TMPDIR=") for item in plain_argv))
         armed, armed_argv = launched(True)
-        self.assertEqual(armed[-3:], ["--artifacts", "--artifacts-dir", "/tmp"])
+        self.assertEqual(armed[-1:], ["--artifacts"])
         self.assertFalse(any(str(item).startswith("TMPDIR=") for item in armed_argv))
 
     def test_the_gate_mounts_the_bytes_the_lock_names(self) -> None:

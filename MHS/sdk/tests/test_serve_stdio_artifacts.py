@@ -6,10 +6,12 @@ never reads them back.
 """
 import contextlib
 import io
+import linecache
 import os
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -114,32 +116,6 @@ class StdioArtifactTests(unittest.TestCase):
                 self.assertEqual(err.getvalue(), _USAGE + "\n")
                 self.assertEqual(out.getvalue(), "")
 
-    def test_artifacts_dir_requires_the_flag_and_an_existing_directory(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            missing = str(Path(directory) / "missing")
-            present = Path(directory) / "store"
-            present.mkdir()
-            not_dir = Path(directory) / "file"
-            not_dir.write_text("x", encoding="utf-8")
-            cases = (
-                (["serve", directory, "--stdio", "--artifacts-dir", str(present)],
-                 "mhs: usage error: --artifacts-dir requires --artifacts\n"),
-                (["serve", directory, "--mcp", "--artifacts-dir", missing],
-                 "mhs: usage error: --artifacts-dir requires --artifacts\n"),
-                (["serve", directory, "--stdio", "--artifacts", "--artifacts-dir", missing],
-                 f"mhs: usage error: --artifacts-dir {missing!r} is not an existing directory\n"),
-                (["serve", directory, "--mcp", "--artifacts", "--artifacts-dir", str(not_dir)],
-                 f"mhs: usage error: --artifacts-dir {str(not_dir)!r} is not an existing directory\n"),
-            )
-            for argv, message in cases:
-                with self.subTest(argv=argv):
-                    out, err = io.StringIO(), io.StringIO()
-                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                        code = main(argv)
-                    self.assertEqual(code, 2, err.getvalue())
-                    self.assertEqual(err.getvalue(), message)
-                    self.assertEqual(out.getvalue(), "")
-
     def test_a_channel_claim_failure_closes_the_store(self) -> None:
         from mhs.artifacts import LocalArtifactStore
 
@@ -163,44 +139,130 @@ class StdioArtifactTests(unittest.TestCase):
                 self.assertTrue(stores[0]._closed)
                 self.assertFalse(stores[0]._root.exists())
 
-    def test_artifacts_dir_is_the_store_parent(self) -> None:
+    def test_an_interrupt_after_load_closes_the_server_and_the_store(self) -> None:
+        # KeyboardInterrupt is the exception _install_sigterm raises for SIGTERM.
+        from mhs._server.stdio_channel import release_stdio_protocol, stdio_protocol_claimed
+
+        def source_line(frame) -> str:
+            text = linecache.getline(frame.f_code.co_filename, frame.f_lineno)
+            if not text:
+                try:
+                    lines = Path(frame.f_code.co_filename).read_text(encoding="utf-8").splitlines()
+                except OSError:
+                    return ""
+                number = frame.f_lineno
+                text = lines[number - 1] if 1 <= number <= len(lines) else ""
+            return text.strip()
+
+        for mode in ("--stdio", "--mcp"):
+            with self.subTest(mode=mode):
+                holder: dict = {}
+
+                class _Server:
+                    def close(self) -> None:
+                        holder["server_closed"] = True
+                        holder["store"].close()
+
+                    def run_stdio(self, stdout=None) -> int:
+                        raise AssertionError("stdio serve started")
+
+                def fake_load(*_args, **kwargs):
+                    holder["store"] = kwargs["artifact_store"]
+                    return _Server()
+
+                def trace(frame, event, _arg):
+                    if event != "line" or frame.f_code.co_name != "_serve_driver":
+                        return trace
+                    text = source_line(frame)
+                    # A trace exception on the try header skips the outer finally.
+                    if text.startswith(("try:", "except", "finally")):
+                        return trace
+                    if frame.f_locals.get("server") is not None:
+                        raise KeyboardInterrupt
+                    return trace
+
+                with tempfile.TemporaryDirectory() as directory:
+                    sys.settrace(trace)
+                    try:
+                        with patch("mhs.adapter.load", side_effect=fake_load), \
+                             patch("mhs.cli._serve_mcp", side_effect=AssertionError("mcp serve started")):
+                            code = main(["serve", directory, mode, "--artifacts"])
+                        self.assertEqual(code, 0)
+                        self.assertTrue(holder.get("server_closed"))
+                        self.assertTrue(holder["store"]._closed)
+                        self.assertFalse(holder["store"]._root.exists())
+                        self.assertFalse(stdio_protocol_claimed())
+                    finally:
+                        sys.settrace(None)
+                        if stdio_protocol_claimed():
+                            release_stdio_protocol()
+
+    def test_a_store_close_that_raises_after_load_failure_releases_the_channel(self) -> None:
+        from mhs.adapter import LoadError
         from mhs.artifacts import LocalArtifactStore
+        from mhs._server.stdio_channel import release_stdio_protocol, stdio_protocol_claimed
 
         real = LocalArtifactStore
-        parents = []
+        for mode in ("--stdio", "--mcp"):
+            with self.subTest(mode=mode):
+                stores = []
 
-        def tracking(*args, **kwargs):
-            store = real(*args, **kwargs)
-            parents.append(store._root.parent)
-            store.close()
-            return store
+                def tracking(*args, **kwargs):
+                    store = real(*args, **kwargs)
+                    original = store.close
 
-        with tempfile.TemporaryDirectory() as directory:
-            parent = Path(directory) / "artifacts"
-            parent.mkdir()
-            with patch("mhs.artifacts.LocalArtifactStore", side_effect=tracking), \
-                 patch("mhs.cli._claim_protocol", side_effect=RuntimeError("claim failed")):
-                with self.assertRaises(RuntimeError):
-                    main(["serve", directory, "--stdio", "--artifacts", "--artifacts-dir", str(parent)])
-        self.assertEqual(parents, [parent])
+                    def boom() -> None:
+                        original()
+                        raise RuntimeError("close failed")
+
+                    store.close = boom
+                    stores.append(store)
+                    return store
+
+                def fail_load(*_args, **_kwargs):
+                    raise LoadError("no driver", reason="not_found")
+
+                with tempfile.TemporaryDirectory() as directory:
+                    try:
+                        with patch("mhs.artifacts.LocalArtifactStore", side_effect=tracking), \
+                             patch("mhs.adapter.load", side_effect=fail_load):
+                            with self.assertRaises(RuntimeError) as caught:
+                                main(["serve", directory, mode, "--artifacts"])
+                        self.assertEqual(str(caught.exception), "close failed")
+                        self.assertFalse(stdio_protocol_claimed())
+                    finally:
+                        if stdio_protocol_claimed():
+                            release_stdio_protocol()
+                self.assertEqual(len(stores), 1)
+                self.assertTrue(stores[0]._closed)
+                self.assertFalse(stores[0]._root.exists())
 
     def test_a_store_that_cannot_be_created_prints_no_path(self) -> None:
         secret = "/var/tmp/openmhs-artifacts-do-not-print"
+        created: list[Path] = []
 
-        def refuse(_path, _mode):
+        def refuse(path, _mode):
+            created.append(Path(path))
             error = OSError(13, "Permission denied")
             error.filename = secret
             raise error
 
         for mode in ("--stdio", "--mcp"):
             with self.subTest(mode=mode):
+                created.clear()
                 with tempfile.TemporaryDirectory() as directory:
                     out, err = io.StringIO(), io.StringIO()
-                    with patch("mhs.artifacts.os.chmod", side_effect=refuse), \
-                         contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                        code = main(["serve", directory, mode, "--artifacts"])
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always", ResourceWarning)
+                        with patch("mhs.artifacts.os.chmod", side_effect=refuse), \
+                             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                            code = main(["serve", directory, mode, "--artifacts"])
                 text = err.getvalue()
                 self.assertEqual(code, 1, text)
+                self.assertEqual(len(created), 1)
+                self.assertTrue(created[0].name.startswith("openmhs-artifacts-"))
+                self.assertFalse(created[0].exists())
+                self.assertFalse(any("openmhs-artifacts" in str(item.message) for item in caught))
                 self.assertEqual(
                     text,
                     "mhs serve: the driver cannot be served: the artifact store cannot be created\n",
