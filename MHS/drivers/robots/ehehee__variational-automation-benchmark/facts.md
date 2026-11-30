@@ -48,13 +48,16 @@ builds the single-arm README quick-start task through the clone's own `load_task
 | VABEnv.reset keeps hard_reset=False callers correct: it pops the stateful predicate scratch instead of relying on the rebuild | upstream_code | libero/libero/vab/env.py:200-212 |
 | The constructor sets initialization_noise=None, control_freq=20, use_camera_obs=True, has_offscreen_renderer=True and renderer='mujoco' (:54-56, :95-112) | upstream_code | libero/libero/vab/env.py:54-56 |
 | The task YAML selects panda with OSC_POSE, and the README sizes every action with env.action_dim (README.md:46) | upstream_code | tasks/libero_object_target_pos_var20x20/pick_up_the_cream_cheese_and_place_it_in_the_basket.yaml:4-7 |
-| VABEnv loads the task's controller configuration with suite.load_controller_config(default_controller=controller or task.robot.controller); the YAML selects OSC_POSE, whose robosuite 1.4.0 configuration (requirements.txt:1) normalizes each pose input to -1..1 and whose single-arm robot appends the gripper command | upstream_code | libero/libero/vab/env.py:74-75 |
+| VABEnv loads the task's controller configuration with suite.load_controller_config(default_controller=controller or task.robot.controller) | upstream_code | libero/libero/vab/env.py:74-75 |
 
 ## Capabilities and limits
 
-`cap.world.step.v1` takes `ticks` and an action object whose `values` array is the control vector. The driver applies
-the vector at every tick and calls `VABEnv.step`; the catalogue class's own `ticks` bound (1 to 10000) is enforced by
-the served input schema, not by a driver-declared `Limit`. `cap.world.reset.v1` takes the integer `seed`, which is the
+`cap.world.step.v1` takes `ticks` and an action object whose `values` array is the control vector. On the fake backend
+the driver applies the vector once per catalogue tick and calls the stand-in `step`. On the sim backend `ticks` counts
+2 ms physics ticks and the driver calls `VABEnv.step` once per 25 counted physics ticks; a request of several of those
+calls stops on cancellation or failure and does not dispatch the remaining calls. The catalogue class's own `ticks`
+bound (1 to 10000) is enforced by the served input schema, not by a driver-declared `Limit`. `cap.world.reset.v1`
+takes the integer `seed`, which is the
 environment's initial-state index (`reset(init_index=seed)`), and returns the selected index as its required `seed`
 output. `cap.world.seed.v1` is not bound: the environment exposes no RNG seed, only the initial-state selector.
 
@@ -80,14 +83,16 @@ receipt the conformance client does not poll. The fake step is instant, compiles
 class's 5000 ms bound.
 
 On the sim endpoint `action.values` is a fixed seven-element array: six normalized OSC_POSE pose deltas followed by
-the gripper command (`env.py:282-283` returns the single-arm robot's `action_dim`; `README.md:46` sizes every action
-with it). The per-element limit is -1 to 1. The clone loads the task's controller configuration through
-`suite.load_controller_config` (`env.py:74-75`); the YAML selects `OSC_POSE` (`TASK_YAML:4`), and robosuite 1.4.0, the
-clone's pinned dependency (`requirements.txt:1`), gives that controller `input_min=-1` and `input_max=1` and clips
-each input to the range. The sim bound cites the clone line that selects the controller, not a number written in the
-clone. A wrong-length array is an invalid input and an out-of-envelope value is `MHS.SAFETY.ENVELOPE_VIOLATION`,
-both before `VABEnv.step`. The fake binding publishes neither the length nor the envelope: a short vector is padded
-with zeros and an out-of-range value is passed through, which is the contract `fake.py` implements.
+the gripper command. `env.py:282-283` only returns `robots[0].action_dim` and does not state 7; `README.md:46` sizes
+every action with `env.action_dim`. The per-element limit is -1 to 1. `env.py:74-75` only selects the controller
+through `suite.load_controller_config`; the YAML selects `OSC_POSE` (`TASK_YAML:4`). The pinned clone does not state
+-1 or 1. Those numbers are in robosuite 1.4.0, which `requirements.txt:1` pins and the clone does not vendor:
+`controllers/config/osc_pose.json:2-3` sets `input_max` 1 and `input_min` -1, and `SingleArm.action_limits`
+(`robots/single_arm.py:339`) uses gripper bounds -1 and 1 at `single_arm.py:350` concatenated with the controller
+limits. Those robosuite paths are not source citations. A wrong-length array is an invalid input and an
+out-of-envelope value is `MHS.SAFETY.ENVELOPE_VIOLATION`, both before `VABEnv.step`. The fake binding publishes
+neither the length nor the envelope: a short vector is padded with zeros and an out-of-range value is passed through,
+which is the contract `fake.py` implements.
 
 The number of initial states is per-task: `README.md:13-19` shows 50 seeds for the single-arm suites and `README.md:20`
 shows 5 for the crate task; the fake has 50 placeholder indices, and the real environment raises `IndexError` outside
@@ -120,7 +125,8 @@ Contacts come from the task scene and object assets (`env.py:128-156`, `cream_ch
 views (`TASK_YAML:5-8`, `env.py:54-55`, `:255-264`). OSMesa is `MUJOCO_GL=osmesa` in the sim run configuration. The
 simulator models a Franka Panda (`_arena_table.py:82-89`, `on_the_ground_panda.py:7-20`) and has no validation
 record against a physical Panda. The sim profile and step binding declare both periods, dispatch one native call per
-25 physics ticks, and the receipt reports completed physics ticks and duration. The sim step binding's 30000 ms
+25 counted physics ticks, and stop a request of several control calls on cancellation or failure without dispatching
+the remaining calls. The receipt reports completed physics ticks and duration. The sim step binding's 30000 ms
 budget covers the one-time numba compile (see "Step execution bound"); that is a declared runtime bound, not an
 upstream duration.
 
@@ -134,28 +140,34 @@ context on the gate worker's thread. The editable install is the
 upstream's documented command (`README.md:31-32`) and is required because `setup.py:11-18` omits the assets that
 `env.py:36-38` and the object classes (`hope_objects.py:9`, `google_scanned_objects.py:10`) open. The gate mounts the
 pinned `/src` tree read-only; the factory derives the checkout from `libero.__file__` and never edits `sys.path`,
-`os.environ`, an imported object or an upstream file. The action input is the task's OSC_POSE + gripper vector
-(the YAML selects OSC_POSE at `TASK_YAML:4-7`, and `README.md:46` sizes actions with `env.action_dim`); robosuite
-1.4.0's OSC controller sets `control_dim = 6` (`robosuite/controllers/osc.py:147`) and the single-arm robot appends
-the gripper (`robosuite/robots/single_arm.py:350-353`), which is why the sim step schema uses seven values. The same
-robosuite controller configuration sets `input_min=-1` and `input_max=1` and clips each value to that normalized
-range; the sim binding declares that range on `action.values` and cites the clone's controller-selection line
-(`env.py:74-75`). The fake schema does not. The real observation's numpy arrays are converted to JSON lists
-without changing their values.
+`os.environ`, an imported object or an upstream file. The action input is the task's OSC_POSE + gripper vector.
+The YAML selects OSC_POSE at `TASK_YAML:4-7`, and `README.md:46` sizes actions with `env.action_dim`. The pinned
+clone does not state the width 7 or the range [-1, 1]: `env.py:282-283` only returns `robots[0].action_dim`, and
+`env.py:74-75` only selects the controller. Robosuite 1.4.0 (`requirements.txt:1`) is not vendored. Its OSC_POSE
+configuration sets `input_max` 1 and `input_min` -1 (`controllers/config/osc_pose.json:2-3`), and
+`SingleArm.action_limits` (`robots/single_arm.py:339`) uses gripper bounds -1 and 1 at `single_arm.py:350`
+concatenated with the controller limits. Those paths are outside the pinned tree and are not source citations. The
+sim binding still declares seven values in [-1, 1]. The fake schema does not. The real observation's numpy arrays
+are converted to JSON lists without changing their values.
 
-The confirmation review of 2026-11-29 held this package for OpenMHS issue 30, which is not decided. Neither open
-question changes this declaration. The level of a model without contact resolution does not apply: the cream-cheese
-collision box leaves contact enabled (`cream_cheese.xml:10`) and the floor plane does too
-(`libero_floor_base_style.xml:29`), so the sim level stays F1 with the contact and actuator validation gap, the level
-recorded packages on main declare. `timestep_ms` when a tick is a control call does not apply either: the review
-accepts `physics_ticks_v1`, `timestep_ms` stays the 2 ms physics timestep, and the 50 ms control period stays in the
-notes, so FID-015's sentence that `timestep_ms` names the physics timestep stays met. grok-4.7 applied this second
-round.
+The original gate on 2026-10-30 was fake-only. The notes through 2026-11-28 still described the simulator as unrun.
+The first simulator run was the orchestrator measurement on 2026-11-28 (linux/arm64, loaded machine): reset 1.4-1.6 s,
+the first step 5.2 s, later steps 1.4-1.7 s. An independent review on 2026-11-29 found 10 fidelity values unsupported,
+and grok-4.7 applied that first correction round. The confirmation review of 2026-11-29 then held the package for the
+earlier section's package defects: a malformed native result was still followed by another control call, a failed
+reset left stepping enabled, and the conformance fixture's tick counts were not multiples of 25. It did not hold the
+package for OpenMHS issue 30. grok-4.7 applied that second correction round. The present `sim.lock.json` is the record
+of the simulator run made after those corrections. On 2026-11-29 the public launcher `mhs sim serve` passed the sim
+gate, and reset and stepping completed. Optional SAFE-028 failed because the e-stop latched in software only and
+nothing reached the device. Q1 of OpenMHS issue 30, the level of a model without contact resolution, is inapplicable
+to this served contact-resolving model (`cream_cheese.xml:10` collision box, `libero_floor_base_style.xml:29` floor
+plane), so the sim level stays F1 with the contact and actuator validation gap. Q2, `timestep_ms` when a tick is a
+control call, is inapplicable to the served physics-tick accounting, so `timestep_ms` stays the 2 ms physics timestep
+and the 50 ms control period stays in the gaps. grok-4.7 applied this third round on 2026-11-29.
 
-The package is model-authored and unreviewed (`driver.lock.json` `reviewed_by` is null). The fake backend is checked
-here; this session did not run robosuite, MuJoCo or the clone, so the sim backend is left to the orchestrator's
-container run. The first-step numba compile and the 30000 ms budget are described above; only a real simulator run can
-confirm that the budget covers the first step on the recorded platform. No hardware was attached and no hardware or
-sim-environment run is claimed here.
+The package is model-authored and unreviewed (`driver.lock.json` `reviewed_by` is null). No hardware was attached.
+The fake backend is what this worktree checks. The simulator run above is the orchestrator's public-launcher record
+in `sim.lock.json`; this third-round edit did not re-run robosuite or MuJoCo. The first-step numba compile and the
+30000 ms budget are described above.
 
 Tags: simulation, robosuite, mujoco, manipulation, robot, benchmark, reinforcement-learning

@@ -9,8 +9,9 @@ which is the card's ``decision`` (``direct-driver``); the ``MujocoDriver`` helpe
 The two bound capabilities are ``cap.world.step.v1`` and ``cap.world.reset.v1``.  On the fake backend a step applies
 the control vector in ``action.values`` once per tick and calls the stand-in ``step``; a short vector is padded and
 values outside -1..1 are accepted, and the catalogue class's 5000 ms bound is left in place.  On the sim backend
-``ticks`` counts 2 ms physics ticks: one ``VABEnv.step`` runs per 25 ticks (the 50 ms control period), the action is
-the seven-value OSC_POSE vector bounded by -1 and 1, and the execution bound is 30000 ms.  A reset calls
+``ticks`` counts 2 ms physics ticks: one ``VABEnv.step`` runs per 25 counted physics ticks (the 50 ms control
+period), and a request of several of those calls stops on cancellation or failure without dispatching the rest.
+The action is the seven-value OSC_POSE vector bounded by -1 and 1, and the execution bound is 30000 ms.  A reset calls
 ``VABEnv.reset(init_index=seed)`` and returns the selected initial-state index as the required ``seed`` output.
 The README calls the 50 initial states of a single-arm task "seeds" and calls ``reset(init_index=i)``
 (``README.md:42-43``), so the reset input maps the catalogue's integer ``seed`` to the environment's own
@@ -18,14 +19,14 @@ initial-state selector.  ``cap.world.seed.v1`` is deliberately not bound: VABEnv
 seed, and the integer would have to pretend to be one.
 
 The sim action is the seven-value single-arm OSC_POSE control: six normalized end-effector pose deltas followed by
-the gripper command.  ``VABEnv.action_dim`` is ``robots[0].action_dim`` (``env.py:282-283``), the README sizes every
-action with ``env.action_dim`` (``README.md:46``), and the task YAML selects one panda with OSC_POSE (``TASK_YAML:4``).
-The clone loads the controller configuration through ``suite.load_controller_config`` (``env.py:74-75``); robosuite
-1.4.0, the clone's pinned dependency (``requirements.txt:1``), gives the OSC_POSE controller ``input_min=-1`` and
-``input_max=1`` and clips each input value to that range.  The sim binding therefore fixes the array at seven values
-bounded by -1 and 1 and refuses a wrong length or an out-of-range value before ``VABEnv.step``.  The bound cites the
-clone line that selects the controller; a reviewer confirms the two numbers in robosuite 1.4.0's OSC_POSE
-configuration, which the clone does not vendor.  The fake binding does not publish that length or envelope.
+the gripper command.  ``VABEnv.action_dim`` returns ``robots[0].action_dim`` (``env.py:282-283``) and does not state
+7 or [-1, 1].  The README sizes every action with ``env.action_dim`` (``README.md:46``), and the task YAML selects
+one panda with OSC_POSE (``TASK_YAML:4``).  The clone loads that controller through ``suite.load_controller_config``
+(``env.py:74-75``) and does not state the numeric limits.  The -1 and 1 bounds are robosuite 1.4.0's OSC_POSE
+``input_max``/``input_min`` and the single-arm ``action_limits``, which ``requirements.txt:1`` names and the pinned
+tree does not vendor, so they are not source citations (the sim fidelity gap says what the clone does and does not
+show).  The sim binding still fixes the array at seven values bounded by -1 and 1 and refuses a wrong length or an
+out-of-range value before ``VABEnv.step``.  The fake binding does not publish that length or envelope.
 
 On the real simulator the first ``VABEnv.step`` of a fresh endpoint runs the task's OSC_POSE controller for the
 first time.  robosuite 1.4.0, the clone's pinned dependency (``requirements.txt:1``), decorates its controller and
@@ -77,7 +78,7 @@ SCANNED_OBJECTS = "libero/libero/envs/objects/google_scanned_objects.py"
 README = "README.md"
 SETUP = "setup.py"
 TASK_YAML = "tasks/libero_object_target_pos_var20x20/pick_up_the_cream_cheese_and_place_it_in_the_basket.yaml"
-#: The single-arm OSC_POSE control width: six pose deltas plus the gripper command (env.py:282-283, README.md:46).
+#: Served sim width.  env.py:282-283 returns robots[0].action_dim and does not state 7; README.md:46 sizes actions with it.
 ACTION_DIM = 7
 #: Physics tick of the pinned robosuite 1.4.0 dependency (macros.py:11 ``SIMULATION_TIMESTEP = 0.002``), written
 #: into the model option (models/world.py:13) and stored as ``model_timestep`` (environments/base.py:178).
@@ -180,6 +181,8 @@ def _apply_sim_contract(model) -> None:
     step.simulation_timing = descriptor
     step.title = ("Hold the seven-value OSC_POSE action for each control call of 25 physics ticks and return "
                   "the last transition")
+    step.description = ("Call VABEnv.step once per 25 counted physics ticks. A request of several control calls "
+                        "stops on cancellation or failure and does not dispatch the remaining calls.")
     constraints = dict(step.constraints)
     constraints["max_duration_ms"] = STEP_MAX_DURATION_MS
     step.constraints = constraints
@@ -190,8 +193,10 @@ def _apply_sim_contract(model) -> None:
         minimum=CONTROL_DECIMATION,
         maximum=(10000 // CONTROL_DECIMATION) * CONTROL_DECIMATION,
         multipleOf=CONTROL_DECIMATION,
-        description="Physics ticks to advance, in whole multiples of 25. Physics timestep 2 ms; control period "
-                    "50 ms. Receipt timing notes report completed physics ticks and duration.",
+        description="Physics ticks to advance, in whole multiples of 25. Physics timestep 2 ms; one VABEnv.step "
+                    "per 25 ticks (control period 50 ms). A request of several control calls stops on cancellation "
+                    "or failure and does not dispatch the rest. Receipt timing notes report completed physics ticks "
+                    "and duration.",
     )
     properties["ticks"] = ticks
     action_field = dict(properties.get("action") or {})
@@ -204,18 +209,21 @@ def _apply_sim_contract(model) -> None:
     values["minItems"] = ACTION_DIM
     values["maxItems"] = ACTION_DIM
     values["description"] = ("Seven normalized values: OSC_POSE delta x, y, z, roll, pitch and yaw, then the "
-                             "gripper command. Each value is in [-1, 1] (env.py:282-283).")
+                             "gripper command. Each value is in [-1, 1]. The pinned clone delegates the width at "
+                             "env.py:282-283 and selects the controller at env.py:74-75; it does not state these "
+                             "numbers.")
     action_properties["values"] = values
     action_field["properties"] = action_properties
-    action_field["description"] = "Action held for each opaque control call of 25 physics ticks; repeated ticks/25 times."
+    action_field["description"] = ("Action held for each control call of 25 physics ticks, repeated ticks/25 times "
+                                   "unless cancellation or failure stops the request.")
     properties["action"] = action_field
     step.input_schema = schema
     limits = dict(step.limits)
     limits["action.values"] = Limit(
         min=-1.0, max=1.0, unit="1", source="upstream_code", ref=f"{ENV}:74-75",
-        reason="the clone loads the task's OSC_POSE controller through suite.load_controller_config "
-               "(env.py:74-75); robosuite 1.4.0, pinned at requirements.txt:1, sets the OSC_POSE input range "
-               "to -1..1 and clips each value to it; the single-arm robot appends the gripper command",
+        reason="env.py:74-75 selects the controller and does not state -1 or 1; env.py:282-283 delegates the "
+               "width. The numeric envelope is robosuite 1.4.0's OSC_POSE input range and single-arm action "
+               "limits, which the pinned tree does not vendor, so this ref is the controller selection only",
     ).to_json()
     step.limits = limits
     tick = model.param("tick")
@@ -338,9 +346,7 @@ class VABEnvDriver(Driver):
         Fact("The task YAML selects panda with OSC_POSE, and the README sizes every action with env.action_dim "
              "(README.md:46)", source="upstream_code", ref=f"{TASK_YAML}:4-7"),
         Fact("VABEnv loads the task's controller configuration with suite.load_controller_config(default_controller="
-             "controller or task.robot.controller); the YAML selects OSC_POSE, whose robosuite 1.4.0 configuration "
-             "(requirements.txt:1) normalizes each pose input to -1..1 and whose single-arm robot appends the "
-             "gripper command", source="upstream_code", ref=f"{ENV}:74-75"),
+             "controller or task.robot.controller)", source="upstream_code", ref=f"{ENV}:74-75"),
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the observation, reward and tick stay readable")
@@ -420,8 +426,9 @@ class VABEnvDriver(Driver):
                 "The control period is 50 ms: VABEnv sets control_freq 20 (env.py:56) and forwards it (env.py:103), "
                 "and environments/base.py:388-393 integrates int(control_timestep/model_timestep) = 25 physics steps "
                 "per native step. cap.world.step.v1 ticks are 2 ms physics ticks. The sim binding dispatches one "
-                "VABEnv.step per 25 ticks and the receipt reports completed physics ticks and duration. There is no "
-                "wall-clock pacing (realtime_factor 0).",
+                "VABEnv.step per 25 counted physics ticks. A request of several control calls stops on cancellation "
+                "or failure and does not dispatch the remaining calls. The receipt reports completed physics ticks "
+                "and duration. There is no wall-clock pacing (realtime_factor 0).",
                 "The served factory sets hard_reset=False (driver.py make_sim_env), overriding the upstream default "
                 "True (env.py:59). Reset applies the indexed YAML object poses and clears the predicate cache "
                 "(env.py:189-212). With hard_reset false, robosuite 1.4.0 reuses the compiled model and calls "
@@ -441,6 +448,13 @@ class VABEnvDriver(Driver):
                 "record against a physical Panda. The floor arena selects the OnTheGround prefix "
                 "(libero/libero/vab/_arena_table.py:82-89) and OnTheGroundPanda loads robots/panda/robot.xml "
                 "(libero/libero/envs/robots/on_the_ground_panda.py:7-20).",
+                "The served sim envelope is seven values in [-1, 1]. The pinned clone does not state those numbers: "
+                "env.py:282-283 only returns robots[0].action_dim, and env.py:74-75 only selects the controller "
+                "through suite.load_controller_config. Robosuite 1.4.0 (requirements.txt:1) is not vendored here. "
+                "Its OSC_POSE configuration sets input_max 1 and input_min -1 (controllers/config/osc_pose.json:2-3), "
+                "and SingleArm.action_limits (robots/single_arm.py:339) uses gripper bounds -1 and 1 at "
+                "single_arm.py:350 concatenated with the controller limits. Those paths are outside the pinned tree "
+                "and are not source citations.",
             ],
         },
     }
@@ -727,14 +741,30 @@ class VABEnvDriver(Driver):
             raise ValueError("reward must be a finite number")
         return value
 
+    def _observation_mapping(self, observation) -> dict:
+        """The filtered observation (``env.py:255-275``): mappings named ``images`` and ``proprio``.
+
+        A list is not stored as ``{"value": ...}`` and is not treated as a committed transition.
+        """
+
+        value = _plain(observation)
+        if isinstance(value, Mapping):
+            images = value.get("images")
+            proprio = value.get("proprio")
+            if isinstance(images, Mapping) and isinstance(proprio, Mapping):
+                return dict(value)
+        raise ValueError("observation must be a mapping with images and proprio mappings")
+
     def _commit_control_result(self, observation, reward, done, info) -> dict:
-        """Record one native transition only after its reward, info and output digest validate."""
+        """Record one native transition only after its reward, info, observation and output digest validate."""
 
         reward_value = self._finite_reward(reward)
         if info is not None and not isinstance(info, Mapping):
             raise ValueError("step info must be a mapping")
-        self._record_transition(observation, reward_value, done, info)
-        output = self._transition(observation, reward_value, done)
+        # Validate images and proprio before this result is stored or another control call is dispatched.
+        observation_value = self._observation_mapping(observation)
+        self._record_transition(observation_value, reward_value, done, info)
+        output = self._transition(observation_value, reward_value, done)
         canonical.digest(output)
         return output
 
@@ -752,6 +782,15 @@ class VABEnvDriver(Driver):
             raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET",
                                "the scenario index cannot be checked before reset")
         return count
+
+    def _remember_reset_fault(self) -> None:
+        """Latch a failure after native reset has started, without using exception text.
+
+        ``str(RuntimeError())`` is empty.  The step guard must still see a fault.
+        """
+
+        if not self._timing_fault:
+            self._timing_fault = "native reset failed"
 
     def _reject_invalid_scenario(self, index: int) -> None:
         """Refuse an index ``VABEnv.reset`` would reject only after the base reset (``env.py:200-205``)."""
@@ -798,7 +837,8 @@ class VABEnvDriver(Driver):
         vector = self._sim_vector(action)
         if self._timing is None:
             raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET", "physics timing is not bound; reset the endpoint")
-        if self._timing_fault:
+        # An empty string is a latched fault: str(RuntimeError()) is "" and must not read as clear.
+        if self._timing_fault is not None:
             raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET",
                                "timing fault requires an explicit verified reset or reopen")
         timing = self._timing
@@ -879,6 +919,8 @@ class VABEnvDriver(Driver):
         try:
             if self.backend == "sim":
                 reset_started = True
+                # Set before the native call so every later failure is latched even when its text is empty.
+                self._remember_reset_fault()
             observation = self.native.reset(init_index=index)
             self._store_observation(observation)
             self._tick = 0
@@ -892,22 +934,22 @@ class VABEnvDriver(Driver):
             self._verify_reset_clock()
         except IndexError as exc:
             if reset_started:
-                self._timing_fault = str(exc)
+                self._remember_reset_fault()
             raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET", str(exc), native_code="IndexError") from exc
-        except DriverFailed as exc:
-            if reset_started and not self._timing_fault:
-                self._timing_fault = str(exc)
+        except DriverFailed:
+            if reset_started:
+                self._remember_reset_fault()
             raise
         except Exception as exc:
             from mhs.signals import Busy, Cancelled, OutcomeUnknown
 
             if isinstance(exc, (Cancelled, Busy, OutcomeUnknown)):
                 if reset_started:
-                    self._timing_fault = str(exc)
+                    self._remember_reset_fault()
                 raise
             if not reset_started:
                 raise
-            self._timing_fault = str(exc)
+            self._remember_reset_fault()
             raise DriverFailed("MHS.DEVICE.FAULTED",
                                f"VABEnv.reset failed ({type(exc).__name__})") from exc
         return {"observation": self._observation_value(), "seed": index}

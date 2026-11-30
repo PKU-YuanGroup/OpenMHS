@@ -15,7 +15,7 @@
     "system_deps": [],
     "gpu": false,
     "platform": "any",
-    "notes": "requirements.txt:1-6 lists robosuite 1.4.0, numpy, opencv-python, matplotlib, pyyaml and pydantic. The gate and the fake backend need none of them: fake.py is pure Python and the gate never installs or imports the clone; install them only to serve the real VAB environment, which was not run."
+    "notes": "requirements.txt:1-6 lists robosuite 1.4.0, numpy, opencv-python, matplotlib, pyyaml and pydantic. The fake gate needs none of them: fake.py is pure Python and that gate never installs or imports the clone. The fake-only history runs through 2026-11-28, when the notes still said the real environment was unrun. On 2026-11-29 the public launcher mhs sim serve ran it: sim.lock.json records that sim gate, and reset and stepping completed. Optional SAFE-028 latched the e-stop in software only."
   },
   "backends": {
     "fake": ".fake:FakeVABEnv"

@@ -114,7 +114,7 @@ Outputs:
 - VABEnv.reset keeps hard_reset=False callers correct: it pops the stateful predicate scratch instead of relying on the rebuild (upstream_code: libero/libero/vab/env.py:200-212)
 - The constructor sets initialization_noise=None, control_freq=20, use_camera_obs=True, has_offscreen_renderer=True and renderer='mujoco' (:54-56, :95-112) (upstream_code: libero/libero/vab/env.py:54-56)
 - The task YAML selects panda with OSC_POSE, and the README sizes every action with env.action_dim (README.md:46) (upstream_code: tasks/libero_object_target_pos_var20x20/pick_up_the_cream_cheese_and_place_it_in_the_basket.yaml:4-7)
-- VABEnv loads the task's controller configuration with suite.load_controller_config(default_controller=controller or task.robot.controller); the YAML selects OSC_POSE, whose robosuite 1.4.0 configuration (requirements.txt:1) normalizes each pose input to -1..1 and whose single-arm robot appends the gripper command (upstream_code: libero/libero/vab/env.py:74-75)
+- VABEnv loads the task's controller configuration with suite.load_controller_config(default_controller=controller or task.robot.controller) (upstream_code: libero/libero/vab/env.py:74-75)
 
 Tags: simulation, robosuite, mujoco, manipulation, robot, benchmark, reinforcement-learning.
 

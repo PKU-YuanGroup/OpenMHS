@@ -197,19 +197,23 @@ class _StubVAB:
         self.steps = 0
         self.reward = 0.0
         self.fail_reset = False
+        self.silent_reset = False
+        self.list_observation = False
         self._advance = timestep * 25
 
     def reset(self, init_index=None):
         self.resets += 1
         self.sim.data.time = 0.0
         if self.fail_reset:
-            raise RuntimeError("reset exploded")
+            raise RuntimeError() if self.silent_reset else RuntimeError("reset exploded")
         return {"images": {}, "proprio": {"joint_pos": [float(init_index or 0)]}}
 
     def step(self, action):
         self.steps += 1
         self.sim.data.time += self._advance
         info = {"success": False, "language": self.language_instruction, "completion_rate": 0.0}
+        if self.list_observation:
+            return [self.steps], self.reward, False, info
         return {"images": {}, "proprio": {"joint_pos": [float(self.steps)]}}, self.reward, False, info
 
 
@@ -272,6 +276,43 @@ class SimFaultCases(unittest.TestCase):
         self.assertEqual(cleared["seed"], 1)
         self.assertIsNone(driver._timing_fault)
         self.assertEqual(driver._step_physics(25, {"values": [0.0] * 7})["tick"], 25)
+
+    def test_a_list_observation_is_refused_before_the_next_control_call(self) -> None:
+        module = _package_driver()
+        env = _StubVAB(module.PHYSICS_TIMESTEP_MS / 1000.0)
+        driver = self.driver(env)
+        self.assertEqual(driver.reset_world(0)["seed"], 0)
+        env.list_observation = True
+        with self.assertRaises(DriverFailed) as caught:
+            driver._step_physics(50, {"values": [0.0] * 7})
+        self.assertEqual(caught.exception.code, "MHS.DEVICE.FAULTED")
+        self.assertEqual(env.steps, 1)
+        self.assertEqual(driver._tick_value(), 25)
+        self.assertNotIn("value", driver._observation_value())
+        self.assertIn("images", driver._observation_value())
+        self.assertTrue(driver._timing_fault)
+        with self.assertRaises(DriverFailed) as refused:
+            driver._step_physics(25, {"values": [0.0] * 7})
+        self.assertEqual(refused.exception.code, "MHS.DEVICE.PRECONDITION_UNMET")
+        self.assertEqual(env.steps, 1)
+
+    def test_a_silent_reset_failure_latches_stepping(self) -> None:
+        module = _package_driver()
+        env = _StubVAB(module.PHYSICS_TIMESTEP_MS / 1000.0)
+        driver = self.driver(env)
+        self.assertEqual(driver.reset_world(0)["seed"], 0)
+        env.fail_reset = True
+        env.silent_reset = True
+        with self.assertRaises(DriverFailed) as caught:
+            driver.reset_world(1)
+        self.assertEqual(caught.exception.code, "MHS.DEVICE.FAULTED")
+        self.assertEqual(driver._timing_fault, "native reset failed")
+        env.fail_reset = False
+        env.silent_reset = False
+        with self.assertRaises(DriverFailed) as refused:
+            driver._step_physics(25, {"values": [0.0] * 7})
+        self.assertEqual(refused.exception.code, "MHS.DEVICE.PRECONDITION_UNMET")
+        self.assertEqual(env.steps, 0)
 
 
 if __name__ == "__main__":
