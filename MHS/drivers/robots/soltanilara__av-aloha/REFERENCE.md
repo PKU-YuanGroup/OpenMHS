@@ -38,6 +38,27 @@ Inputs:
 | `ticks` | integer |  |  |  | Transitions to advance; the action is applied at every tick |
 | `action` | object |  | yes |  | The action applied at each tick, shaped by the environment's action space |
 | `action.values` | array |  | yes |  |  |
+| `action.values[0]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:37) |  |
+| `action.values[10]` | number |  |  | -1.57 .. 1.57; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:49) |  |
+| `action.values[11]` | number |  |  | -1.8675 .. 2.23402; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:53) |  |
+| `action.values[12]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:57) |  |
+| `action.values[13]` | number |  |  | 0.0 .. 1.0; (upstream_code: gym_guided_vision/gym_guided_vision/env.py:207) |  |
+| `action.values[14]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:37) |  |
+| `action.values[15]` | number |  |  | -1.5 .. 1.25664; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:41) |  |
+| `action.values[16]` | number |  |  | -1.76278 .. 1.6057; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:45) |  |
+| `action.values[17]` | number |  |  | -1.57 .. 1.57; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:49) |  |
+| `action.values[18]` | number |  |  | -1.8675 .. 2.23402; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:61) |  |
+| `action.values[19]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:65) |  |
+| `action.values[1]` | number |  |  | -1.5 .. 1.25664; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:41) |  |
+| `action.values[20]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:69) |  |
+| `action.values[2]` | number |  |  | -1.76278 .. 1.6057; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:45) |  |
+| `action.values[3]` | number |  |  | -1.57 .. 1.57; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:49) |  |
+| `action.values[4]` | number |  |  | -1.8675 .. 2.23402; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:53) |  |
+| `action.values[5]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:57) |  |
+| `action.values[6]` | number |  |  | 0.0 .. 1.0; (upstream_code: gym_guided_vision/gym_guided_vision/env.py:205) |  |
+| `action.values[7]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:37) |  |
+| `action.values[8]` | number |  |  | -1.5 .. 1.25664; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:41) |  |
+| `action.values[9]` | number |  |  | -1.76278 .. 1.6057; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:45) |  |
 
 Outputs:
 
@@ -124,15 +145,25 @@ Outputs:
 
 - The ENVS entry for gym_guided_vision/InsertPeg-3Arms-v0 selects InsertPegEnv with num_arms=3, six cameras and 480x640 observations (upstream_code: gym_guided_vision/gym_guided_vision/__init__.py:6-12)
 - The registry loop constructs entry points as gym_guided_vision.env followed by the ENVS class name (upstream_code: gym_guided_vision/gym_guided_vision/__init__.py:88-91)
+- Importing gym_guided_vision runs the module-level loop that registers gym_guided_vision/InsertPeg-3Arms-v0 with entry point gym_guided_vision.env:InsertPegEnv and the num_arms 3, six-camera and 480x640 kwargs from the ENVS entry (upstream_code: gym_guided_vision/gym_guided_vision/__init__.py:88-101)
 - The six camera names are zed_cam_left, zed_cam_right, wrist_cam_left, wrist_cam_right, overhead_cam and worms_eye_cam (upstream_code: gym_guided_vision/gym_guided_vision/constants.py:8-15)
 - The observation space is a Dict of per-camera Box(480, 640, 3) uint8 pixels and an agent_pos Box of num_joints float64 values (upstream_code: gym_guided_vision/gym_guided_vision/env.py:36-85)
 - The action space is Box(-inf, inf, (num_joints,), float32) (upstream_code: gym_guided_vision/gym_guided_vision/env.py:87)
 - num_joints is 21 for three arms and 14 for two arms (upstream_code: gym_guided_vision/gym_guided_vision/env.py:60-64)
 - The physics timestep is 0.002 s and 20 physics steps make one environment step (SIM_DT 0.04 s) (upstream_code: gym_guided_vision/gym_guided_vision/constants.py:20-23)
 - step advances the physics by SIM_PHYSICS_ENV_STEP_RATIO physics steps (upstream_code: gym_guided_vision/gym_guided_vision/env.py:217-218)
+- The model physics timestep is SIM_PHYSICS_DT 0.002 s and one environment step integrates the 20 SIM_PHYSICS_DT steps of SIM_PHYSICS_ENV_STEP_RATIO, a 0.04 s control period (upstream_code: gym_guided_vision/gym_guided_vision/constants.py:20-23)
+- The environment sets the MJCF option timestep to SIM_PHYSICS_DT before building the dm_control Physics and stores it as _physics; the sim wrapper exposes that same object as physics, whose model.opt.timestep and data.time the timing declaration reads (upstream_code: gym_guided_vision/gym_guided_vision/env.py:54-56)
+- reset restores the physics (physics.reset) and calls forward without integrating a physics step, so the physics clock is zero after reset (upstream_code: gym_guided_vision/gym_guided_vision/env.py:228-249)
 - step applies six left joint targets and the left gripper, six right joint targets and the right gripper, and the seven middle joint targets when num_arms is 3 (upstream_code: gym_guided_vision/gym_guided_vision/env.py:203-226)
 - The gripper normalization divides by the model's ctrlrange span and the unnormalization multiplies back (upstream_code: gym_guided_vision/gym_guided_vision/env.py:156-161)
 - step documents the left and right gripper actions as values from 0 to 1 (upstream_code: gym_guided_vision/gym_guided_vision/env.py:203-207)
+- InsertPegEnv loads task_insert_peg.xml (upstream_code: gym_guided_vision/gym_guided_vision/env.py:417)
+- task_insert_peg.xml includes scene.xml (upstream_code: gym_guided_vision/gym_guided_vision/assets/task_insert_peg.xml:2)
+- scene.xml includes aloha_sim.xml (upstream_code: gym_guided_vision/gym_guided_vision/assets/scene.xml:4)
+- aloha_sim.xml includes joint_position_actuators.xml (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:381)
+- The position default classes waist, shoulder, elbow, forearm_roll, wrist_angle, wrist_rotate, wrist_1_joint, wrist_2_joint and wrist_3_joint each set a position ctrlrange (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:35-69)
+- joint_position_actuators.xml binds each left and right arm joint to those classes and each gripper to class finger, and binds the seven middle joints to waist, shoulder, elbow, forearm_roll, wrist_1_joint, wrist_2_joint and wrist_3_joint (upstream_code: gym_guided_vision/gym_guided_vision/assets/joint_position_actuators.xml:3-25)
 - reset restores the physics, applies the fixed arm poses and open-gripper commands, calls forward and returns the observation with is_success False (upstream_code: gym_guided_vision/gym_guided_vision/env.py:228-249)
 - The base step always returns terminated=False and truncated=False, and reports success only in info as reward == max_reward (upstream_code: gym_guided_vision/gym_guided_vision/env.py:222-224)
 - InsertPegEnv sets max_reward to 4 (upstream_code: gym_guided_vision/gym_guided_vision/env.py:420)
@@ -150,4 +181,4 @@ Outputs:
 
 Tags: av-aloha, aloha, gymnasium, mujoco, manipulation, insert-peg, simulation.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:1e17b1d289ec39cb664d58f6cf2f12685f389cbc5e7b3ef44aecbca18b1edef2`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:b267807dbbf3a3dccf92de418364cf74adbaa69260c3050111f53d3fc3dfdaad`.

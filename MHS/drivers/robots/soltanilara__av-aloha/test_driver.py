@@ -1,9 +1,10 @@
 """Acceptance run of the AV-ALOHA gym_guided_vision InsertPeg package: the gate plus driver-specific cases.
 
-The cases run on the fake backend (fake.py).  gym_guided_vision, MuJoCo and dm_control are not installed where the
-gate runs, so nothing here compares the fake with the upstream environment.
+The cases run on the fake backend (fake.py) and do not import gym_guided_vision, MuJoCo or dm_control, so
+nothing here opens the real simulator.
 """
 
+import importlib.util
 import unittest
 from pathlib import Path
 
@@ -12,7 +13,10 @@ from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
+ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
+XML = "gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml"
+ENV = "gym_guided_vision/gym_guided_vision/env.py"
 CAMERAS = {
     "zed_cam_left",
     "zed_cam_right",
@@ -22,6 +26,60 @@ CAMERAS = {
     "worms_eye_cam",
 }
 
+
+def _load_driver_module():
+    """Load the package's driver.py by path (it imports only mhs and the standard library)."""
+    spec = importlib.util.spec_from_file_location("av_aloha_driver_under_test", HERE / "driver.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Physics:
+    """Stand-in for the dm_control Physics object read by the timing profile."""
+
+    def __init__(self):
+        self._contexts = None
+        self.freed = False
+
+    def _free_rendering_contexts(self):
+        self._contexts = None
+        self.freed = True
+
+
+class _BaseEnv:
+    """A stand-in for InsertPegEnv: the private _physics plus Gymnasium's unwrapped."""
+
+    def __init__(self):
+        self._physics = _Physics()
+        self.action_space = object()
+        self.observation_space = object()
+        self.closed = False
+
+    @property
+    def unwrapped(self):
+        return self
+
+    def close(self):
+        self.closed = True
+
+
+class _OuterEnv:
+    """A stand-in for a Gymnasium wrapper: it exposes unwrapped but not the private _physics."""
+
+    def __init__(self, env):
+        self.env = env
+        self.action_space = env.action_space
+        self.observation_space = env.observation_space
+
+    @property
+    def unwrapped(self):
+        return self.env.unwrapped
+
+    def get_wrapper_attr(self, name):
+        if hasattr(self.env, name):
+            return getattr(self.env, name)
+        raise AttributeError(name)
 
 class DriverGate(unittest.TestCase):
     def test_gate(self) -> None:
@@ -56,14 +114,15 @@ class InsertPegCases(unittest.TestCase):
         self.assertEqual(set(observation), {"pixels", "agent_pos"})
         self.assertEqual(set(observation["pixels"]), CAMERAS)
         for camera in CAMERAS:
-            frame = observation["pixels"][camera]["frame"]
-            # env.py:66-85: uint8 camera (480, 640, 3), served as a descriptor
-            self.assertEqual((frame["shape"], frame["dtype"]), ([480, 640, 3], "uint8"), camera)
+            image = observation["pixels"][camera]["values"]
+            # the upstream renders 480x640x3 (env.py:66-85); the fake returns a 2x2x3 placeholder
+            self.assertEqual((len(image), len(image[0]), len(image[0][0])), (2, 2, 3), camera)
         self.assertEqual(len(observation["agent_pos"]["values"]), 21)
 
     def test_step_applies_the_21_value_action_layout(self) -> None:
         client = self.serve()
-        values = [round(0.1 * (index + 1), 6) for index in range(21)]
+        # inside every cited element bound: joints stay under the narrowest ctrlrange and grippers stay in 0..1
+        values = [round(0.01 * (index + 1), 4) for index in range(21)]
         receipt = self.step(client, values)
         self.assertEqual(receipt["status"], "completed", receipt)
         output = receipt["output"]
@@ -118,6 +177,91 @@ class InsertPegCases(unittest.TestCase):
         gaps = " ".join(fidelity["gaps"])
         self.assertIn("480x640x3", gaps)                       # the real camera size is named
         self.assertIn("analytic stand-in", gaps)
+
+    def test_the_sim_backend_publishes_its_own_fidelity_contract(self) -> None:
+        driver = _load_driver_module()
+        self.assertEqual(driver.AVAlohaInsertPeg.env_module, "gym_guided_vision")
+        self.assertIn("sim", driver.AVAlohaInsertPeg.backends)
+        self.assertTrue(callable(driver.AVAlohaInsertPeg.backends["sim"]))
+        sim = driver.AVAlohaInsertPeg.fidelity_by_backend["sim"]
+        self.assertEqual((sim["fidelity_level"], sim["timestep_ms"]), ("F1", 2.0))
+        self.assertEqual(sim["determinism"]["kind"], "statistical")
+        self.assertEqual((sim["realtime_factor"], sim["clock"], sim["reset"], sim["snapshot_restore"]),
+                         (0, "lockstep", "full", False))
+        gaps = " ".join(sim["gaps"])
+        self.assertIn("frame descriptor", gaps)                # large uint8 cameras are not inline number lists
+        self.assertIn("480x640x3", gaps)                       # the real camera size is named
+        timing = driver.AVAlohaInsertPeg.timing_by_backend["sim"]
+        self.assertEqual(timing["mode"], "physics_ticks_v1")
+        self.assertEqual(timing["control_decimation"], 20)     # SIM_PHYSICS_ENV_STEP_RATIO
+        self.assertEqual(timing["physics_timestep_attr"], "physics.model.opt.timestep")
+        self.assertEqual(timing["physics_clock_attr"], "physics.data.time")
+        self.assertIs(timing["native_autoreset"], False)
+        self.assertIs(timing["reset_advances_physics"], False)
+
+
+    def test_the_sim_wrapper_exposes_the_upstream_physics(self) -> None:
+        driver = _load_driver_module()
+        base = _BaseEnv()
+        wrapped = driver._SimEnv(_OuterEnv(base))
+        self.assertIs(wrapped.physics, base._physics)          # the timing getter's public path
+        with self.assertRaises(AttributeError):
+            wrapped.get_wrapper_attr("physics")               # the outer wrapper cannot see the private name
+
+    def test_close_releases_the_dm_control_render_contexts(self) -> None:
+        driver = _load_driver_module()
+        base = _BaseEnv()
+        base._physics._contexts = object()                    # a rendered Physics
+        wrapped = driver._SimEnv(base)
+        wrapped.close()
+        self.assertTrue(base.closed)                           # the upstream close still runs
+        self.assertTrue(base._physics.freed)                   # the rendering contexts are released
+        wrapped.close()                                        # a second close is harmless
+        self.assertIsNone(base._physics._contexts)
+
+    def test_the_sim_wrapper_returns_the_upstream_observation(self) -> None:
+        driver = _load_driver_module()
+        sentinel = {"pixels": {"zed_cam_left": object()}}
+        base = _BaseEnv()
+
+        def reset(**kwargs):
+            return sentinel, {"is_success": False}
+
+        def step(action):
+            return sentinel, 0.0, False, False, {"action": action}
+
+        base.reset = reset
+        base.step = step
+        wrapped = driver._SimEnv(base)
+        observation, info = wrapped.reset(seed=1)
+        self.assertIs(observation, sentinel)                  # not rewritten into an inline envelope
+        self.assertEqual(info, {"is_success": False})
+        stepped, reward, terminated, truncated, step_info = wrapped.step([0.0] * 21)
+        self.assertIs(stepped, sentinel)
+        self.assertEqual((reward, terminated, truncated), (0.0, False, False))
+        self.assertEqual(step_info["action"], [0.0] * 21)
+        self.assertFalse(hasattr(driver, "_lossless"))
+
+    def test_the_step_action_declares_a_cited_limit_on_every_element(self) -> None:
+        driver = _load_driver_module()
+        limits = driver.AVAlohaInsertPeg.actions["cap.world.step.v1"].limits
+        self.assertEqual(set(limits), {f"action.values[{index}]" for index in range(21)})
+        waist = limits["action.values[0]"]
+        self.assertEqual((waist.min, waist.max, waist.ref), (-3.14158, 3.14158, f"{XML}:37"))
+        left_gripper = limits["action.values[6]"]
+        right_gripper = limits["action.values[13]"]
+        self.assertEqual((left_gripper.min, left_gripper.max, left_gripper.ref), (0.0, 1.0, f"{ENV}:205"))
+        self.assertEqual((right_gripper.min, right_gripper.max, right_gripper.ref), (0.0, 1.0, f"{ENV}:207"))
+        self.assertEqual(limits["action.values[20]"].ref, f"{XML}:69")
+
+    def test_a_gripper_command_outside_0_to_1_is_refused(self) -> None:
+        client = self.serve()
+        values = [0.0] * 21
+        values[6] = 1.1
+        refused = self.step(client, values)
+        self.assertEqual(refused["status"], "rejected", refused)
+        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
+        self.assertEqual(self.state(client)["tick"], 0)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

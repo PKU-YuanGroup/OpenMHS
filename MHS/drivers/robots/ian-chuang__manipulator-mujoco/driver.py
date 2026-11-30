@@ -9,21 +9,38 @@ entries are the AG95 assets and this environment is the one that composes the Au
 A ``GymnasiumDriver`` is configuration only: ``env_id`` names the registered environment and the bridge derives
 ``cap.world.step.v1`` (``{ticks, action}`` with ``action.values`` bounded by the environment's action space),
 ``cap.world.reset.v1`` (``{seed, options}``) and ``cap.world.seed.v1`` (``{seed}``) from the environment's spaces
-and methods.  The device is a simulation (``mode = "simulated"``); it has no hardware backend and no native stop,
-so the runtime's software e-stop latch is the only stop path.  The risk is R1, not R0: the capability advances a
-simulated robot, which the safety spec lists as simulation stepping (MHS-004 section 2.1).
+and methods.  The device is a simulation (``mode = "simulated"``) with no hardware backend.  The risk stays R1,
+above the card's R0 floor.  ``AuboI5Env`` has no pause or stop: ``close`` only closes a viewer
+(``manipulator_mujoco/envs/aubo_i5_env.py:173-178``) and ``step`` always runs the operational-space controller and
+one physics step (``manipulator_mujoco/envs/aubo_i5_env.py:111-121``).  Both backends therefore run in the SDK
+isolated simulator host (``isolated_process_v1``).  The e-stop is that host's built-in halt: the host refuses to
+advance the simulation.  That refusal is not an upstream function.
 
 The upstream environment imports ``mujoco``, ``dm_control``, ``numpy`` and ``gymnasium``
-(``requirements.txt:1-4``); ``mujoco``, ``dm_control`` and ``gymnasium`` are not installed where the acceptance gate
-runs, the gate never installs the upstream package, and package code never imports the clone.  The ``fake`` backend
-is therefore this package's pure Python stand-in (``fake.py``) for the upstream class: it mirrors the public
-``reset``, ``step``, ``render`` and ``close`` methods and the two spaces, keeps a tick counter and returns the same
-all-zero observation that ``_get_obs`` returns.  It integrates no rigid-body, contact, tendon or actuator dynamics,
-so its fidelity contract is F0, not the F1 the upstream MuJoCo model would justify.  The ``sim`` backend
-(``gymnasium.make(env_id)``, opened by ``GymnasiumDriver.open_native``) needs the upstream package and was not run.
+(``requirements.txt:1-4``).  The ``fake`` backend is this package's pure Python stand-in (``fake.py``) for the
+upstream class: it mirrors the public ``reset``, ``step``, ``render`` and ``close`` methods and the two spaces,
+keeps a tick counter and returns the same all-zero observation that ``_get_obs`` returns.  It integrates no
+rigid-body, contact, tendon or actuator dynamics, so its fidelity contract is F0.  The ``sim`` backend is
+``.host:make_env``, which the host imports in the child: that factory imports ``manipulator_mujoco`` (the import
+runs the two ``register(...)`` calls at ``manipulator_mujoco/__init__.py:4-18``) and returns
+``gymnasium.make(env_id)``.  ``fidelity_by_backend["sim"]`` publishes the real MuJoCo contract (F1) instead of the
+fake's F0 contract.
+
+The environment loads its MJCF models relative to the installed modules
+(``manipulator_mujoco/robots/aubo_i5.py:4-7``, ``manipulator_mujoco/robots/ag95.py:4-7``) with
+``dm_control.mjcf.from_path`` (``manipulator_mujoco/robots/arm.py:9``, ``manipulator_mujoco/robots/gripper.py:5``).
+``setup.py:1-11`` installs ``find_packages()`` and declares no package data, so a non-editable wheel omits
+``manipulator_mujoco/assets``; the README's own install is ``pip install -e .`` (``README.md:37-40``), which keeps
+the pinned tree next to that code.  The sim stack is pinned to the releases the clone's API needs:
+``mujoco==3.1.6`` (the clone calls
+``mjlib.mj_fullM(model, M, data.qM)`` at ``manipulator_mujoco/utils/mujoco_utils.py:17-19``, which needs the
+pre-3.10 signature and ``mjData.qM``), ``dm-control==1.0.20`` (the MJCF wrapper whose field table is the MuJoCo
+3.1.6 one), ``gymnasium==1.4.0``, ``numpy==1.26.4`` and ``glfw==2.11.0`` (``manipulator_mujoco/envs/aubo_i5_env.py:4``
+imports ``mujoco.viewer``).
 
 Every Fact cites a line of the clone at commit f2d7d776a74034387e825dec6a13a91b1e1f493e.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+model-authored and unreviewed: the fake backend is checked in this workspace and the sim backend is the
+orchestrator's execution.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -36,13 +53,44 @@ AG95 = "manipulator_mujoco/assets/robots/ag95/ag95.xml"
 AG95_SCENE = "manipulator_mujoco/assets/robots/ag95/scene.xml"
 OSC = "manipulator_mujoco/controllers/operational_space_controller.py"
 EFFORT = "manipulator_mujoco/controllers/joint_effort_controller.py"
+UTILS = "manipulator_mujoco/utils/mujoco_utils.py"
+AUBO_I5_PY = "manipulator_mujoco/robots/aubo_i5.py"
+AG95_PY = "manipulator_mujoco/robots/ag95.py"
+ARM = "manipulator_mujoco/robots/arm.py"
+GRIPPER = "manipulator_mujoco/robots/gripper.py"
+README = "README.md"
+SETUP = "setup.py"
+
+#: Bounds are package choices, not upstream numbers.  ``reset(seed, options)`` is the native signature
+#: (manipulator_mujoco/envs/aubo_i5_env.py:96).  The stop is the SDK host's built-in halt, not an attribute of the
+#: environment: AuboI5Env has no pause, and close only closes a viewer (manipulator_mujoco/envs/aubo_i5_env.py:173-178).
+_HOST = {
+    "mode": "isolated_process_v1",
+    "reset_kwargs": ["seed", "options"],
+    "stop": {"builtin": "halt"},
+    "readback": {"builtin": "halt"},
+    "source_refs": [],
+}
 
 
 class AuboI5(GymnasiumDriver):
     device_id = "aubo_i5"
     env_id = "manipulator_mujoco/AuboI5Env-v0"
+    #: The id is registered only by the module-level register(...) calls in the package __init__
+    #: (manipulator_mujoco/__init__.py:2,4-10).  The sim factory imports that module before gymnasium.make.
+    env_module = "manipulator_mujoco"
     native = "manipulator_mujoco.envs:AuboI5Env"
-    backends = {"fake": ".fake:FakeAuboI5Env"}
+    backends = {"fake": ".fake:FakeAuboI5Env", "sim": ".host:make_env"}
+    #: The fake's bounds are short.  The sim bounds leave room for a MuJoCo and dm_control start, one OSC step and a
+    #: reset that rebuilds the physics.  Isolation is how the e-stop reaches a stop: the environment itself has none.
+    process_by_backend = {
+        "fake": {**_HOST, "start_timeout_s": 30.0, "step_timeout_s": 10.0, "reset_timeout_s": 10.0,
+                 "close_timeout_s": 10.0, "stop_timeout_s": 5.0, "settle_timeout_s": 10.0},
+        "sim": {**_HOST, "start_timeout_s": 600.0, "step_timeout_s": 60.0, "reset_timeout_s": 120.0,
+                "close_timeout_s": 60.0, "stop_timeout_s": 5.0, "settle_timeout_s": 60.0},
+    }
+    #: The fake copies the upstream Box (low=-0.1, high=0.1, shape=(6,), float64).
+    action_space_ref = f"{ENV}:27-29"
     risk = "R1"
     display_name = "manipulator-mujoco Aubo i5 + AG95 (Gymnasium)"
     vendor, model = "ian-chuang", "Aubo i5 with AG95 gripper in MuJoCo"
@@ -51,8 +99,23 @@ class AuboI5(GymnasiumDriver):
         Fact("AuboI5Env is declared as a gymnasium.Env subclass", source="upstream_code", ref=f"{ENV}:13"),
         Fact("AuboI5Env is registered as manipulator_mujoco/AuboI5Env-v0 with entry point "
              "manipulator_mujoco.envs:AuboI5Env", source="upstream_code", ref=f"{INIT}:4-10"),
+        Fact("Importing manipulator_mujoco runs the module-level register(...) calls that create both environment "
+             "ids; the module imports gymnasium's register and makes the two registration calls", source="upstream_code",
+             ref=f"{INIT}:1-18"),
         Fact("The second environment of the package is registered as manipulator_mujoco/UR5eEnv-v0 with entry "
              "point manipulator_mujoco.envs:UR5eEnv", source="upstream_code", ref=f"{INIT}:12-18"),
+        Fact("The README installs the repository in editable mode with pip install -e .", source="vendor_doc",
+             ref=f"{README}:37-40"),
+        Fact("setup.py installs find_packages() and declares no package_data or include_package_data",
+             source="upstream_code", ref=f"{SETUP}:1-11"),
+        Fact("AuboI5 builds its model path from the directory of its own module and ../assets/robots/aubo_i5/"
+             "aubo_i5.xml", source="upstream_code", ref=f"{AUBO_I5_PY}:4-7"),
+        Fact("AG95 builds its model path from the directory of its own module and ../assets/robots/ag95/ag95.xml",
+             source="upstream_code", ref=f"{AG95_PY}:4-7"),
+        Fact("Arm reads that model with dm_control.mjcf.from_path", source="upstream_code", ref=f"{ARM}:9"),
+        Fact("Gripper reads that model with dm_control.mjcf.from_path", source="upstream_code", ref=f"{GRIPPER}:5"),
+        Fact("The environment module imports mujoco.viewer at module scope, whose module body imports glfw",
+             source="upstream_code", ref=f"{ENV}:4"),
         Fact("The observation space is a Box of shape (6,) with -inf and +inf float64 bounds", source="upstream_code",
              ref=f"{ENV}:22-24"),
         Fact("The action space is a Box of shape (6,) with every element bounded by -0.1 and 0.1 (float64)",
@@ -60,14 +123,20 @@ class AuboI5(GymnasiumDriver):
         Fact("The environment builds a StandardArena, a mocap Target, an AuboI5 arm, an AG95 gripper attached to the "
              "arm and a box with 0.02 m half-extents attached as a free body, then creates the physics",
              source="upstream_code", ref=f"{ENV}:39-67"),
+        Fact("The environment builds its physics from the assembled MJCF model with "
+             "dm_control.mjcf.Physics.from_mjcf_model", source="upstream_code", ref=f"{ENV}:67"),
         Fact("AuboI5Env hands the OSC min_effort -150.0, max_effort 150.0, kp 300, ko 300, kv 30, vmax_xyz 1.0 and "
              "vmax_abg 2.0", source="upstream_code", ref=f"{ENV}:70-81"),
+        Fact("OperationalSpaceController.run calls get_fullM for the controlled degrees of freedom before the "
+             "task-space command", source="upstream_code", ref=f"{OSC}:67-72"),
+        Fact("get_fullM allocates the dense joint-space inertia and fills it with "
+             "mjlib.mj_fullM(model, M, data.qM)", source="upstream_code", ref=f"{UTILS}:17-19"),
         Fact("The operational-space controller computes the task-space command and adds gravity compensation before "
              "passing the joint effort to the effort controller", source="upstream_code", ref=f"{OSC}:91-103"),
         Fact("The joint effort controller clips every commanded effort to [min_effort, max_effort] and writes it to "
              "the joints' qfrc_applied", source="upstream_code", ref=f"{EFFORT}:28-32"),
         Fact("The arena sets the physics timestep to 0.002 s on the MJCF option", source="upstream_code",
-             ref=f"{ARENA}:7"),
+             ref=f"{ARENA}:10"),
         Fact("The environment stores the physics model's opt.timestep as its own step interval", source="upstream_code",
              ref=f"{ENV}:84"),
         Fact("The Aubo i5 model bounds each of its six joints to -3.04 to 3.04 rad", source="upstream_code",
@@ -95,11 +164,12 @@ class AuboI5(GymnasiumDriver):
         Fact("render returns physics.render() when render_mode is rgb_array, and close closes the viewer if one was "
              "launched", source="upstream_code", ref=f"{ENV}:135-178"),
     ]
-    safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
-                  "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The fidelity contract of the backend as deployed (spec 05-fidelity section 2).  The upstream model would be
-    #: F1 with MuJoCo rigid-body dynamics, but the delivered fake is a kinematic stand-in with no dynamics, so the
-    #: package declares F0 and discloses the difference in the gaps.
+    safe_state = ("On an e-stop the SDK simulation host refuses to advance the simulation (built-in halt, not an "
+                  "upstream function); no step or reset reaches the environment until mhs.safety.reset, and the "
+                  "simulated state stays readable.")
+    #: The fidelity contract of the fake backend as deployed (spec 05-fidelity section 2).  The real MuJoCo
+    #: environment the sim backend opens is F1 with rigid-body dynamics; its contract is published separately in
+    #: ``fidelity_by_backend["sim"]`` below.
     fidelity = {
         "engine": "gymnasium:manipulator_mujoco/AuboI5Env-v0",
         "fidelity_level": "F0",
@@ -126,9 +196,63 @@ class AuboI5(GymnasiumDriver):
             "no wall-clock pacing: realtime_factor 0, the 2 ms timestep is the upstream arena setting and the fake "
             "does not integrate simulated time, only the bridge tick count advances",
             "no rendering: the upstream rgb_array path calls physics.render(), the fake renders nothing",
-            "MuJoCo, dm_control and the upstream package were not installed where the gate ran, so the fake was "
-            "never compared with the upstream environment; the sim backend (gymnasium.make) was not run",
+            "the fake was never compared with the upstream environment: the sim backend builds the real environment "
+            "with gymnasium.make inside the SDK host and publishes its own contract in fidelity_by_backend['sim']",
             "snapshot and restore are not offered: the environment exposes no get_state/set_state pair",
             "no physical Aubo i5 or AG95 is modelled and nothing was validated against hardware",
+            "the fake runs in the SDK isolated simulator host so the e-stop can reach a stop; AuboI5Env has no "
+            "pause (close only closes a viewer, manipulator_mujoco/envs/aubo_i5_env.py:173-178), and the stop is "
+            "the host's built-in halt, which refuses step and reset and is not an upstream function",
         ],
+    }
+    #: The fidelity contract of the real MuJoCo environment the sim backend opens (spec 05-fidelity section 2.1,
+    #: FID-002).  F1: rigid-body dynamics with contacts from MuJoCo via dm_control.  Every value cites the clone line
+    #: it describes.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "mujoco",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset(seed, options) calls super().reset(seed=seed) and the bridge records the seed "
+                         "(manipulator_mujoco/envs/aubo_i5_env.py:96-109), but the reset then sets the six arm "
+                         "joints to the fixed qpos [0, 0, 1.5707, 0, 1.5707, 0] and the mocap target to a fixed pose "
+                         "(manipulator_mujoco/envs/aubo_i5_env.py:101-104); step ignores its action argument and runs "
+                         "the OSC and one MuJoCo step (manipulator_mujoco/envs/aubo_i5_env.py:111-121), so no random "
+                         "draw changes the trajectory and the same seed and commands repeat",
+            },
+            "timestep_ms": 2.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "rigid-body dynamics with contacts only: the assembled MJCF model is integrated by MuJoCo "
+                "(manipulator_mujoco/envs/aubo_i5_env.py:67), but contacts, friction, the AG95 tendon/actuator and "
+                "sensor fidelity are not validated against a physical Aubo i5 or AG95 and no actuator or sensor "
+                "noise model is declared",
+                "step does not read its action argument: it runs the OSC toward the current mocap target and steps "
+                "the physics once (manipulator_mujoco/envs/aubo_i5_env.py:111-121), so the published action space "
+                "changes no modelled state in this environment",
+                "the observation is the constant zeros(6) of _get_obs and _get_info is empty "
+                "(manipulator_mujoco/envs/aubo_i5_env.py:88-94), so the unbounded observation space carries no "
+                "joint, contact or mocap state; the reward is always 0 and terminated/truncated are always False "
+                "(manipulator_mujoco/envs/aubo_i5_env.py:127-133)",
+                "no snapshot or restore: the environment exposes no get_state/set_state pair",
+                "no wall-clock pacing: realtime_factor 0, one tick is one 2 ms MuJoCo step "
+                "(manipulator_mujoco/arenas/standard.py:10, manipulator_mujoco/envs/aubo_i5_env.py:84)",
+                "the non-editable wheel built from setup.py:1-11 omits manipulator_mujoco/assets, which the robot "
+                "constructors load relative to their own module (manipulator_mujoco/robots/aubo_i5.py:4-7, "
+                "manipulator_mujoco/robots/ag95.py:4-7); the environment is loaded from the editable source tree "
+                "the README installs (README.md:37-40)",
+                "the environment was not run where this driver was written; the sim gate is the execution that "
+                "checks registration, construction, reset and step",
+                "render_mode is None by default (manipulator_mujoco/envs/aubo_i5_env.py:20), so the sim endpoint "
+                "creates no viewer and serves no camera or rgb_array rendering",
+                "the sim backend runs in the SDK isolated simulator host; the e-stop is that host refusing to "
+                "advance the simulation (built-in halt), not an upstream stop. AuboI5Env has no pause; close only "
+                "closes the viewer (manipulator_mujoco/envs/aubo_i5_env.py:173-178)",
+            ],
+        },
     }

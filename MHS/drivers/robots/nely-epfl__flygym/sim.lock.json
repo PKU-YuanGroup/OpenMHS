@@ -1,0 +1,113 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.12-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg"
+  ],
+  "python": "3.12",
+  "install": [
+   "pip install ."
+  ],
+  "constraints": [
+   "mujoco==3.9.0",
+   "numpy==2.5.5"
+  ],
+  "resolved": [
+   "absl-py==2.5.1",
+   "asttokens==3.0.2",
+   "contourpy==1.4.0",
+   "cycler==0.12.1",
+   "etils==1.15.0",
+   "executing==2.3.0",
+   "fonttools==4.69.1",
+   "fsspec==2026.9.0",
+   "glfw==2.11.0",
+   "imageio==2.38.2",
+   "imageio-ffmpeg==0.6.0",
+   "ipython==9.19.1",
+   "ipython-pygments-lexers==1.1.1",
+   "jaxtyping==0.3.7",
+   "jedi==0.20.1",
+   "kiwisolver==1.5.1",
+   "llvmlite==0.50.0",
+   "loguru==0.7.3",
+   "matplotlib==3.11.2",
+   "matplotlib-inline==0.2.2",
+   "mediapy==1.2.7",
+   "mujoco==3.9.0",
+   "numba==0.68.1",
+   "numpy==2.5.5",
+   "packaging==26.4",
+   "parso==0.8.7",
+   "pexpect==4.9.0",
+   "pillow==12.3.0",
+   "prompt-toolkit==3.0.53",
+   "psutil==7.2.2",
+   "ptyprocess==0.7.0",
+   "pure-eval==0.2.4",
+   "pygments==2.21.0",
+   "pyopengl==3.1.10",
+   "pyparsing==3.3.3",
+   "python-dateutil==4.0.0",
+   "pyyaml==6.0.4",
+   "scipy==1.18.1",
+   "stack-data==0.6.3",
+   "tabulate==0.9.0",
+   "traitlets==5.16.1",
+   "typing-extensions==4.16.0",
+   "tzdata==2026.6",
+   "wadler-lindig==0.1.8",
+   "wcwidth==0.9.5",
+   "zipp==4.1.2"
+  ],
+  "build_env": {
+   "SETUPTOOLS_SCM_PRETEND_VERSION": "0.0.0+g38c8ec610"
+  },
+  "assets": [
+   {
+    "url": "https://github.com/TuragaLab/flybody/archive/d015e9bfe441bd90ae431bac24c55cb74bdbce26.tar.gz",
+    "sha256": "766c5c68ce700b35dc6fb19d324c97c76a4c0dcc804c77d898483d2416efae96",
+    "bytes": 42560492,
+    "path": "flybody_repo",
+    "unpack": "tar"
+   }
+  ]
+ },
+ "upstream": {
+  "commit": "38c8ec61034cd59bc5ba0de20688d4a3c0000d60"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:22ff535f33d193e3279ca2caf015b1d41e84fe802cad9e4813aa20fbe6cbdc4f",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NOT_RECORDED",
+   "G7.UPSTREAM_BACKEND",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:d03b9f8dc10ba80940dcb66b61cfc92bbd865b710fe2aedb574b0e00921bd6c1",
+ "checked_at": "2026-11-30",
+ "notes": "the version 0.0.0+g38c8ec610 was given to the build (SETUPTOOLS_SCM_PRETEND_VERSION) because the tree is exported without git metadata (`git describe` of the pinned commit: no tag)"
+}

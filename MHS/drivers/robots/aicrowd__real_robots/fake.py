@@ -12,10 +12,14 @@ from the fake's ``action_space``, exactly as it would from the environment's.
 What this is not: the upstream PyBullet simulation.  The joint state is a
 kinematic integration of the commanded positions with the upstream per-step
 change clamp; there is no rigid-body dynamics, no contact, no object physics
-and no rendered camera.  The image, depth and mask arrays are a 24 x 32
-stand-in for the environment's 240 x 320 arrays (``Kuka.eye_width`` and
-``Kuka.eye_height``, robot.py:30-31), so receipts stay small.  The differences
-are listed in the driver's fidelity ``gaps`` and in RESULT.json notes.
+and no rendered camera.  The image arrays are a 24 x 32 stand-in for the
+environment's 240 x 320 camera (``Kuka.eye_width`` and ``Kuka.eye_height``,
+robot.py:30-31).  Depth, mask and goal_mask use the sim backend's byte-frame
+layout at that size: uint8 ``(24, 32, 4)``, four little-endian bytes per
+sample (float32 for depth, int32 for the masks).  The stand-in is below the
+bridge's frame threshold, so the fake still publishes the bytes inline.
+The differences are listed in the driver's fidelity ``gaps`` and in
+RESULT.json notes.
 
 Every constant below is either transcribed from a cited upstream line (the
 action-space bounds and the per-step joint clamp) or is test data marked
@@ -99,8 +103,9 @@ def _zeros_3d(height, width):
     return [[[0, 0, 0] for _ in range(width)] for _ in range(height)]
 
 
-def _zeros_2d(height, width):
-    return [[0 for _ in range(width)] for _ in range(height)]
+def _zeros_bytes(height, width):
+    """All-zero uint8 ``(height, width, 4)``: the byte frame of numeric zero."""
+    return [[[0, 0, 0, 0] for _ in range(width)] for _ in range(height)]
 
 
 class FakeREALRobotEnv:
@@ -142,22 +147,24 @@ class FakeREALRobotEnv:
         })
 
         eye_3d = (FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH, 3)
-        eye_2d = (FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH)
+        # Four little-endian bytes per sample, the layout sim.py publishes for
+        # the real 240x320 depth and mask images (robot.py:88-95).
+        eye_bytes = (FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH, 4)
         self.observation_space = Dict({
             "joint_positions": Box([-math.inf] * 9, [math.inf] * 9, shape=(9,)),
             "touch_sensors": Box([0.0] * 4, [math.inf] * 4, shape=(4,)),
             "retina": Box(0, 255, shape=eye_3d, dtype="uint8"),
-            "depth": Box(0, 1, shape=eye_2d),
+            "depth": Box(0, 255, shape=eye_bytes, dtype="uint8"),
             "goal": Box(0, 255, shape=eye_3d, dtype="uint8"),
         })
         if self.additional_obs:
             self.observation_space.spaces.update({
-                "mask": Box(0, 255, shape=eye_2d, dtype="int32"),
+                "mask": Box(0, 255, shape=eye_bytes, dtype="uint8"),
                 "object_positions": Dict({
                     name: Box([-_FLOAT32_MAX] * 3, [_FLOAT32_MAX] * 3, shape=(3,))
                     for name in self.object_names
                 }),
-                "goal_mask": Box(0, 255, shape=eye_2d, dtype="int32"),
+                "goal_mask": Box(0, 255, shape=eye_bytes, dtype="uint8"),
                 "goal_positions": Dict({
                     name: Box([-_FLOAT32_MAX] * 3, [_FLOAT32_MAX] * 3, shape=(3,))
                     for name in self.object_names
@@ -221,18 +228,18 @@ class FakeREALRobotEnv:
             "joint_positions": list(self._joints),
             "touch_sensors": [0.0] * 4,                       # placeholder
             "retina": self._image(camera_on),
-            "depth": [[0.0] * FAKE_EYE_WIDTH for _ in range(FAKE_EYE_HEIGHT)],   # placeholder
+            "depth": _zeros_bytes(FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH),   # placeholder
             "goal": _zeros_3d(FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH),
         }
         if self.additional_obs:
-            observation["mask"] = _zeros_2d(FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH)
+            observation["mask"] = _zeros_bytes(FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH)   # placeholder
             observation["object_positions"] = {
                 name: list(position) for name, position in self._objects.items()
             }
             # The upstream goal is a camera image with no final_state/mask until
             # set_goal() (env.py:97-98 and :307-309); the fake publishes zero
             # arrays so the declared observation space stays well formed.
-            observation["goal_mask"] = _zeros_2d(FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH)
+            observation["goal_mask"] = _zeros_bytes(FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH)   # placeholder
             observation["goal_positions"] = {
                 name: [0.0, 0.0, 0.0] for name in self.object_names
             }

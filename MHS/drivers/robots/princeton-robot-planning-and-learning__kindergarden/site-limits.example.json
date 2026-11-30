@@ -1,0 +1,31 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
+  "openmhs": "0.9",
+  "site": "EXAMPLE ONLY: illustrative test values, not a range tidybot.xml states",
+  "issued_by": {"id": "operator:example"},
+  "notes": "The three base position actuators (joint_x, joint_y, joint_th) state no ctrlrange (tidybot.xml:286-288). These entries exist so a conformance run and a simulator drive can set action.ctrl. They are not a model bound and not the Gymnasium delta box. A deployment replaces them with its own site-limits.json.",
+  "devices": {
+    "mhs://localhost/tidybot": {
+      "cap.world.step.v1": {
+        "action.ctrl[0]": {
+          "min": -1,
+          "max": 1,
+          "source": "operator",
+          "reason": "example only: tidybot.xml:286 states no ctrlrange for the joint_x position actuator; replace with the deployment envelope"
+        },
+        "action.ctrl[1]": {
+          "min": -1,
+          "max": 1,
+          "source": "operator",
+          "reason": "example only: tidybot.xml:287 states no ctrlrange for the joint_y position actuator; replace with the deployment envelope"
+        },
+        "action.ctrl[2]": {
+          "min": -1,
+          "max": 1,
+          "source": "operator",
+          "reason": "example only: tidybot.xml:288 states no ctrlrange for the joint_th position actuator; replace with the deployment envelope"
+        }
+      }
+    }
+  }
+}

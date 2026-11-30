@@ -13,26 +13,29 @@ and ``action.render`` as one 0/1 integer; ``cap.world.reset.v1`` takes
 simulated (R0): there is no hardware backend, no e-stop path to a machine and
 no operator-required limit.
 
-The gate cannot import ``gym``, ``pybullet`` or the clone, so the ``fake``
-backend is the package's own pure Python stand-in (fake.py).  A backend name
-that ``backends`` does not list is served by ``gym.make(env_id)`` through the
-Gymnasium bridge; that path needs the upstream package with gym and pybullet
-(setup.py:24-31) and was not run here (README.md).
-
-The ``fidelity`` attribute describes the model as deployed (spec 05-fidelity
-FID-002).  The fake is kinematic and its camera arrays are a smaller
-stand-in, so the package claims F0 and lists every difference in ``gaps``.
-This package is model-authored and unreviewed: it is checked on the fake
-backend only, and no hardware was attached.
+The sim backend is ``open_sim`` (``sim.py``). It calls ``gym.make(env_id)``
+with the registration kwargs and re-publishes depth and the segmentation
+masks as uint8 frames of their sample bytes, so the bridge serves them as
+frame descriptors. ``env_module`` still names ``real_robots``, whose import
+runs the registration loop, and the install pins gym and pybullet
+(setup.py:24-31).  The class-level ``fidelity`` describes the fake, which is
+kinematic and uses a smaller camera stand-in, so the package claims F0 and
+lists every difference in ``gaps``.  ``fidelity_by_backend["sim"]`` describes
+the real PyBullet environment behind that factory.  This package is
+model-authored and unreviewed: the fake is checked by the gate, and the real
+simulator path is not claimed as run here.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
+
+from .sim import open_sim
 
 ENV = "real_robots/envs/env.py"
 ROBOT = "real_robots/envs/robot.py"
 README = "README.md"
 ENVIRONMENT = "environment.md"
 INIT = "real_robots/__init__.py"
+VIDEOMAKER = "real_robots/videomaker.py"
 
 
 class RealRobot(GymnasiumDriver):
@@ -40,9 +43,14 @@ class RealRobot(GymnasiumDriver):
 
     device_id = "real-robots"
     env_id = "REALRobot2020-R1J3-v0"
+    #: Importing real_robots runs the register loop at real_robots/__init__.py:16-28, so the bridge imports it
+    #: before gym.make; the registration module is the package itself, not a submodule.
+    env_module = "real_robots"
     env_kwargs = {"additional_obs": True, "objects": 3, "action_type": "joints"}
     native = "real_robots.envs.env:REALRobotEnv"
-    backends = {"fake": ".fake:FakeREALRobotEnv"}
+    #: ``sim`` is a callable, so the locked string backends stay the fake entry.
+    #: Gate G2 compares backends only when every entry is a string.
+    backends = {"fake": ".fake:FakeREALRobotEnv", "sim": open_sim}
     display_name = "REALRobot2020 Kuka iiwa tabletop (PyBullet simulation)"
     vendor, model = "AIcrowd", "REALRobot2020"
     tags = ["kuka", "iiwa", "manipulation", "pybullet", "reinforcement-learning", "simulation", "gym"]
@@ -55,6 +63,18 @@ class RealRobot(GymnasiumDriver):
         Fact("The environment registers 18 REALRobot2020 ids and creates them through "
              "real_robots.envs:REALRobotEnv with additional_obs, objects and action_type keyword arguments",
              source="upstream_code", ref=f"{INIT}:16-28"),
+        Fact("The module the bridge imports for env_id is real_robots itself: its import runs the "
+             "gym.envs.registration.register loop before gym.make is called", source="upstream_code",
+             ref=f"{INIT}:11-28"),
+        Fact("Importing real_robots also copies real_robots/data/kuka_gripper_description into pybullet_data when "
+             "that directory is absent, writing into the installed pybullet_data package", source="upstream_code",
+             ref=f"{INIT}:48-67"),
+        Fact("The environment imports pybullet_envs.scene_abstract and pybullet_envs.env_bases, and robot.py imports "
+             "the top-level robot_bases module and pybullet_data", source="upstream_code", ref=f"{ROBOT}:1-3"),
+        Fact("EyeCamera.renderTarget calls pybullet.getCameraImage with renderer=pybullet.COV_ENABLE_TINY_RENDERER "
+             "and reshapes the 240x320 RGBA image and depth map", source="upstream_code", ref=f"{ENV}:553-567"),
+        Fact("Importing real_robots reaches videomaker.py, which imports cv2 and interval at module scope; OpenCV "
+             "is not declared in setup.py", source="upstream_code", ref=f"{VIDEOMAKER}:4-6"),
         Fact("REALRobotEnv defaults to render=False, objects=3, action_type='joints' and additional_obs=True",
              source="upstream_code", ref=f"{ENV}:36-37"),
         Fact("With action_type='joints' the action space is a Dict with 'joint_command' (the 9-joint Box) and "
@@ -112,9 +132,10 @@ class RealRobot(GymnasiumDriver):
             "kinematic stand-in for the PyBullet model: no rigid-body dynamics, contacts, friction, object "
             "physics or rendered camera; joint positions follow the commanded targets with the upstream "
             "per-step clamp (env.py:314-321)",
-            "the retina, depth, mask and goal arrays are 24x32 (three channels for images) instead of the "
-            "device's 240x320x3 and 240x320 (robot.py:30-31,86-95); their values are synthetic test data, "
-            "not camera or sensor readings",
+            "the retina and goal arrays are 24x32x3, and depth, mask and goal_mask are 24x32x4 uint8 "
+            "byte frames, standing in for the device's 240x320 images (robot.py:30-31,86-95). Each byte "
+            "frame holds four little-endian bytes per sample (float32 for depth, int32 for the masks). "
+            "The values are synthetic zeros, which are numeric zero, and are test data",
             "the fake accepts reset(seed, options) and seeds its synthetic object positions; the upstream "
             "REALRobotEnv.reset() takes no seed (env.py:206), so the upstream PyBullet path does not reproduce "
             "the fake's seeded trajectories",
@@ -126,4 +147,43 @@ class RealRobot(GymnasiumDriver):
             "the fake was never compared with the upstream environment: gym and pybullet are not installed "
             "where the gate runs (setup.py:24-31)",
         ],
+    }
+    #: The real registered environment behind gym.make(env_id).  The class-level ``fidelity`` above is the fake's
+    #: F0 contract; GymnasiumBridge selects this entry when the "sim" backend opens the registered class.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet:REALRobot2020",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "REALRobotEnv.reset() takes no seed (env.py:206) and the PyBullet state transition uses "
+                         "no gym RNG; the bridge's reset seed only reaches the inherited seed() bookkeeping, so no "
+                         "seeded replay is claimed for the real simulator",
+            },
+            "timestep_ms": 5.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "PyBullet rigid-body dynamics and contacts at a fixed 0.005 s timestep with frame_skip 1 "
+                "(env.py:202-204); no actuator, friction or contact model was validated against the physical "
+                "tabletop",
+                "reset() takes no seed (env.py:206); the bridge's seed only reaches the inherited seed() "
+                "bookkeeping and is not used by the physics, so no seeded replay is claimed (the reset does call "
+                "resetSimulation and reload the URDFs at robot.py:120-123,165-179)",
+                "camera, depth and segmentation images use PyBullet's synthetic camera (env.py:553-567); they are "
+                "not calibrated against a physical camera. depth is published as a uint8 (240, 320, 4) frame "
+                "of the little-endian float32 bytes of that 240x320 image, and mask and goal_mask as uint8 "
+                "frames of the little-endian int32 bytes (robot.py:30-31,88-95), so the bridge stores a frame "
+                "descriptor and cap.world.render.v1 can serve the bytes as a lossless PNG. A depth value that "
+                "is not an exact float32, or a mask value outside int32, fails the step",
+                "goal_mask and goal_positions are None until a goal is set (env.py:97-98,307-309), although the "
+                "declared Box spaces describe arrays",
+                "no snapshot/restore: REALRobotEnv exposes no get_state/set_state",
+                "the real simulator was not compared with the fake backend or a physical device, and no human "
+                "review has checked this contract",
+            ],
+        },
     }

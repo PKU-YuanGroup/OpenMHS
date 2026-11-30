@@ -104,7 +104,8 @@ class RealRobotCases(unittest.TestCase):
         self.assertEqual(len(observation["touch_sensors"]["values"]), 4)
         retina = observation["retina"]["values"]
         self.assertEqual((len(retina), len(retina[0]), len(retina[0][0])), (24, 32, 3))
-        self.assertEqual((len(observation["depth"]["values"]), len(observation["depth"]["values"][0])), (24, 32))
+        depth = observation["depth"]["values"]
+        self.assertEqual((len(depth), len(depth[0]), len(depth[0][0])), (24, 32, 4))
         self.assertEqual(set(observation["object_positions"]), {"cube", "tomato", "mustard"})
 
     def test_the_fidelity_contract_is_published(self) -> None:
@@ -127,6 +128,39 @@ class RealRobotCases(unittest.TestCase):
         for refused in (self.step(client), self.reset(client, seed=1)):
             self.assertEqual(refused["error"]["mhs_code"], ESTOP)
         self.assertEqual(self.state(client)["tick"], 1)                  # readable, and not advanced
+
+    def test_camera_byte_frames_keep_the_sample_bits(self) -> None:
+        import numpy as np
+        from importlib.util import module_from_spec, spec_from_file_location
+
+        from mhs.bridge.gymnasium import native_frame_bytes
+
+        spec = spec_from_file_location("real_robots_frame_obs", HERE / "sim.py")
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        height, width = 240, 320
+        depth = np.linspace(0.0, 1.0, height * width, dtype=np.float32).reshape(height, width)
+        depth[0, 0] = np.float32(0.1)
+        packed = module.pack_float32_image(depth, height, width)
+        self.assertEqual(packed.shape, (height, width, 4))
+        self.assertEqual(packed.dtype.name, "uint8")
+        raw = native_frame_bytes(packed, packed.shape)
+        self.assertEqual(len(raw), height * width * 4)
+        back = np.frombuffer(raw, dtype="<f4").reshape(height, width)
+        self.assertTrue(np.array_equal(back, depth))
+        # A float64 sample that is not an exact float32 is refused.
+        odd = np.full((height, width), np.float64(0.1))
+        with self.assertRaises(ValueError):
+            module.pack_float32_image(odd, height, width)
+
+        mask = np.zeros((height, width), dtype=np.int32)
+        mask[1, 2] = -1
+        mask[3, 4] = 100000
+        packed_mask = module.pack_int32_image(mask.reshape(-1), height, width)
+        raw_mask = native_frame_bytes(packed_mask, (height, width, 4))
+        restored = np.frombuffer(raw_mask, dtype="<i4").reshape(height, width)
+        self.assertEqual(int(restored[1, 2]), -1)
+        self.assertEqual(int(restored[3, 4]), 100000)
 
 
 def _total(values):

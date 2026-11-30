@@ -1,8 +1,8 @@
 """Acceptance run of the LIBERO package: the gate, plus cases for what is specific to this driver.
 
-The cases run on the fake backend (fake.py).  The upstream simulator (robosuite 1.4.0 and MuJoCo) is not installed
-where the gate runs and package code never imports the clone, so nothing here compares the fake with the upstream
-environment or claims a hardware run.
+The cases run on the fake backend (fake.py).  This module never imports the upstream simulator (robosuite 1.4.0 and
+MuJoCo) and package code never imports the clone here, so nothing compares the fake with the upstream environment or
+claims a simulator or hardware run.
 """
 
 import unittest
@@ -89,6 +89,15 @@ class LiberoOffScreenCases(unittest.TestCase):
         second = self.reset(client, seed=21)["output"]["observation"]
         self.assertEqual(first, second)
 
+    def test_an_action_outside_the_dataset_range_does_not_step(self) -> None:
+        client = self.serve()
+        self.assertEqual(self.reset(client, seed=5)["status"], "completed")
+        refused = self.step(client, [1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(refused["status"], "rejected", refused)
+        # scripts/get_dataset_info.py:151-153: an action element outside [-1, 1] is refused before env.step
+        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
+        self.assertEqual(self.state(client)["tick"], 0)
+
     def test_the_catalogue_schema_bounds_ticks_and_seed(self) -> None:
         client = self.serve()
         for refused in (self.step(client, ZERO_ACTION["values"], ticks=0),
@@ -105,7 +114,8 @@ class LiberoOffScreenCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["resources"][0]["kind"], "world.sim")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:libero", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("custom:libero offscreen pure-Python fake (no physics)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (50.0, 0, "lockstep"))
