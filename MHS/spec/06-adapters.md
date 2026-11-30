@@ -542,7 +542,7 @@ bindings:
   cap.world.state.v1  -> gymnasium.Env.unwrapped.state   # list -> observation
   cap.world.render.v1 -> the current observation, encoded as a lossless PNG
 fidelity: {engine: <engine-name>, fidelity_level: F0/F1, determinism: seeded,
-           seed_control: reset_required, timestep_ms: <simulated ms per declared tick, FID-015>, reset: full,
+           seed_control: reset_required, timestep_ms: "<simulated ms per exposed tick (FID-015)>", reset: full,
            snapshot_restore: false, gaps: [...]}
 safety: risk R0/R1; software e-stop = stop stepping; no permits
 pitfalls: reset returns (obs, info) — map tuple explicitly; action space discrete vs Box;

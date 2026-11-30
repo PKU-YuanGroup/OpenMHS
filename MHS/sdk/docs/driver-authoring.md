@@ -246,7 +246,8 @@ are resolved. `timestep_ms` is the simulated time one exposed tick advances (FID
 call on a stock Gymnasium backend, which is the control period when the call integrates several physics steps; the
 physics timestep with a [`timing_by_backend`](simulation-timing.md) declaration, in an adapter of your own that exposes
 and counts physics steps, or when the two are the same. When the two periods differ, cite the configuration and the
-wrapper path that give both numbers and the steps per call, and say in `gaps` which unit the receipts count.
+wrapper path that give both numbers and the steps per call, put both periods in the profile's `operating_notes` and the step
+binding notes, and disclose the physics steps per tick in `gaps`.
 The gate does not infer this by matching words in `gaps` or `engine`; say it with
 `fidelity_by_backend`. On `--backend sim`, when `fake` and `sim` are different implementations and publish the same
 contract, gate G5 warns `G5.FIDELITY_SHARED`. A `native` class name documents provenance; it does not create a simulator factory.

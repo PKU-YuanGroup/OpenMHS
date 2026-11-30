@@ -67,9 +67,13 @@ None. `fidelity_level` stays the enumeration F0 to F3; `timestep_ms` stays a num
 
 ## Conformance tests
 
-None changes. FID-015 and the meaning of a level have no executable check in suite
-1.4.1 (`applicability.json`: `not_verified`); the generated inventory is refreshed for
-the moved lines only.
+**Missing, and required before acceptance** (GOV-006, GOV-007). FID-015 and the meaning
+of a level have no executable check in suite 1.4.1 (`applicability.json`:
+`not_verified`); the generated inventory here is refreshed for the moved lines only.
+The change alters what a conforming manifest declares, so it needs a check that covers a
+decimated physics-tick binding and a fixed control-tick binding, including the duration
+each reports. An untimed stock Gymnasium backend would fail such a check today (see
+"What this does not settle").
 
 ## Compatibility and migration
 
@@ -89,7 +93,8 @@ the moved lines only.
 A simulated device has no physical effect. The change removes a way to mislead a client
 about simulated time (a product that understates it). It adds no way to claim more than
 a model does: F1 is the lowest level above "no dynamics", the no-contact statement is
-mandatory, and F2 and F3 keep their requirements.
+mandatory, F2 continues to inherit F1, and F3's gap disclosure follows FID-040 and
+FID-041.
 
 ## Alternatives not chosen
 
@@ -133,10 +138,13 @@ then removed from this change.
 
 ## Status and decision record
 
-Stage (GOV §2.1): **Draft, merged to the unreleased main branch.** Proposed and written
-on 2026-11-29 by the orchestrating model under the owner's standing authorisation for
-this program. It is not an editors' decision in the sense of GOV-003 and not a human
-review: the editor confirms or reverses it before the version that carries it is
-released, and that confirmation is an item of the release checklist. Packages corrected
-under it state the numbers of both readings in their notes, so reversing it changes one
-value per package.
+This is a draft on `spec/fidelity-levels-ticks` (proposal: issue 30). It was written on
+2026-11-29 by the model that orchestrates this program; three review rounds by an
+independent model are summarised above. Acceptance requires a public decision record
+reflecting the editors' rough consensus under GOV-003, and the conformance update named
+above. Neither exists. The draft is not to be merged by its author.
+
+Until the editors decide, simulator packages follow what recorded packages on main
+already declare: F1 with a gap that says what of "rigid-body dynamics with contacts"
+the model does not do, and, where a tick is a control call, the control period in
+`timestep_ms` with both numbers in the notes. Each such package says so in its notes.

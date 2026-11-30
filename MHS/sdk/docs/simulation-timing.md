@@ -103,13 +103,13 @@ The device profile's `operating_notes` and the step binding's
 `x-vendor.openmhs_simulation_timing.notes` name the physics timestep and control
 period. `fidelity.timestep_ms` must be the physics timestep, because `ticks` are
 physics steps here. A backend without a `timing_by_backend` declaration keeps the
-older contract, one native environment call per tick. When that call integrates
-several physics steps, declare the control period as that backend's `timestep_ms` in
-`fidelity_by_backend` (without an override the SDK derives the value from `env.dt` or
-publishes `0`), name the physics timestep and the steps per call in the notes, and
-say in `gaps` how many physics steps a tick integrates and that receipts count
-control ticks (FID-015). Such a backend's receipts carry no command-local tick count
-and no simulated duration, so it does not meet FID-015's receipt requirements. For a backend with `physics_ticks_v1`, a conflicting backend
+older contract, one native environment call per tick. For a decimated untimed
+Gymnasium binding, set `timestep_ms` to the control period in `fidelity_by_backend`
+(without an override the SDK derives the value from `env.dt` or publishes `0`), put
+both periods in the device profile's `operating_notes` and the step binding notes,
+and disclose the physics steps per tick in `gaps`. The stock receipt carries an
+episode `output.tick` in control-tick units and omits the command-local count and
+the simulated duration that FID-015 requires. For a backend with `physics_ticks_v1`, a conflicting backend
 fidelity override or a claim of pacing is rejected. Timed fake/sim manifests must
 come from their own constructed instances, not a projection of another backend.
 
