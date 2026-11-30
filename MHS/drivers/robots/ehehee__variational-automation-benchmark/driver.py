@@ -18,14 +18,16 @@ The README calls the 50 initial states of a single-arm task "seeds" and calls ``
 initial-state selector.  ``cap.world.seed.v1`` is deliberately not bound: VABEnv exposes no random-number-generator
 seed, and the integer would have to pretend to be one.
 
-The sim action is the seven-value single-arm OSC_POSE control: six normalized end-effector pose deltas followed by
-the gripper command.  ``VABEnv.action_dim`` returns ``robots[0].action_dim`` (``env.py:282-283``) and does not state
-7 or [-1, 1].  The README sizes every action with ``env.action_dim`` (``README.md:46``), and the task YAML selects
-one panda with OSC_POSE (``TASK_YAML:4``).  The clone loads that controller through ``suite.load_controller_config``
-(``env.py:74-75``) and does not state the numeric limits.  The -1 and 1 bounds are robosuite 1.4.0's OSC_POSE
-``input_max``/``input_min`` and the single-arm ``action_limits``, which ``requirements.txt:1`` names and the pinned
-tree does not vendor, so they are not source citations (the sim fidelity gap says what the clone does and does not
-show).  The sim binding still fixes the array at seven values bounded by -1 and 1 and refuses a wrong length or an
+The sim action is the seven-value single-arm OSC_POSE control: position deltas x, y and z, three axis-angle
+orientation components, then the gripper command.  ``VABEnv.action_dim`` returns ``robots[0].action_dim``
+(``env.py:282-283``) and does not state 7 or [-1, 1].  The README sizes every action with ``env.action_dim``
+(``README.md:46``), and the task YAML selects one panda with OSC_POSE (``TASK_YAML:4``).  The clone loads that
+controller through ``suite.load_controller_config`` (``env.py:74-75``) and does not state the numeric limits.  The
+-1 and 1 bounds are robosuite 1.4.0's OSC_POSE ``input_max`` and ``input_min`` at
+``controllers/config/osc_pose.json:3-4`` and the single-arm gripper bounds, which ``requirements.txt:1`` names and
+the pinned tree does not vendor, so they are not source citations (the sim fidelity gap says what the clone does
+and does not show).  The served Limit keeps the envelope and does not cite ``env.py:74-75`` as ``upstream_code``.
+The sim binding still fixes the array at seven values bounded by -1 and 1 and refuses a wrong length or an
 out-of-range value before ``VABEnv.step``.  The fake binding does not publish that length or envelope.
 
 On the real simulator the first ``VABEnv.step`` of a fresh endpoint runs the task's OSC_POSE controller for the
@@ -80,6 +82,10 @@ SETUP = "setup.py"
 TASK_YAML = "tasks/libero_object_target_pos_var20x20/pick_up_the_cream_cheese_and_place_it_in_the_basket.yaml"
 #: Served sim width.  env.py:282-283 returns robots[0].action_dim and does not state 7; README.md:46 sizes actions with it.
 ACTION_DIM = 7
+#: ``_filter_obs`` returns exactly these two keys (env.py:275).  Proprio names are the destinations it copies
+#: (env.py:266-274); a key is present only when the raw observation has it.
+OBSERVATION_KEYS = frozenset({"images", "proprio"})
+PROPRIO_KEYS = frozenset({"joint_pos", "joint_vel", "eef_pos", "eef_quat", "gripper_qpos"})
 #: Physics tick of the pinned robosuite 1.4.0 dependency (macros.py:11 ``SIMULATION_TIMESTEP = 0.002``), written
 #: into the model option (models/world.py:13) and stored as ``model_timestep`` (environments/base.py:178).
 PHYSICS_TIMESTEP_MS = 2.0
@@ -134,6 +140,28 @@ def _plain(value):
     return str(value)
 
 
+def _require_finite_json(value, what: str) -> None:
+    """Refuse NaN, infinities and non-JSON nodes anywhere in ``value``.  Does not store it."""
+
+    if value is None or isinstance(value, (str, bool)):
+        return
+    if isinstance(value, int):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{what} contains a non-finite number")
+        return
+    if isinstance(value, Mapping):
+        for item in value.values():
+            _require_finite_json(item, what)
+        return
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _require_finite_json(item, what)
+        return
+    raise ValueError(f"{what} contains a non-JSON value")
+
+
 def _pinned_source_root() -> Path:
     """The checkout that holds the imported ``libero`` package and its ``tasks/`` YAML files.
 
@@ -181,8 +209,6 @@ def _apply_sim_contract(model) -> None:
     step.simulation_timing = descriptor
     step.title = ("Hold the seven-value OSC_POSE action for each control call of 25 physics ticks and return "
                   "the last transition")
-    step.description = ("Call VABEnv.step once per 25 counted physics ticks. A request of several control calls "
-                        "stops on cancellation or failure and does not dispatch the remaining calls.")
     constraints = dict(step.constraints)
     constraints["max_duration_ms"] = STEP_MAX_DURATION_MS
     step.constraints = constraints
@@ -208,10 +234,10 @@ def _apply_sim_contract(model) -> None:
     values["items"] = items
     values["minItems"] = ACTION_DIM
     values["maxItems"] = ACTION_DIM
-    values["description"] = ("Seven normalized values: OSC_POSE delta x, y, z, roll, pitch and yaw, then the "
-                             "gripper command. Each value is in [-1, 1]. The pinned clone delegates the width at "
-                             "env.py:282-283 and selects the controller at env.py:74-75; it does not state these "
-                             "numbers.")
+    values["description"] = ("Seven normalized values: OSC_POSE delta x, y and z, three axis-angle orientation "
+                             "components, then the gripper command. Each value is in [-1, 1]. The pinned clone "
+                             "delegates the width at env.py:282-283 and selects the controller at env.py:74-75; "
+                             "it does not state these numbers.")
     action_properties["values"] = values
     action_field["properties"] = action_properties
     action_field["description"] = ("Action held for each control call of 25 physics ticks, repeated ticks/25 times "
@@ -219,11 +245,15 @@ def _apply_sim_contract(model) -> None:
     properties["action"] = action_field
     step.input_schema = schema
     limits = dict(step.limits)
+    # DRV-021: a Limit cites a clone line that states the bound, or it is operator_required.  env.py:74-75 only
+    # selects the controller.  Both numeric bounds are the unvendored dependency at osc_pose.json:3-4, which is
+    # not a clone citation, so this rule keeps the envelope and does not claim upstream_code.
     limits["action.values"] = Limit(
-        min=-1.0, max=1.0, unit="1", source="upstream_code", ref=f"{ENV}:74-75",
-        reason="env.py:74-75 selects the controller and does not state -1 or 1; env.py:282-283 delegates the "
-               "width. The numeric envelope is robosuite 1.4.0's OSC_POSE input range and single-arm action "
-               "limits, which the pinned tree does not vendor, so this ref is the controller selection only",
+        min=-1.0, max=1.0, unit="1",
+        reason="Envelope stays -1 to 1. DRV-021 does not allow env.py:74-75 as upstream_code: that line only "
+               "selects the controller, and env.py:282-283 only returns action_dim. Both bounds are robosuite "
+               "1.4.0 controllers/config/osc_pose.json:3-4 (input_max 1, input_min -1), outside this clone, so "
+               "they are not a clone citation.",
     ).to_json()
     step.limits = limits
     tick = model.param("tick")
@@ -451,10 +481,11 @@ class VABEnvDriver(Driver):
                 "The served sim envelope is seven values in [-1, 1]. The pinned clone does not state those numbers: "
                 "env.py:282-283 only returns robots[0].action_dim, and env.py:74-75 only selects the controller "
                 "through suite.load_controller_config. Robosuite 1.4.0 (requirements.txt:1) is not vendored here. "
-                "Its OSC_POSE configuration sets input_max 1 and input_min -1 (controllers/config/osc_pose.json:2-3), "
+                "Its OSC_POSE configuration sets input_max 1 and input_min -1 (controllers/config/osc_pose.json:3-4), "
                 "and SingleArm.action_limits (robots/single_arm.py:339) uses gripper bounds -1 and 1 at "
                 "single_arm.py:350 concatenated with the controller limits. Those paths are outside the pinned tree "
-                "and are not source citations.",
+                "and are not source citations. The served Limit keeps min -1 and max 1 and does not cite "
+                "env.py:74-75 as upstream_code, because DRV-021 requires the cited line to state the bound.",
             ],
         },
     }
@@ -615,7 +646,6 @@ class VABEnvDriver(Driver):
                                "reset did not return the physics clock to zero without integration")
         self._timing = timing
         self._timing_last_clock = 0.0
-        self._timing_fault = None
 
     def _verify_reset_clock(self) -> None:
         """A sim reset must restore ``sim.data.time`` to zero.  The fake has no physics clock."""
@@ -637,7 +667,7 @@ class VABEnvDriver(Driver):
             self._timing_fault = "reset did not return the physics clock to zero"
             raise DriverFailed("MHS.DEVICE.FAULTED", self._timing_fault)
         self._timing_last_clock = 0.0
-        self._timing_fault = None
+        # The latch stays set until reset_world has validated the observation and response and published them.
 
     def _claim_step_report(self, ticks: int):
         """The command-local physics-tick ledger.  A server dispatch already holds one on the call context."""
@@ -742,30 +772,91 @@ class VABEnvDriver(Driver):
         return value
 
     def _observation_mapping(self, observation) -> dict:
-        """The filtered observation (``env.py:255-275``): mappings named ``images`` and ``proprio``.
+        """The filtered observation (``env.py:275``): exactly ``images`` and ``proprio``, both mappings.
 
-        A list is not stored as ``{"value": ...}`` and is not treated as a committed transition.
+        Proprio may contain only the names ``env.py:266-274`` copies.  Nested values must be finite JSON.
+        This does not publish the result: a caller stores it only after the output digest succeeds.
         """
 
         value = _plain(observation)
-        if isinstance(value, Mapping):
-            images = value.get("images")
-            proprio = value.get("proprio")
-            if isinstance(images, Mapping) and isinstance(proprio, Mapping):
-                return dict(value)
-        raise ValueError("observation must be a mapping with images and proprio mappings")
+        if not isinstance(value, dict) or set(value) != OBSERVATION_KEYS:
+            raise ValueError("observation must be a mapping with exactly the images and proprio keys")
+        images, proprio = value["images"], value["proprio"]
+        if not isinstance(images, dict) or not isinstance(proprio, dict):
+            raise ValueError("observation images and proprio must be mappings")
+        if not set(proprio).issubset(PROPRIO_KEYS):
+            raise ValueError("proprio must contain only the upstream joint, eef and gripper names")
+        candidate = {"images": images, "proprio": proprio}
+        _require_finite_json(candidate, "observation")
+        canonical.digest(candidate)
+        return candidate
 
-    def _commit_control_result(self, observation, reward, done, info) -> dict:
-        """Record one native transition only after its reward, info, observation and output digest validate."""
+    def _candidate_telemetry(self, reward, done, info) -> dict:
+        """Reward, success, completion, language and termination, checked before they are stored."""
 
         reward_value = self._finite_reward(reward)
         if info is not None and not isinstance(info, Mapping):
             raise ValueError("step info must be a mapping")
-        # Validate images and proprio before this result is stored or another control call is dispatched.
+        info_map = dict(info) if info else {}
+        success = bool(info_map.get("success", False))
+        if "completion_rate" not in info_map:
+            completion = 0.0
+        else:
+            completion = self._finite_named(info_map.get("completion_rate"), "completion_rate")
+        if info_map.get("language") is not None:
+            language_value = info_map.get("language")
+        else:
+            language_value = self.native.language_instruction
+        language = language_value if isinstance(language_value, str) else str(language_value)
+        telemetry = {
+            "reward": reward_value,
+            "success": success,
+            "completion_rate": completion,
+            "language": language,
+            "terminated": bool(done),
+        }
+        canonical.digest(telemetry)
+        return telemetry
+
+    def _finite_named(self, value, name: str) -> float:
+        """A finite number.  ``None``, a boolean and a non-numeric value are refused."""
+
+        if isinstance(value, bool):
+            raise ValueError(f"{name} must be a finite number")
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name} must be a finite number") from exc
+        if not math.isfinite(number):
+            raise ValueError(f"{name} must be a finite number")
+        return number
+
+    def _commit_control_result(self, observation, reward, done, info) -> dict:
+        """Publish one transition only after the observation, telemetry and output digest validate.
+
+        The caller has already counted the physics ticks of this call.  A refusal here leaves those
+        ticks in place and leaves the previous observation stored.
+        """
+
         observation_value = self._observation_mapping(observation)
-        self._record_transition(observation_value, reward_value, done, info)
-        output = self._transition(observation_value, reward_value, done)
+        telemetry = self._candidate_telemetry(reward, done, info)
+        state_hash = canonical.digest({"observation": observation_value, "tick": self._tick_value(),
+                                       "success": telemetry["success"]})
+        output = {
+            "observation": observation_value,
+            "reward": telemetry["reward"],
+            "terminated": telemetry["terminated"],
+            "truncated": False,
+            "tick": self._tick_value(),
+            "state_hash": state_hash,
+        }
         canonical.digest(output)
+        self._observation = observation_value
+        self._reward = telemetry["reward"]
+        self._done = telemetry["terminated"]
+        self._success = telemetry["success"]
+        self._language = telemetry["language"]
+        self._completion_rate = telemetry["completion_rate"]
         return output
 
     def _scenario_count(self) -> int:
@@ -922,6 +1013,26 @@ class VABEnvDriver(Driver):
                 # Set before the native call so every later failure is latched even when its text is empty.
                 self._remember_reset_fault()
             observation = self.native.reset(init_index=index)
+            if self.backend == "sim":
+                # Validate before any publish and before the latch is cleared.  A bad observation or a
+                # response that cannot be digested leaves the previous state in place and stepping blocked.
+                candidate = self._observation_mapping(observation)
+                language = self.native.language_instruction
+                language = language if isinstance(language, str) else str(language)
+                response = {"observation": candidate, "seed": index}
+                canonical.digest(response)
+                self._verify_reset_clock()
+                self._observation = candidate
+                self._tick = 0
+                self._episode = self._episode_value() + 1
+                self._init_index = index
+                self._reward = 0.0
+                self._success = False
+                self._completion_rate = 0.0
+                self._done = False
+                self._language = language
+                self._timing_fault = None
+                return response
             self._store_observation(observation)
             self._tick = 0
             self._episode = self._episode_value() + 1
@@ -931,7 +1042,6 @@ class VABEnvDriver(Driver):
             self._completion_rate = 0.0
             self._done = False
             self._language = str(self.native.language_instruction)
-            self._verify_reset_clock()
         except IndexError as exc:
             if reset_started:
                 self._remember_reset_fault()

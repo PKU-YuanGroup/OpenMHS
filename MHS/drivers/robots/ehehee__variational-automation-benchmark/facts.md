@@ -82,17 +82,19 @@ the reset class declares; it stays non-long-running so a slow step returns its f
 receipt the conformance client does not poll. The fake step is instant, compiles nothing, and keeps the catalogue
 class's 5000 ms bound.
 
-On the sim endpoint `action.values` is a fixed seven-element array: six normalized OSC_POSE pose deltas followed by
-the gripper command. `env.py:282-283` only returns `robots[0].action_dim` and does not state 7; `README.md:46` sizes
-every action with `env.action_dim`. The per-element limit is -1 to 1. `env.py:74-75` only selects the controller
-through `suite.load_controller_config`; the YAML selects `OSC_POSE` (`TASK_YAML:4`). The pinned clone does not state
--1 or 1. Those numbers are in robosuite 1.4.0, which `requirements.txt:1` pins and the clone does not vendor:
-`controllers/config/osc_pose.json:2-3` sets `input_max` 1 and `input_min` -1, and `SingleArm.action_limits`
-(`robots/single_arm.py:339`) uses gripper bounds -1 and 1 at `single_arm.py:350` concatenated with the controller
-limits. Those robosuite paths are not source citations. A wrong-length array is an invalid input and an
-out-of-envelope value is `MHS.SAFETY.ENVELOPE_VIOLATION`, both before `VABEnv.step`. The fake binding publishes
-neither the length nor the envelope: a short vector is padded with zeros and an out-of-range value is passed through,
-which is the contract `fake.py` implements.
+On the sim endpoint `action.values` is a fixed seven-element array: OSC_POSE position deltas x, y and z, three
+axis-angle orientation components, then the gripper command. `env.py:282-283` only returns `robots[0].action_dim`
+and does not state 7; `README.md:46` sizes every action with `env.action_dim`. The per-element limit is -1 to 1.
+`env.py:74-75` only selects the controller through `suite.load_controller_config`; the YAML selects `OSC_POSE`
+(`TASK_YAML:4`). The pinned clone does not state -1 or 1. Those numbers are in robosuite 1.4.0, which
+`requirements.txt:1` pins and the clone does not vendor: `controllers/config/osc_pose.json:3-4` sets `input_max` 1
+and `input_min` -1, and `SingleArm.action_limits` (`robots/single_arm.py:339`) uses gripper bounds -1 and 1 at
+`single_arm.py:350` concatenated with the controller limits. Those robosuite paths are not source citations. The
+served Limit keeps min -1 and max 1 and does not cite `env.py:74-75` as `upstream_code`, because DRV-021 requires
+the cited line to state the bound. A wrong-length array is an invalid input and an out-of-envelope value is
+`MHS.SAFETY.ENVELOPE_VIOLATION`, both before `VABEnv.step`. The fake binding publishes neither the length nor the
+envelope: a short vector is padded with zeros and an out-of-range value is passed through, which is the contract
+`fake.py` implements.
 
 The number of initial states is per-task: `README.md:13-19` shows 50 seeds for the single-arm suites and `README.md:20`
 shows 5 for the crate task; the fake has 50 placeholder indices, and the real environment raises `IndexError` outside
@@ -144,11 +146,12 @@ pinned `/src` tree read-only; the factory derives the checkout from `libero.__fi
 The YAML selects OSC_POSE at `TASK_YAML:4-7`, and `README.md:46` sizes actions with `env.action_dim`. The pinned
 clone does not state the width 7 or the range [-1, 1]: `env.py:282-283` only returns `robots[0].action_dim`, and
 `env.py:74-75` only selects the controller. Robosuite 1.4.0 (`requirements.txt:1`) is not vendored. Its OSC_POSE
-configuration sets `input_max` 1 and `input_min` -1 (`controllers/config/osc_pose.json:2-3`), and
+configuration sets `input_max` 1 and `input_min` -1 (`controllers/config/osc_pose.json:3-4`), and
 `SingleArm.action_limits` (`robots/single_arm.py:339`) uses gripper bounds -1 and 1 at `single_arm.py:350`
 concatenated with the controller limits. Those paths are outside the pinned tree and are not source citations. The
-sim binding still declares seven values in [-1, 1]. The fake schema does not. The real observation's numpy arrays
-are converted to JSON lists without changing their values.
+served Limit keeps that envelope and does not cite `env.py:74-75` as `upstream_code`. The fake schema does not
+publish the length or the envelope. The real observation's numpy arrays are converted to JSON lists without
+changing their values.
 
 The original gate on 2026-10-30 was fake-only. The notes through 2026-11-28 still described the simulator as unrun.
 The first simulator run was the orchestrator measurement on 2026-11-28 (linux/arm64, loaded machine): reset 1.4-1.6 s,
@@ -156,18 +159,20 @@ the first step 5.2 s, later steps 1.4-1.7 s. An independent review on 2026-11-29
 and grok-4.7 applied that first correction round. The confirmation review of 2026-11-29 then held the package for the
 earlier section's package defects: a malformed native result was still followed by another control call, a failed
 reset left stepping enabled, and the conformance fixture's tick counts were not multiples of 25. It did not hold the
-package for OpenMHS issue 30. grok-4.7 applied that second correction round. The present `sim.lock.json` is the record
-of the simulator run made after those corrections. On 2026-11-29 the public launcher `mhs sim serve` passed the sim
-gate, and reset and stepping completed. Optional SAFE-028 failed because the e-stop latched in software only and
-nothing reached the device. Q1 of OpenMHS issue 30, the level of a model without contact resolution, is inapplicable
-to this served contact-resolving model (`cream_cheese.xml:10` collision box, `libero_floor_base_style.xml:29` floor
-plane), so the sim level stays F1 with the contact and actuator validation gap. Q2, `timestep_ms` when a tick is a
-control call, is inapplicable to the served physics-tick accounting, so `timestep_ms` stays the 2 ms physics timestep
-and the 50 ms control period stays in the gaps. grok-4.7 applied this third round on 2026-11-29.
+package for OpenMHS issue 30. grok-4.7 applied that second correction round. The present `sim.lock.json` is the
+build-gate record of the simulator run made after those corrections. The live launcher checks are the 2026-11-29
+21:49-21:51 PST rerun: reset and stepping completed, optional SAFE-028 failed, and the software latch worked. A
+confirmation of that round then held the package because a rejected sim step can publish invalid state and a failed
+sim reset can still permit stepping. Q1 of OpenMHS issue 30, the level of a model without contact resolution, is
+inapplicable to this served contact-resolving model (`cream_cheese.xml:10` collision box,
+`libero_floor_base_style.xml:29` floor plane), so the sim level stays F1 with the contact and actuator validation
+gap. Q2, `timestep_ms` when a tick is a control call, is inapplicable to the served physics-tick accounting, so
+`timestep_ms` stays the 2 ms physics timestep and the 50 ms control period stays in the gaps. grok-4.7 applied
+this third round on 2026-11-29.
 
 The package is model-authored and unreviewed (`driver.lock.json` `reviewed_by` is null). No hardware was attached.
-The fake backend is what this worktree checks. The simulator run above is the orchestrator's public-launcher record
-in `sim.lock.json`; this third-round edit did not re-run robosuite or MuJoCo. The first-step numba compile and the
-30000 ms budget are described above.
+The fake backend is what this worktree checks. `sim.lock.json` is the build gate; the 21:49-21:51 PST rerun is the
+live launcher record. This third-round edit did not re-run robosuite or MuJoCo. The first-step numba compile and
+the 30000 ms budget are described above.
 
 Tags: simulation, robosuite, mujoco, manipulation, robot, benchmark, reinforcement-learning
