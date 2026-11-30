@@ -13,14 +13,18 @@ bound: the only bound is the action space, which the bridge derives from the env
 and the spaces, while the registered entry point ``VizdoomScenarioEnv`` only resolves the scenario config path and
 inherits that class.
 
-The gate cannot import ViZDoom (it needs the compiled engine extension and gymnasium), so the ``fake`` backend is
-the package's own analytic stand-in (fake.py).  A backend name that ``backends`` does not list (``sim``) is served
-by ``gymnasium.make(env_id)`` (``GymnasiumDriver.open_native``); that path needs the upstream package installed and
-was not run here.
+The ``fake`` backend is the package's own analytic stand-in (fake.py).  A backend name that ``backends`` does not
+list (``sim``) is served by ``gymnasium.make(env_id)`` (``GymnasiumDriver.open_native``); ``env_module`` names the
+module whose import performs the registration, because the id exists only after ``vizdoom.gymnasium_wrapper`` is
+imported.  The installed extension hides the Doom window by default, so the sim backend needs no X display.  This
+session did not run the sim path; the build dependency of the real extension is declared in
+``work/sim-fix/robots__farama-foundation__vizdoom/apt.txt``.
 
-The ``fidelity`` attribute is the complete contract of the model as deployed (spec 05-fidelity FID-002).  Every
-fact cites a line of the clone at the pinned commit 26a9958970a3b1069325cf9e00c4119a69664128.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+The class-level ``fidelity`` attribute describes the fake (F0).  ``fidelity_by_backend["sim"]`` is the contract of
+the real ViZDoom environment (F1), so the sim endpoint does not publish the fake's contract (spec 05-fidelity
+FID-002).  Every fact cites a line of the clone at the pinned commit
+26a9958970a3b1069325cf9e00c4119a69664128.  This package is model-authored and unreviewed: the sim backend is
+configured here but the orchestrator's ``--backend sim`` run is the only evidence for it.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -36,6 +40,9 @@ class VizdoomBasic(GymnasiumDriver):
     device_id = "vizdoom-basic"
     device_kind = "world.sim"
     env_id = "VizdoomBasic-v1"
+    #: The id is created by the module-level ``register`` call, so the bridge must import this module before
+    #: ``gymnasium.make`` (gymnasium_wrapper/__init__.py:30-34).
+    env_module = "vizdoom.gymnasium_wrapper"
     native = "vizdoom.gymnasium_wrapper.base_gymnasium_env:VizdoomEnv"
     backends = {"fake": ".fake:FakeVizdoomBasicEnv"}
     display_name = "ViZDoom Basic (Gymnasium)"
@@ -46,6 +53,10 @@ class VizdoomBasic(GymnasiumDriver):
              ref="gymnasium_wrapper/gymnasium_env_defns.py:32"),
         Fact("VizdoomBasic-v1 is registered with scenario_config_file basic.cfg and max_buttons_pressed 1",
              source="upstream_code", ref=f"{REGISTRY}:30-33"),
+        Fact("The registration runs at module import, so gymnasium.make finds VizdoomBasic-v1 only after "
+             "vizdoom.gymnasium_wrapper is imported", source="upstream_code", ref=f"{REGISTRY}:30-34"),
+        Fact("The wrapper hides the Doom window by default with set_window_visible(False) unless window_visible "
+             "is passed", source="upstream_code", ref=f"{BASE}:150-153"),
         Fact("The basic scenario declares three binary buttons: MOVE_LEFT, MOVE_RIGHT and ATTACK",
              source="upstream_code", ref=f"{SCENARIO}:30-35"),
         Fact("With max_buttons_pressed above zero the binary action space is Discrete(len(button_map)), where "
@@ -76,6 +87,13 @@ class VizdoomBasic(GymnasiumDriver):
              ref=f"{SCENARIO}:23-24"),
         Fact("A reset seeds DoomGame with an unsigned 32-bit integer drawn from Gymnasium's generator",
              source="upstream_code", ref=f"{BASE}:280-284"),
+        Fact("The upstream seed test resets two environments with seed 1993 and compares their observations and "
+             "rewards over ten sampled actions", source="upstream_code",
+             ref="tests/test_gymnasium_wrapper.py:405-418"),
+        Fact("The Doom loop is not asynchronous (runDoomAsync defaults to false), so time advances only when a "
+             "command steps the game", source="upstream_code", ref="src/lib/ViZDoomController.cpp:138"),
+        Fact("The binding exposes Doom state only as file-level save/load, not as a JSON snapshot pair",
+             source="upstream_code", ref="src/lib_python/ViZDoomPythonModule.cpp:661-662"),
         Fact("The default ViZDoom tic rate is 35 tics per second and the default frame time is 1/35 s",
              source="upstream_code", ref=f"{CONSTS}:34-37"),
         Fact("The default frame_skip is 1, so one step advances one frame", source="upstream_code",
@@ -115,4 +133,46 @@ class VizdoomBasic(GymnasiumDriver):
             "the fake was never compared with upstream ViZDoom: the compiled engine extension and gymnasium were "
             "not importable where the gate ran, and the sim backend (gymnasium.make) was not run",
         ],
+    }
+    #: The real simulator's contract, selected only when the bridge opens ``VizdoomBasic-v1`` itself.  The class
+    #: ``fidelity`` above stays the fake's contract; this entry overrides it for ``--backend sim``.  ViZDoom runs
+    #: the actual Doom game, so it is F1 (rigid-body/contact game simulation, no validated actuator model), it
+    #: advances one 1/35 s tic per default step, and a reset seeds the engine from Gymnasium's generator.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "vizdoom 1.3.1 Doom engine through VizdoomBasic-v1 (CMakeLists.txt:6; "
+                      "gymnasium_wrapper/__init__.py:30-34)",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "reset draws an unsigned 32-bit seed from Gymnasium's generator and calls DoomGame.set_seed "
+                         "before init/new_episode (gymnasium_wrapper/base_gymnasium_env.py:279-292); the upstream "
+                         "seed test resets two environments with seed 1993 and compares their observations and "
+                         "rewards over ten sampled actions (tests/test_gymnasium_wrapper.py:405-418).  Doom's game "
+                         "simulation then repeats for that seed, but its internal RNG and floating-point contact "
+                         "responses are not bit-validated across machines",
+            },
+            "timestep_ms": TIMESTEP_MS,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "the engine is Doom's own game simulation (CMakeLists.txt:6), not a robot physics engine: contacts, "
+                "hitscan damage, monster AI and weapon effects are the game's approximations, and the engine's "
+                "dynamic objects have no actuator or sensor noise model validated against a physical device "
+                "(F1, not F2/F3)",
+                "one step advances frame_skip tics (gymnasium_wrapper/base_gymnasium_env.py:232) of the 35 tics/s "
+                "clock (include/ViZDoomConsts.h:34-37); the wrapper's frame_skip default is 1 "
+                "(gymnasium_wrapper/base_gymnasium_env.py:67), so timestep_ms is one tic",
+                "the engine is not wall-clock paced: the Doom loop runs in lockstep (runDoomAsync defaults to "
+                "false, src/lib/ViZDoomController.cpp:138) and each step returns after make_action "
+                "(gymnasium_wrapper/base_gymnasium_env.py:232), so realtime_factor is 0",
+                "no snapshot/restore: the Gymnasium wrapper exposes no get_state/set_state pair, and the engine's "
+                "file-level save/load (src/lib_python/ViZDoomPythonModule.cpp:661-662) is not used by the driver",
+                "on a terminal step the game has no state and the wrapper publishes zero arrays instead of the last "
+                "frame (gymnasium_wrapper/base_gymnasium_env.py:316-324)",
+            ],
+        },
     }
