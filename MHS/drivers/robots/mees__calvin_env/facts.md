@@ -31,6 +31,7 @@ Every fact cites its source at commit `797142c588c21e76717268b7b430958dbd13bf48`
 | The play_table_env configuration keeps use_egl true and show_gui false | upstream_code | conf/env/play_table_env.yaml:7-11 |
 | Robot.get_observation returns the tcp position, the tcp orientation, the gripper opening width, the seven arm joint states and the gripper action | upstream_code | calvin_env/robot/robot.py:181-212 |
 | Robot.apply_action accepts the dict types joint_rel, joint_abs, cartesian_rel and cartesian_abs, plus a raw relative action array | upstream_code | calvin_env/robot/robot.py:245-291 |
+| A sequence of length 7 is a relative cartesian action passed to relative_to_absolute | upstream_code | calvin_env/robot/robot.py:281-283 |
 | The relative action scales default to max_rel_pos 0.02 and max_rel_orn 0.05 | upstream_code | calvin_env/robot/robot.py:33-34 |
 | relative_to_absolute multiplies the relative position by max_rel_pos and the relative orientation by max_rel_orn | upstream_code | calvin_env/robot/robot.py:228-237 |
 | The gripper action must be -1 or 1 | upstream_code | calvin_env/robot/robot.py:293-295 |
@@ -42,9 +43,13 @@ Every fact cites its source at commit `797142c588c21e76717268b7b430958dbd13bf48`
 | PlayTableScene.get_obs concatenates door, button, switch, light and movable-object states | upstream_code | calvin_env/scene/play_table_scene.py:152-160 |
 | get_env loads the dataset's merged Hydra configuration and instantiates the environment | upstream_code | calvin_env/envs/play_table_env.py:267-286 |
 
-Limits: the driver declares none. `cap.world.step.v1` derives `ticks` (1 to 10000) and the open `action` object from the
-bridge, and `cap.world.seed.v1` derives a non-negative seed; the environment itself defines no action space or
-observation space. The device is simulated (R0), so no limit is `operator_required`.
+Limits: `cap.world.step.v1` serves `action.values`, a length-7 relative sequence (position xyz, orientation xyz,
+gripper). The class defines no action space. Both backends carry that sequence with no finite box bounds, because
+`relative_to_absolute` scales the first six components and does not clip them (`calvin_env/robot/robot.py:228-237`).
+The gripper element `action.values[6]` is limited to -1 or 1 (`calvin_env/robot/robot.py:295`). A continuous
+interval would accept 0, which that assertion rejects, and would reject a pose delta the environment accepts.
+`ticks` stays the bridge range 1 to 10000. `cap.world.seed.v1` derives a non-negative seed. The device is simulated
+(R0), so no limit is `operator_required` and there is no `site-limits.example.json`.
 
 Reset: the upstream `reset(robot_obs, scene_obs)` takes initial observations, not a seed or options. The bridge's
 legacy path can apply a seed through `seed()`; the package advertises only that reset input and refuses anything else
@@ -65,7 +70,9 @@ dynamics and contacts), determinism `seeded` with seed control `parameter` (`pla
 state the unvalidated contact/actuator model (F1), the 8-tick control period, that `no_cameras` leaves `rgb_obs` and
 `depth_obs` empty (`conf/config_data_collection.yaml:12`, `play_table_env.py:181-189`), no wall-clock pacing, that the
 legacy reset cannot take the recorded initial observations (`play_table_env.py:170-174`), no `get_state`/`set_state`
-pair (`:245-264`), and that the environment defines no action or observation space.
+pair (`:245-264`), and that the class defines no action or observation space. The served action is the length-7
+relative sequence (`calvin_env/robot/robot.py:281-283`); the factory assigns that space on the constructed instance.
+The first six components have no finite limit (`:228-237`). The gripper must be -1 or 1 (`:295`).
 
 Sim backend: no gym id exists (`calvin_env/__init__.py:1-10`), so `backends["sim"]` is `make_sim_env`. `pip install .`
 installs only `find_packages()` and no `package_data` (`setup.py:40-42`), so the factory takes the configuration and

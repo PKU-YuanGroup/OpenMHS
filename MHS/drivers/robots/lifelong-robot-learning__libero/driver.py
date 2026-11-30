@@ -7,7 +7,8 @@ The upstream is a robosuite/MuJoCo manipulation benchmark, not a hardware SDK.  
 20 means 50 ms of control time).  ``cap.world.reset.v1`` takes an optional ``seed``, calls ``env.seed(seed)`` and then
 ``env.reset()``.  The world resource publishes the low-dimensional observation the clone uses in
 ``get_robot_state_vector`` plus the reward, terminal flags, tick, episode and seed.  The device is simulated (R0): there
-is no hardware backend, no e-stop path to a machine and no operator-required limit.
+is no hardware backend and no e-stop path to a machine.  Each of the seven action elements is limited to -1..1,
+the range ``scripts/get_dataset_info.py:151-153`` requires of a demonstration action.
 
 DEVIATION FROM THE CARD: the card names the ``MujocoDriver`` helper, but this upstream interface is the environment
 object, not a bare MJCF file.  A ``MujocoDriver`` would load a model path and its fake would have to expose the
@@ -38,7 +39,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from mhs import canonical
-from mhs.driver import Driver, DriverFailed, Fact, Field, action, read
+from mhs.driver import Driver, DriverFailed, Fact, Field, Limit, action, read
 
 ENV = "libero/libero/envs/env_wrapper.py"
 BDDL = "libero/libero/envs/bddl_base_domain.py"
@@ -50,6 +51,9 @@ REQUIREMENTS = "requirements.txt"
 #: The low-dimensional observation members of the robosuite observation dict (bddl_base_domain.py:828).
 OBS_KEYS = ("robot0_eef_pos", "robot0_eef_quat", "robot0_gripper_qpos")
 ACTION_LENGTH = 7
+#: The dataset helper raises when any action element is outside this range (scripts/get_dataset_info.py:151-153).
+ACTION_LIMIT = Limit(min=-1.0, max=1.0, unit="1", source="upstream_code",
+                     ref="scripts/get_dataset_info.py:151-153")
 #: The tree root of the gate's editable install: the run mounts the pinned export at /src (editable.txt).
 SOURCE_ROOT = Path("/src")
 #: The pinned checkout as it sits in the OpenMHS tree (only used when no /src mount is present).
@@ -146,6 +150,8 @@ class LiberoOffScreen(Driver):
              ref=f"{ENV}:118-120"),
         Fact("ControlEnv.close closes the robosuite environment", source="upstream_code", ref=f"{ENV}:147-149"),
         Fact("ControlEnv defaults to the OSC_POSE controller", source="upstream_code", ref=f"{ENV}:17"),
+        Fact("The dataset helper raises when any demonstration action element is outside [-1, 1]",
+             source="upstream_code", ref="scripts/get_dataset_info.py:151-153"),
         Fact("ControlEnv defaults control_freq to 20 control steps per second, so one control step lasts 50 ms",
              source="upstream_code", ref=f"{ENV}:27"),
         Fact("ControlEnv defaults horizon to 1000", source="upstream_code", ref=f"{ENV}:28"),
@@ -388,15 +394,16 @@ class LiberoOffScreen(Driver):
 
     @action(cap="cap.world.step.v1", action_name="step",
             description="Advance the environment by a bounded number of control steps with one seven-element "
-                        "OSC_POSE action",
+                        "OSC_POSE action; each element is limited to -1..1",
             input={
                 "ticks": Field("integer", unit="1",
                                description="Control steps to advance; the action is applied at every step"),
                 "action": Field("object", description="The OSC_POSE action applied at every step",
                                 properties={"values": Field(
                                     "array", items=Field("number", unit="1"), length=ACTION_LENGTH,
-                                    description="Seven numbers: end-effector delta x, y, z, rotation x, y, z and "
-                                                "gripper command")}),
+                                    limit=ACTION_LIMIT,
+                                    description="Seven normalized OSC_POSE numbers in [-1, 1]: end-effector "
+                                                "delta x, y, z, rotation x, y, z and the gripper command")}),
             })
     def step_world(self, action, ticks=1):
         values = _action_values(action)

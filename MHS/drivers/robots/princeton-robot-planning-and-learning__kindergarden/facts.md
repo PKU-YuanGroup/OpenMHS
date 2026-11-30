@@ -41,8 +41,10 @@ Limits: the driver declares none of its own. The physical bounds are the model's
 which the MuJoCo bridge derives from the model file: the seven arm motors are `-200..200` or `-100..100`
 (`tidybot.xml:290-296`) and the gripper general actuator is `0..255` (`tidybot.xml:298-299`). The three base position
 actuators state no control range (`tidybot.xml:286-288`), so those three `action.ctrl` elements are
-`operator_required`: a deployment must bound them in `site-limits.json` before a step can set them. `ticks` is bounded
-by the bridge's `max_ticks` (10000 by default). The device is simulated (R0); the three base controls are
+`operator_required`: a step that sets them is refused until an operator overlay bounds them. `site-limits.example.json`
+supplies example bounds only (`-1..1` on each of `action.ctrl[0]`, `action.ctrl[1]` and `action.ctrl[2]`); those
+numbers are not a range the model states, and a deployment replaces the file with its own `site-limits.json`. `ticks`
+is bounded by the bridge's `max_ticks` (10000 by default). The device is simulated (R0); the three base controls are
 `operator_required` because the model states no control range, not because of a hardware-risk rule.
 
 Fidelity contract (`driver.py`): the class-level `fidelity` describes the **fake** backend and says F0, because the fake
@@ -52,8 +54,9 @@ initial state), timestep 2.0 ms, realtime factor 0, clock `lockstep`, reset `ful
 bridge's integration state. The model states no `<option timestep>`, so 2.0 ms is MuJoCo's library default; the upstream
 dynamic3d environment writes 0.0005 s when it composes a scene (`mujoco_utils.py:27,774-781`), and the gap list says the
 task step is 0.0005 s while this driver loads the raw model. The sim gaps also say that the task scene and its objects,
-rewards, goals, observations and episode limits are not served, that the three base controls are `operator_required`,
-that no rendering or sensor is served, that the engine release is the package's resolved `mujoco`, and that nothing was
+rewards, goals, observations and episode limits are not served, that the three base controls are `operator_required`
+and the package example overlay is not a model range, that no rendering or sensor is served, that the engine release
+is the package's resolved `mujoco`, and that nothing was
 compared with a real TidyBot or hardware. The fake gaps say the fake is a placeholder with no equations of motion,
 contacts, constraints or actuator dynamics, does not resolve meshes or render, uses the 2.0 ms library default, and was
 never the engine.

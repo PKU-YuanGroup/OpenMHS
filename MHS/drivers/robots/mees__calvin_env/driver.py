@@ -2,13 +2,15 @@
 
 ``PlayTableSimEnv`` is a legacy Gym environment: ``reset(robot_obs, scene_obs)`` returns one observation and
 ``step(action)`` returns the four-value ``(obs, reward, done, info)`` tuple, with ``reward`` always 0 and ``done``
-always False (play_table_env.py:170-174 and :222-243).  The environment defines no ``action_space`` or
-``observation_space``; an action is a dict such as ``{"type": "cartesian_rel", "action": [x, y, z, rx, ry, rz, gripper]}``
-or one of the other three dict types of ``Robot.apply_action`` (robot.py:245-295).  A GymnasiumDriver is configuration
-only, so this package narrows the reset contract to the seed the legacy ``seed()`` method supports, leaves the step
-``action`` as the open object of ``cap.world.step.v1`` and passes the action through unchanged.
+always False (play_table_env.py:170-174 and :222-243).  The class defines no ``action_space``.  A sequence of length
+7 is the relative cartesian command ``Robot.apply_action`` already runs through ``relative_to_absolute``
+(robot.py:281-283): three position deltas, three orientation deltas, then the gripper.  Those six deltas are scaled
+and not clipped (robot.py:228-237), so the served space has no finite low or high.  The gripper must be exactly -1
+or 1 (robot.py:295); that membership is the step limit.  The same space is what the dataset replay script steps
+(``data["rel_actions"]``, reset_env_rendered_episode.py:58).  A GymnasiumDriver is configuration only, so this
+package narrows the reset contract to the seed the legacy ``seed()`` method supports and does not add methods.
 
-The device is a simulator (R0): there is no hardware backend, no physical stop and no operator-required bound.  The
+The device is a simulator (R0): there is no hardware backend and no physical stop.  The
 ``fake`` backend is the package's own pure Python kinematic stand-in for the class named by ``native`` (F0); the
 ``sim`` backend builds the real upstream environment.  calvin_env registers no gym/gymnasium id: its package
 ``__init__`` holds metadata only (``calvin_env/__init__.py:1-10``), so ``env_id`` is None and the class declares a
@@ -23,8 +25,8 @@ configuration's ``true`` (``conf/env/play_table_env.yaml:11``).  The constructor
 (``calvin_env/utils/utils.py:113-119``); a wheel or editable tree installed from a ``git archive`` has no
 repository above it, so that lookup raises after the world, robot and cameras are built.  The factory calls the
 upstream constructor on the object and catches only that missing-repository exception; it creates no repository,
-changes no ``sys.path`` or ``sys.modules``, copies nothing and patches nothing.  The simulation itself is the real
-pybullet model.
+changes no ``sys.path`` or ``sys.modules`` and copies nothing.  It then sets ``action_space`` on that instance to
+the length-7 relative sequence the step method already accepts.  The simulation itself is the real pybullet model.
 
 ``fidelity`` describes the fake (kinematic, F0).  ``fidelity_by_backend["sim"]`` describes the real PyBullet model
 (F1), so the sim endpoint does not publish the fake's contract (spec 05-fidelity FID-002).  Every fact cites a line of
@@ -36,7 +38,9 @@ environment; no hardware or upstream run is claimed by this session.
 import os
 from pathlib import Path
 
-from mhs.driver import Fact, GymnasiumDriver
+from mhs.driver import Action, Fact, GymnasiumDriver, Limit
+
+from .fake import relative_action_space
 
 ENV = "calvin_env/envs/play_table_env.py"
 ROBOT = "calvin_env/robot/robot.py"
@@ -131,8 +135,12 @@ def make_sim_env(**_options):
     ``git.Repo(search_parent_directories=True)`` (``utils.py:113-119``); the installed tree is built from a
     ``git archive`` and has no repository above it, so that provenance lookup raises after the world, robot and
     cameras are built.  The object is held and its own ``__init__`` is called, so only that missing-repository
-    exception is caught; no repository, copy, alias, ``sys.path``/``sys.modules`` entry or patched attribute is
-    created.  The physics, rendering, observations and rewards are the upstream ones.
+    exception is caught; no repository, copy, alias or ``sys.path``/``sys.modules`` entry is created.  After
+    construction the factory assigns ``action_space`` to the length-7 relative sequence
+    ``apply_action`` already accepts (robot.py:281-283), the same object the fake publishes, so the bridge can
+    describe that input.  The space has no finite bounds.  It does not wrap the instance, replace ``step`` or
+    ``reset``, or change what a legal action means.  The physics, rendering, observations and rewards are the
+    upstream ones.
     """
     import git
     import hydra
@@ -156,6 +164,7 @@ def make_sim_env(**_options):
         # The only such lookup is the constructor's last statement; the robot, scene and cameras are already built.
         if getattr(env, "robot", None) is None or getattr(env, "scene", None) is None:
             raise
+    env.action_space = relative_action_space()
     return env
 
 
@@ -170,6 +179,16 @@ class CalvinPlayTable(GymnasiumDriver):
     #: only an all-string mapping, and driver.lock.json is not this round's to change).
     backends = {"fake": ".fake:FakePlayTableSimEnv", "sim": make_sim_env}
     env_id = None  # no gym/gymnasium id is registered in the clone (calvin_env/__init__.py:1-10)
+    #: The class defines no action space.  The bridge therefore publishes whatever space the backend instance
+    #: carries.  Both backends carry the length-7 relative sequence (robot.py:281-283) with no finite box bounds,
+    #: because the first six components are scaled and not clipped (robot.py:228-237).  The gripper element is
+    #: exactly -1 or 1 (robot.py:295).  A continuous interval would accept 0, which that assertion rejects, and
+    #: would reject a pose delta the environment accepts.  name stays "step", the family's reference name.
+    actions = {
+        "cap.world.step.v1": Action(name="step", limits={
+            "action.values[6]": Limit(allowed=(-1, 1), source="upstream_code", ref=f"{ROBOT}:295"),
+        }),
+    }
     display_name = "CALVIN PlayTableSimEnv (PyBullet table-top environment)"
     vendor, model = "Mees", "CALVIN PlayTableSimEnv"
     tags = ["calvin", "simulation", "pybullet", "gym", "manipulation", "reinforcement-learning", "world"]
@@ -225,6 +244,8 @@ class CalvinPlayTable(GymnasiumDriver):
              "seven arm joint states and the gripper action", source="upstream_code", ref=f"{ROBOT}:181-212"),
         Fact("Robot.apply_action accepts the dict types joint_rel, joint_abs, cartesian_rel and cartesian_abs, plus "
              "a raw relative action array", source="upstream_code", ref=f"{ROBOT}:245-291"),
+        Fact("A sequence of length 7 is a relative cartesian action passed to relative_to_absolute",
+             source="upstream_code", ref=f"{ROBOT}:281-283"),
         Fact("The relative action scales default to max_rel_pos 0.02 and max_rel_orn 0.05", source="upstream_code",
              ref=f"{ROBOT}:33-34"),
         Fact("relative_to_absolute multiplies the relative position by max_rel_pos and the relative orientation by "
@@ -329,9 +350,11 @@ class CalvinPlayTable(GymnasiumDriver):
                 "state instead of reproducing a recorded one",
                 "no snapshot/restore: there is no get_state/set_state pair; serialize()/reset_from_storage() are "
                 "file-level (play_table_env.py:245-264)",
-                "the environment defines no action_space or observation_space; the step action is the open "
-                "cap.world.step.v1 object passed to Robot.apply_action (play_table_env.py:222, robot.py:245-295), and "
-                "observations are served as an open object",
+                "PlayTableSimEnv defines no action_space or observation_space. The served action is the length-7 "
+                "relative sequence apply_action already accepts (robot.py:281-283); the factory assigns that space "
+                "on the constructed instance and does not wrap step or reset. The first six components are scaled "
+                "and not clipped (robot.py:228-237), so they have no finite limit. The gripper must be -1 or 1 "
+                "(robot.py:295). Observations stay an open object",
                 "the constructor's final provenance log is skipped: get_git_commit_hash opens git.Repo on the "
                 "installed package (play_table_env.py:72, utils.py:113-119), and a wheel installed from a git "
                 "archive has no repository above it, so the factory catches only that missing-repository exception "

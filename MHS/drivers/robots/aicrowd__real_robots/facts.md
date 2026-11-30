@@ -44,19 +44,22 @@ bridge from the environment's own action space: `action.joint_command` is the 9-
 `driver.py` `fidelity = {...}` describes the **fake**: engine `pybullet:REALRobot2020`, level F0 (the fake is
 kinematic: it has no rigid-body dynamics or contacts), determinism `seeded` with `seed_control` `parameter`,
 timestep 5 ms (`env.py:202-204` states 0.005 s), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
-and restore. The gaps say that the fake is not the PyBullet simulation, that the arrays are a 24x32 stand-in for
-the device's 240x320x3 / 240x320 arrays (`robot.py:30-31,86-95`), that only the fake honours a reset seed (the
-upstream `reset()` at `env.py:206` takes none), that `goal_mask`/`goal_positions` are zero arrays where the
-upstream extended observation has None until a goal is set (`env.py:97-98,307-309`), that the simulation is not
-wall-clock paced, that snapshots are absent, and that nothing was validated against a device.
+and restore. The gaps say that the fake is a kinematic stand-in, that retina and goal are 24x32x3 and that depth,
+mask and goal_mask are 24x32x4 uint8 byte frames for the device's 240x320 images (`robot.py:30-31,86-95`). Each
+byte frame holds four little-endian bytes per sample (float32 for depth, int32 for the masks), and the fake's
+samples are synthetic zeros. Only the fake honours a reset seed (the upstream `reset()` at `env.py:206` takes
+none). `goal_mask` and `goal_positions` are zero arrays where the upstream extended observation has None until a
+goal is set (`env.py:97-98,307-309`). The simulation is lockstep with `realtime_factor` 0, snapshots are absent,
+and nothing was validated against a device.
 
-`fidelity_by_backend["sim"]` describes the **real registered environment** that `gym.make` builds: engine
-`pybullet:REALRobot2020`, level F1 (rigid-body dynamics and contacts), determinism `none` (the upstream reset has
-no seed at `env.py:206` and the bridge seed only reaches inherited bookkeeping), timestep 5 ms and frame_skip 1
-(`env.py:202-204`), `realtime_factor` 0, clock `lockstep`, reset `full` (the reset calls `resetSimulation` and
-reloads the URDFs, `env.py:206-219`, `robot.py:120-123,165-179`), no snapshot/restore, and gaps for unvalidated
-contacts/actuators, the synthetic camera (`env.py:553-567`), the None goal mask and positions, and the absence of
-any comparison with a device or the fake.
+`fidelity_by_backend["sim"]` describes the **real registered environment** that `open_sim` builds with
+`gym.make`: engine `pybullet:REALRobot2020`, level F1 (rigid-body dynamics and contacts), determinism `none`
+(the upstream reset has no seed at `env.py:206` and the bridge seed only reaches inherited bookkeeping), timestep
+5 ms and frame_skip 1 (`env.py:202-204`), `realtime_factor` 0, clock `lockstep`, reset `full` (the reset calls
+`resetSimulation` and reloads the URDFs, `env.py:206-219`, `robot.py:120-123,165-179`), no snapshot/restore, and
+gaps for unvalidated contacts/actuators, the synthetic camera (`env.py:553-567`), the byte-frame publication of
+depth and the masks, the None goal mask and positions, and the absence of any comparison with a device or the
+fake.
 
 ## Safety
 
@@ -66,10 +69,12 @@ and no hardware was attached.
 
 ## Mock path
 
-The card's preferred mock is `upstream-sim`; the fake path stays `backends = {"fake": ".fake:FakeREALRobotEnv"}`.
-The fake implements only `reset` and `step`, the two public methods of `REALRobotEnv` (gate G7), plus private
-helpers. The sim backend is the `GymnasiumDriver` path: `env_module = "real_robots"` imports the registration
-(`__init__.py:11-28`) and the bridge then calls `gym.make('REALRobot2020-R1J3-v0')` with the registration kwargs;
-the work/ pins install gym 0.23.1, PyBullet 3.2.7 and OpenCV. This package does not claim that path was run here.
+The card's preferred mock is `upstream-sim`. The fake path stays `.fake:FakeREALRobotEnv`. The fake implements
+only `reset` and `step`, the two public methods of `REALRobotEnv` (gate G7), plus private helpers. The sim
+backend is the callable `open_sim` in `sim.py` (gate G2 compares backends only when every entry is a string, so
+`driver.lock.json` keeps the fake entry). `open_sim` imports `real_robots` (`__init__.py:11-28`), calls
+`gym.make('REALRobot2020-R1J3-v0')` with the registration kwargs, and re-publishes depth and the segmentation
+masks as uint8 frames of their little-endian sample bytes. The work/ pins install gym 0.23.1, PyBullet 3.2.7
+and OpenCV. This package does not claim that path was run here.
 
 Tags: kuka, iiwa, manipulation, pybullet, reinforcement-learning, simulation, gym

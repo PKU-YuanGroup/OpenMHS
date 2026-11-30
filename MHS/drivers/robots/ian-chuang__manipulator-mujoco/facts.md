@@ -60,8 +60,8 @@ The driver declares no limit of its own.  The only bounds are derived by the Gym
 environment's spaces and from `max_ticks`:
 
 - `cap.world.step.v1` input `action.values` is bounded per element by the action space, from -0.1 to 0.1
-  (`manipulator_mujoco/envs/aubo_i5_env.py:27-29`); the bridge publishes them with no source and the ref
-  `action_space of the fake backend .fake:FakeAuboI5Env`.
+  (`manipulator_mujoco/envs/aubo_i5_env.py:27-29`).  The fake copies that Box, and `action_space_ref` cites those
+  lines, so the bridge publishes the derived bounds as `upstream_code`.
 - `cap.world.step.v1` input `ticks` is an integer from 1 to 10000 (`GymnasiumDriver.max_ticks`).
 - `cap.world.reset.v1` input `seed` is a non-negative integer; `options` is an object the environment accepts and
   ignores (`manipulator_mujoco/envs/aubo_i5_env.py:96-97`).
@@ -72,27 +72,29 @@ numeric command that needs an operator bound, so no limit is `operator_required`
 
 ## Safety
 
-The device is a simulation: `mode = "simulated"`, no hardware backend, no native stop, no physical e-stop.  The
-risk is R1, above the card's R0 floor, because the capability advances a simulated robot (simulation stepping is the
-R1 example in MHS-004 section 2.1); nothing in the package touches a physical Aubo i5, AG95 or MuJoCo device.  The
-runtime's software e-stop latch stops the simulation: after an e-stop no step or reset is accepted until
-`mhs.safety.reset` clears the latch, and the last state stays readable.  No protection beyond that runtime latch is
-claimed, and no hardware run was made.
+The device is a simulation: `mode = "simulated"`, no hardware backend, no physical e-stop.  The risk stays R1, above
+the card's R0 floor.  Nothing in the package touches a physical Aubo i5, AG95 or MuJoCo device.  `AuboI5Env` has no
+pause or stop.  `close` only closes a viewer (`manipulator_mujoco/envs/aubo_i5_env.py:173-178`), and `step` always
+runs the operational-space controller and one physics step (`manipulator_mujoco/envs/aubo_i5_env.py:111-121`).  Both
+backends run in the SDK isolated simulator host so the e-stop can reach a stop.  That stop is the host's built-in
+halt: the host refuses to advance the simulation.  It is not an upstream function.  After the halt, no step or reset
+reaches the environment until `mhs.safety.reset` clears the halt flag and the host fence, and the simulated state
+stays readable.  The safety reset does not rewind the simulation.  No hardware run was made.
 
 ## Mock path
 
 The card's `mock_strategy.preferred` is `upstream-sim`.  The `fake` backend is the package's own pure Python
 stand-in (`fake.py`) for the public API of `AuboI5Env`: `reset`, `step`, `render`, `close`, the observation space,
 the action space, a tick counter and the upstream all-zero observation.  It integrates no dynamics and was never
-compared with the upstream environment.  The `sim` backend is the real environment: `GymnasiumDriver.open_native`
-returns None for a backend `backends` does not list, the bridge imports `env_module` (the import runs the two
-`register(...)` calls at `manipulator_mujoco/__init__.py:1-18`), and then calls
-`gymnasium.make("manipulator_mujoco/AuboI5Env-v0")`.  There is no `backends["sim"]` entry and no wrapper.
+compared with the upstream environment.  The `sim` backend is `.host:make_env`.  The host child imports
+`manipulator_mujoco` (the import runs the two `register(...)` calls at `manipulator_mujoco/__init__.py:1-18`) and
+calls `gymnasium.make("manipulator_mujoco/AuboI5Env-v0")`.  The endpoint does not import the environment.  Both
+backends use the same halt profile; the timeout numbers are package choices, not upstream bounds.
 
 ## Sim backend inputs
 
-- `env_module = "manipulator_mujoco"`: the id is registered only by the import-time `register(...)` calls at
-  `manipulator_mujoco/__init__.py:1-18`, and the bridge imports that module before `gymnasium.make`.
+- `backends["sim"] = ".host:make_env"`: the host child imports `manipulator_mujoco` so the import-time `register(...)`
+  calls at `manipulator_mujoco/__init__.py:1-18` run, then calls `gymnasium.make("manipulator_mujoco/AuboI5Env-v0")`.
 - Editable install, as the README documents (`README.md:37-40`): `setup.py:1-11` installs `find_packages()` and
   declares no package data, so a non-editable wheel omits `manipulator_mujoco/assets`; `AuboI5` and `AG95` build
   their XML paths from `os.path.dirname(__file__)` (`manipulator_mujoco/robots/aubo_i5.py:4-7`,
@@ -104,8 +106,9 @@ returns None for a backend `backends` does not list, the bridge imports `env_mod
   qpos and target at `:101-104`; step ignores the action and runs the OSC and one MuJoCo step at `:111-121`),
   timestep 2 ms (`manipulator_mujoco/arenas/standard.py:10`, stored at `:84`), `realtime_factor` 0, `lockstep`, full
   reset, no snapshot, and gaps for the unvalidated contacts/actuator, the ignored action, the constant zeros(6)
-  observation, no snapshot, no pacing, the editable install of the omitted wheel assets and no rendering
-  (`render_mode` is None at `:20`).
+  observation, no snapshot, no pacing, the editable install of the omitted wheel assets, no rendering
+  (`render_mode` is None at `:20`) and the host stop (built-in halt, not an upstream function; `close` only closes
+  the viewer at `:173-178`).
 - Dependency pins: `mujoco==3.1.6` because `get_fullM` calls `mjlib.mj_fullM(model, M, data.qM)`
   (`manipulator_mujoco/utils/mujoco_utils.py:17-19`) from `OperationalSpaceController.run`
   (`manipulator_mujoco/controllers/operational_space_controller.py:67-72`) on every step
@@ -132,7 +135,8 @@ The class-level contract in `driver.py` describes the fake as deployed: engine
 engine `mujoco`, level F1 (rigid-body dynamics with contacts), the same 2 ms timestep, lockstep clock, full reset,
 no snapshot, and gaps for the unvalidated contacts/actuator, the ignored action
 (`manipulator_mujoco/envs/aubo_i5_env.py:111-121`), the constant zeros(6) observation, no wall-clock pacing, the
-editable install of the omitted wheel assets and no rendering.  The gaps also say the environment was not run where
-this driver was written; the sim gate is the execution that checks registration, construction, reset and step.
+editable install of the omitted wheel assets, no rendering and the host stop.  The gaps also say the environment was
+not run where this driver was written; the sim gate is the execution that checks registration, construction, reset
+and step.  Both backends run in the SDK isolated simulator host.  The e-stop is that host's built-in halt.
 
 Tags: aubo-i5, ag95, manipulation, mujoco, gymnasium, simulation, reinforcement-learning

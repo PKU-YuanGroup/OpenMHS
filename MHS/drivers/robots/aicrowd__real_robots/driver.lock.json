@@ -14,7 +14,7 @@
     "system_deps": [],
     "gpu": false,
     "platform": "any",
-    "notes": "The fake backend needs no upstream install. gym, pybullet and the real_robots package are only needed for the unrun gym.make(env_id) path (setup.py:24-31)."
+    "notes": "The fake backend needs no upstream install. The sim callable open_sim calls gym.make('REALRobot2020-R1J3-v0') and needs gym, pybullet and real_robots (setup.py:24-31)."
   },
   "backends": {
     "fake": ".fake:FakeREALRobotEnv"

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
+  "openmhs": "0.9",
+  "site": "Illustrative LIBERO living-room step envelope only",
+  "issued_by": {"id": "operator:example"},
+  "devices": {
+    "mhs://localhost/libero-living-room-tabletop": {
+      "cap.world.step.v1": {
+        "action.values": {
+          "min": -1,
+          "max": 1,
+          "unit": "1",
+          "source": "operator",
+          "reason": "example only: illustrative range so conformance can step; the pinned clone does not state the OSC_POSE env.step envelope (env_wrapper.py:17 names the controller; bddl_base_domain.py:800-809 forwards the action). scripts/get_dataset_info.py:151-154 checks recorded dataset actions and is not this device bound"
+        }
+      }
+    }
+  }
+}

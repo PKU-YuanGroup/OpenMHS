@@ -6,15 +6,16 @@ clone such as README.md or docs/*.md, or a PDF page as `docs/manual.pdf:PAGE`) o
 reference file is generated from the driver, not from this page.
 
 The package serves the card's first model, the MJCF document `src/flygym/assets/model/flybody/fruitfly.xml`
-(`models[0]`), as a `MujocoDriver`. The fake backend reads that file from the read-only clone. The sim backend reads
-the same pinned XML blob from the read-only `/assets` mount, because the XML's compiler sets `meshdir="assets"`
-(`fruitfly.xml:2`) and the 85 OBJ files it names (`fruitfly.xml:210-294`) are not in the pinned tree
-(`.gitignore:9-11` stores the composed model's mesh directory on S3). The sim asset tree is built by
-`work/sim-fix/robots__nely-epfl__flygym/assets.json`: the upstream's own XML is fetched unchanged from the repository
-at `pyproject.toml:94`, and the original FlyBody `assets/` directory is fetched from the repository FlyGym names at
-`src/flygym/compose/fly/flybody.py:60` and extracted beside it, which is where `src/flygym/flybody/parse_flybody.py:836`
-puts the original meshes. No model or mesh content is edited; only the path the bridge receives is absolute, and the
-clone stays read-only. The package does not import the upstream Python package.
+(`models[0]`), as a `MujocoDriver`. The fake backend reads that file from the read-only clone. The compiler sets
+`meshdir="assets"` (`fruitfly.xml:2`) and names 85 OBJ files (`fruitfly.xml:210-294`) that are not in the pinned
+tree (`.gitignore:9-11` stores the composed model's mesh directory on S3). The original meshes are the `assets/`
+directory beside the XML (`src/flygym/flybody/parse_flybody.py:836`), from the repository FlyGym names at
+`src/flygym/compose/fly/flybody.py:60`. `FIX-ASSETS.json` fetches only that archive. The sim factory reads the
+clone's XML and sets `meshdir` to the unpacked `flybody/fruitfly/assets` directory, which is absolute, so MuJoCo
+opens those OBJ files. The `FlyBody` constructor's `mesh_basedir` (`flybody.py:89`) and `FLYGYM_ASSET_CACHE_DIR`
+(`src/flygym/utils/assets_lazy_loading.py:55-63`) serve the composed model and its S3 cache, not this static MJCF.
+The XML file on disk is unchanged, nothing is copied into the package, and the clone stays read-only. The package
+does not import the upstream Python package.
 
 The card's entry symbol `flygym_demo.muscle_imitation.env:ImitationEnv` was confirmed at
 `src/flygym_demo/muscle_imitation/env.py:83`: it is a Gymnasium environment that needs a pre-built
@@ -65,10 +66,11 @@ Gymnasium entry symbol is not run, and that no trajectory was compared with MuJo
 snapshot_restore true, realtime_factor 0, clock `lockstep`. Its gaps state that the engine is the real MuJoCo
 rigid-body engine over the upstream model (102 hinge joints, 78 actuators, contact exclusions, tendons, adhesion and
 15 sensors, `fruitfly.xml:1-1038`), that contact and actuator fidelity were not validated against the animal, that
-the 85 meshes are the original FlyBody assets fetched unchanged and the XML is the pinned upstream blob, that the
-bridge exposes only time/qpos/qvel/ctrl, that the card's Gymnasium entry symbol is not run, and that no trajectory
-was compared with a physical fly. The sim backend loads the model from the read-only `/assets` mount because the
-clone has no mesh directory beside the XML; only the path changes, not the model content.
+the 85 meshes are the original FlyBody assets and the XML is the pinned clone's file with `meshdir` made absolute,
+that the bridge exposes only time/qpos/qvel/ctrl, that the card's Gymnasium entry symbol is not run, and that no
+trajectory was compared with a physical fly. The sim backend loads the clone's XML and points `meshdir` at the
+unpacked FlyBody `assets` directory because the clone has no mesh directory beside the XML. The file on disk is
+unchanged.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the world

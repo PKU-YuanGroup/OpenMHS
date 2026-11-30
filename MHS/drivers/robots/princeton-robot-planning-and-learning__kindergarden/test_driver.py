@@ -69,6 +69,24 @@ class TidyBotCases(unittest.TestCase):
         self.assertEqual(receipt["error"]["mhs_code"], UNSET)
         self.assertEqual(self.state(client)["tick"], 0)
 
+    def test_the_example_overlay_admits_a_base_command_inside_it(self) -> None:
+        server = load(HERE, backend="fake", site_limits=str(HERE / "site-limits.example.json"))
+        self.addCleanup(close_server, server)
+        client = client_for(server)
+        device_id = client.hello()["devices"][0]["device_id"]
+        session = client.open_session(device_ids=[device_id])["session_id"]
+        self.ids = {"device_id": device_id, "session_id": session}
+        inside = self.step(client, {"action": {"ctrl": [0.0] * CTRL}})
+        self.assertEqual(inside["status"], "completed", inside)
+        self.assertEqual(self.state(client)["tick"], 1)
+        wide = self.step(client, {"action": {"ctrl": [2.0] + [0.0] * (CTRL - 1)}})
+        self.assertEqual(wide["status"], "rejected", wide)
+        self.assertEqual(wide["error"]["mhs_code"], "MHS.SAFETY.ENVELOPE_VIOLATION")
+        arm = self.step(client, {"action": {"ctrl": [0.0] * 3 + [201.0] + [0.0] * (CTRL - 4)}})
+        self.assertEqual(arm["status"], "rejected", arm)
+        self.assertEqual(arm["error"]["mhs_code"], "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.assertEqual(self.state(client)["tick"], 1)
+
     def test_reset_restores_the_model_defaults(self) -> None:
         client = self.serve()
         self.assertEqual(self.step(client, {}, ticks=3)["status"], "completed")

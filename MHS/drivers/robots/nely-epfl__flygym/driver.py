@@ -11,14 +11,15 @@ adhesion actuators).  The bridge loads the model with the MuJoCo engine, derives
 The model's compiler sets ``meshdir="assets"`` (``fruitfly.xml:2``) and the asset block names 85 OBJ meshes
 (``fruitfly.xml:210-294``).  Those OBJs are not in commit 38c8ec61034cd59bc5ba0de20688d4a3c0000d60: ``.gitignore:9-11``
 records that ``src/flygym/assets/model/flybody/meshes/`` is stored on S3 and lazy-loaded for the composed model.
-The static ``fruitfly.xml`` keeps the original FlyBody mesh set, whose files sit in the ``assets/`` directory beside
-it (``src/flygym/flybody/parse_flybody.py:836``); FlyGym names their source repository at
-``src/flygym/compose/fly/flybody.py:60``.  The sim backend therefore loads the pinned XML unchanged from the
-read-only ``/assets`` mount (``work/sim-fix/robots__nely-epfl__flygym/assets.json`` fetches the upstream's own XML
-at the card's commit, named by ``pyproject.toml:94``, and the original FlyBody mesh repository named by
-``src/flygym/compose/fly/flybody.py:60``; ``asset-mount.txt`` mounts the tree at ``/assets``).  The loaded XML is
-the same pinned blob (sha256 66e495951d1713559066e18eae55e9ed0e368350dd9006bea0be2b615bfb1a2c) and the OBJ files are
-the upstream's own unchanged files; no MJCF, YAML or mesh content is edited, and the clone itself stays read-only.
+The static ``fruitfly.xml`` keeps the original FlyBody mesh set.  FlyGym's parser reads that set from the
+``assets/`` directory beside the XML (``src/flygym/flybody/parse_flybody.py:836``), and FlyGym names the source
+repository at ``src/flygym/compose/fly/flybody.py:60``.  MuJoCo joins ``meshdir`` onto each mesh ``file`` and, when
+``meshdir`` is absolute, opens that path.  The sim factory therefore reads the pinned clone's XML and passes it to
+``MjModel.from_xml_string`` with that one attribute set to the unpacked archive's ``flybody/fruitfly/assets``
+directory (``FIX-ASSETS.json``; the default asset mount is ``/assets``).  The ``FlyBody`` constructor's
+``mesh_basedir`` (``flybody.py:89``) and ``FLYGYM_ASSET_CACHE_DIR`` (``utils/assets_lazy_loading.py:55-63``) belong
+to the composed model and its S3 cache, not to this static MJCF, so the factory does not use them.  The clone's
+XML file is not modified and no model or mesh file is copied into the package.
 
 The device is simulated (R0): there is no hardware backend and no physical fly is driven.  The fake backend is this
 package's stand-in ``mujoco`` module (fake.py); it reads the clone's model shape but integrates a placeholder motion
@@ -35,6 +36,8 @@ This package is model-authored and unreviewed: it is checked on the fake backend
 the orchestrator's ``--backend sim`` run.
 """
 
+from pathlib import Path
+
 from mhs.driver import Fact, MujocoDriver
 
 from .fake import fake_mujoco
@@ -42,12 +45,27 @@ from .fake import fake_mujoco
 MODEL = "src/flygym/assets/model/flybody/fruitfly.xml"
 #: The card's models[0], relative to this package directory: the read-only clone under robots/ at the pinned commit.
 MODEL_PATH = "../../../../robots/nely-epfl/flygym/" + MODEL
-#: The pinned XML on the read-only asset mount.  assets.json fetches the upstream's own file from the repository at
-#: pyproject.toml:94 and extracts the original FlyBody meshes beside it at ``assets/`` (the directory that
-#: parse_flybody.py:836 reads and that fruitfly.xml:2 selects); the card's clone stays read-only and no model content
-#: changes, only the path the bridge receives.
-SIM_MODEL_PATH = ("/assets/flybody_repo/flybody-d015e9bfe441bd90ae431bac24c55cb74bdbce26/"
-                  "flybody/fruitfly/fruitfly.xml")
+#: Commit of the FlyBody repository named at ``src/flygym/compose/fly/flybody.py:60``.  The GitHub archive unpacks to
+#: ``flybody-<commit>/`` and the 85 OBJ files sit in ``flybody/fruitfly/assets/``, the directory
+#: ``parse_flybody.py:836`` reads.  ``FIX-ASSETS.json`` mounts that archive at ``flybody_repo``; the default asset
+#: mount is ``/assets``.
+FLYBODY_COMMIT = "d015e9bfe441bd90ae431bac24c55cb74bdbce26"
+SIM_MESH_DIR = "/assets/flybody_repo/flybody-" + FLYBODY_COMMIT + "/flybody/fruitfly/assets"
+
+
+def _sim_model_xml(xml_path: Path) -> str:
+    """The pinned fruitfly.xml with ``meshdir`` set to the unpacked FlyBody assets directory.
+
+    ``fruitfly.xml:2`` sets ``meshdir="assets"``.  A path load resolves that relative to the XML file, and the
+    clone has no ``assets/`` beside it.  The string given to ``MjModel.from_xml_string`` is that document with
+    this one attribute made absolute, so MuJoCo opens the OBJ files in ``SIM_MESH_DIR``.  Joints, actuators and
+    the option block stay the file's own.
+    """
+    text = xml_path.read_text(encoding="utf-8")
+    needle = 'meshdir="assets"'
+    if text.count(needle) != 1:
+        raise ValueError(f"{xml_path} does not set meshdir=\"assets\" exactly once")
+    return text.replace(needle, f'meshdir="{SIM_MESH_DIR}"', 1)
 
 
 class Fruitfly(MujocoDriver):
@@ -143,10 +161,11 @@ class Fruitfly(MujocoDriver):
             "no physical fly is modelled and nothing was validated against the animal",
         ],
     }
-    #: The real simulator's contract (spec 05-fidelity FID-002).  The sim backend loads the pinned model from the
-    #: read-only /assets mount because the clone has no meshes beside the XML; the engine, timestep and determinism
-    #: are the model's own (fruitfly.xml:1-1038, :4-5), and reset/snapshot are the SDK bridge's mj_resetData +
-    #: mj_forward and mj_getState/mj_setState paths (MHS/sdk/src/mhs/bridge/mujoco.py:171-172, :500-502).
+    #: The real simulator's contract (spec 05-fidelity FID-002).  The sim backend loads the pinned clone's
+    #: fruitfly.xml and points meshdir at the unpacked FlyBody assets directory, because the clone has no meshes
+    #: beside the XML.  The engine, timestep and determinism are the model's own (fruitfly.xml:1-1038, :4-5), and
+    #: reset/snapshot are the SDK bridge's mj_resetData + mj_forward and mj_getState/mj_setState paths
+    #: (MHS/sdk/src/mhs/bridge/mujoco.py:171-172, :500-502).
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:fruitfly",
@@ -168,10 +187,11 @@ class Fruitfly(MujocoDriver):
                 "actuators, contact exclusions, tendons, adhesion and 15 sensors; MuJoCo is the real rigid-body "
                 "engine and every physics value is the model's, but contact and actuator fidelity were not "
                 "validated against the animal",
-                "the 85 OBJ meshes are the original FlyBody assets named at fruitfly.xml:210-294, fetched unchanged "
-                "from the repository that FlyGym names at src/flygym/compose/fly/flybody.py:60; the XML is the "
-                "pinned clone's own file fetched unchanged from the repository at pyproject.toml:94, mounted "
-                "read-only at /assets",
+                "the 85 OBJ meshes are the original FlyBody assets named at fruitfly.xml:210-294, from the repository "
+                "FlyGym names at src/flygym/compose/fly/flybody.py:60, unpacked at flybody/fruitfly/assets; the "
+                "sim factory reads the pinned clone's fruitfly.xml and sets compiler meshdir to that absolute "
+                "directory so MuJoCo opens those files (fruitfly.xml:2). The XML file on disk is unchanged and "
+                "nothing is copied into this package",
                 "the bridge exposes only time, qpos, qvel and ctrl; the model's 15 sensors and its cameras are not "
                 "served",
                 "the card's entry symbol flygym_demo.muscle_imitation.env:ImitationEnv is not run: this package "
@@ -182,18 +202,19 @@ class Fruitfly(MujocoDriver):
     }
 
     def make_bridge(self, native):
-        """Load the pinned XML from the read-only /assets mount on sim; the fake keeps the clone's model path.
+        """On sim, load the clone's XML with meshdir set to the unpacked FlyBody assets directory.
 
-        The clone is read-only and contains no mesh directory beside the XML, so a path load of the clone's
-        ``fruitfly.xml`` cannot resolve its ``meshdir="assets"`` files (fruitfly.xml:2, :210-294).  The /assets tree
-        holds the same upstream XML blob and the original FlyBody ``assets/`` directory beside it; only the path
-        passed to the bridge changes, and no model content is edited or copied.
+        The fake keeps the clone path: it parses the model shape and does not open meshes.  A path load of the
+        clone's ``fruitfly.xml`` cannot resolve ``meshdir="assets"`` (fruitfly.xml:2, :210-294), and placing the
+        XML inside the unpacked archive overlaps the asset paths.  The sim bridge therefore receives the clone
+        file as a string whose compiler ``meshdir`` is ``SIM_MESH_DIR``.  No model file is written.
         """
         if self.backend != "sim":
             return super().make_bridge(native)
 
         from mhs.bridge.mujoco import MujocoBridge
 
-        return MujocoBridge(model_path=SIM_MODEL_PATH, model_xml=type(self).model_xml, model_name=MODEL,
+        xml_path = (self.base_dir / type(self).model_path).resolve()
+        return MujocoBridge(model_xml=_sim_model_xml(xml_path), model_name=MODEL,
                             device_id=self.device_id, seed=type(self).seed, mujoco=native,
                             max_ticks=type(self).max_ticks)

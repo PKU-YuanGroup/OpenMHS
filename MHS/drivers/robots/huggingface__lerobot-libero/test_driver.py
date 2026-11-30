@@ -13,6 +13,8 @@ from mhs.testing import check_driver, client_for
 HERE = Path(__file__).resolve().parent
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
+ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
+LIMITS_UNSET = "MHS.SAFETY.LIMITS_UNSET"
 #: Test data, not a fact: the README example uses a seven-element zero action (README.md:131).
 ACTION = {"values": [0.0] * 7}
 
@@ -24,8 +26,9 @@ class DriverGate(unittest.TestCase):
 
 
 class LiberoCases(unittest.TestCase):
-    def serve(self):
-        server = load(HERE, backend="fake")
+    def serve(self, with_limits: bool = True):
+        limits = str(HERE / "site-limits.example.json") if with_limits else None
+        server = load(HERE, backend="fake", site_limits=limits)
         self.addCleanup(close_server, server)
         client = client_for(server)
         device_id = client.hello()["devices"][0]["device_id"]
@@ -96,6 +99,27 @@ class LiberoCases(unittest.TestCase):
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_example_overlay_bounds_each_action_value(self) -> None:
+        client = self.serve()
+        accepted = self.step(client, ticks=1, action={"values": [-1.0] * 7})
+        self.assertEqual(accepted["status"], "completed", accepted)
+        self.assertEqual(accepted["output"]["tick"], 1)
+        for index, value in ((0, 1.1), (6, -1.1)):
+            values = [0.0] * 7
+            values[index] = value
+            refused = self.step(client, ticks=1, action={"values": values})
+            self.assertEqual(refused["status"], "rejected", (index, value))
+            self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
+            self.assertEqual(refused["error"]["details"]["path"], f"action.values[{index}]")
+        self.assertEqual(self.state(client)["tick"], 1)
+
+    def test_a_step_without_the_overlay_is_limits_unset(self) -> None:
+        client = self.serve(with_limits=False)
+        refused = self.step(client, ticks=1, action=ACTION)
+        self.assertEqual(refused["status"], "rejected", refused)
+        self.assertEqual(refused["error"]["mhs_code"], LIMITS_UNSET, refused)
+        self.assertEqual(self.state(client)["tick"], 0)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

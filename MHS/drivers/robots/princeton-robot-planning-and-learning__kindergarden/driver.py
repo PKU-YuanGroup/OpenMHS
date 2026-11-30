@@ -5,7 +5,9 @@ simulated world by :class:`mhs.driver.MujocoDriver`.  The model is loaded from t
 the package carries neither the model nor its meshes.  ``cap.world.step.v1`` writes ``action.ctrl`` to ``data.ctrl``,
 bounded per actuator by the model's ``actuator_ctrlrange``: the three base position actuators state no range, so the
 bridge publishes their controls as ``operator_required``; the seven arm motors are bounded to -200..200 or -100..100
-and the gripper general actuator to 0..255.  ``cap.world.step.v1`` steps ``mj_step``; ``cap.world.reset.v1`` restores
+and the gripper general actuator to 0..255.  ``site-limits.example.json`` fills those three controls with example
+operator bounds only (the model states no range for them).  ``cap.world.step.v1`` steps ``mj_step``;
+``cap.world.reset.v1`` restores
 the model defaults with ``mj_resetData`` and ``mj_forward``.  The state is the bridge's integration state: time, qpos,
 qvel, ctrl and the tick count.
 
@@ -121,7 +123,8 @@ class TidyBotWorld(MujocoDriver):
             "dynamic3d environment writes 0.0005 s when it composes a scene (mujoco_utils.py:27,774-781), so the "
             "fake step is not the task step",
             "the three base position actuators state no ctrlrange, so their controls are operator_required rather "
-            "than bounded (tidybot.xml:286-288)",
+            "than bounded (tidybot.xml:286-288); site-limits.example.json holds example operator bounds only, "
+            "not a range the model states",
             "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by the model step only",
             "the model was never loaded by the MuJoCo engine in this workspace, was never compared with a real "
             "TidyBot and ran on no hardware",
@@ -151,7 +154,8 @@ class TidyBotWorld(MujocoDriver):
                 "dynamic3d environment writes 0.0005 s when it composes a scene (mujoco_utils.py:27,774-781), so "
                 "the task's step is 0.0005 s",
                 "the three base position actuators state no ctrlrange, so their controls are operator_required "
-                "(tidybot.xml:286-288); a deployment must bound them in site-limits.json before a step can set them",
+                "(tidybot.xml:286-288); site-limits.example.json holds example operator bounds only, and a "
+                "deployment must replace them in site-limits.json before a step can set them",
                 "no rendering, camera image, sensor or contact observation is served; the model's cameras are not "
                 "read",
                 "the engine release is whatever the package's mujoco~=3.3.0 dependency (pyproject.toml:29) resolves "

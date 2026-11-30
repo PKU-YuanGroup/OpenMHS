@@ -19,6 +19,12 @@ Facts cite the read-only source at commit `65da5200dda9200ced58bc3dadb5345f4703d
 | step applies six left joint targets and the left gripper, six right joint targets and the right gripper, and the seven middle joint targets when num_arms is 3 | upstream_code | `gym_guided_vision/gym_guided_vision/env.py:203-226` |
 | The gripper normalization divides by the model's ctrlrange span and the unnormalization multiplies back | upstream_code | `gym_guided_vision/gym_guided_vision/env.py:156-161` |
 | step documents the left and right gripper actions as values from 0 to 1 | upstream_code | `gym_guided_vision/gym_guided_vision/env.py:203-207` |
+| InsertPegEnv loads task_insert_peg.xml | upstream_code | `gym_guided_vision/gym_guided_vision/env.py:417` |
+| task_insert_peg.xml includes scene.xml | upstream_code | `gym_guided_vision/gym_guided_vision/assets/task_insert_peg.xml:2` |
+| scene.xml includes aloha_sim.xml | upstream_code | `gym_guided_vision/gym_guided_vision/assets/scene.xml:4` |
+| aloha_sim.xml includes joint_position_actuators.xml | upstream_code | `gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:381` |
+| The position default classes waist, shoulder, elbow, forearm_roll, wrist_angle, wrist_rotate, wrist_1_joint, wrist_2_joint and wrist_3_joint each set a position ctrlrange | upstream_code | `gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:35-69` |
+| joint_position_actuators.xml binds each left and right arm joint to those classes and each gripper to class finger, and binds the seven middle joints to waist, shoulder, elbow, forearm_roll, wrist_1_joint, wrist_2_joint and wrist_3_joint | upstream_code | `gym_guided_vision/gym_guided_vision/assets/joint_position_actuators.xml:3-25` |
 | reset restores the physics, applies the fixed arm poses and open-gripper commands, calls forward and returns the observation with is_success False | upstream_code | `gym_guided_vision/gym_guided_vision/env.py:228-249` |
 | The base step always returns terminated=False and truncated=False, and reports success only in info as reward == max_reward | upstream_code | `gym_guided_vision/gym_guided_vision/env.py:222-224` |
 | InsertPegEnv sets max_reward to 4 | upstream_code | `gym_guided_vision/gym_guided_vision/env.py:420` |
@@ -40,9 +46,15 @@ Only InsertPeg-3Arms is served. GuidedVisionEnv is the base; SlotInsertionEnv, S
 HookPackageEnv are separate task classes. The data_collection_scripts/real_env.py RealEnv controls physical arms
 through ROS/Interbotix and its reset reboots motors and moves the arms; it is outside this R0 simulation package.
 
-The fake copies the selected environment's 21-value unbounded Box from env.py:87, so no finite action limit is
-derived. Gripper elements 6 and 13 are normalized values and the other components are joint-position targets;
-the vector has mixed units. No finite device envelope is claimed.
+The fake copies the selected environment's 21-value unbounded Box from env.py:87, so the bridge derives no finite
+bound from the space. The step action still declares one limit per element. Joint targets cite the position
+ctrlrange of the actuator class `step` writes them to (`aloha_sim.xml:37` through `:69`, reached because
+InsertPegEnv loads `task_insert_peg.xml`, which includes `scene.xml`, which includes `aloha_sim.xml` and
+`joint_position_actuators.xml`). Gripper elements 6 and 13 cite the 0 to 1 range at env.py:205 and env.py:207.
+The vector has mixed units: joint targets follow those ctrlranges and gripper actions are normalized. The Python
+step writes the vector through without clipping. The endpoint refuses a value outside the cited bounds before
+that call. The finger ctrlrange `0.002 0.037` is meters after unnormalization (`aloha_sim.xml:95`, `env.py:160-161`)
+and is not the action bound.
 
 ## Fidelity and safety
 
@@ -71,14 +83,14 @@ gap is explicit and no recorded episode was replayed against the fake. The contr
 wall-clock pacing, full reset and no snapshot/restore. The software latch freezes the fake once in-flight work settles
 and refuses step, reset and seed until a safety reset; it does not stop the separate physical RealEnv.
 
-The sim backend is a pass-through wrapper (`_LosslessObservationEnv`) around the registered environment: `reset` and
-`step` return the upstream reward, terminal flags, info and observation values unchanged. Each observation array of at
-least 1024 values is carried as a zlib-compressed base64 envelope with its dtype and shape (the six 480x640x3
-cameras); nothing is resized, cropped, dropped or otherwise changed, and the decoder reconstructs exactly the same
-bytes. The action and observation spaces are the upstream objects, so the bridge derives the same contract. The
-wrapper's `close` runs the upstream close (`env.py:400-408`, which only closes the passive viewer) and then releases
-the dm_control render contexts that the upstream leaves to garbage collection; this is deterministic cleanup after
-the episode, not a change to any observation or physics value.
+The sim backend is a pass-through wrapper (`_SimEnv`) around the registered environment: `reset` and `step` return
+the upstream reward, terminal flags, info and observation unchanged. Each camera stays the uint8 array
+`get_obs` renders (`env.py:180-190`). A uint8 image of at least 16384 elements is published as a frame descriptor
+(shape, dtype and digest) instead of an inline number list. Nothing is resized, cropped or dropped. The action and
+observation spaces are the upstream objects, so the bridge derives the same space. The wrapper's `close` runs the
+upstream close (`env.py:400-408`, which only closes the passive viewer) and then releases the dm_control render
+contexts that the upstream leaves to garbage collection; this is deterministic cleanup after the episode, not a
+change to any observation or physics value.
 
 The card records NOASSERTION and publish_review: required. The simulation assets carry a separate Trossen
 Robotics three-clause redistribution notice; it does not establish a licence for all repository code. Publication

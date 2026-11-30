@@ -54,16 +54,20 @@ a shipped task and authoring one is not a permitted sim-backend change.
 
 ## Limits
 
-The driver declares no `Limit` of its own. The only numeric bounds on its inputs come from the catalogue classes and
-the runtime enforces them:
+`cap.world.step.v1` `action.values` is `Limit.operator_required`. The pinned clone names the default controller
+`OSC_POSE` (`env_wrapper.py:17`) and the README steps a seven-element zero action (`README.md:131`), and
+`BDDLBaseDomain.step` forwards that vector without clipping it (`bddl_base_domain.py:800-809`).
+`scripts/get_dataset_info.py:151-154` checks that recorded dataset actions lie in [-1, 1]. That check is not
+`env.step`, so it is not declared as a device bound. `site-limits.example.json` fills an illustrative symmetric
+range for the conformance probe. The runtime enforces the overlay. The fake does not clamp it.
 
-- `cap.world.step.v1` bounds `ticks` to 1..10000 and declares `action.values` as a seven-element numeric array (the
-  `OSC_POSE` action the wrapper selects, `env_wrapper.py:17`, and the README steps, `README.md:131`);
+Catalogue schema, refused as `MHS.CAPABILITY.INPUT_INVALID` rather than an envelope limit:
+
+- `cap.world.step.v1` bounds `ticks` to 1..10000;
 - `cap.world.reset.v1` bounds `seed` to a non-negative integer.
 
-The environment's action ranges and its control period come from constructor options (`controller_configs` and
-`control_freq`, `bddl_base_domain.py:47` and `:63`), not from a fixed device property, so no `Limit` is invented for
-them. The device is simulated R0, so no limit is `operator_required` and there is no `site-limits.example.json`.
+`control_freq` remains a constructor option with default 20 (`bddl_base_domain.py:63`). No timestep limit is
+invented. The e-stop stays the runtime software latch. There is no native stop.
 
 ## Fidelity
 

@@ -3,76 +3,77 @@
 The card classifies the repository as a simulated Gymnasium environment (``family: gymnasium``), so this is a
 configuration-only :class:`mhs.driver.GymnasiumDriver`: ``env_id`` names the registered environment
 ``gym_guided_vision/InsertPeg-3Arms-v0`` and the bridge derives ``cap.world.step.v1``, ``cap.world.reset.v1`` and
-``cap.world.seed.v1`` from the environment's spaces and reset signature.  No Limit is declared: the bridge derives
-``action.values`` from the environment's action space, and the upstream action space is the unbounded
-``Box(-inf, inf, (21,), float32)`` of ``env.py:87``.
+``cap.world.seed.v1`` from the environment's spaces and reset signature.  The action space is the unbounded
+``Box(-inf, inf, (21,), float32)`` of ``env.py:87``, so the bridge derives no finite bound from it.  The step
+action declares one limit per element.  Each joint target cites the position ``ctrlrange`` of the actuator class
+``step`` writes it to.  Each gripper action cites the ``0`` to ``1`` range written next to that element.  The
+Python ``step`` does not clip; the endpoint refuses a value outside those cited bounds before the native call.
 
 ``backends["fake"]`` is the package's ``FakeInsertPegEnv`` (``fake.py``), an analytic stand-in with the upstream
 action layout and observation keys, not the upstream simulator and not a recording; the class-level ``fidelity``
 describes that fake.  ``backends["sim"]`` imports ``gym_guided_vision`` (whose module body runs the registration),
-builds the registered environment with ``gymnasium.make(env_id)``, and wraps it only to carry the six large uint8
-camera arrays losslessly in the bridge's JSON form: ``reset``/``step`` return the upstream reward, flags, info and
-observation values unchanged, and each array of at least 1024 values becomes a zlib-compressed base64 envelope with
-its dtype and shape; ``close`` also releases the dm_control render contexts that the upstream close leaves to
-garbage collection.  ``fidelity_by_backend["sim"]`` carries the real MuJoCo model's contract so the sim endpoint
-does not publish the fake's.  ``timing_by_backend["sim"]`` states the model's 2 ms physics timestep and the environment's 20-step
-control period (``constants.py:20-23``, ``env.py:217-218``): the SDK then accepts ``ticks`` in physics units and
-runs one native ``env.step`` per whole 20-tick control period, which is the same 40 ms transition the environment
-performs, and rejects a tick count that is not a multiple of 20 before calling it.
+builds the registered environment with ``gymnasium.make(env_id)``, and wraps it only to expose the upstream
+``_physics`` under the public name ``physics`` and to release dm_control render contexts on ``close``.  ``reset``
+and ``step`` return the upstream observation, reward, flags and info unchanged, so each uint8 camera array reaches
+the bridge and a frame of at least 16384 elements is published as a frame descriptor.  ``fidelity_by_backend["sim"]``
+carries the real MuJoCo model's contract so the sim endpoint does not publish the fake's.  ``timing_by_backend["sim"]``
+states the model's 2 ms physics timestep and the environment's 20-step control period (``constants.py:20-23``,
+``env.py:217-218``): the SDK then accepts ``ticks`` in physics units and runs one native ``env.step`` per whole
+20-tick control period, which is the same 40 ms transition the environment performs, and rejects a tick count
+that is not a multiple of 20 before calling it.
 
 Every Fact cites a line of the clone at the pinned commit 65da5200dda9200ced58bc3dadb5345f4703d017.  This package is
 model-authored and unreviewed; the fake backend is checked here and the orchestrator's ``--backend sim`` run is the
 check of the real environment.
 """
 
-import base64
-import zlib
-from collections.abc import Mapping
-
-from mhs.driver import Fact, GymnasiumDriver
+from mhs.driver import Action, Fact, GymnasiumDriver, Limit
 
 ENV = "gym_guided_vision/gym_guided_vision/env.py"
 CONSTANTS = "gym_guided_vision/gym_guided_vision/constants.py"
 REGISTRY = "gym_guided_vision/gym_guided_vision/__init__.py"
+XML = "gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml"
+ACTUATORS = "gym_guided_vision/gym_guided_vision/assets/joint_position_actuators.xml"
+TASK_XML = "gym_guided_vision/gym_guided_vision/assets/task_insert_peg.xml"
+SCENE_XML = "gym_guided_vision/gym_guided_vision/assets/scene.xml"
 
-#: Arrays at least this large are carried as a lossless zlib+base64 envelope in the sim backend's observation.
-_ENVELOPE_MIN_VALUES = 1024
-
-
-def _lossless(value):
-    """Carry large native arrays in a JSON-safe envelope without changing their values.
-
-    ``GuidedVisionEnv.get_obs`` renders the six cameras at 480 x 640 x 3 uint8 on every observation
-    (``env.py:180-190``).  The bridge's default JSON projection turns each one into a list of 921600 numbers, and the
-    strict server hashes and validates that list several times; the class bound of ``cap.world.step.v1`` is 5000 ms
-    (``MHS/spec/capabilities.json:422``).  Six such lists cannot fit.  The envelope keeps the dtype, shape and raw
-    bytes (deflate level 1, then base64), so a reader reconstructs exactly the same values, while the state document
-    the server hashes is smaller and the bridge handles one string per camera.
-    """
-    if isinstance(value, Mapping):
-        return {str(key): _lossless(item) for key, item in value.items()}
-    size = getattr(value, "size", None)
-    dtype = getattr(value, "dtype", None)
-    shape = getattr(value, "shape", None)
-    tobytes = getattr(value, "tobytes", None)
-    kind = getattr(dtype, "kind", None)
-    if (isinstance(size, int) and size >= _ENVELOPE_MIN_VALUES and isinstance(kind, str)
-            and kind in ("b", "u", "i", "f", "c") and shape is not None and callable(tobytes)):
-        return {
-            "encoding": "zlib+base64",
-            "dtype": str(getattr(dtype, "str", dtype)),
-            "shape": [int(item) for item in shape],
-            "data": base64.b64encode(zlib.compress(tobytes(), 1)).decode("ascii"),
-        }
-    return value
+# (min, max, ref) in joint order: waist, shoulder, elbow, forearm_roll, wrist_angle, wrist_rotate.
+# Each pair is the position ctrlrange of that default class (aloha_sim.xml).
+_ARM = (
+    (-3.14158, 3.14158, f"{XML}:37"),
+    (-1.5, 1.25664, f"{XML}:41"),
+    (-1.76278, 1.6057, f"{XML}:45"),
+    (-1.57, 1.57, f"{XML}:49"),
+    (-1.8675, 2.23402, f"{XML}:53"),
+    (-3.14158, 3.14158, f"{XML}:57"),
+)
+# The gripper action is the normalized value the step comments state, not the finger ctrlrange in meters.
+_LEFT_GRIPPER = (0.0, 1.0, f"{ENV}:205")
+_RIGHT_GRIPPER = (0.0, 1.0, f"{ENV}:207")
+# Middle-arm wrists, after the four joints that arm shares with the side arms.
+_MIDDLE_TAIL = (
+    (-1.8675, 2.23402, f"{XML}:61"),
+    (-3.14158, 3.14158, f"{XML}:65"),
+    (-3.14158, 3.14158, f"{XML}:69"),
+)
 
 
-class _LosslessObservationEnv:
-    """The upstream environment, with its large observation arrays carried losslessly in the bridge's JSON form.
+def _step_limits() -> dict[str, Limit]:
+    """One cited bound per action element, in the order ``GuidedVisionEnv.step`` writes (``env.py:203-215``)."""
+    # left 6 joints, left gripper, right 6 joints, right gripper, middle 4 joints, 3 middle wrists.
+    specs = (*_ARM, _LEFT_GRIPPER, *_ARM, _RIGHT_GRIPPER, *_ARM[:4], *_MIDDLE_TAIL)
+    return {
+        f"action.values[{index}]": Limit(min=low, max=high, source="upstream_code", ref=ref)
+        for index, (low, high, ref) in enumerate(specs)
+    }
 
-    This is a pass-through: ``reset`` and ``step`` delegate to the registered environment and return its reward,
-    terminal flags and info unchanged; only large observation arrays are encoded (``_lossless``).  The action and
-    observation spaces are the upstream objects, so the bridge derives the same contract.  ``__getattr__`` forwards
+
+class _SimEnv:
+    """The registered environment, with a public physics accessor and deterministic render-context cleanup.
+
+    ``reset`` and ``step`` return the upstream observation, reward, flags and info unchanged.  The action and
+    observation spaces are the upstream objects, so the bridge derives the same contract.  A uint8 camera array
+    therefore stays an array and the bridge publishes a large frame as a descriptor.  ``__getattr__`` forwards
     every other attribute (``unwrapped``, ``spec``, ``metadata``) to the upstream environment.
     """
 
@@ -92,12 +93,10 @@ class _LosslessObservationEnv:
         return self._env.unwrapped._physics
 
     def reset(self, **kwargs):
-        observation, info = self._env.reset(**kwargs)
-        return _lossless(observation), info
+        return self._env.reset(**kwargs)
 
     def step(self, action):
-        observation, reward, terminated, truncated, info = self._env.step(action)
-        return _lossless(observation), reward, terminated, truncated, info
+        return self._env.step(action)
 
     def render(self):
         return self._env.render()
@@ -128,7 +127,7 @@ class _LosslessObservationEnv:
 
 
 def make_sim_env():
-    """Build the registered environment with its registration kwargs, carrying large arrays losslessly.
+    """Build the registered environment with its registration kwargs and return its observations unchanged.
 
     The import is what a user of the environment does: it runs the module-level ``register(...)`` loop for
     ``gym_guided_vision/InsertPeg-3Arms-v0`` (``gym_guided_vision/__init__.py:88-101``).  ``gymnasium.make`` then
@@ -138,7 +137,7 @@ def make_sim_env():
     import gym_guided_vision  # noqa: F401 - the module body runs the register(...) loop at __init__.py:88-101
     import gymnasium
 
-    return _LosslessObservationEnv(gymnasium.make(AVAlohaInsertPeg.env_id))
+    return _SimEnv(gymnasium.make(AVAlohaInsertPeg.env_id))
 
 
 class AVAlohaInsertPeg(GymnasiumDriver):
@@ -151,6 +150,8 @@ class AVAlohaInsertPeg(GymnasiumDriver):
     native = "gym_guided_vision.env:InsertPegEnv"
     backends = {"fake": ".fake:FakeInsertPegEnv", "sim": make_sim_env}
     action_space_ref = f"{ENV}:87"
+    #: The space is unbounded, so these cited element bounds are the step envelope (they are not derived).
+    actions = {"cap.world.step.v1": Action(name="step", limits=_step_limits())}
     #: One native ``env.step`` integrates SIM_PHYSICS_ENV_STEP_RATIO physics steps of SIM_PHYSICS_DT
     #: (``constants.py:20-23``, ``env.py:217-218``); reset restores the model without integrating
     #: (``env.py:228-249``).  The physics timestep and clock are the dm_control model's own (``env.py:54-56``);
@@ -207,6 +208,16 @@ class AVAlohaInsertPeg(GymnasiumDriver):
              "back", source="upstream_code", ref=f"{ENV}:156-161"),
         Fact("step documents the left and right gripper actions as values from 0 to 1", source="upstream_code",
              ref=f"{ENV}:203-207"),
+        Fact("InsertPegEnv loads task_insert_peg.xml", source="upstream_code", ref=f"{ENV}:417"),
+        Fact("task_insert_peg.xml includes scene.xml", source="upstream_code", ref=f"{TASK_XML}:2"),
+        Fact("scene.xml includes aloha_sim.xml", source="upstream_code", ref=f"{SCENE_XML}:4"),
+        Fact("aloha_sim.xml includes joint_position_actuators.xml", source="upstream_code", ref=f"{XML}:381"),
+        Fact("The position default classes waist, shoulder, elbow, forearm_roll, wrist_angle, wrist_rotate, "
+             "wrist_1_joint, wrist_2_joint and wrist_3_joint each set a position ctrlrange",
+             source="upstream_code", ref=f"{XML}:35-69"),
+        Fact("joint_position_actuators.xml binds each left and right arm joint to those classes and each gripper "
+             "to class finger, and binds the seven middle joints to waist, shoulder, elbow, forearm_roll, "
+             "wrist_1_joint, wrist_2_joint and wrist_3_joint", source="upstream_code", ref=f"{ACTUATORS}:3-25"),
         Fact("reset restores the physics, applies the fixed arm poses and open-gripper commands, calls forward and "
              "returns the observation with is_success False", source="upstream_code", ref=f"{ENV}:228-249"),
         Fact("The base step always returns terminated=False and truncated=False, and reports success only in info "
@@ -295,7 +306,7 @@ class AVAlohaInsertPeg(GymnasiumDriver):
             },
         },
         #: The real simulator's contract (spec 05-fidelity FID-002): the registered environment built by
-        #: ``make_sim_env``.  Only the JSON representation of its large observation arrays is changed (``_lossless``).
+        #: ``make_sim_env``.  Observations are the upstream arrays; large uint8 frames are frame descriptors.
         "sim": {
             "engine": "mujoco:gym_guided_vision/InsertPeg-3Arms-v0 (dm_control mjcf)",
             "fidelity_level": "F1",
@@ -320,12 +331,10 @@ class AVAlohaInsertPeg(GymnasiumDriver):
                 "the published timestep_ms is the model's 2 ms physics timestep (constants.py:20, env.py:54); one "
                 "native environment step advances 20 of those ticks and is a 40 ms control period "
                 "(constants.py:20-23, env.py:217-218), and the step input's ticks are multiples of 20",
-                "six cameras are rendered at 480x640x3 uint8 on every observation (env.py:180-190) and the sim "
-                "backend returns all six; their values are unchanged",
-                "each large uint8 array is carried losslessly as a zlib-compressed base64 envelope with its dtype "
-                "and shape (the bridge's default number-list form does not fit the 5000 ms cap.world.step.v1 class "
-                "bound); the decoder reconstructs exactly the same values, and nothing is resized, cropped, dropped "
-                "or otherwise changed",
+                "six cameras are rendered at 480x640x3 uint8 on every observation (__init__.py:9-11, env.py:66-78, "
+                "env.py:180-190) and the sim backend returns those arrays unchanged; a uint8 image of at least "
+                "16384 elements is published as a frame descriptor (shape, dtype and digest) instead of an inline "
+                "number list, and nothing is resized, cropped or dropped",
                 "contacts and actuators are the upstream MJCF model's (position actuators with ctrlrange and the "
                 "armature/frictionloss in assets/aloha_sim.xml:37-57); no sensor noise is added, and the model was "
                 "never validated against a physical AV-ALOHA, so this is F1, not F3",

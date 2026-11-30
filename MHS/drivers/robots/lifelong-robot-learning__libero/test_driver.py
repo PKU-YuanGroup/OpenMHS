@@ -89,6 +89,15 @@ class LiberoOffScreenCases(unittest.TestCase):
         second = self.reset(client, seed=21)["output"]["observation"]
         self.assertEqual(first, second)
 
+    def test_an_action_outside_the_dataset_range_does_not_step(self) -> None:
+        client = self.serve()
+        self.assertEqual(self.reset(client, seed=5)["status"], "completed")
+        refused = self.step(client, [1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(refused["status"], "rejected", refused)
+        # scripts/get_dataset_info.py:151-153: an action element outside [-1, 1] is refused before env.step
+        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
+        self.assertEqual(self.state(client)["tick"], 0)
+
     def test_the_catalogue_schema_bounds_ticks_and_seed(self) -> None:
         client = self.serve()
         for refused in (self.step(client, ZERO_ACTION["values"], ticks=0),

@@ -1,14 +1,11 @@
 """Acceptance run of the AV-ALOHA gym_guided_vision InsertPeg package: the gate plus driver-specific cases.
 
 The cases run on the fake backend (fake.py) and do not import gym_guided_vision, MuJoCo or dm_control, so
-nothing here opens the real simulator.  The lossless-envelope case uses a stdlib stand-in for the NumPy array,
-so it also runs without NumPy.
+nothing here opens the real simulator.
 """
 
-import base64
 import importlib.util
 import unittest
-import zlib
 from pathlib import Path
 
 from mhs.adapter import close_server, load
@@ -16,7 +13,10 @@ from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
+ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
+XML = "gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml"
+ENV = "gym_guided_vision/gym_guided_vision/env.py"
 CAMERAS = {
     "zed_cam_left",
     "zed_cam_right",
@@ -33,25 +33,6 @@ def _load_driver_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-class _Dtype:
-    kind = "u"
-    str = "|u1"
-
-
-class _Array:
-    """A tiny stdlib stand-in for a NumPy array (size, dtype, shape and tobytes)."""
-
-    def __init__(self, data):
-        self._data = bytes(data)
-        self.size = len(self._data)
-        self.dtype = _Dtype()
-        self.shape = (len(self._data),)
-
-    def tobytes(self):
-        return self._data
-
 
 
 class _Physics:
@@ -140,7 +121,8 @@ class InsertPegCases(unittest.TestCase):
 
     def test_step_applies_the_21_value_action_layout(self) -> None:
         client = self.serve()
-        values = [round(0.1 * (index + 1), 6) for index in range(21)]
+        # inside every cited element bound: joints stay under the narrowest ctrlrange and grippers stay in 0..1
+        values = [round(0.01 * (index + 1), 4) for index in range(21)]
         receipt = self.step(client, values)
         self.assertEqual(receipt["status"], "completed", receipt)
         output = receipt["output"]
@@ -207,7 +189,7 @@ class InsertPegCases(unittest.TestCase):
         self.assertEqual((sim["realtime_factor"], sim["clock"], sim["reset"], sim["snapshot_restore"]),
                          (0, "lockstep", "full", False))
         gaps = " ".join(sim["gaps"])
-        self.assertIn("zlib-compressed base64", gaps)           # the lossless representation is disclosed
+        self.assertIn("frame descriptor", gaps)                # large uint8 cameras are not inline number lists
         self.assertIn("480x640x3", gaps)                       # the real camera size is named
         timing = driver.AVAlohaInsertPeg.timing_by_backend["sim"]
         self.assertEqual(timing["mode"], "physics_ticks_v1")
@@ -221,7 +203,7 @@ class InsertPegCases(unittest.TestCase):
     def test_the_sim_wrapper_exposes_the_upstream_physics(self) -> None:
         driver = _load_driver_module()
         base = _BaseEnv()
-        wrapped = driver._LosslessObservationEnv(_OuterEnv(base))
+        wrapped = driver._SimEnv(_OuterEnv(base))
         self.assertIs(wrapped.physics, base._physics)          # the timing getter's public path
         with self.assertRaises(AttributeError):
             wrapped.get_wrapper_attr("physics")               # the outer wrapper cannot see the private name
@@ -230,27 +212,56 @@ class InsertPegCases(unittest.TestCase):
         driver = _load_driver_module()
         base = _BaseEnv()
         base._physics._contexts = object()                    # a rendered Physics
-        wrapped = driver._LosslessObservationEnv(base)
+        wrapped = driver._SimEnv(base)
         wrapped.close()
         self.assertTrue(base.closed)                           # the upstream close still runs
         self.assertTrue(base._physics.freed)                   # the rendering contexts are released
         wrapped.close()                                        # a second close is harmless
         self.assertIsNone(base._physics._contexts)
 
-    def test_large_observations_are_carried_losslessly(self) -> None:
+    def test_the_sim_wrapper_returns_the_upstream_observation(self) -> None:
         driver = _load_driver_module()
-        payload = bytes(range(256)) * 8                       # 2048 values, above the envelope threshold
-        encoded = driver._lossless({"pixels": {"zed_cam_left": _Array(payload)}})
-        envelope = encoded["pixels"]["zed_cam_left"]
-        self.assertEqual(envelope["encoding"], "zlib+base64")
-        self.assertEqual(envelope["dtype"], "|u1")
-        self.assertEqual(envelope["shape"], [len(payload)])
-        self.assertEqual(zlib.decompress(base64.b64decode(envelope["data"])), payload)
-        # deflate level 1 shrinks this repeated payload; the bytes above are still the only state
-        self.assertLess(len(envelope["data"]), len(base64.b64encode(payload)))
-        # a small value keeps the bridge's normal projection
-        small = _Array(b"ab")
-        self.assertIs(driver._lossless({"agent_pos": small})["agent_pos"], small)
+        sentinel = {"pixels": {"zed_cam_left": object()}}
+        base = _BaseEnv()
+
+        def reset(**kwargs):
+            return sentinel, {"is_success": False}
+
+        def step(action):
+            return sentinel, 0.0, False, False, {"action": action}
+
+        base.reset = reset
+        base.step = step
+        wrapped = driver._SimEnv(base)
+        observation, info = wrapped.reset(seed=1)
+        self.assertIs(observation, sentinel)                  # not rewritten into an inline envelope
+        self.assertEqual(info, {"is_success": False})
+        stepped, reward, terminated, truncated, step_info = wrapped.step([0.0] * 21)
+        self.assertIs(stepped, sentinel)
+        self.assertEqual((reward, terminated, truncated), (0.0, False, False))
+        self.assertEqual(step_info["action"], [0.0] * 21)
+        self.assertFalse(hasattr(driver, "_lossless"))
+
+    def test_the_step_action_declares_a_cited_limit_on_every_element(self) -> None:
+        driver = _load_driver_module()
+        limits = driver.AVAlohaInsertPeg.actions["cap.world.step.v1"].limits
+        self.assertEqual(set(limits), {f"action.values[{index}]" for index in range(21)})
+        waist = limits["action.values[0]"]
+        self.assertEqual((waist.min, waist.max, waist.ref), (-3.14158, 3.14158, f"{XML}:37"))
+        left_gripper = limits["action.values[6]"]
+        right_gripper = limits["action.values[13]"]
+        self.assertEqual((left_gripper.min, left_gripper.max, left_gripper.ref), (0.0, 1.0, f"{ENV}:205"))
+        self.assertEqual((right_gripper.min, right_gripper.max, right_gripper.ref), (0.0, 1.0, f"{ENV}:207"))
+        self.assertEqual(limits["action.values[20]"].ref, f"{XML}:69")
+
+    def test_a_gripper_command_outside_0_to_1_is_refused(self) -> None:
+        client = self.serve()
+        values = [0.0] * 21
+        values[6] = 1.1
+        refused = self.step(client, values)
+        self.assertEqual(refused["status"], "rejected", refused)
+        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
+        self.assertEqual(self.state(client)["tick"], 0)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

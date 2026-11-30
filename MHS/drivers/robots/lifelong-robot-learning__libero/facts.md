@@ -26,6 +26,7 @@ and the gate mounts the pinned tree at `/src` for the upstream's own editable in
 | ControlEnv.get_sim_state returns the flattened MuJoCo simulation state | upstream_code | libero/libero/envs/env_wrapper.py:118-120 |
 | ControlEnv.close closes the robosuite environment | upstream_code | libero/libero/envs/env_wrapper.py:147-149 |
 | ControlEnv defaults to the OSC_POSE controller | upstream_code | libero/libero/envs/env_wrapper.py:17 |
+| The dataset helper raises when any demonstration action element is outside [-1, 1] | upstream_code | scripts/get_dataset_info.py:151-153 |
 | ControlEnv defaults control_freq to 20 control steps per second, so one control step lasts 50 ms | upstream_code | libero/libero/envs/env_wrapper.py:27 |
 | ControlEnv defaults horizon to 1000 | upstream_code | libero/libero/envs/env_wrapper.py:28 |
 | The default camera names are agentview and robot0_eye_in_hand with camera heights and widths 128 | upstream_code | libero/libero/envs/env_wrapper.py:31-36 |
@@ -54,14 +55,12 @@ and the gate mounts the pinned tree at `/src` for the upstream's own editable in
 
 ## Limits
 
-The driver declares **no `Limit`**. The only bounds that exist without a device-specific source are the catalogue
-class's own input-schema bounds on `cap.world.step.v1` (`ticks` 1 to 10000) and `cap.world.reset.v1` (`seed` at least
-0); the runtime validates them as input schema before any native call (`MHS.CAPABILITY.INPUT_INVALID`), which the
-driver test checks. The seven OSC_POSE action values have no bound in the clone: the controller and its input range
-come from robosuite 1.4.0, which `requirements.txt:10` pins but the clone does not state. The driver therefore does not
-invent an action envelope and declares no `operator_required` path; an operator who needs an envelope should supply a
-site-limits overlay for the deployed model, and the driver's `observation`/`tick`/`seed` state makes the applied
-actions auditable. No limit came from the exemplar.
+`cap.world.step.v1` `action.values` is limited to -1..1 on every element. The clone's dataset helper raises when any
+demonstration action element is outside that range (`scripts/get_dataset_info.py:151-153`, `upstream_code`).
+`ControlEnv.step` passes the action through (`env_wrapper.py:87-88`); the controller that consumes the normalized
+values is loaded from robosuite (`env_wrapper.py:47`, `requirements.txt:10`) and is not defined in this clone. The
+catalogue class still bounds `ticks` (1 to 10000) and `seed` (at least 0) as input-schema checks
+(`MHS.CAPABILITY.INPUT_INVALID`). There is no `operator_required` path and no `site-limits.example.json`.
 
 ## Fidelity contract
 
@@ -92,8 +91,9 @@ No hardware was attached, no hardware backend is declared, and this package is m
 ## Coverage of the upstream interface
 
 Served: `cap.world.reset.v1` (optional seed; calls `env.seed(seed)` and `env.reset()`), `cap.world.step.v1` (one
-control step per tick, seven action values, output observation, reward, terminal flags, tick and state hash) and the
-world resource (`observation`, `reward`, `terminated`, `truncated`, `tick`, `episode`, `seed`). NOT COVERED: the camera
+control step per tick, seven action values each in [-1, 1], output observation, reward, terminal flags, tick and
+state hash) and the world resource (`observation`, `reward`, `terminated`, `truncated`, `tick`, `episode`, `seed`).
+NOT COVERED: the camera
 arrays, the full MuJoCo state, rendering, snapshot/restore, the BDDL task predicate and the task success reward. The
 `sim` backend is `driver._make_sim_env`: on the gate it adds the pinned tree mounted at `/src` (`editable.txt`) to
 the import path, the operation the upstream's own `pip install -e .` (`README.md:59-61`) performs, and constructs the

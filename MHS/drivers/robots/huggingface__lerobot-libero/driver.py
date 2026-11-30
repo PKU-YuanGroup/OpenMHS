@@ -20,8 +20,12 @@ the observation dictionary and the seed.  ``cap.world.step.v1`` calls ``step(act
 returns ``(obs, reward, done, info)`` and replaces ``done`` with its success predicate
 (``bddl_base_domain.py:800-809``).  The driver forwards exactly those values.
 
-The device is simulated (R0): there is no hardware backend, no physical stop path and no operator-required limit.
-The ``fake`` backend (``fake.py``) is a physics-free F0 stand-in with placeholder arrays; the real observation also
+The device is simulated (R0): there is no hardware backend and no physical stop path.  The pinned clone does not
+state an OSC_POSE ``env.step`` envelope (``env_wrapper.py:17`` names the controller; ``bddl_base_domain.py:800-809``
+forwards the action and does not clip it; ``scripts/get_dataset_info.py:151-154`` checks recorded dataset actions,
+not ``env.step``), so ``action.values`` is ``Limit.operator_required`` and ``site-limits.example.json`` supplies an
+illustrative overlay.  The fake does not clamp those numbers.  The ``fake`` backend (``fake.py``) is a physics-free
+F0 stand-in with placeholder arrays; the real observation also
 carries the camera images the constructor enables (``bddl_base_domain.py:51`` and ``:67-69``), which this package's
 fake does not serve (see RESULT.json notes).  The ``sim`` backend builds the README environment in ``_make_sim_env``
 below: the clone's own ``OffScreenRenderEnv`` on the installed ``libero_10`` task 0 (``README.md:106-126``;
@@ -42,7 +46,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from mhs.driver import Driver, DriverFailed, Fact, Field, action, read
+from mhs.driver import Driver, DriverFailed, Fact, Field, Limit, action, read
 
 ENTRY = "libero/libero/envs/problems/libero_living_room_tabletop_manipulation.py"
 BASE = "libero/libero/envs/bddl_base_domain.py"
@@ -300,9 +304,10 @@ class LiberoLivingRoom(Driver):
             "there is no fixed timestep in the clone: control_freq is a constructor option with default 20 "
             "(bddl_base_domain.py:63) and the physics step comes from the robosuite model, so the fake's timestep_ms "
             "is 0 and ticks count control steps, not physics steps",
-            "the action vector's shape is a constructor option (the wrapper's default controller is OSC_POSE, "
-            "env_wrapper.py:17); the fake accepts any non-empty numeric vector and the README example uses seven "
-            "zeros (README.md:131)",
+            "the action vector's length is the wrapper's default OSC_POSE controller (env_wrapper.py:17) and the "
+            "README's seven zeros (README.md:131); the clone's step forwards that vector and does not clip it "
+            "(bddl_base_domain.py:800-809), so action.values is operator_required and the fake still accepts any "
+            "non-empty numeric vector without applying the example overlay",
             "the BDDL file selects the objects, placements and goal predicates; the fake parses no BDDL file and "
             "never reports success (done is always false and reward is always 0.0)",
             "snapshot and restore are not offered by this package",
@@ -454,9 +459,17 @@ class LiberoLivingRoom(Driver):
                                description="Control steps to advance; the action is applied at every tick"),
                 "action": Field("object", description="The action vector passed to the environment's step()",
                                 properties={
-                                    "values": Field("array", items=Field("number", unit="1"),
-                                                    length=ACTION_LENGTH,
-                                                    description="Numeric action vector of the configured controller"),
+                                    "values": Field(
+                                        "array", items=Field("number", unit="1"),
+                                        length=ACTION_LENGTH,
+                                        description="Numeric action vector of the configured OSC_POSE controller",
+                                        limit=Limit.operator_required(
+                                            "the pinned clone does not state the OSC_POSE env.step envelope: "
+                                            "env_wrapper.py:17 names the controller and bddl_base_domain.py:800-809 "
+                                            "forwards the action without clipping it; "
+                                            "scripts/get_dataset_info.py:151-154 checks recorded dataset actions, "
+                                            "not env.step"),
+                                    ),
                                 }),
             })
     def step(self, ticks: int, action: Mapping[str, Any]) -> dict[str, Any]:

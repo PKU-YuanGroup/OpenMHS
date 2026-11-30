@@ -38,6 +38,27 @@ Inputs:
 | `ticks` | integer |  |  |  | Transitions to advance; the action is applied at every tick |
 | `action` | object |  | yes |  | The action applied at each tick, shaped by the environment's action space |
 | `action.values` | array |  | yes |  |  |
+| `action.values[0]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:37) |  |
+| `action.values[10]` | number |  |  | -1.57 .. 1.57; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:49) |  |
+| `action.values[11]` | number |  |  | -1.8675 .. 2.23402; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:53) |  |
+| `action.values[12]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:57) |  |
+| `action.values[13]` | number |  |  | 0.0 .. 1.0; (upstream_code: gym_guided_vision/gym_guided_vision/env.py:207) |  |
+| `action.values[14]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:37) |  |
+| `action.values[15]` | number |  |  | -1.5 .. 1.25664; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:41) |  |
+| `action.values[16]` | number |  |  | -1.76278 .. 1.6057; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:45) |  |
+| `action.values[17]` | number |  |  | -1.57 .. 1.57; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:49) |  |
+| `action.values[18]` | number |  |  | -1.8675 .. 2.23402; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:61) |  |
+| `action.values[19]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:65) |  |
+| `action.values[1]` | number |  |  | -1.5 .. 1.25664; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:41) |  |
+| `action.values[20]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:69) |  |
+| `action.values[2]` | number |  |  | -1.76278 .. 1.6057; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:45) |  |
+| `action.values[3]` | number |  |  | -1.57 .. 1.57; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:49) |  |
+| `action.values[4]` | number |  |  | -1.8675 .. 2.23402; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:53) |  |
+| `action.values[5]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:57) |  |
+| `action.values[6]` | number |  |  | 0.0 .. 1.0; (upstream_code: gym_guided_vision/gym_guided_vision/env.py:205) |  |
+| `action.values[7]` | number |  |  | -3.14158 .. 3.14158; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:37) |  |
+| `action.values[8]` | number |  |  | -1.5 .. 1.25664; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:41) |  |
+| `action.values[9]` | number |  |  | -1.76278 .. 1.6057; (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:45) |  |
 
 Outputs:
 
@@ -137,6 +158,12 @@ Outputs:
 - step applies six left joint targets and the left gripper, six right joint targets and the right gripper, and the seven middle joint targets when num_arms is 3 (upstream_code: gym_guided_vision/gym_guided_vision/env.py:203-226)
 - The gripper normalization divides by the model's ctrlrange span and the unnormalization multiplies back (upstream_code: gym_guided_vision/gym_guided_vision/env.py:156-161)
 - step documents the left and right gripper actions as values from 0 to 1 (upstream_code: gym_guided_vision/gym_guided_vision/env.py:203-207)
+- InsertPegEnv loads task_insert_peg.xml (upstream_code: gym_guided_vision/gym_guided_vision/env.py:417)
+- task_insert_peg.xml includes scene.xml (upstream_code: gym_guided_vision/gym_guided_vision/assets/task_insert_peg.xml:2)
+- scene.xml includes aloha_sim.xml (upstream_code: gym_guided_vision/gym_guided_vision/assets/scene.xml:4)
+- aloha_sim.xml includes joint_position_actuators.xml (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:381)
+- The position default classes waist, shoulder, elbow, forearm_roll, wrist_angle, wrist_rotate, wrist_1_joint, wrist_2_joint and wrist_3_joint each set a position ctrlrange (upstream_code: gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml:35-69)
+- joint_position_actuators.xml binds each left and right arm joint to those classes and each gripper to class finger, and binds the seven middle joints to waist, shoulder, elbow, forearm_roll, wrist_1_joint, wrist_2_joint and wrist_3_joint (upstream_code: gym_guided_vision/gym_guided_vision/assets/joint_position_actuators.xml:3-25)
 - reset restores the physics, applies the fixed arm poses and open-gripper commands, calls forward and returns the observation with is_success False (upstream_code: gym_guided_vision/gym_guided_vision/env.py:228-249)
 - The base step always returns terminated=False and truncated=False, and reports success only in info as reward == max_reward (upstream_code: gym_guided_vision/gym_guided_vision/env.py:222-224)
 - InsertPegEnv sets max_reward to 4 (upstream_code: gym_guided_vision/gym_guided_vision/env.py:420)
@@ -154,4 +181,4 @@ Outputs:
 
 Tags: av-aloha, aloha, gymnasium, mujoco, manipulation, insert-peg, simulation.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:6a25f8d1825723b8333898ef549d783b66d75a2ef1b48ad4180ee84101e3ae0a`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:b267807dbbf3a3dccf92de418364cf74adbaa69260c3050111f53d3fc3dfdaad`.
