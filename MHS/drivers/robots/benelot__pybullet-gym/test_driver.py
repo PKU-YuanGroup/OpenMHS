@@ -117,12 +117,31 @@ class InvertedPendulumCases(unittest.TestCase):
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["safety"]["risk_class"], "R0")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("pybullet-gym:InvertedPendulumPyBulletEnv-v0", "F1"))
+                         ("analytic:cart-pole (fake.py)", "F0"))          # the fake has no Bullet dynamics
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (16.5, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_sim_backend_declares_the_real_environment(self) -> None:
+        # The driver module imports only mhs.driver, so this reads the declaration without importing pybullet or
+        # pybulletgym; the fake gate never opens the real simulator.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("benelot_pybullet_gym_driver", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        driver = module.InvertedPendulum
+        # The import-time registration is at pybulletgym/envs/__init__.py:1-10.
+        self.assertEqual(driver.env_module, "pybulletgym.envs")
+        sim = driver.fidelity_by_backend["sim"]
+        self.assertEqual(sim["engine"], "pybullet-gym:InvertedPendulumPyBulletEnv-v0")
+        # Torque through Bullet, and no contacts resolved: F1 is declared in the sim configuration.
+        self.assertEqual(sim["fidelity_level"], "F1")
+        self.assertNotIn("fidelity_for", vars(driver))
+        self.assertTrue(any(gap.startswith("No contacts are resolved:") for gap in sim["gaps"]))
+        self.assertGreaterEqual(len(sim["gaps"]), 5)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

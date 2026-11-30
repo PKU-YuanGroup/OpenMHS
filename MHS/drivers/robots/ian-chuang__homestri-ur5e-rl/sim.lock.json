@@ -1,0 +1,81 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install -e ."
+  ],
+  "constraints": [
+   "mujoco==3.2.7",
+   "numpy<2"
+  ],
+  "resolved": [
+   "absl-py==2.5.1",
+   "cloudpickle==3.1.3",
+   "etils==1.13.0",
+   "evdev==1.9.3",
+   "farama-notifications==0.0.6",
+   "fsspec==2026.9.0",
+   "glfw==2.11.0",
+   "gymnasium==1.4.0",
+   "gymnasium-robotics==1.4.2",
+   "imageio==2.38.0",
+   "importlib-resources==7.1.0",
+   "jinja2==3.1.6",
+   "markupsafe==3.0.4",
+   "mujoco==3.2.7",
+   "numpy==1.26.4",
+   "packaging==26.4",
+   "pettingzoo==1.27.0",
+   "pillow==12.3.0",
+   "pynput==1.8.2",
+   "pyopengl==3.1.10",
+   "python-xlib==0.33",
+   "setuptools==84.2.1",
+   "six==1.17.0",
+   "typing-extensions==4.16.0",
+   "zipp==4.1.2"
+  ],
+  "source_on_path": true
+ },
+ "upstream": {
+  "commit": "89b7e23cc5acbd9a164222fa548cb0113684523e"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:b14373d288418b996d915b41c4973d3f0ff8413c842218d629fe34991850d033",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NOT_RECORDED",
+   "G7.UPSTREAM_BACKEND",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:013a976b2b35ad282b9cfc56b20478cfc790851fed76b72d0a09109eb670fe20",
+ "checked_at": "2026-11-29",
+ "notes": "the source tree of the pinned commit is on PYTHONPATH (installed editable, as the upstream documents)"
+}

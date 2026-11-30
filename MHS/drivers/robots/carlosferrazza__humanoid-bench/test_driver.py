@@ -1,9 +1,9 @@
 """Acceptance run of the HumanoidBench package: the gate, plus cases for what is specific to this driver.
 
 Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): MuJoCo,
-dm_control and humanoid_bench are not installed where the gate runs, so nothing here compares the fake with
-the upstream environment.  The 19 action values and 51 observation values are the fake's test data; the
-sourced shapes are in facts.md.
+dm_control and humanoid_bench are not installed in this session, so nothing here compares the fake with the
+upstream environment.  The 19 action values and 51 observation values are the fake's test data; the sourced
+shapes and the real simulator's contract (``fidelity_by_backend["sim"]``) are in facts.md.
 """
 
 import math
@@ -80,7 +80,8 @@ class HumanoidBenchCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:h1-stand-v0", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:humanoid-bench h1-stand fake (no physics)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (20.0, 0, "lockstep"))

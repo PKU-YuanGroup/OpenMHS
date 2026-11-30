@@ -1,0 +1,350 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install -r requirements.txt",
+   "pip install mujoco==3.17.0 numpy==2.2.6 gymnasium==1.4.0 stable-baselines3==2.9.2 ./mujoco_ur_rl_ros2"
+  ],
+  "constraints": [
+   "mujoco==3.17.0",
+   "numpy==2.2.6",
+   "gymnasium==1.4.0",
+   "stable-baselines3==2.9.2"
+  ],
+  "resolved": [
+   "absl-py==2.5.1",
+   "annotated-types==0.8.0",
+   "anthropic==2.14.0",
+   "anyio==4.16.0",
+   "attrs==26.1.0",
+   "blinker==1.9.0",
+   "certifi==2026.11.20",
+   "charset-normalizer==3.5.3",
+   "click==8.5.1",
+   "cloudpickle==3.1.3",
+   "comm==0.2.3",
+   "configargparse==1.10.2",
+   "contourpy==1.3.2",
+   "cuda-bindings==13.4.4",
+   "cuda-pathfinder==1.8.3",
+   "cuda-toolkit==13.0.3.0",
+   "cycler==0.12.1",
+   "dash==4.5.2",
+   "docstring-parser==0.18.0",
+   "etils==1.13.0",
+   "exceptiongroup==1.3.2",
+   "farama-notifications==0.0.6",
+   "fastjsonschema==2.22.3",
+   "filelock==4.1.0",
+   "flask==3.1.3",
+   "fonttools==4.65.0",
+   "fsspec==2026.9.0",
+   "glfw==2.11.0",
+   "gymnasium==1.4.0",
+   "h11==0.16.0",
+   "h5py==3.16.0",
+   "httpcore2==2.14.0",
+   "httpx2==2.14.0",
+   "idna==3.20",
+   "importlib-metadata==9.0.1",
+   "importlib-resources==7.1.0",
+   "itsdangerous==2.2.0",
+   "janus==2.0.0",
+   "jinja2==3.1.6",
+   "jiter==0.18.0",
+   "jsonschema==4.26.0",
+   "jsonschema-specifications==2025.9.1",
+   "jupyter-core==5.9.1",
+   "kiwisolver==1.5.1",
+   "markupsafe==3.0.4",
+   "matplotlib==3.10.9",
+   "mpmath==1.3.0",
+   "mujoco==3.17.0",
+   "narwhals==2.29.0",
+   "nbformat==5.11.1",
+   "nest-asyncio==1.6.0",
+   "networkx==3.4.2",
+   "numpy==2.2.6",
+   "nvidia-cublas==13.1.1.3",
+   "nvidia-cuda-cupti==13.0.85",
+   "nvidia-cuda-nvrtc==13.0.88",
+   "nvidia-cuda-runtime==13.0.96",
+   "nvidia-cudnn-cu13==9.24.0.43",
+   "nvidia-cufft==12.0.0.61",
+   "nvidia-cufile==1.15.1.6",
+   "nvidia-curand==10.4.0.35",
+   "nvidia-cusolver==12.0.4.66",
+   "nvidia-cusparse==12.6.3.3",
+   "nvidia-cusparselt-cu13==0.8.1",
+   "nvidia-ml-py==13.615.71",
+   "nvidia-nccl-cu13==2.30.7",
+   "nvidia-nvjitlink==13.5.37",
+   "nvidia-nvshmem-cu13==3.4.5",
+   "nvidia-nvtx==13.0.85",
+   "open3d==0.20.0",
+   "opencv-python==5.1.0.95",
+   "opentelemetry-api==1.45.2",
+   "packaging==26.4",
+   "pillow==12.3.0",
+   "platformdirs==4.12.4",
+   "plotly==7.2.0",
+   "polars==2.0.0",
+   "polars-runtime-32==2.0.0",
+   "psutil==7.2.2",
+   "pydantic==2.14.4",
+   "pydantic-core==2.50.5",
+   "pyopengl==3.1.10",
+   "pyparsing==3.3.3",
+   "python-dateutil==3.0.0",
+   "referencing==0.37.0",
+   "requests==2.34.2",
+   "retrying==1.4.2",
+   "rpds-py==0.30.0",
+   "setuptools==84.2.1",
+   "six==1.17.0",
+   "sniffio==1.3.1",
+   "stable-baselines3==2.9.2",
+   "sympy==1.14.0",
+   "torch==2.14.1",
+   "torchvision==0.29.2",
+   "traitlets==5.16.1",
+   "triton==3.8.0",
+   "truststore==0.10.5",
+   "typing-extensions==4.16.0",
+   "typing-inspection==0.4.5",
+   "tzdata==2026.6",
+   "ultralytics==8.4.220",
+   "ultralytics-thop==2.2.5",
+   "urllib3==2.8.0",
+   "websockets==16.1.1",
+   "werkzeug==3.1.9",
+   "zipp==4.1.2"
+  ],
+  "assets": [
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/ur5e.xml",
+    "sha256": "ffd0a7b336d3c2d27c35a15cc0d4aaa95196769aca190ac8d6522d3318c345a0",
+    "bytes": 6652,
+    "path": "mujoco_menagerie/universal_robots_ur5e/ur5e.xml"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/base_0.obj",
+    "sha256": "9a3b21f1524baef6af8a52d7af90b6e94b79f7e3c2b04a0f6581f74d22291b0b",
+    "bytes": 556543,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/base_0.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/base_1.obj",
+    "sha256": "cf7d54691a2c1eeda280955ebd6bd83c2dbecfc46fb53c10198f05d107511b50",
+    "bytes": 638415,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/base_1.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/shoulder_0.obj",
+    "sha256": "477387a7e7312782a6040484a3c2c2fcee33f40109f419076e31b6f6e1692c68",
+    "bytes": 2947794,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/shoulder_0.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/shoulder_1.obj",
+    "sha256": "8537bba02804640ddf6e260f79fe66e895b3229ed3d44298a95e8e027eb5d435",
+    "bytes": 569646,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/shoulder_1.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/shoulder_2.obj",
+    "sha256": "291714518416bb8f0bafbf123867db011ecbf5146a05245ca5893ee8c57d4e21",
+    "bytes": 2440344,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/shoulder_2.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/upperarm_0.obj",
+    "sha256": "14143d4f1175a7dbacc8e2f2f98f1cac5a2b2e238cd46cd03654d31f2610eb53",
+    "bytes": 156252,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/upperarm_0.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/upperarm_1.obj",
+    "sha256": "272899e927f4a32b7c25e34560ec70654c0346cc8ed1c616c0555f3f53b32d14",
+    "bytes": 1090164,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/upperarm_1.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/upperarm_2.obj",
+    "sha256": "86c05350d60eb0e7e28a81b544267478b7db997baba41cef19088ebbeffecfa1",
+    "bytes": 3677923,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/upperarm_2.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/upperarm_3.obj",
+    "sha256": "b257dab441e6fab64ea03b4b87029d8a96554ad1a513cce944d56acba0ad948a",
+    "bytes": 5346165,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/upperarm_3.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/forearm_0.obj",
+    "sha256": "64c049a55149c2ab355594d52302b53d3e34da3677ceaa1917c427cde7743146",
+    "bytes": 1691648,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/forearm_0.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/forearm_1.obj",
+    "sha256": "a96fe203015cf532b193f414cd01268c7c36795e51a837dd33afd122334f81f2",
+    "bytes": 76202,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/forearm_1.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/forearm_2.obj",
+    "sha256": "05b436505fc595aeab26675590c2b56b88a65b2d52d6352096fed9f07cb4c4ca",
+    "bytes": 932534,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/forearm_2.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/forearm_3.obj",
+    "sha256": "fa31af19cfad7a765b62e8a2d5931cb014b88de84195a7850b4e5ee902112e9a",
+    "bytes": 1095775,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/forearm_3.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/wrist1_0.obj",
+    "sha256": "7ef0c59b5c5d56a9902435c9a058b27d2a38c85fe2bae02d00a9284dd1f4d519",
+    "bytes": 278871,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/wrist1_0.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/wrist1_1.obj",
+    "sha256": "ee6d5c562e6becef94109b0543329080d285d1aef521a01ed98e18a5bf1e8684",
+    "bytes": 2470967,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/wrist1_1.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/wrist1_2.obj",
+    "sha256": "88c66dc64f15391287147d50add37729a3f41dadd80b1f859cf2cb6d45daf32a",
+    "bytes": 1657638,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/wrist1_2.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/wrist2_0.obj",
+    "sha256": "2ac2e2e39d8f7005bc3b3ab26cd61634be2e14930074615da5318b9ee7c569a8",
+    "bytes": 846741,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/wrist2_0.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/wrist2_1.obj",
+    "sha256": "a721d06dc61d3b3a8ec58c035c9e3358ed30d6991a72e077d8abf3c3c203b633",
+    "bytes": 2156900,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/wrist2_1.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/wrist2_2.obj",
+    "sha256": "6df4335c8bd5e881fda2c224f770115ffe9ddd0cd321ebe3c0a4a310796f0987",
+    "bytes": 2141392,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/wrist2_2.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/universal_robots_ur5e/assets/wrist3.obj",
+    "sha256": "0e51748f9c93bd66604360a5cf7e2e8a6e754550be64076333ff4fc19ec90c61",
+    "bytes": 211390,
+    "path": "mujoco_menagerie/universal_robots_ur5e/assets/wrist3.obj"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/robotiq_2f85/2f85.xml",
+    "sha256": "d48aca5f9151798ffd38111ce4e8b2081f3ec2d4f525161b33643451580010de",
+    "bytes": 9540,
+    "path": "mujoco_menagerie/robotiq_2f85/2f85.xml"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/robotiq_2f85/assets/base_mount.stl",
+    "sha256": "87971dfdd6e5311b5a723e7b73c4701ebf5c2364df671500f30dfc1c53c8e61a",
+    "bytes": 1091784,
+    "path": "mujoco_menagerie/robotiq_2f85/assets/base_mount.stl"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/robotiq_2f85/assets/base.stl",
+    "sha256": "1c7b9f2bd92d705fc4e897c94e905973a3c05f406845e942229433deb7041453",
+    "bytes": 1712484,
+    "path": "mujoco_menagerie/robotiq_2f85/assets/base.stl"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/robotiq_2f85/assets/driver.stl",
+    "sha256": "bbd6e868b1778bead60d2516c7ede581d7ad4e431744b1828757d6ea5129c112",
+    "bytes": 67084,
+    "path": "mujoco_menagerie/robotiq_2f85/assets/driver.stl"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/robotiq_2f85/assets/coupler.stl",
+    "sha256": "d5ee95e62f8415bf5b6e503c831a958f5fc1990bf9b2865329ec38a28932727c",
+    "bytes": 89084,
+    "path": "mujoco_menagerie/robotiq_2f85/assets/coupler.stl"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/robotiq_2f85/assets/follower.stl",
+    "sha256": "633793332c081641ce200df27a40643cc293b29956e3cb5cb29cb811c33ef1c7",
+    "bytes": 110484,
+    "path": "mujoco_menagerie/robotiq_2f85/assets/follower.stl"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/robotiq_2f85/assets/pad.stl",
+    "sha256": "4af1fa8d9bb285abecbf5dfc88e74cb30f059a7a074c2030dc35e9ee4316019d",
+    "bytes": 15084,
+    "path": "mujoco_menagerie/robotiq_2f85/assets/pad.stl"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/robotiq_2f85/assets/silicone_pad.stl",
+    "sha256": "ca20c0fa61e6d3ce7b04bed25360e048e31dfd88ace04187aa6d9e8f4ca3fd0f",
+    "bytes": 15084,
+    "path": "mujoco_menagerie/robotiq_2f85/assets/silicone_pad.stl"
+   },
+   {
+    "url": "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/0059d4335f8156206f63a35662313385f7ad6d74/robotiq_2f85/assets/spring_link.stl",
+    "sha256": "4fb74a8a0d76c0e471cf19fd48bc676fd5b19123798e7a39eb6aa56869354283",
+    "bytes": 84884,
+    "path": "mujoco_menagerie/robotiq_2f85/assets/spring_link.stl"
+   }
+  ],
+  "run_env": {
+   "MUJOCO_MENAGERIE_PATH": "/assets/mujoco_menagerie"
+  }
+ },
+ "upstream": {
+  "commit": "e58ea6178d8d8195beb92387ba365227840a96a9"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:7b0241127e19dee50f4d6b78f3343ea0dd8c859fe75cf7134253f4cd7e0e4929",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G1.BYTECODE",
+   "G5.BACKEND_SURFACE",
+   "G6.NOT_RECORDED",
+   "G7.UPSTREAM_BACKEND",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:5dea3a4ef7d1b57d9513e34c8b131b9a12b22942daacacb1b5c2cfa18d084760",
+ "checked_at": "2026-11-29"
+}

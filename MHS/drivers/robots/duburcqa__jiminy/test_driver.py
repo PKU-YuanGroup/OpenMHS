@@ -128,11 +128,36 @@ class CartPoleCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("gymnasium:cartpole", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("python:point-mass cart-pole stand-in (no Jiminy engine)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (20.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+
+    def test_the_sim_fidelity_contract_is_declared(self) -> None:
+        spec = importlib.util.spec_from_file_location("jiminy_cartpole_driver_for_tests", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        sim = module.JiminyCartPole.fidelity_by_backend["sim"]
+        self.assertEqual(sim["engine"], "jiminy:cartpole")
+        # Rigid-body integration with no collision geometry is declared F1; the gap says contacts are not resolved.
+        self.assertEqual(sim["fidelity_level"], "F1")
+        # timestep_ms is the 20 ms control period (STEP_DT), not a fixed physics step.
+        self.assertEqual(sim["timestep_ms"], 20.0)
+        self.assertNotIn("fidelity_for", module.JiminyCartPole.__dict__)
+        self.assertEqual(sim["determinism"]["kind"], "seeded")
+        self.assertEqual((sim["realtime_factor"], sim["clock"]), (0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertTrue(any("no contacts are resolved" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("no collision geometry" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("one control call of 20 ms" in gap and "not counted" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("fixed physics step and repeat count are not established" in gap for gap in sim["gaps"]))
+        self.assertFalse(any("withheld" in gap.lower() for gap in sim["gaps"]))
+        self.assertTrue(any("abort before that period" in gap for gap in sim["gaps"]))
+        self.assertFalse(hasattr(module, "_SIM_STEP_NOTE"))
+        self.assertGreaterEqual(len(sim["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()
