@@ -62,7 +62,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:eb83ec3ef42bc8ef77234cda3632757183a52bee682cec3b20324665948cac2d",
+  "digest": "sha256:9c041e493a4f31037150ca55c45ae65bfcff8c503280830af9e56c2b7ff73f39",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -72,6 +72,6 @@
   ]
  },
  "fake_gate_digest": "sha256:07502ea7d03a4256d04e48f7c6adaadc43f640a4968f0560abd010e74e10f360",
- "checked_at": "2026-11-28",
+ "checked_at": "2026-11-29",
  "notes": "ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build); the installed environment was writable during the gate: the upstream writes into its own package directory at run time"
 }
