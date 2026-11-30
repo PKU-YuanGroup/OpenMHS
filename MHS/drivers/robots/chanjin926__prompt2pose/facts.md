@@ -59,16 +59,28 @@ reaches ManiSkill's main and episode RNG and seeds torch before `_initialize_epi
 orientation from that RNG. `cap.world.seed.v1` stores the seed and the next reset applies it
 (`MHS/sdk/src/mhs/bridge/gymnasium.py:1791-1800`, `:2156-2179`). The bridge hash includes the episode count
 (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:2225-2228`), and cross-schedule PhysX replay remains unverified.
-`timestep_ms` is the 10 ms PhysX physics step: ManiSkill 3.0.1 sets `sim_freq=100` and `control_freq=20`
-(`mani_skill/utils/structs/types.py:83-86`), `mani_skill/envs/sapien_env.py:279-282` derives five simulation steps
-per control step, and `mani_skill/envs/sapien_env.py:1236` sets `scene.px.timestep = 1.0 / self._sim_freq`; one
-`env.step` is a 50 ms control period of five 10 ms PhysX steps (`mani_skill/envs/sapien_env.py:1132-1136`).
+`timestep_ms` is the 50 ms control period. ManiSkill 3.0.1 sets `sim_freq=100` and `control_freq=20`
+(`mani_skill/utils/structs/types.py:84-87`), `mani_skill/envs/sapien_env.py:279-283` derives five simulation steps
+per control step, `mani_skill/envs/sapien_env.py:474-477` exposes `sim_timestep` as `1.0 / self._sim_freq`,
+`mani_skill/envs/sapien_env.py:1123-1128` runs that many `scene.step` calls inside one `env.step`, and
+`mani_skill/envs/sapien_env.py:1227` sets `scene.px.timestep = 1.0 / self._sim_freq`. One protocol tick is one
+control call of five 10 ms PhysX steps. The steps inside a tick are not counted and the step output counts control
+ticks, because `elapsed_steps` increments once per `env.step` (`mani_skill/envs/sapien_env.py:489-491`, `:1049`) and
+SAPIEN 3.0.3 `PhysxCpuSystem` and `PhysxSystem` expose the timestep with no independently readable substep clock
+(`sapien/pysapien/physx.pyi:576-591`, `:1170-1200`). The device profile `operating_notes` and the step capability
+notes name both the 10 ms physics timestep and the 50 ms control period. Physics-tick accounting stays off.
 `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore, no wall-clock pacing. Gaps say the
-observation is state only with no camera images, the control period is 50 ms while `timestep_ms` is 10 ms, the
-reset seed controls the task's placement draws, the fresh-endpoint trajectory matched, the bridge hash includes
-episode count and cross-schedule PhysX replay remains unverified, contact and actuator fidelity are unvalidated
-with no friction or solver parameters set by the task, no protocol snapshot is offered, and the model is not
-validated against a physical robot.
+observation is state only with no camera images, a tick is one control call of five 10 ms steps, the reset seed
+controls the task's placement draws, the fresh-endpoint trajectory matched, the bridge hash includes episode count
+and cross-schedule PhysX replay remains unverified, contact and actuator fidelity are unvalidated with no friction
+or solver parameters set by the task, no protocol snapshot is offered, and the model is not validated against a
+physical robot.
+
+The confirmation review of 2026-11-29 held this package for an open question of the specification, `timestep_ms`
+when a tick is a control call. That question is filed as OpenMHS issue 30 and is not decided. The package declares
+what recorded packages on main declare (F1 with the stated gap; the control period with both numbers in the notes),
+which leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. grok-4.7 applied this second
+round.
 
 Safety: simulated R0 device with only `cap.world.*` classes (all R0). The e-stop is the runtime's software latch (no
 native stop exists); after it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state

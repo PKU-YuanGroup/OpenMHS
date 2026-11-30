@@ -228,9 +228,9 @@ class MuscleMimicMyoFullBody(Driver):
             "no physical device is modelled and nothing was validated against hardware",
         ],
     }
-    #: The contract of the real simulator served by ``backends["sim"]``.  ``timestep_ms`` is the 2 ms physics
-    #: interval.  The endpoint still counts 10 ms control calls (one native step per requested tick).  Every field
-    #: overrides the fake's contract for that backend.
+    #: The contract of the real simulator served by ``backends["sim"]``.  ``timestep_ms`` is the 10 ms control
+    #: period (5 physics steps of 2 ms), so ``ticks`` times ``timestep_ms`` is simulated time.  The endpoint counts
+    #: those control calls.  Every field overrides the fake's contract for that backend.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco",
@@ -244,8 +244,8 @@ class MuscleMimicMyoFullBody(Driver):
                          "NoDomainRandomization (mujoco_base.py:95), but the run is not compared with a reference "
                          "trajectory and no determinism test supports a stronger kind.",
             },
-            #: Physics interval of the integrator (0.002 s).  The served endpoint counts 10 ms control calls.
-            "timestep_ms": 2.0,
+            #: Control period: 5 physics steps of 0.002 s (myofullbody.py:56-57).
+            "timestep_ms": 10.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
@@ -261,10 +261,13 @@ class MuscleMimicMyoFullBody(Driver):
                 "at loco_mujoco/core/observations/base.py:1415-1450. The served default applies no domain randomization "
                 "(mujoco_base.py:95) and no sensor or observation noise model is declared; contact and actuator "
                 "parameters are the model's and are not validated against a physical human",
-                "the endpoint counts 10 ms control calls: each cap.world.step.v1 tick calls the complete native step "
-                "once, and that step is n_substeps=5 physics steps of the 0.002 s timestep (500 Hz physics, 100 Hz "
-                "control; myofullbody.py:56-57, :77-78, :133-141, mujoco_base.py:105-115, :258-260, :1315-1333). "
-                "timestep_ms 2 names that physics interval. No wall-clock pacing (realtime_factor 0)",
+                "A tick is one control call of 5 physics steps of 2 ms, a 10 ms control period, and timestep_ms names "
+                "that control period (myofullbody.py:54-57, mujoco_base.py:253-260, :1315-1333). The direct driver "
+                "calls native.step and increments its count once (driver.py:388-395), so the step output counts "
+                "control ticks, the physics steps inside a tick are not counted, and there are no measured "
+                "physics-tick receipts: the Gymnasium physics_ticks_v1 opt-in was omitted because physics-tick "
+                "accounting could not be enabled on this direct driver (mujoco_base.py:158, :1296-1303), with no "
+                "wall-clock pacing (realtime_factor 0)",
                 "the model and its meshes come from the installed musclemimic_models package (myofullbody.py:449-453, "
                 "pyproject.toml:70); this clone ships no MJCF",
                 "no snapshot or restore: this driver declares no checkpoint method, so mhs.snapshot/mhs.restore are "
@@ -283,6 +286,37 @@ class MuscleMimicMyoFullBody(Driver):
         if isinstance(override, Mapping):
             contract.update(copy.deepcopy(dict(override)))
         return contract
+
+    def _driver_model(self):
+        """Class contract; the sim profile and step notes name the 2 ms step and the 10 ms period."""
+        model = super()._driver_model()
+        if self.backend != "sim":
+            return model
+        model = copy.deepcopy(model)
+        model.operating_notes = (
+            "Physics timestep 2 ms (myofullbody.py:56); one control call integrates 5 physics steps "
+            "(myofullbody.py:57, loco_mujoco/core/mujoco_base.py:258-260), a 10 ms control period.",
+        )
+        step = model.binding("cap.world.step.v1")
+        if step is None:
+            return model
+        step.title = (
+            "Advance the MyoFullBody simulation by bounded control calls with one normalized muscle command. "
+            "Physics timestep 2 ms; control period 10 ms (5 physics steps per call)."
+        )
+        schema = step.input_schema
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        ticks = properties.get("ticks") if isinstance(properties, dict) else None
+        if isinstance(ticks, dict):
+            properties["ticks"] = {
+                **ticks,
+                "description": (
+                    "Control calls to advance; the command is applied at every call. Physics timestep 2 ms; "
+                    "each call integrates 5 physics steps, a 10 ms control period. The output tick counts "
+                    "these control calls, not the physics steps inside them."
+                ),
+            }
+        return model
 
     # ------------------------------------------------------------------ hooks
     def setup(self) -> None:

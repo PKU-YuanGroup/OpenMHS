@@ -276,11 +276,11 @@ class ParticleSimple(GymnasiumDriver):
     #: The real environment's contract, cited value by value:
     #: engine: setup.py:3-5 names the distribution multiagent version 0.0.1; make_env.py:32-44 builds MultiAgentEnv
     #: (multiagent/environment.py:9), whose World.step integrates the state (multiagent/core.py:117-131);
-    #: fidelity_level is not published: core.py:158-169 integrates damped force, velocity and position at dt 0.1 s,
-    #: simple.py:9-19 sets collide False on the agent and the landmark, and core.py:180-185 returns [None, None]
-    #: before any contact force.  F1 requires contacts and F0 excludes these dynamics
-    #: (MHS/spec/05-fidelity.md:112-115), so the claim is the gap below and fidelity_for drops the F0 the fake
-    #: contract would otherwise inherit;
+    #: fidelity_level F1: the pinned model integrates equations of motion. integrate_state applies damping and
+    #: force/mass*dt, then position += velocity*dt, once per world.step (core.py:158-169 and :128;
+    #: environment.py:90). Gaps qualify the level (FID-007). The bodies are point masses (position and velocity
+    #: only, scalar mass; core.py:7-9,47-51) and no contacts are resolved (simple.py:12,18 sets collide False;
+    #: core.py:180-182 returns [None, None]). The first gap states both omissions;
     #: determinism none: reset() takes no seed (multiagent/environment.py:106) and draws from numpy's global
     #: generator (multiagent/scenarios/simple.py:34-38); the wrapper accepts the bridge's seed keyword and ignores it
     #: (driver.py:136-140);
@@ -300,6 +300,7 @@ class ParticleSimple(GymnasiumDriver):
     fidelity_by_backend = {
         "sim": {
             "engine": "multiagent 0.0.1:MultiAgentEnv (simple.py scenario, built by the upstream make_env factory)",
+            "fidelity_level": "F1",
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
@@ -313,8 +314,11 @@ class ParticleSimple(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "The simple scenario integrates damped point-mass dynamics at 100 ms. Collision response is "
-                "disabled for the agent and landmark.",
+                "Of rigid-body dynamics with contacts, the bodies are point masses and no contacts are resolved: "
+                "integrate_state applies damping and force/mass*dt once per step at dt 0.1 s (100 ms) to a "
+                "position-velocity state with scalar mass (core.py:7-9,47-51,93-94,158-169), and collide is False "
+                "on the agent and the landmark so get_collision_force returns [None, None] "
+                "(simple.py:12,18; core.py:180-182).",
                 "the sim backend builds MultiAgentEnv through the upstream's own make_env('simple') factory "
                 "(make_env.py:32-44), not through gym.make: the registered entry points name the absent module "
                 "multiagent.envs (multiagent/__init__.py:9-21)",
@@ -340,18 +344,3 @@ class ParticleSimple(GymnasiumDriver):
             ],
         },
     }
-
-    def fidelity_for(self, backend: str | None) -> dict:
-        """Publish the sim contract without an inherited F0-F3 level.
-
-        The class fidelity is the fake's F0. The SDK merge copies that level onto any backend override that
-        omits ``fidelity_level``. The simple scenario integrates damped point-mass dynamics and disables
-        collision response, which the F0-F3 taxonomy does not classify (MHS/spec/05-fidelity.md:112-115), so
-        the sim view must not keep that inherited level.
-        """
-        out = super().fidelity_for(backend)
-        selected = self.backend if backend is None else backend
-        declared = type(self).fidelity_by_backend.get("sim", {})
-        if selected == "sim" and isinstance(declared, dict) and "fidelity_level" not in declared:
-            out.pop("fidelity_level", None)
-        return out

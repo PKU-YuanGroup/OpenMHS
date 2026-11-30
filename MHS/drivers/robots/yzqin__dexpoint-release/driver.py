@@ -37,6 +37,18 @@ YCB_UTILS = "dexpoint/utils/ycb_object_utils.py"
 ROBOT_UTILS = "dexpoint/utils/common_robot_utils.py"
 CONSTRUCTOR = "dexpoint/env/sim_env/constructor.py"
 RENDER_UTILS = "dexpoint/utils/render_scene_utils.py"
+#: Sim profile and step notes.  One control call is frame_skip 10 scene steps of 5 ms
+#: (dexpoint/env/sim_env/relocate_env.py:28-29, dexpoint/env/rl_env/relocate_env.py:17,
+#: dexpoint/env/rl_env/base.py:113, :155-164), a 50 ms control period.  The fake backend does not use this text.
+_SIM_STEP_NOTE = (
+    "Physics timestep 5 ms (dexpoint/env/sim_env/relocate_env.py:28-29); one control call integrates "
+    "frame_skip 10 scene steps of that timestep (dexpoint/env/rl_env/relocate_env.py:17; "
+    "dexpoint/env/rl_env/base.py:113, :155-164), a 50 ms control period. timestep_ms is that control "
+    "period. The step output counts control ticks; the physics steps inside a tick are not counted, "
+    "because current_step increments once per control call (dexpoint/env/rl_env/base.py:164) and the "
+    "pinned path establishes no readable elapsed physics clock (the scene timestep is read at "
+    "dexpoint/env/rl_env/base.py:113 and :181)."
+)
 
 
 def _build_sim_env(**_options):
@@ -187,22 +199,26 @@ class DexPointAllegroRelocate(GymnasiumDriver):
     #:   hash includes an incrementing episode counter and the tick
     #:   (``MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761``, ``:2226``), so successive seeded resets of one endpoint
     #:   do not produce identical state hashes; contact-solver replay equality was not tested.
-    #: * timestep_ms 5.0: ``LabRelocateEnv.__init__`` calls ``self.scene.set_timestep(0.005)``
+    #: * timestep_ms 50.0: the control period, so ``ticks`` times ``timestep_ms`` is the simulated time.
+    #:   ``LabRelocateEnv.__init__`` calls ``self.scene.set_timestep(0.005)``
     #:   (``dexpoint/env/sim_env/relocate_env.py:29``).  The constructor default ``frame_skip`` is 10
     #:   (``dexpoint/env/rl_env/relocate_env.py:17``); ``setup`` selects ``arm_sim_step``
     #:   (``dexpoint/env/rl_env/base.py:115-119``) and that step runs ``frame_skip`` ``scene.step`` calls
-    #:   (``dexpoint/env/rl_env/base.py:161-164``), a 50 ms control period.  ``physics_ticks_v1`` is not
-    #:   declared: the constructed scene's readable interval is ``scene.timestep``
-    #:   (``dexpoint/env/rl_env/base.py:181``), and SAPIEN 2.1.0 ``Scene`` exposes no elapsed-time attribute
-    #:   the bridge can sample.  ``current_step`` counts control steps.  The protocol tick stays one control step.
+    #:   (``dexpoint/env/rl_env/base.py:161-164``), ten steps of 5 ms.  ``physics_ticks_v1`` is not
+    #:   declared.  The scene exposes its timestep (``dexpoint/env/rl_env/base.py:113``, ``:181``) and
+    #:   ``current_step`` increments once per control call (``dexpoint/env/rl_env/base.py:164``).  The
+    #:   pinned path establishes no readable elapsed physics clock, so the steps inside a tick are not
+    #:   counted and the step output counts control ticks.  The profile ``operating_notes`` and the step
+    #:   notes name both numbers.
     #: * realtime_factor 0 and clock lockstep: ``arm_sim_step`` advances the scene only when called and contains no
-    #:   sleep (``dexpoint/env/rl_env/base.py:141-164``); the bridge runs one ``env.step`` per tick
-    #:   (``MHS/sdk/src/mhs/bridge/gymnasium.py:1847``).
+    #:   sleep (``dexpoint/env/rl_env/base.py:141-164``); the bridge runs one ``env.step`` per requested tick
+    #:   (``MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282``).
     #: * reset partial: ``reset_internal`` restores the packed scene and rerandomises the object and target
     #:   (``dexpoint/env/rl_env/base.py:186-192``); ``reset`` then restores joint positions, the position drive
     #:   target and the robot pose (``dexpoint/env/rl_env/relocate_env.py:129-149``).  The step path writes a
-    #:   separate drive-velocity target (``dexpoint/env/rl_env/base.py:155-164``) that this reset path does not
-    #:   cover, so the coverage is unverified and the level is ``partial``.
+    #:   drive-velocity target (``dexpoint/env/rl_env/base.py:155-164``) and later resets unpack the packed
+    #:   scene (``dexpoint/env/rl_env/base.py:186-192``).  Those lines leave the contents of that packed state
+    #:   unestablished, so coverage of drive-velocity targets is unverified and the level is ``partial``.
     #: * snapshot_restore false: the clone has no public ``get_state``/``set_state`` method and the driver declares
     #:   no ``checkpoint_by_backend``; ``scene.pack``/``unpack`` are used only inside ``reset_internal``
     #:   (``dexpoint/env/rl_env/base.py:186-192``).
@@ -224,19 +240,25 @@ class DexPointAllegroRelocate(GymnasiumDriver):
                          "endpoint do not produce identical state hashes, and replay equality of the contact solver "
                          "was not tested here.",
             },
-            "timestep_ms": 5.0,
+            "timestep_ms": 50.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "one cap.world.step.v1 tick is one upstream control step: the scene timestep is 0.005 s "
-                "(dexpoint/env/sim_env/relocate_env.py:29) and the constructor default frame_skip is 10 "
-                "(dexpoint/env/rl_env/relocate_env.py:17); setup selects arm_sim_step "
-                "(dexpoint/env/rl_env/base.py:115-119) and that step runs frame_skip scene.step calls "
-                "(dexpoint/env/rl_env/base.py:161-164). The bridge runs one env.step per tick "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1847), so the control period is 50 ms while timestep_ms names "
-                "the 5 ms physics step (FID-015)",
+                "A tick is one control call that integrates frame_skip 10 scene steps of 5 ms, a 50 ms control "
+                "period, and timestep_ms names that control period: the scene is created and its timestep set to "
+                "0.005 s (dexpoint/env/sim_env/relocate_env.py:28-29), the constructor default frame_skip is 10 "
+                "(dexpoint/env/rl_env/relocate_env.py:17), setup selects arm_sim_step "
+                "(dexpoint/env/rl_env/base.py:115-119) and that step writes the drive targets, runs frame_skip "
+                "scene.step calls and increments current_step once (dexpoint/env/rl_env/base.py:155-164). The "
+                "physics steps inside a tick are not counted and the step output counts control ticks, because "
+                "current_step increments once per control call (dexpoint/env/rl_env/base.py:164), the bridge runs "
+                "one env.step per requested tick and adds one to the output tick per call "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282, :3296, :3467-3468), and the pinned path "
+                "establishes no readable elapsed physics clock: the scene members this environment reads are the "
+                "timestep interval (dexpoint/env/rl_env/base.py:113, :181) and a search of dexpoint/env found no "
+                "elapsed-time attribute",
                 "F1, not F3: the rigid-body scene uses the engine's contact solver plus the code's hand-set PD "
                 "gains, collision materials and densities (dexpoint/utils/common_robot_utils.py:119-149, "
                 "dexpoint/utils/ycb_object_utils.py:77-81, dexpoint/env/sim_env/relocate_env.py:129-130, :165); none "
@@ -274,3 +296,23 @@ class DexPointAllegroRelocate(GymnasiumDriver):
             ],
         },
     }
+
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        super()._fill_model(model, instance, problems)
+        # The fake backend keeps the contract it already publishes.  These notes exist only on the sim model.
+        # The family writes operating_notes and the step binding's timing notes only from a physics_ticks_v1
+        # descriptor.  This backend does not declare one: the pinned path has no readable elapsed physics clock.
+        if instance is None or getattr(instance, "backend", None) != "sim":
+            return
+        step = model.binding("cap.world.step.v1")
+        if step is None:
+            return
+        model.operating_notes = (_SIM_STEP_NOTE,)
+        step.title = _SIM_STEP_NOTE
+        step.semantics = {"notes": _SIM_STEP_NOTE}
+        schema = step.input_schema
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        ticks = properties.get("ticks") if isinstance(properties, dict) else None
+        if isinstance(ticks, dict):
+            ticks["description"] = _SIM_STEP_NOTE

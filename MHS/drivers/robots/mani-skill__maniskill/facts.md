@@ -72,8 +72,8 @@ PhysX version. The real state observation is the agent's proprioception plus the
 pinned source does not state whether SAPIEN still needs a Vulkan device to create the URDF render materials when
 rendering is disabled; the fix directory's `graphics.txt` requests the Mesa lavapipe Vulkan image. The sim contract is
 `fidelity_by_backend["sim"]`: F1, no determinism claim (reset(seed) seeds the RNGs, but an unseeded reset does not
-reseed the episode RNG at the served default and no bit-identical replay is shown), a 10 ms physics timestep
-(sim_freq 100 Hz) and a 50 ms control period (control_freq 20 Hz) containing five physics steps, and a full reset of
+reseed the episode RNG at the served default and no bit-identical replay is shown), `timestep_ms` equal to the
+50 ms control period (five 10 ms PhysX steps; sim_freq 100 Hz, control_freq 20 Hz), and a full reset of
 the default single environment (`sapien_env.py:193,904-909,927-938,950-972,1031-1040` selects that environment,
 clears the episode counter and velocities, initializes the episode and resets the controllers; `rotate_cube.py:121-136`
 sets the cube pose, the goal pose and `prev_norms`, and calls `_initialize_agent`, whose robot qpos and pose are at
@@ -81,8 +81,17 @@ sets the cube pose, the goal pose and `prev_norms`, and calls `_initialize_agent
 validation against a physical TriFinger. On 2026-10-29 it was not installed or run in this workspace.
 `sim.lock.json` records the sim backend on the real simulator on 2026-11-29 (`gymnasium.make` of
 `TriFingerRotateCubeLevel0-v1` with `sim_backend="physx_cpu"` and `render_backend="none"`, SAPIEN 3.0.3). The fake
-remains the backend this package's check runs. Physics-tick accounting is not enabled: `sim_timestep`
-(`sapien_env.py:475-477`) and the decimation of 5 are readable, and the pinned source has no numeric physics clock.
+remains the backend this package's check runs. Physics-tick accounting is not enabled. `sim_timestep`
+(`sapien_env.py:475-477`) is the 10 ms physics dt, and `elapsed_steps` is a tensor that advances once per control
+call (`sapien_env.py:490-492`, `:1057`), so it cannot establish physics progress inside that call. The device
+profile `operating_notes` and the step capability notes name both the 10 ms physics timestep and the 50 ms control
+period. `timestep_ms` is that control period.
+
+The confirmation review of 2026-11-29 held this package for an open question of the specification, `timestep_ms`
+when a tick is a control call. That question is filed as OpenMHS issue 30 and is not decided. The package declares
+what recorded packages on main declare (F1 with the stated gap; the control period with both numbers in the notes),
+which leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. grok-4.7 applied this second
+round.
 
 The install fixes are `platform.txt` (`linux/amd64`, because `mplib==0.1.1` and `sapien>=3.0.3` publish x86_64 Linux
 wheels), `graphics.txt` (`vulkan`; the fix directory requests it for SAPIEN's render materials, which the pinned source

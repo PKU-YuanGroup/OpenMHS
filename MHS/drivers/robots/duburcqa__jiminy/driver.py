@@ -17,10 +17,12 @@ compiled Jiminy engine has Linux wheels only for x86_64 (manylinux.yml:20-26), s
 the fix inputs; the wheel bundles its own eigenpy/hppfcl/pinocchio bindings (manylinux.yml:94-99).
 
 The class-level ``fidelity`` describes the packaged fake (F0: a hand-written point-mass stand-in, not the Jiminy
-engine).  ``fidelity_by_backend['sim']`` is the real environment's contract.  It withholds ``fidelity_level`` and
-``timestep_ms`` (FID-004): the deployed model is a rigid-body cart-pole with joint limits and no contact geometry,
-which MHS-005 does not classify, and a fixed native integration interval is unverified.  An endpoint opened on the
-real simulator does not publish the fake's contract.  Every value cites a line of the clone at the pinned commit
+engine).  ``fidelity_by_backend['sim']`` is the real environment's contract: level F1, because the engine integrates
+the rigid-body cart-pole, with a gap that no contacts are resolved (the toy URDF has no collision geometry).
+``timestep_ms`` is the 20 ms control period (``STEP_DT``).  The Euler cap is also 20 ms and ``Engine::step`` can take
+a shorter interval, so a fixed physics step and repeat count are not established; the profile ``operating_notes`` and
+the step notes name both numbers, and there is no ``timing_by_backend`` entry.  An endpoint opened on the real
+simulator does not publish the fake's contract.  Every value cites a line of the clone at the pinned commit
 (accdf3629d9d8c08bb97f2905f010f1616d2168a).  This package is model-authored and unreviewed: the fake gate is run here,
 and the orchestrator's ``--backend sim`` run is the evidence for the real environment; this text does not claim that a
 human checked it.
@@ -47,6 +49,18 @@ SIMULATOR = "python/jiminy_py/src/jiminy_py/simulator.py"
 ENGINE_CC = "core/src/engine/engine.cc"
 ROBOT_CC = "core/src/robot/robot.cc"
 SENSOR_H = "core/include/jiminy/core/hardware/abstract_sensor.h"
+#: Sim profile and step notes.  One control call requests STEP_DT 0.02 s.  The Euler cap is dtMax = CONTROL_DT,
+#: also 0.02 s, and Engine::step can take a shorter interval, so these notes name both numbers.  The fake backend
+#: does not use this text.
+_SIM_STEP_NOTE = (
+    "Control period 20 ms (STEP_DT 0.02 s, one simulator.step call; "
+    "python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:20-23, "
+    "python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:810). "
+    "Euler cap 20 ms (dtMax = CONTROL_DT; "
+    "python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:139-147). "
+    "timestep_ms is the 20 ms control period. The step output counts control ticks; "
+    "the physics steps inside a tick are not counted."
+)
 
 
 class JiminyCartPole(GymnasiumDriver):
@@ -163,12 +177,15 @@ class JiminyCartPole(GymnasiumDriver):
         ],
     }
     #: The real environment's contract (spec 05-fidelity FID-002), selected for backend "sim" only.  The registration
-    #: at ENV_INIT:31-38 makes gymnasium.make build CartPoleJiminyEnv (cartpole.py:38).  ``fidelity_level`` and
-    #: ``timestep_ms`` are omitted, not inherited: an omitted key would keep the fake's F0 and its 20 ms tick, and
-    #: neither describes this model (FID-004).  ``fidelity_for`` drops those inherited keys on sim.
+    #: at ENV_INIT:31-38 makes gymnasium.make build CartPoleJiminyEnv (cartpole.py:38).  Level F1: the engine
+    #: integrates the rigid-body cart-pole, and the gaps say that no contacts are resolved.  ``timestep_ms`` is the
+    #: 20 ms control period (STEP_DT 0.02 s).  The profile operating_notes and the step notes name that period and
+    #: the 20 ms Euler cap.  There is no timing_by_backend entry: a fixed physics step and repeat count are not
+    #: established.
     fidelity_by_backend = {
         "sim": {
             "engine": "jiminy:cartpole",
+            "fidelity_level": "F1",
             "determinism": {
                 "kind": "seeded",
                 "seed_control": "parameter",
@@ -183,6 +200,8 @@ class JiminyCartPole(GymnasiumDriver):
                          f"bias settings ({SENSOR_H}:68-74). That seed route and the measured match support the "
                          "seeded claim",
             },
+            # Control period: one simulator.step(step_dt) of STEP_DT 0.02 s (cartpole.py:20-23, generic.py:810).
+            "timestep_ms": 20.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
@@ -192,18 +211,15 @@ class JiminyCartPole(GymnasiumDriver):
                 f"({URDF}:1-81) and its only motor is a jiminy.SimpleMotor whose effort is the clamped command "
                 f"with no actuator dynamics ({CARTPOLE}:113-116; {MOTORS}:83-125); the engine still integrates the "
                 f"rigid-body cart-pole ({CARTPOLE}:124, {CARTPOLE}:11-13, {CARTPOLE}:103-110, {CARTPOLE}:139-147)",
-                "One current adapter tick calls env.step for 20 ms. Explicit Euler has a 20 ms maximum "
-                "integration interval and can take shorter intervals at breakpoints "
-                f"({CARTPOLE}:20-23, {CARTPOLE}:139-147; {GENERIC}:810; {ENGINE_CC}:2062-2088, "
-                f"{ENGINE_CC}:2220-2228)",
-                "Jiminy integrates a rigid-body cart-pole with joint limits and no contact geometry "
-                f"({CARTPOLE}:103-124, {CARTPOLE}:139-147; {URDF}:1-81). F1 requires contacts and F0 excludes "
-                "dynamics, so under MHS-005 section 2.3 and FID-004 the deployed model has no supported level. "
-                "The required level is withheld until a supported classification exists",
-                "The locked CartPole environment requests 20 ms per control call and caps the Euler integration "
-                "interval at 20 ms. A fixed native integration interval is unverified "
-                f"({CARTPOLE}:20-23, {CARTPOLE}:139-147; {GENERIC}:805-811; {EULER}:6-22; "
-                f"{ENGINE_CC}:2062-2088, {ENGINE_CC}:2220-2228)",
+                "A tick is one control call of 20 ms (simulator.step(self.step_dt) with STEP_DT 0.02 s; "
+                f"{CARTPOLE}:20-23, {GENERIC}:810), and timestep_ms names that control period. Explicit Euler is "
+                "capped at 20 ms (dtMax = CONTROL_DT) and the engine can take a shorter interval, so a fixed "
+                "physics step and repeat count are not established, the physics steps inside a tick are not "
+                f"counted, and the step output counts control ticks ({CARTPOLE}:139-147; {GENERIC}:805-811; "
+                f"{EULER}:6-22; {ENGINE_CC}:1176, {ENGINE_CC}:2062-2088, {ENGINE_CC}:2220-2228)",
+                "no contacts are resolved: the toy URDF defines visual geometry and joints and has no collision "
+                f"geometry ({URDF}:1-81), while the engine still integrates the rigid-body cart-pole "
+                f"({CARTPOLE}:103-124, {CARTPOLE}:139-147)",
                 "the registration adds gymnasium's 500-step TimeLimit "
                 f"({ENV_INIT}:31-38); BaseJiminyEnv.has_terminated returns terminated=False and truncates when the "
                 f"observation leaves its box ({GENERIC}:1434-1464), and a step truncates at simulation_duration_max "
@@ -227,20 +243,23 @@ class JiminyCartPole(GymnasiumDriver):
         },
     }
 
-    def fidelity_for(self, backend: str | None) -> dict:
-        """Publish the sim contract without an inherited level or a fixed physics tick.
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        """Name the 20 ms control period and the 20 ms Euler cap on the sim profile and the step input.
 
-        The class fidelity is the fake's F0 and 20 ms. The SDK merge copies any key a backend override omits.
-        This model is rigid-body cart-pole dynamics with joint limits and no contact geometry, which MHS-005
-        does not classify, and the engine can shorten its integration interval below the 20 ms cap (FID-004).
-        The sim view must not keep either inherited value.
+        The family writes operating_notes from a physics_ticks_v1 descriptor. This backend does not declare
+        one: the engine can take an interval shorter than the 20 ms cap, so a fixed physics step and repeat
+        count are not established. The notes below are those two numbers, and they are not written for the fake.
         """
-        out = super().fidelity_for(backend)
-        selected = self.backend if backend is None else backend
-        declared = type(self).fidelity_by_backend.get("sim", {})
-        if selected == "sim" and isinstance(declared, dict):
-            if "fidelity_level" not in declared:
-                out.pop("fidelity_level", None)
-            if "timestep_ms" not in declared:
-                out.pop("timestep_ms", None)
-        return out
+        super()._fill_model(model, instance, problems)
+        if instance is None or getattr(instance, "backend", None) != "sim":
+            return
+        model.operating_notes = (_SIM_STEP_NOTE,)
+        step = model.binding("cap.world.step.v1")
+        if step is None:
+            return
+        schema = step.input_schema
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        ticks = properties.get("ticks") if isinstance(properties, dict) else None
+        if isinstance(ticks, dict):
+            ticks["description"] = _SIM_STEP_NOTE

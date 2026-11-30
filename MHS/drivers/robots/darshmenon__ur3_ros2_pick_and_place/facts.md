@@ -172,11 +172,25 @@ value, so the 2 ms is the engine default for the external model
 publishes both that interval and the five-step control period, with
 command-local measured timing in receipts. Reset uses
 `mj_resetData` and `mj_forward` without `mj_step` (pinned
-`ur_reach_env.py:81-98`); step has five `mj_step` calls and returns without
-native autoreset (`:100-119`). The bridge checks for out-of-band clock changes
+`ur_reach_env.py:81-98`); step has five `mj_step` calls
+(`ur_reach_env.py:100-104`). The Menagerie option and the upstream constructor
+leave numerical autoreset enabled (`universal_robots_ur5e/ur5e.xml:4`,
+`ur_reach_env.py:52`). `make_sim_env` sets `mjDSBL_AUTORESET` on the compiled
+model and refuses to serve unless the bit sticks and a one-joint probe shows
+that a bad `qpos` rewinds `data.time` only while the bit is clear
+(`driver.py:32-145`). The bridge checks for out-of-band clock changes
 and verifies the net advance per opaque native call
 (`MHS/sdk/src/mhs/bridge/gymnasium.py:1921-1927,1950-1986,2122-2129`). A hidden
 discontinuity that preserves the expected net delta is outside that check. The
 saved live receipt verified 2 ms physics, five completed ticks and a 10 ms
 control call. The fake keeps main's timing contract: `timestep_ms` 0, optional
 ticks that count environment calls, and no bookkeeping physics clock.
+
+The confirmation review of 2026-11-29 held this package for an open question of
+the specification. Neither the level of a model without contact resolution nor
+`timestep_ms` when a tick is a control call applies: the model resolves contacts,
+so the sim level stays F1 with the contact and actuator gap, and `physics_ticks_v1`
+stays, so `timestep_ms` remains the 2 ms physics timestep (five steps, a 10 ms
+control period, both numbers in the timing notes) and FID-015's sentence that
+`timestep_ms` must name the physics timestep stays met. The question is filed as
+OpenMHS issue 30 and is not decided. A model (grok-4.7) applied this second round.

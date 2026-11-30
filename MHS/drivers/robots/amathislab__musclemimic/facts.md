@@ -58,9 +58,10 @@ before the first step because the constructor leaves `_additional_carry` unset: 
 environment unchanged.
 
 The sim contract is published through `fidelity_by_backend["sim"]` and `fidelity_for`: engine `mujoco`, level F1,
-`timestep_ms` 2 (the physics interval, `myofullbody.py:56` and `:77`, `mujoco_base.py:105-115,1323`). The served
-endpoint counts 10 ms control calls: each requested tick calls the complete native step once, and that step is five
-physics steps (`myofullbody.py:57`, `:78`, `mujoco_base.py:258-260`, `:1326-1333`). `realtime_factor` 0, clock
+`timestep_ms` 10, the control period (5 physics steps of 0.002 s; `myofullbody.py:56-57`, `mujoco_base.py:258-260`,
+`:1315-1333`). The served endpoint counts those control calls: each requested tick calls the complete native step
+once, and the physics steps inside the call are not counted. The sim device profile's `operating_notes` and the step
+capability notes name the 2 ms physics timestep and the 10 ms control period. `realtime_factor` 0, clock
 `lockstep`, reset `full`, no snapshot and restore. Determinism is `none`: the driver makes no determinism claim or
 replay comparison, `reset` takes a JAX key and uses `jax.random.key(0)` when none is passed
 (`mujoco_base.py:194-209`), the served default has no domain randomization (`mujoco_base.py:95`), the driver passes
@@ -69,8 +70,14 @@ floor at `model/scene/musclemimic_scene.xml:16`, the contact pairs at `model/bod
 touch sensors at `model/leg/assets/myolegs_assets.xml:124-128`. The pinned clone selects that XML at
 `myofullbody.py:449-453`, enables touch observations at line 66, and reads native touch values at
 `loco_mujoco/core/observations/base.py:1415-1450`. The gaps also name the served default without a noise model, that
-the endpoint counts 10 ms control calls, the absent snapshot support and the lack of validation against hardware or a
-reference trajectory.
+a tick is one control call of five 2 ms physics steps with no measured physics-tick count, the absent snapshot
+support and the lack of validation against hardware or a reference trajectory.
+
+The confirmation review of 2026-11-29 held this package for an open question of the specification, `timestep_ms`
+when a tick is a control call. The question is filed as OpenMHS issue 30 and is not decided. The package declares
+what recorded packages on main declare (F1 with the stated gap; the 10 ms control period, with the 2 ms physics
+timestep and 5 steps per call named in the notes), which leaves FID-015's sentence "timestep_ms MUST name the
+physics timestep" unmet. grok-4.7 applied this second round.
 
 ## Safety
 

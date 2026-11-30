@@ -32,6 +32,17 @@ ECM_ENV = "surrol/tasks/ecm_env.py"
 ECM_REACH = "surrol/tasks/ecm_reach.py"
 ECM_ROBOT = "surrol/robots/ecm.py"
 GYM_INIT = "surrol/gym/__init__.py"
+#: Sim profile and step notes.  One control call is 24 physics steps of 1000/240 ms
+#: (surrol/tasks/ecm_env.py:47-48, surrol/gym/surrol_env.py:102, surrol/utils/pybullet_utils.py:18-20),
+#: a 100 ms control period.  The fake backend does not use this text.
+_SIM_STEP_NOTE = (
+    "Physics timestep 1000/240 ms (Bullet m_physicsDeltaTime(1./240.) at "
+    "PhysicsServerCommandProcessor.cpp:1749 of d3afe76132fc76b0f9b2359cbaef47a3766e7fbb; "
+    "surrol/utils/pybullet_utils.py:18-20). One control call integrates 24 physics steps "
+    "(surrol/tasks/ecm_env.py:47-48; surrol/gym/surrol_env.py:102), a 100 ms control period. "
+    "timestep_ms is that control period. The step output counts control ticks; "
+    "the physics steps inside a tick are not counted."
+)
 
 
 class SurgVLAECMReach(GymnasiumDriver):
@@ -148,27 +159,29 @@ class SurgVLAECMReach(GymnasiumDriver):
     #: surrol.tasks.ecm_reach:ECMReach over PyBullet.  README.md:35 installs the tree editable so the subpackages
     #: setup.py:11-13 omits and the assets under surrol/assets (surrol/const.py:3-4, surrol/robots/ecm.py:59) are
     #: importable.  The class-level ``fidelity`` above still describes the kinematic fake (F0).
-    #: physics_ticks_v1 is not declared on sim.  A normal step is 24 physics steps and reset integrates 60 warm-up
-    #: steps, but the constructed environment stores ``_duration`` and ``cid`` and has no physics-timestep attribute
-    #: and no physics-clock attribute the bridge can read.  The 1/240 s step is Bullet's ``m_physicsDeltaTime``
-    #: default, not a field of ECMReach.  The fake backend is not listed here and keeps main's timestep.
+    #: physics_ticks_v1 is not declared on sim.  A normal step is 24 physics steps of Bullet's 1/240 s
+    #: ``m_physicsDeltaTime`` and reset integrates 60 warm-up steps, but the constructed environment stores
+    #: ``_duration`` and ``cid`` and has no physics-timestep attribute and no physics-clock attribute the bridge
+    #: can read.  ``timestep_ms`` is the 100 ms control period (24 times 1000/240 ms) so that ticks times
+    #: timestep_ms is simulated time.  The profile operating_notes and the step notes name both numbers.  The
+    #: fake backend is not listed here and keeps its 1000/240 ms timestep.
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet 3.2.7",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "statistical",
+                "kind": "none",
                 "seed_control": "none",
-                "notes": "scoped to the uniform reset-goal distribution: ECMReach._sample_goal draws the desired "
+                "notes": "no determinism claim. The reset goal is a uniform draw: ECMReach._sample_goal draws the desired "
                          "goal with np.random.rand across the workspace (surrol/tasks/ecm_reach.py:29-34). "
                          "SurRoLEnv.seed stores a different generator (surrol/gym/surrol_env.py:160-162) that "
                          "_sample_goal never reads, and the bridge's legacy reset calls env.seed(seed) before "
-                         "env.reset() (MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2175), so reusing a reset seed does "
+                         "env.reset() (MHS/sdk/src/mhs/bridge/gymnasium.py:3594-3600), so reusing a reset seed does "
                          "not fix the goal draw. The supplied run is a two-endpoint comparison (equal_observed "
                          "false, claim_refuted false). FID-019's five-run distribution test (N >= 5, min/max/mean) "
                          "is missing.",
             },
-            "timestep_ms": 1000.0 / 240.0,
+            "timestep_ms": 100.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "partial",
@@ -184,22 +197,25 @@ class SurgVLAECMReach(GymnasiumDriver):
                 "position-control motor with default gains (surrol/robots/arm.py:136-152) through ECM inverse "
                 "kinematics (surrol/tasks/ecm_env.py:138-145, surrol/robots/arm.py:251-269); no sensor or noise "
                 "model is declared",
-                "the claim is the uniform reset-goal distribution only: SurRoLEnv.seed stores "
+                "no determinism claim: the reset goal is a uniform draw, and SurRoLEnv.seed stores "
                 "gym.utils.seeding.np_random (surrol/gym/surrol_env.py:160-162), but ECMReach._sample_goal draws "
                 "from numpy's global generator (surrol/tasks/ecm_reach.py:29-34), so reusing a reset seed does not "
                 "fix the goal draw. The supplied run is a two-endpoint comparison. FID-019's five-run distribution "
                 "test is missing",
-                "no wall-clock pacing: realtime_factor 0 and lockstep. Construction and reset each call step(0.25) "
-                "(surrol/gym/surrol_env.py:72-75 and :131-135); step() runs int(duration * 240) p.stepSimulation() "
-                "calls (surrol/utils/pybullet_utils.py:18-20), so each of those calls is 60 warm-up physics steps. "
-                "A normal environment step calls step(self._duration) (surrol/gym/surrol_env.py:102) after EcmEnv "
-                "sets _duration to 0.1 (surrol/tasks/ecm_env.py:47-48), which is 24 physics steps. The engine "
-                "timestep is the Bullet server default m_physicsDeltaTime(1./240.) "
-                "(https://github.com/bulletphysics/bullet3/blob/d3afe76132fc76b0f9b2359cbaef47a3766e7fbb/examples/SharedMemory/PhysicsServerCommandProcessor.cpp#L1749, "
-                "the PyBullet 3.2.7 tree; recorded deployment pybullet==3.2.7 at sim.lock.json:35,62). "
-                "The served constructor and reset do not call setTimeStep. "
-                "One bridge tick remains one environment step (MHS/sdk/src/mhs/bridge/gymnasium.py:1847) because "
-                "the constructed environment has no readable physics-timestep or physics-clock attribute",
+                "no wall-clock pacing (realtime_factor 0, lockstep). A tick is one control call that integrates 24 "
+                "physics steps of 1000/240 ms, a 100 ms control period, and timestep_ms names that control period "
+                "(EcmEnv sets _duration to 0.1 at surrol/tasks/ecm_env.py:47-48; SurRoLEnv.step calls "
+                "step(self._duration) at surrol/gym/surrol_env.py:102; step() runs int(duration * 240) "
+                "p.stepSimulation() calls at surrol/utils/pybullet_utils.py:18-20; the engine timestep is Bullet's "
+                "m_physicsDeltaTime(1./240.) at "
+                "https://github.com/bulletphysics/bullet3/blob/d3afe76132fc76b0f9b2359cbaef47a3766e7fbb/examples/SharedMemory/PhysicsServerCommandProcessor.cpp#L1749, "
+                "the PyBullet 3.2.7 tree, recorded at sim.lock.json:35,62; the served constructor and reset do not "
+                "call setTimeStep). The physics steps inside a tick are not counted and the step output counts "
+                "control ticks (MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282, :3467-3468), because the constructed "
+                "environment gives the bridge a control duration and a client id and no readable physics clock "
+                "(self.cid at surrol/gym/surrol_env.py:39-42, self._duration at surrol/gym/surrol_env.py:91 and "
+                "surrol/tasks/ecm_env.py:48), and construction and reset each integrate 60 warm-up steps with "
+                "step(0.25), with p.resetSimulation on reset (surrol/gym/surrol_env.py:72-75, :121-135)",
                 "reset is partial: native physics is rebuilt (p.resetSimulation, the plane and _env_setup, "
                 "surrol/gym/surrol_env.py:121-141) while the goal-ID list persists and grows. obj_ids is created "
                 "only in the constructor (surrol/gym/surrol_env.py:67); ECMReach._env_setup appends a goal id on "
@@ -220,3 +236,27 @@ class SurgVLAECMReach(GymnasiumDriver):
             ],
         },
     }
+
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        """Name both periods on the sim profile and the step capability.
+
+        The family writes operating_notes and the step binding's timing notes only from a physics_ticks_v1
+        descriptor. This backend does not declare one: the constructed environment stores ``_duration`` and
+        ``cid`` and has no readable physics clock, and reset integrates 60 warm-up steps. The notes name the
+        1000/240 ms physics timestep and the 100 ms control period. They are not written for the fake.
+        """
+        super()._fill_model(model, instance, problems)
+        if instance is None or getattr(instance, "backend", None) != "sim":
+            return
+        model.operating_notes = (_SIM_STEP_NOTE,)
+        step = model.binding("cap.world.step.v1")
+        if step is None:
+            return
+        step.title = _SIM_STEP_NOTE
+        step.semantics = {"notes": _SIM_STEP_NOTE}
+        schema = step.input_schema
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        ticks = properties.get("ticks") if isinstance(properties, dict) else None
+        if isinstance(ticks, dict):
+            ticks["description"] = _SIM_STEP_NOTE

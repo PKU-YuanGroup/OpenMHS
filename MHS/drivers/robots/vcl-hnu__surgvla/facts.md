@@ -58,24 +58,31 @@ a zero orientation placeholder, and that the sim backend is declared separately.
 deployment, `sim.lock.json:35` and `:62`; `setup.py:16` only requires `pybullet>=3.0.7`), level **F1** (PyBullet
 rigid-body dynamics with ECM link collision geometry and a ground plane). Goal contact, tissue contact and hardware
 calibration are outside the model: the goal sphere is visual-only (`surrol/assets/sphere/sphere.urdf:7-20`) and the
-robot is loaded with no self-collision flag (`surrol/robots/arm.py:56-60`). Determinism is `statistical`, scoped to
-the uniform reset-goal distribution (`surrol/tasks/ecm_reach.py:29-34`). Reusing a reset seed does not fix the goal
-draw, because `seed()` stores a generator `_sample_goal` never reads (`surrol/gym/surrol_env.py:160-162`). The
-supplied run is a two-endpoint comparison, and FID-019's five-run distribution test is missing. The physics timestep
-is 1000/240 ms, the Bullet server default `m_physicsDeltaTime(1./240.)` (PhysicsServerCommandProcessor.cpp:1749 of
-the PyBullet 3.2.7 tree). The control period is separate: 24 physics steps and 100 ms
-(`surrol/tasks/ecm_env.py:47-48`, `surrol/utils/pybullet_utils.py:18-20`). `realtime_factor` is 0 and the clock is
-`lockstep`. Construction and reset each run 60 warm-up physics steps (`step(0.25)` at
-`surrol/gym/surrol_env.py:72-75` and `:131-135`); a normal environment step runs 24. Reset is `partial`: native
-physics is rebuilt while the goal-ID list persists and grows (`surrol/gym/surrol_env.py:67`,
-`surrol/tasks/ecm_reach.py:24-39`). There is no snapshot/restore. One bridge tick remains one environment step
-because the constructed environment has no readable physics-timestep or physics-clock attribute, so
-`timing_by_backend` is not declared. The gaps also record that the joints are driven by PyBullet's position-control
-motor with default gains rather than a dVRK actuator model (`surrol/robots/arm.py:136-152`), that the EGL plugin is
-loaded on the DIRECT path but rendering is not served (`surrol/gym/surrol_env.py:45-48,148-158`), and that
-`gym.make`'s `TimeLimit` reports the 50-step limit as `done`, which the bridge maps to `terminated` rather than
-`truncated` (`surrol/gym/__init__.py:43-47`, `surrol/gym/surrol_env.py:109-119`,
-`MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028`).
+robot is loaded with no self-collision flag (`surrol/robots/arm.py:56-60`). Determinism is `none`. The reset goal is
+a uniform draw (`surrol/tasks/ecm_reach.py:29-34`). Reusing a reset seed does not fix the goal draw, because `seed()`
+stores a generator `_sample_goal` never reads (`surrol/gym/surrol_env.py:160-162`). The supplied run is a
+two-endpoint comparison, and FID-019's five-run distribution test is missing, so `statistical` is not claimed. The
+physics timestep is 1000/240 ms, the Bullet server default `m_physicsDeltaTime(1./240.)`
+(PhysicsServerCommandProcessor.cpp:1749 of the PyBullet 3.2.7 tree). A tick is one control call of 24 of those steps,
+and `timestep_ms` is that 100 ms control period (`surrol/tasks/ecm_env.py:47-48`,
+`surrol/utils/pybullet_utils.py:18-20`, `surrol/gym/surrol_env.py:102`). The profile `operating_notes` and the step
+notes name both numbers. The physics steps inside a tick are not counted and the step output counts control ticks:
+the constructed environment stores `_duration` and `cid` and has no readable physics clock
+(`surrol/gym/surrol_env.py:39-42`, `:91`), and construction and reset each integrate 60 warm-up steps (`step(0.25)`
+at `surrol/gym/surrol_env.py:72-75` and `:121-135`). `timing_by_backend` is not declared. `realtime_factor` is 0 and
+the clock is `lockstep`. Reset is `partial`: native physics is rebuilt while the goal-ID list persists and grows
+(`surrol/gym/surrol_env.py:67`, `surrol/tasks/ecm_reach.py:24-39`). There is no snapshot/restore. The gaps also
+record that the joints are driven by PyBullet's position-control motor with default gains rather than a dVRK
+actuator model (`surrol/robots/arm.py:136-152`), that the EGL plugin is loaded on the DIRECT path but rendering is
+not served (`surrol/gym/surrol_env.py:45-48,148-158`), and that `gym.make`'s `TimeLimit` reports the 50-step limit
+as `done`, which the bridge maps to `terminated` rather than `truncated` (`surrol/gym/__init__.py:43-47`,
+`surrol/gym/surrol_env.py:109-119`, `MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028`).
+
+The confirmation review of 2026-11-29 held this package for an open question of the specification, `timestep_ms`
+when a tick is a control call. The question is filed as OpenMHS issue 30 and is not decided. The package declares
+what recorded packages on main declare (F1 with the contact gap; `timestep_ms` 100, the control period of 24 physics
+steps of 1000/240 ms, with both numbers in the profile and step notes), which leaves FID-015's sentence
+"`timestep_ms` MUST name the physics timestep" unmet. grok-4.7 applied this second round.
 
 ## Safety
 

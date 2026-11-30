@@ -74,11 +74,10 @@ rigid-body Jiminy engine: no contacts, friction, actuator, sensor or noise model
 `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled and that the fake was never
 compared with the upstream environment.
 
-Fidelity contract on the real simulator (`driver.py`, `fidelity_by_backend["sim"]`): engine `jiminy:cartpole`. The
-level is withheld. Jiminy integrates a rigid-body cart-pole with joint limits and no contact geometry
-(`cartpole.py:103-124`, `:139-147`; `cartpole.urdf:1-81`). F1 requires contacts and F0 excludes dynamics, so under
-MHS-005 §2.3 and FID-004 the deployed model has no supported level, and the required level stays withheld until a
-supported classification exists. Contact and actuator fidelity are not modelled because the toy URDF has no collision
+Fidelity contract on the real simulator (`driver.py`, `fidelity_by_backend["sim"]`): engine `jiminy:cartpole`,
+level F1. Jiminy integrates the rigid-body cart-pole (`cartpole.py:103-124`, `:139-147`; `cartpole.urdf:1-81`).
+No contacts are resolved: the toy URDF defines visual geometry and joints and has no collision geometry
+(`cartpole.urdf:1-81`). Contact and actuator fidelity are not modelled because the toy URDF has no collision
 geometry (`cartpole.urdf:1-81`) and its only motor is a `SimpleMotor` whose effort is the clamped command without
 actuator dynamics (`cartpole.py:113-116`, `core/src/hardware/basic_motors.cc:83-125`); the engine still integrates the
 rigid-body cart-pole (`cartpole.py:124`, `:11-13`, `:103-110`, `:139-147`). Determinism is `seeded` with
@@ -86,12 +85,14 @@ rigid-body cart-pole (`cartpole.py:124`, `:11-13`, `:103-110`, `:139-147`). Dete
 `cartpole.py:184-208`; `python/jiminy_py/src/jiminy_py/simulator.py:525-561`; `core/src/engine/engine.cc:753-764`;
 `core/src/robot/robot.cc:109-142`), and the CartPole encoders use the default empty noise and bias settings
 (`core/include/jiminy/core/hardware/abstract_sensor.h:68-74`). That seed route and the measured match support the
-seeded claim. `timestep_ms` is withheld: the locked CartPole environment requests 20 ms per control call and caps the
-Euler integration interval at 20 ms, and a fixed native integration interval is unverified (`cartpole.py:20-23`,
-`:139-147`; `generic.py:805-811`; `core/src/stepper/euler_explicit_stepper.cc:6-22`;
-`core/src/engine/engine.cc:2062-2088`, `:2220-2228`). One current adapter tick calls `env.step` for 20 ms. Explicit
-Euler has a 20 ms maximum integration interval and can take shorter intervals at breakpoints (`cartpole.py:20-23`,
-`:139-147`; `generic.py:810`; `core/src/engine/engine.cc:2062-2088`, `:2220-2228`). `realtime_factor` 0, clock
+seeded claim. `timestep_ms` is 20, the control period: one tick is one control call of `simulator.step(step_dt)`
+with `STEP_DT` 0.02 s (`cartpole.py:20-23`, `generic.py:810`). Explicit Euler is capped at 20 ms
+(`dtMax = CONTROL_DT`, `cartpole.py:139-147`) and the engine can take a shorter interval
+(`generic.py:805-811`; `core/src/stepper/euler_explicit_stepper.cc:6-22`; `core/src/engine/engine.cc:1176`,
+`:2062-2088`, `:2220-2228`), so a fixed physics step and repeat count are not established. The physics steps inside
+a tick are not counted and the step output counts control ticks. The device profile `operating_notes` and the step
+notes name both the 20 ms control period and the 20 ms Euler cap. There is no `timing_by_backend` entry for sim.
+`realtime_factor` 0, clock
 `lockstep`, reset `full` (`generic.py:552`, `:599`, `:658`; `cartpole.py:184-195`), no snapshot and restore (no
 `checkpoint_by_backend`; the pinned environment defines no `get_state`/`set_state`), the registration's 500-step
 `TimeLimit` (`__init__.py:31-38`) with truncation out of bounds or at `simulation_duration_max`
@@ -99,6 +100,13 @@ Euler has a 20 ms maximum integration interval and can take shorter intervals at
 creates no viewer, `generic.py:127`, `:172-198`; the viewer is created by `render()`, `generic.py:898-917`,
 `python/jiminy_py/src/jiminy_py/simulator.py:763-780`), no wall-clock pacing (`generic.py:810`; only ticks advance the
 simulation), and only the registered `cartpole` id served (`__init__.py:31-38`).
+
+The confirmation review of 2026-11-29 held this package for two open questions of the specification: the level of a
+model without contact resolution, and `timestep_ms` when a tick is a control call. Both are filed as OpenMHS issue
+30 and are not decided. The package declares what recorded packages on main declare (F1 with the stated gap that no
+contacts are resolved; the 20 ms control period, with both the control call and the Euler cap in the notes), which
+leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. A model (grok-4.7) applied this second
+round.
 
 Sim install: `env_module = "gym_jiminy.envs"` is the module whose import runs the registration (`__init__.py:1-12`,
 `:31-38`); the real distributions are the published 1.8.13 wheels (README.md:78-85, `CMakeLists.txt:5`,

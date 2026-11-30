@@ -39,6 +39,18 @@ REGISTRATION = "mani_skill/utils/registration.py"
 BACKEND = "mani_skill/envs/utils/system/backend.py"
 TRIFINGER_URDF = "mani_skill/assets/robots/trifinger/trifingerpro.urdf"
 TABLE_URDF = "mani_skill/assets/robots/trifinger/table_without_border.urdf"
+#: Sim profile and step notes.  One env.step is five PhysX steps of 10 ms
+#: (mani_skill/utils/structs/types.py:83-86, mani_skill/envs/sapien_env.py:279-282,
+#: :1132-1137, :1236), a 50 ms control period.  The fake backend does not use this text.
+_SIM_STEP_NOTE = (
+    "Physics timestep 10 ms (mani_skill/utils/structs/types.py:83-86; "
+    "mani_skill/envs/sapien_env.py:475-477, :1236); one control call integrates five PhysX steps "
+    "(mani_skill/envs/sapien_env.py:279-282, :1132-1137), a 50 ms control period. "
+    "timestep_ms is that control period. The step output counts control ticks; the physics steps "
+    "inside a tick are not counted, because elapsed_steps advances once per env.step "
+    "(mani_skill/envs/sapien_env.py:490-492, :1057) and sim_timestep is the physics dt, not a clock "
+    "of progress inside the call."
+)
 
 
 class TriFingerRotateCube(GymnasiumDriver):
@@ -194,12 +206,13 @@ class TriFingerRotateCube(GymnasiumDriver):
                     "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760). No bit-identical replay is claimed."
                 ),
             },
-            #: PhysX integrator step: self.scene.px.timestep = 1.0 / self._sim_freq (sapien_env.py:1236); one
-            #: env.step runs sim_freq/control_freq = 5 of them (sapien_env.py:282,1132-1137; types.py:83-86).
-            #: sim_timestep is readable (sapien_env.py:475-477). physics_ticks_v1 is not declared: the pinned
-            #: source has no numeric physics clock. elapsed_steps is a torch.Tensor of control steps
-            #: (sapien_env.py:490-492, :1057), which the bridge cannot sample as a clock.
-            "timestep_ms": 10.0,
+            #: One env.step is one control call of sim_freq/control_freq = 5 PhysX steps
+            #: (sapien_env.py:282, :1132-1137; types.py:83-86) of self.scene.px.timestep = 1/sim_freq
+            #: (sapien_env.py:1236). sim_timestep is that dt (sapien_env.py:475-477). physics_ticks_v1 is
+            #: not declared: elapsed_steps is a torch.Tensor that advances once per control call
+            #: (sapien_env.py:490-492, :1057) and cannot establish physics progress inside the call.
+            #: timestep_ms is the 50 ms control period, so ticks times timestep_ms is the simulated time.
+            "timestep_ms": 50.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             #: Default single-environment reset (num_envs stays 1). The served path selects that environment,
@@ -207,10 +220,13 @@ class TriFingerRotateCube(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "one bridge tick is one env.step, a 50 ms control period containing sim_freq/control_freq = 5 PhysX "
-                "steps of 10 ms each (100 Hz physics, 20 Hz control; mani_skill/utils/structs/types.py:83-86; "
-                "mani_skill/envs/sapien_env.py:282,1132-1137,1236); timestep_ms is the 10 ms physics step, and a "
-                "client that reasons per bridge tick must use the 50 ms control period",
+                "A tick is one env.step control call that integrates five PhysX steps of 10 ms "
+                "(sim_freq 100 Hz, control_freq 20 Hz), a 50 ms control period, and timestep_ms names that "
+                "control period (mani_skill/utils/structs/types.py:83-86; mani_skill/envs/sapien_env.py:279-282, "
+                ":474-482, :1132-1137, :1236). The steps inside a tick are not counted and the step output counts "
+                "control ticks, because elapsed_steps is a torch.Tensor that advances once per control call "
+                "(mani_skill/envs/sapien_env.py:490-492, :1057) and cannot establish physics progress inside that "
+                "call; sim_timestep (mani_skill/envs/sapien_env.py:475-477) is the physics dt, not a clock.",
                 "the default single-environment reset is full: with no options env_idx, reset selects "
                 "torch.arange(0, num_envs) and the constructor default num_envs is 1 "
                 "(mani_skill/envs/sapien_env.py:193,904-909), zeroes _elapsed_steps and calls _clear_sim_state "
@@ -239,3 +255,23 @@ class TriFingerRotateCube(GymnasiumDriver):
             ],
         },
     }
+
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        super()._fill_model(model, instance, problems)
+        # The fake backend keeps the contract it already publishes.  These notes exist only on the sim model.
+        # The family writes operating_notes and the step binding's timing notes only from a physics_ticks_v1
+        # descriptor.  This backend does not declare one: elapsed_steps advances once per control call.
+        if instance is None or getattr(instance, "backend", None) != "sim":
+            return
+        step = model.binding("cap.world.step.v1")
+        if step is None:
+            return
+        model.operating_notes = (_SIM_STEP_NOTE,)
+        step.title = _SIM_STEP_NOTE
+        step.semantics = {"notes": _SIM_STEP_NOTE}
+        schema = step.input_schema
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        ticks = properties.get("ticks") if isinstance(properties, dict) else None
+        if isinstance(ticks, dict):
+            ticks["description"] = _SIM_STEP_NOTE

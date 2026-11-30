@@ -25,10 +25,10 @@ source path also supplies ``model/model.urdf`` (``policy/pendulum_geometry.py:28
 
 The gate cannot import mujoco here, so the ``fake`` backend is this package's own pure Python reduced model
 (``fake.py``); it is not the upstream environment.  The class-level ``fidelity`` describes that fake (F0) and
-``fidelity_by_backend["sim"]`` describes the real MuJoCo environment.  Its fidelity level is withheld under
-FID-004: the model integrates rigid-body dynamics with joint limits and no geom contacts, so neither F0 nor F1
-applies, and a strict sim endpoint refuses rather than publish an invented level.  This package is model-authored
-and unreviewed: the fake is checked here and the orchestrator's ``--backend sim`` run is the check of the real
+``fidelity_by_backend["sim"]`` describes the real MuJoCo environment at F1.  MuJoCo integrates rigid-body
+dynamics (``policy/pendulum_env.py:343-381``), and the gaps state that no contacts are resolved because every
+geom disables collision response (``policy/pendulum_env.py:347``).  This package is model-authored and
+unreviewed: the fake is checked here and the orchestrator's ``--backend sim`` run is the check of the real
 environment.
 """
 
@@ -253,15 +253,13 @@ class RotaryInvertedPendulum(GymnasiumDriver):
         ],
     }
     #: The real MuJoCo environment behind ``backends["sim"]``.  The class-level ``fidelity`` above stays the fake's
-    #: F0 contract; this entry replaces it for the sim endpoint.  The level is withheld (FID-004): F1 requires
-    #: contacts and F0 excludes these dynamics (policy/pendulum_env.py:345-381).  Upstream values cite the pinned line.
+    #: F0 contract; this entry replaces it for the sim endpoint.  The level is F1 because the pinned model
+    #: integrates rigid-body dynamics (policy/pendulum_env.py:343-381); the gaps state that no contacts are
+    #: resolved.  Upstream values cite the pinned line.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco:rotary_inverted_pendulum",  # policy/pendulum_env.py:342, :664-666
-            # None withholds the level.  policy/pendulum_env.py:345-381 is rigid bodies, a position actuator and
-            # disabled geom contacts; the motor limit is a joint constraint.  F1 requires contacts and F0 excludes
-            # these dynamics, so FID-004 refuses the sim endpoint instead of publishing either level.
-            "fidelity_level": None,
+            "fidelity_level": "F1",  # rigid-body integration, policy/pendulum_env.py:343-381; contacts disabled at :347
             "determinism": {
                 "kind": "none",
                 "seed_control": "parameter",
@@ -280,7 +278,9 @@ class RotaryInvertedPendulum(GymnasiumDriver):
             "reset": "full",  # mj_resetData and every episode state reinitialised, policy/pendulum_env.py:750-832
             "snapshot_restore": False,  # no get_state/set_state, policy/pendulum_env.py:750, :943, :1164, :1173
             "gaps": [
-                "MuJoCo integrates rigid-body arm and pendulum dynamics with joint limits and no geom contacts.",
+                "MuJoCo integrates rigid-body arm and pendulum dynamics with a joint limit and resolves no contacts: "
+                "every geom disables collision response with contype 0 and conaffinity 0 "
+                "(policy/pendulum_env.py:343-381).",
                 "All geoms have contact masks disabled. The arm has a joint-limit constraint, and there is no "
                 "ground or geometric hard-stop contact model.",
                 "the motor is a position actuator with kp 1000 and critical damping (policy/pendulum_env.py:338-339, "

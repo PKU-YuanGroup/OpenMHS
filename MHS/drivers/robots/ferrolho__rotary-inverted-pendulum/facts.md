@@ -79,9 +79,9 @@ absent wall-clock pacing, the fact that the fake was not compared with the upstr
 snapshot/restore.
 
 `fidelity_by_backend["sim"]` describes the real MuJoCo environment: engine `mujoco:rotary_inverted_pendulum`
-(`policy/pendulum_env.py:342`, `:664-666`). The fidelity level is withheld under FID-004: MuJoCo integrates
-rigid-body arm and pendulum dynamics with joint limits and no geom contacts (`policy/pendulum_env.py:345-381`);
-F1 requires contacts and F0 excludes these dynamics. Determinism is `none` with seed control `parameter` (reset
+(`policy/pendulum_env.py:342`, `:664-666`), fidelity level F1. MuJoCo integrates rigid-body arm and pendulum
+dynamics with a joint limit and resolves no contacts: every geom disables collision response with contype 0 and
+conaffinity 0 (`policy/pendulum_env.py:343-381`). Determinism is `none` with seed control `parameter` (reset
 seeds `gym.Env.np_random`, `policy/pendulum_env.py:750-751`, and the reset draws are at `:808-817`). The two fresh
 endpoints matched for the measured seed and eight steps. A second reset on one endpoint changes its episode
 counter and hash (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226`). No cross-version or cross-platform result
@@ -110,7 +110,14 @@ e-stop path to a machine are claimed.
 Tags: rotary-inverted-pendulum, furuta-pendulum, reinforcement-learning, simulation, gymnasium, mujoco.
 
 The analytic fake's toy acceleration transition is not a sourced Furuta equation and models no rigid-body dynamics,
-so the class-level contract stays F0. The real MuJoCo environment behind `sim` integrates rigid-body arm and
-pendulum dynamics with joint limits and no geom contacts, so its fidelity level is withheld under FID-004.
+so the class-level contract stays F0. The real MuJoCo environment behind `sim` declares F1: it integrates
+rigid-body arm and pendulum dynamics with a joint limit and resolves no contacts (`policy/pendulum_env.py:343-381`).
 RealRotaryInvertedPendulumEnv (`policy/real_env.py:48,76,79`) and its LowLevelClient binary serial path are outside
 this package; no physical-rig stop is offered.
+
+The confirmation review of 2026-11-29 held this package for an open question of the specification, the level of a
+model without contact resolution. That question is filed as OpenMHS issue 30 and is not decided, and the package
+declares what recorded packages on main declare: F1 with the stated gap that no contacts are resolved
+(`policy/pendulum_env.py:343-381`). The review accepts the existing `physics_ticks_v1` timing, so the
+control-period reading of `timestep_ms` was not applied and FID-015's sentence that `timestep_ms` MUST name the
+physics timestep stays met at 1.0. grok-4.7 applied this second round.

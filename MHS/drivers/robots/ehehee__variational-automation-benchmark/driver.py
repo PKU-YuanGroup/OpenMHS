@@ -52,10 +52,12 @@ Python modules and declares no ``package_data``, so a normal wheel omits ``liber
 resolves the arena scene and every object XML under that directory (``env.py:36-38``, ``:66-67``, ``:149-151``).
 The gate installs the pinned tree editable and mounts it read-only at ``/src``; the factory only imports the real
 package, loads the YAML with the upstream ``load_task`` (``loader.py:11-24``) and calls the upstream
-``task.make_env()`` (``schema.py:87-94``).  It passes the constructor's own ``hard_reset=False`` (``env.py:59``,
-which the reset path explicitly supports at ``:207-210``) so a reset on a gate worker reuses the compiled model and
-its OSMesa context instead of destroying and rebuilding them on another thread.  This package is model-authored and
-unreviewed; the fake backend is checked here and the orchestrator's container is the check for the sim backend.
+``task.make_env()`` (``schema.py:87-94``).  The factory passes ``hard_reset=False``, overriding the constructor
+default ``True`` (``env.py:59``).  Reset applies the indexed object poses and clears the predicate scratch
+(``env.py:189-212``).  With that override, robosuite 1.4.0 reuses the compiled model
+(``environments/base.py:247-258``) instead of destroying and rebuilding it, and its OSMesa context, on another
+thread.  This package is model-authored and unreviewed; the fake backend is checked here and the orchestrator's
+container is the check for the sim backend.
 """
 
 import copy
@@ -110,6 +112,9 @@ SIM_TIMING = {
         "robosuite/environments/base.py:388-393",
         "libero/libero/vab/env.py:200-212",
         "robosuite/environments/base.py:247-258",
+        "robosuite/utils/binding_utils.py:244-260",
+        "robosuite/utils/binding_utils.py:555-571",
+        "robosuite/utils/binding_utils.py:1058-1084",
     ],
 }
 
@@ -224,10 +229,11 @@ def make_sim_env(**options):
     """Build the real ``VABEnv`` for the README quick-start task (``README.md:39-40``).
 
     ``load_task`` parses the YAML into the upstream ``Task`` and ``Task.make_env`` dispatches to ``VABEnv``
-    (``loader.py:11-24``, ``schema.py:87-94``).  No constructor value is overridden except ``hard_reset``, the
-    environment's own option (``env.py:59``): it stays ``False`` so ``reset`` follows the upstream
-    ``hard_reset=False`` path (``env.py:207-210``) and does not recreate the OSMesa context on the gate's worker
-    thread.  The action shape, robot, controller, cameras, physics and initial states are the constructor's own.
+    (``loader.py:11-24``, ``schema.py:87-94``).  No constructor value is overridden except ``hard_reset``.  The
+    constructor default is ``True`` (``env.py:59``); this factory passes ``False`` so reset follows robosuite's
+    soft-reset branch (``environments/base.py:247-258``) and does not recreate the OSMesa context on the gate's
+    worker thread.  Object poses and predicate cleanup stay ``env.py:189-212``.  The action shape, robot,
+    controller, cameras, physics and initial states are the constructor's own.
     """
 
     from libero.vab import load_task
@@ -388,10 +394,13 @@ class VABEnvDriver(Driver):
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "Reset applies the selected YAML object poses. A fresh-endpoint comparison using the same "
-                         "index diverged at step 1. No determinism guarantee is declared. The required argument "
-                         "named seed is the initial-state selector (init_index), not an RNG seed. Two seeded runs "
-                         "on fresh endpoints differed (measured 2026-11-29).",
+                "notes": "Reset selects one YAML initial state and rejects an index that is not below "
+                         "len(task.inits) (env.py:189-212). The required argument named seed is that "
+                         "initial-state selector (init_index), not an RNG seed. Two fresh endpoints given index "
+                         "20261129 on 2026-11-29 both recorded a failed reset (MHS.DEVICE.PRECONDITION_UNMET) and "
+                         "then diverged at the first step after that failure. Those runs do not compare one "
+                         "scenario. Two completed resets with the same valid index are required before a "
+                         "same-scenario comparison. No determinism guarantee is declared.",
             },
             "timestep_ms": PHYSICS_TIMESTEP_MS,
             "realtime_factor": 0,
@@ -475,7 +484,7 @@ class VABEnvDriver(Driver):
         self._timing_fault = None
         if self.backend == "sim":
             # Build on the loading thread that later closes the endpoint: the OSMesa context is created here, and
-            # the constructor's hard_reset=False keeps every worker-thread reset on that same context.
+            # the factory's hard_reset=False keeps every worker-thread reset on that same context.
             self.open()
 
     def setup(self) -> None:
@@ -703,6 +712,56 @@ class VABEnvDriver(Driver):
         self._language = str(info.get("language", self.native.language_instruction))
         self._completion_rate = float(info.get("completion_rate", 0.0))
 
+    def _finite_reward(self, reward) -> float:
+        """A reward the receipt can store.  ``None`` is 0; a non-numeric or non-finite value is refused."""
+
+        if reward is None:
+            return 0.0
+        if isinstance(reward, bool):
+            raise ValueError("reward must be a finite number")
+        try:
+            value = float(reward)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("reward must be a finite number") from exc
+        if not math.isfinite(value):
+            raise ValueError("reward must be a finite number")
+        return value
+
+    def _commit_control_result(self, observation, reward, done, info) -> dict:
+        """Record one native transition only after its reward, info and output digest validate."""
+
+        reward_value = self._finite_reward(reward)
+        if info is not None and not isinstance(info, Mapping):
+            raise ValueError("step info must be a mapping")
+        self._record_transition(observation, reward_value, done, info)
+        output = self._transition(observation, reward_value, done)
+        canonical.digest(output)
+        return output
+
+    def _scenario_count(self) -> int:
+        """How many YAML initial states ``_apply_init`` accepts (``env.py:189-193``)."""
+
+        task = getattr(self.native, "task", None)
+        inits = getattr(task, "inits", None)
+        try:
+            count = len(inits)
+        except TypeError as exc:
+            raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET",
+                               "the scenario index cannot be checked before reset") from exc
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET",
+                               "the scenario index cannot be checked before reset")
+        return count
+
+    def _reject_invalid_scenario(self, index: int) -> None:
+        """Refuse an index ``VABEnv.reset`` would reject only after the base reset (``env.py:200-205``)."""
+
+        count = self._scenario_count()
+        if index >= count or index < -count:
+            raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET",
+                               f"init_index={index} out of range for {count} inits",
+                               native_code="IndexError")
+
     def _transition(self, observation, reward, done) -> dict:
         observation = self._observation_value()
         state_hash = canonical.digest({"observation": observation, "tick": self._tick_value(),
@@ -791,9 +850,17 @@ class VABEnvDriver(Driver):
                     self._timing_fault = "native step failed; observation may be stale"
                     raise DriverFailed("MHS.DEVICE.FAULTED",
                                        f"VABEnv.step failed ({type(native_error).__name__})") from native_error
-                self._record_transition(observation, reward, done, info)
+                try:
+                    # Validate this result before another control call can overwrite it.  The clock
+                    # progress above stays: a bad reward does not erase verified physics ticks.
+                    output = self._commit_control_result(observation, reward, done, info)
+                except Exception as exc:
+                    self._timing_fault = "invalid native result; observation may be stale"
+                    reason = "invalid_result"
+                    raise DriverFailed("MHS.DEVICE.FAULTED",
+                                       "invalid native result; observation may be stale") from exc
             reason = "terminated" if done else "requested_ticks"
-            return self._transition(observation, reward, done)
+            return output
         finally:
             report.close(reason)
 
@@ -805,18 +872,42 @@ class VABEnvDriver(Driver):
             })
     def reset_world(self, seed: int) -> dict:
         index = int(seed)
+        if self.backend == "sim":
+            # env.py:201 calls the base reset before env.py:205 checks the index.  Reject first.
+            self._reject_invalid_scenario(index)
+        reset_started = False
         try:
+            if self.backend == "sim":
+                reset_started = True
             observation = self.native.reset(init_index=index)
+            self._store_observation(observation)
+            self._tick = 0
+            self._episode = self._episode_value() + 1
+            self._init_index = index
+            self._reward = 0.0
+            self._success = False
+            self._completion_rate = 0.0
+            self._done = False
+            self._language = str(self.native.language_instruction)
+            self._verify_reset_clock()
         except IndexError as exc:
+            if reset_started:
+                self._timing_fault = str(exc)
             raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET", str(exc), native_code="IndexError") from exc
-        self._store_observation(observation)
-        self._tick = 0
-        self._episode = self._episode_value() + 1
-        self._init_index = index
-        self._reward = 0.0
-        self._success = False
-        self._completion_rate = 0.0
-        self._done = False
-        self._language = str(self.native.language_instruction)
-        self._verify_reset_clock()
+        except DriverFailed as exc:
+            if reset_started and not self._timing_fault:
+                self._timing_fault = str(exc)
+            raise
+        except Exception as exc:
+            from mhs.signals import Busy, Cancelled, OutcomeUnknown
+
+            if isinstance(exc, (Cancelled, Busy, OutcomeUnknown)):
+                if reset_started:
+                    self._timing_fault = str(exc)
+                raise
+            if not reset_started:
+                raise
+            self._timing_fault = str(exc)
+            raise DriverFailed("MHS.DEVICE.FAULTED",
+                               f"VABEnv.reset failed ({type(exc).__name__})") from exc
         return {"observation": self._observation_value(), "seed": index}

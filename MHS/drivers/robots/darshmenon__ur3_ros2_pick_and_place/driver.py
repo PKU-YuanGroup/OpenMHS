@@ -27,20 +27,122 @@ real environment.
 from mhs.driver import Fact, GymnasiumDriver
 
 
+# One hinge and one geom.  No <flag autoreset>, so a compiled model leaves numerical
+# autoreset enabled.  The probe below is this library's failure path, not the robot.
+_AUTORESET_PROBE_XML = (
+    "<mujoco><option timestep=\"0.002\"/>"
+    "<worldbody><body><joint type=\"hinge\"/><geom size=\"0.1\"/></body></worldbody></mujoco>"
+)
+
+
+def _autoreset_bit(mujoco):
+    """The compiled disable bit, or a refusal if this MuJoCo has no such flag."""
+    try:
+        bit = int(mujoco.mjtDisableBit.mjDSBL_AUTORESET)
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise RuntimeError(
+            "the installed MuJoCo has no mjDSBL_AUTORESET, so numerical autoreset cannot be disabled"
+        ) from exc
+    if bit <= 0:
+        raise RuntimeError(f"mjDSBL_AUTORESET is not a positive disable bit: {bit}")
+    return bit
+
+
+def _set_autoreset_disabled(model, bit):
+    """Set the bit on a compiled model and refuse a write that does not stick."""
+    try:
+        model.opt.disableflags = int(model.opt.disableflags) | bit
+        observed = int(model.opt.disableflags)
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise RuntimeError("the compiled MuJoCo model did not expose disableflags") from exc
+    if observed & bit == 0:
+        raise RuntimeError(
+            "the compiled model did not keep mjDSBL_AUTORESET, so a bad state can rewind data.time"
+        )
+
+
+def _clock_near(left, right):
+    return abs(float(left) - float(right)) < 1e-6
+
+
+def _probe_numerical_autoreset(mujoco, bit):
+    """Refuse this MuJoCo unless a bad qpos rewinds the clock only while autoreset is enabled.
+
+    MuJoCo 3.17.0 ``mj_checkPos`` / ``mj_checkVel`` / ``mj_checkAcc`` call ``mj_resetData``
+    when the bit is clear (src/engine/engine_forward.c:57-114).  ``mj_resetData`` sets
+    ``data.time`` to 0 (src/engine/engine_io.c:1397) and ``mj_step`` then continues
+    (engine_forward.c:2001-2011), so one bad step ends near a single timestep.  With the
+    bit set, the same step warns and advances ``data.time`` by one timestep.
+    """
+    previous = mujoco.get_mju_user_warning()
+    mujoco.set_mju_user_warning(lambda _message: None)
+    try:
+        enabled = mujoco.MjModel.from_xml_string(_AUTORESET_PROBE_XML)
+        if int(enabled.opt.disableflags) & bit:
+            raise RuntimeError("the probe model compiled with numerical autoreset already disabled")
+        timestep = float(enabled.opt.timestep)
+        enabled_data = mujoco.MjData(enabled)
+        enabled_data.time = 1.0
+        enabled_data.qpos[0] = float("nan")
+        mujoco.mj_step(enabled, enabled_data)
+        if not _clock_near(enabled_data.time, timestep):
+            raise RuntimeError(
+                "with numerical autoreset left enabled, a bad qpos did not rewind data.time "
+                f"to one timestep (time={float(enabled_data.time)}, timestep={timestep})"
+            )
+        disabled = mujoco.MjModel.from_xml_string(_AUTORESET_PROBE_XML)
+        _set_autoreset_disabled(disabled, bit)
+        disabled_data = mujoco.MjData(disabled)
+        disabled_data.time = 1.0
+        disabled_data.qpos[0] = float("nan")
+        mujoco.mj_step(disabled, disabled_data)
+        qpos = float(disabled_data.qpos[0])
+        # NaN is not equal to itself.  mj_resetData would have replaced it with a finite qpos0.
+        advanced = _clock_near(disabled_data.time, 1.0 + timestep)
+        if not advanced or qpos == qpos:
+            raise RuntimeError(
+                "with mjDSBL_AUTORESET set, a bad qpos still rewound the clock or cleared qpos "
+                f"(time={float(disabled_data.time)}, qpos={qpos})"
+            )
+    finally:
+        mujoco.set_mju_user_warning(previous)
+
+
+def _require_no_numerical_autoreset(model):
+    """Disable numerical autoreset on the deployed model and verify flag and failure path."""
+    import mujoco
+
+    bit = _autoreset_bit(mujoco)
+    _set_autoreset_disabled(model, bit)
+    _probe_numerical_autoreset(mujoco, bit)
+
+
 def make_sim_env(*, render_mode=None, **options):
     """Build the pinned upstream ``URReachEnv`` from its installed ``envs`` package.
 
     This is the upstream constructor, called with the one keyword it accepts
-    (ur_reach_env.py:31); no class, model, observation, reward or action is
-    replaced.  The upstream ``_menagerie()`` lookup (ur_reach_env.py:11-23)
-    reads ``MUJOCO_MENAGERIE_PATH``, which run-env.json points at the read-only
-    asset mount of the unchanged Menagerie files.
+    (ur_reach_env.py:31).  No class, observation, reward or action is replaced.
+    After compile, ``mjDSBL_AUTORESET`` is set on the model and checked, and a
+    one-joint probe checks that a bad ``qpos`` rewinds ``data.time`` only while
+    that bit is clear.  A model that can still rewind the clock is not served.
+    The upstream ``_menagerie()`` lookup (ur_reach_env.py:11-23) reads
+    ``MUJOCO_MENAGERIE_PATH``, which run-env.json points at the read-only asset
+    mount of the unchanged Menagerie files.
     """
     if options:
         raise TypeError(f"the pinned URReachEnv takes no options besides render_mode: {sorted(options)}")
     from envs.ur_reach_env import URReachEnv
 
-    return URReachEnv(render_mode=render_mode)
+    env = URReachEnv(render_mode=render_mode)
+    try:
+        _require_no_numerical_autoreset(env.model)
+    except Exception:
+        try:
+            env.close()
+        except Exception:
+            pass
+        raise
+    return env
 
 
 class URReach(GymnasiumDriver):
@@ -52,10 +154,14 @@ class URReach(GymnasiumDriver):
     risk = "R0"
     native = "mujoco_ur_rl_ros2.envs.ur_reach_env:URReachEnv"
     backends = {"fake": ".fake:FakeURReachEnv", "sim": make_sim_env}
-    # Pinned step integrates exactly five times; reset uses mj_resetData and
-    # mj_forward without mj_step. Physics-tick accounting is the sim backend
-    # only. The fake keeps main's untimed step: ticks stay optional and count
-    # environment calls. The deployment must have no external stepper.
+    # Pinned step integrates exactly five times (ur_reach_env.py:100-104); reset uses
+    # mj_resetData and mj_forward without mj_step (ur_reach_env.py:81-98).  The upstream
+    # constructor and the Menagerie option leave numerical autoreset enabled
+    # (ur_reach_env.py:52, universal_robots_ur5e/ur5e.xml:4).  make_sim_env sets
+    # mjDSBL_AUTORESET on the compiled model and checks the bit and the bad-state clock
+    # (driver.py:32-145) before physics-tick accounting, which is the sim backend
+    # only.  The fake keeps main's untimed step: ticks stay optional and count environment
+    # calls.  The deployment must have no external stepper.
     timing_by_backend = {
         "sim": {
             "mode": "physics_ticks_v1",
@@ -65,8 +171,10 @@ class URReach(GymnasiumDriver):
             "native_autoreset": False,
             "reset_advances_physics": False,
             "source_refs": [
+                "mujoco_ur_rl_ros2/envs/ur_reach_env.py:52-56",
                 "mujoco_ur_rl_ros2/envs/ur_reach_env.py:81-98",
                 "mujoco_ur_rl_ros2/envs/ur_reach_env.py:100-119",
+                "driver.py:32-145",
             ],
         },
     }
@@ -227,13 +335,19 @@ class URReach(GymnasiumDriver):
                 "(sim.lock.json), not files of the upstream clone; the clone states only that _menagerie() loads "
                 "universal_robots_ur5e/ur5e.xml and robotiq_2f85/2f85.xml (ur_reach_env.py:11-23,35-36), so the "
                 "exact collision, inertia and actuator parameters were not read from the pinned clone",
-                "physics_ticks_v1 fixes five physics steps per native control call and the selected path has no native "
-                "autoreset (ur_reach_env.py:56,81-104). The bridge checks for out-of-band clock changes and verifies "
-                "the net advance per opaque native call (MHS/sdk/src/mhs/bridge/gymnasium.py:1921-1927,1950-1986,"
-                "2122-2129). A hidden discontinuity that preserves the expected net delta is outside that check. "
-                "The pinned clone does not state the 2 ms value: the compiled external ur5e.xml sets no <option "
-                "timestep> (universal_robots_ur5e/ur5e.xml:4), so the engine's 0.002 s default applies. The saved "
-                "live receipt verified 2 ms physics, five completed ticks and a 10 ms control call",
+                "physics_ticks_v1 fixes five physics steps per native control call (ur_reach_env.py:52-56,100-104). "
+                "The Menagerie option and the upstream constructor leave numerical autoreset enabled "
+                "(universal_robots_ur5e/ur5e.xml:4, ur_reach_env.py:52). make_sim_env sets mjDSBL_AUTORESET on the "
+                "compiled model and refuses to serve unless that bit sticks and a one-joint probe shows the failure "
+                "path: with the bit clear, a bad qpos rewinds data.time through mj_resetData; with the bit set, the "
+                "same step warns and advances data.time by one timestep (driver.py:32-145; MuJoCo 3.17.0 "
+                "src/engine/engine_forward.c:57-114,2001-2011 and src/engine/engine_io.c:1397). The bridge checks "
+                "for out-of-band clock changes and verifies the net advance per opaque native call "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1921-1927,1950-1986,2122-2129). A hidden discontinuity that "
+                "preserves the expected net delta is outside that check. The pinned clone does not state the 2 ms "
+                "value: the compiled external ur5e.xml sets no <option timestep> (universal_robots_ur5e/ur5e.xml:4), "
+                "so the engine's 0.002 s default applies. The saved live receipt verified 2 ms physics, five "
+                "completed ticks and a 10 ms control call",
                 "MuJoCo resolves contacts using the Menagerie geometry and friction parameters, including 0.7 and "
                 "0.6 on the gripper pads (robotiq_2f85/2f85.xml:45-53,151-158). The six arm inputs are scaled "
                 "position-servo targets (universal_robots_ur5e/ur5e.xml:9-25,124-130), and the step does not "

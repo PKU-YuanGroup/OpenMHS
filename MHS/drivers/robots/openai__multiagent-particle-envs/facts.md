@@ -75,14 +75,17 @@ the one-hot vector the default `discrete_action_input=False` branch reads (`mult
 the upstream's own `InteractivePolicy` builds that vector at `multiagent/policy.py:33-40`). The action space stays
 the upstream `Discrete(5)`. The fake applies the other, integer branch, so indices 1-4 drive opposite signs on the
 two backends. The class-level fidelity describes the fake (F0). `fidelity_by_backend["sim"]` describes the real
-environment: engine `multiagent 0.0.1` (`setup.py:3-5`) `MultiAgentEnv` built by `make_env` (`make_env.py:32-44`).
-No F0–F3 level is published. The simple scenario integrates damped point-mass dynamics at 100 ms, and collision
-response is disabled for the agent and landmark (`multiagent/core.py:158-169`, `multiagent/scenarios/simple.py:9-19`,
-`multiagent/core.py:180-185`). F1 requires contacts and F0 excludes these dynamics
-(`MHS/spec/05-fidelity.md:112-115`), so `fidelity_for` drops the F0 the fake contract would otherwise inherit.
+environment: engine `multiagent 0.0.1` (`setup.py:3-5`) `MultiAgentEnv` built by `make_env` (`make_env.py:32-44`),
+`fidelity_level` F1. The simple scenario integrates damped point-mass dynamics at 100 ms, and collision
+response is disabled for the agent and landmark (`multiagent/core.py:158-169`, `multiagent/scenarios/simple.py:12,18`,
+`multiagent/core.py:180-182`). The first sim gap states that the bodies are point masses and no contacts are resolved.
 Timestep 100 ms, determinism none, clock `lockstep` (the class advances only in `step`,
 `multiagent/environment.py:80-104` and `multiagent/core.py:117-131`; `GymnasiumDriver` publishes `lockstep` at
 `MHS/sdk/src/mhs/driver/families.py:2153-2155`), no TimeLimit, no rendering or wall-clock pacing, and no snapshots.
+A tick is one `world.step`, which calls `integrate_state` once (`multiagent/environment.py:90`,
+`multiagent/core.py:128,158-169`), so `timestep_ms` 100 names that physics timestep.
+
+The confirmation review of 2026-11-29 held this package for an open question of the specification, the level of a model without contact resolution, which is filed as OpenMHS issue 30 and is not decided, and the package declares what recorded packages on main declare (F1 with the stated gap that the bodies are point masses and no contacts are resolved); a tick is one physics step of dt 0.1 s (`core.py:93-94,158-169`; `environment.py:90`), so the separate question of `timestep_ms` when a tick is a control call does not apply and `timestep_ms` 100 names that physics timestep. A model (grok-4.7) applied this second round.
 
 The numbers in `fake.py` are placeholder test data, not facts, not limits and not device bounds.
 

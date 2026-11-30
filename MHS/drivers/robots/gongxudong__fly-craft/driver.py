@@ -17,9 +17,12 @@ for linux/amd64 for those objects; the driver never imports or patches the clone
 
 The ``fidelity`` attribute is the contract of the model as deployed on the fake backend (spec 05-fidelity
 FID-002).  It is F0: the fake models the spaces and the reset/step/reward/termination protocol, not the F16 flight
-dynamics.  ``fidelity_by_backend["sim"]`` publishes the real environment's contract instead.  This package is
-model-authored and unreviewed: the fake gate was run here; the orchestrator's sim run is the evidence for the sim
-path, which this session did not run.
+dynamics.  ``fidelity_by_backend["sim"]`` publishes the real environment's contract instead: level F1, because
+the compiled ControlLaw and PlaneModel integrate the F16 state and resolve no contacts, and ``timestep_ms`` is
+the 100 ms control period of one ``stepsim`` call.  The compiled libraries do not state an inner physics step or
+a repeat count, the profile notes and the step notes say so, and there is no ``timing_by_backend`` entry.  This
+package is model-authored and unreviewed: the fake gate was run here; the orchestrator's sim run is the evidence
+for the sim path, which this session did not run.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -30,6 +33,17 @@ PLANE = "flycraft/planes/f16_plane.py"
 TERMINATION = "flycraft/terminations/termination_base.py"
 TIMEOUT = "flycraft/terminations/timeout_termination.py"
 CONFIG = "flycraft/configs/NMR.json"
+#: Sim profile and step notes.  One control call is one stepsim at stepTime 100 ms.  The compiled libraries do
+#: not state a physics step or a repeat count.  The fake backend does not use this text.
+_SIM_STEP_NOTE = (
+    "Control period 100 ms: one control call runs one PlaneModel.stepsim initialized with "
+    "stepTime = 1/step_frequence (flycraft/planes/f16_plane.py:35-38, :112-145; "
+    "flycraft/planes/utils/f16Classes.py:145, :244, :259-267; flycraft/configs/NMR.json:8). "
+    "The pinned f16cl.so and f16model.so do not state a physics step or a repeat count "
+    "(flycraft/planes/utils/f16Classes.py:122-126, :194-198). "
+    "timestep_ms is that 100 ms control period. The step output counts control ticks; "
+    "the steps inside a tick are not counted."
+)
 
 
 class FlyCraft(GymnasiumDriver):
@@ -142,16 +156,20 @@ class FlyCraft(GymnasiumDriver):
     #: default NMR.json and only stores the plane (flycraft/env.py:24-59).  reset constructs the compiled
     #: ControlLaw/PlaneModel (flycraft/env.py:96, flycraft/planes/f16_plane.py:35-38), which load the committed
     #: Linux x86-64 flight-model libraries (flycraft/planes/utils/f16Classes.py:122-126, :194-198).
-    #: Compiled F16 flight dynamics are served, and the pinned sources provide no evidence of resolved rigid-body
-    #: contacts, so no MHS-005 level is published (FID-004).  ``fidelity_for`` drops the F0 the fake contract
-    #: would otherwise copy onto this backend.
+    #: Level F1: ControlLaw and PlaneModel integrate the F16 state (flycraft/planes/f16_plane.py:35-38,
+    #: flycraft/planes/utils/f16Classes.py:259-267).  No contacts are resolved: the Python sources show no
+    #: collision geometry and the crash termination is a height check
+    #: (flycraft/terminations/crash_termination.py:20, :30-33).  ``timestep_ms`` is the 100 ms control period of
+    #: one stepsim call.  The profile operating_notes and the step notes name that period and state that the
+    #: compiled libraries do not give a physics step or a repeat count.  There is no timing_by_backend entry.
     fidelity_by_backend = {
         "sim": {
             # ControlLaw loads f16cl.so (flycraft/planes/utils/f16Classes.py:122-126); PlaneModel loads f16model.so
             # (:194-198).  Both C++ models get the environment's stepTime (f16Classes.py:145, :244).
             "engine": "custom:flycraft-f16 (upstream C++ ControlLaw and PlaneModel)",
-            # No fidelity_level.  F1 needs resolved contacts, which these sources do not show, and F0 would deny
-            # the compiled flight dynamics.  The level is withheld (FID-004); see fidelity_for.
+            # F1: the control law integrates (f16_plane.py:37) and PlaneModel.step calls stepsim
+            # (f16Classes.py:259-267).  The contact gap says what of rigid-body dynamics with contacts is absent.
+            "fidelity_level": "F1",
             "determinism": {
                 "kind": "none",
                 "seed_control": "parameter",
@@ -165,8 +183,9 @@ class FlyCraft(GymnasiumDriver):
                          "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so no seeded determinism kind is "
                          "claimed; a later reset(seed=None) keeps the previous Generator.",
             },
-            # stepTime = 1/step_frequence is passed to both C++ initializers
+            # Control period: one stepsim at stepTime = 1/step_frequence = 100 ms
             # (flycraft/planes/f16_plane.py:35-38, :143-145; flycraft/planes/utils/f16Classes.py:145, :244; NMR.json:8).
+            # The compiled libraries do not state a physics step or a repeat count.
             "timestep_ms": 100.0,
             # no sleep in flycraft/env.py:112-234; the Gymnasium family derives 0.
             "realtime_factor": 0,
@@ -177,9 +196,10 @@ class FlyCraft(GymnasiumDriver):
             # no get_state/set_state; see the snapshot gap.
             "snapshot_restore": False,
             "gaps": [
-                "Compiled F16 flight dynamics are served. The pinned sources provide no evidence of resolved "
-                "rigid-body contacts (flycraft/planes/utils/f16Classes.py:122-126, :194-198, :206-216, :259-267; "
-                "flycraft/terminations/crash_termination.py:30-33)",
+                "No contacts are resolved: the served model is free-flying, the pinned Python sources of "
+                "ControlLaw and PlaneModel show no collision geometry, and the crash termination is only a height "
+                "check against h0 (flycraft/planes/f16_plane.py:35-38; flycraft/planes/utils/f16Classes.py:122-126, "
+                ":194-198, :206-216, :259-267; flycraft/terminations/crash_termination.py:20, :30-33)",
                 "The endpoint runs the upstream C++ F16 flight model and control law. The endpoint supplies no "
                 "physical-aircraft validation record or source-backed contact model "
                 "(flycraft/planes/utils/f16Classes.py:122-126, :194-198, :206-216, :259-267; README.md:346)",
@@ -191,11 +211,13 @@ class FlyCraft(GymnasiumDriver):
                 "and binary internals are unverified (flycraft/configs/NMR.json:17, :26; "
                 "flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-78; "
                 "flycraft/env.py:74-79)",
-                "one tick is one ControlLaw/PlaneModel step at 1/step_frequence = 100 ms "
-                "(flycraft/planes/f16_plane.py:35-38, :112-145, flycraft/planes/utils/f16Classes.py:145, :244, "
-                "flycraft/configs/NMR.json:8); the pinned clone ships f16cl.so/f16model.so compiled and does not "
-                "state their internal integration or any substep count, so 100 ms names the stepTime passed to "
-                "both initializers",
+                "A tick is one control call: FlyCraftEnv.step calls F16Plane.step once, which calls ControlLaw.step "
+                "once and PlaneModel.stepsim once, both initialized with stepTime = 1/step_frequence = 100 ms "
+                "(flycraft/env.py:133; flycraft/planes/f16_plane.py:35-38, :112-145; "
+                "flycraft/planes/utils/f16Classes.py:145, :244, :259-267; flycraft/configs/NMR.json:8). The pinned "
+                "clone ships f16cl.so and f16model.so compiled and does not state their physics step or repeat "
+                "count, so the steps inside a tick are not counted and the step output counts control ticks; "
+                "timestep_ms names that 100 ms control period",
                 "reset constructs a new ControlLaw and PlaneModel and samples a new goal "
                 "(flycraft/env.py:96-97, flycraft/planes/f16_plane.py:35-38, "
                 "flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51); it is a full "
@@ -225,17 +247,26 @@ class FlyCraft(GymnasiumDriver):
         },
     }
 
-    def fidelity_for(self, backend: str | None) -> dict:
-        """Publish the sim contract without an inherited F0-F3 level.
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        """Name the 100 ms control period on the sim profile and the step capability.
 
-        The class fidelity is the fake's F0. The SDK merge copies that level onto any backend override that
-        omits ``fidelity_level``. Compiled F16 flight dynamics are served, and the pinned sources provide no
-        evidence of resolved rigid-body contacts, which MHS-005 does not classify (FID-004), so the sim view
-        must not keep that inherited level.
+        The family writes operating_notes and the step binding's timing notes only from a physics_ticks_v1
+        descriptor. This backend does not declare one: the compiled libraries do not state a physics step or a
+        repeat count, and the constructed environment has no readable physics clock. The notes name the 100 ms
+        control period and that absence. They are not written for the fake.
         """
-        out = super().fidelity_for(backend)
-        selected = self.backend if backend is None else backend
-        declared = type(self).fidelity_by_backend.get("sim", {})
-        if selected == "sim" and isinstance(declared, dict) and "fidelity_level" not in declared:
-            out.pop("fidelity_level", None)
-        return out
+        super()._fill_model(model, instance, problems)
+        if instance is None or getattr(instance, "backend", None) != "sim":
+            return
+        model.operating_notes = (_SIM_STEP_NOTE,)
+        step = model.binding("cap.world.step.v1")
+        if step is None:
+            return
+        step.title = _SIM_STEP_NOTE
+        step.semantics = {"notes": _SIM_STEP_NOTE}
+        schema = step.input_schema
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        ticks = properties.get("ticks") if isinstance(properties, dict) else None
+        if isinstance(ticks, dict):
+            ticks["description"] = _SIM_STEP_NOTE

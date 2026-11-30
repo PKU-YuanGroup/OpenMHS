@@ -107,8 +107,11 @@ honest F0 contract (`analytic`, timestep 50 ms, one native call per tick). `fide
 robosuite/MuJoCo environment's F1 contract (engine `mujoco:libero.vab.env/VABEnv`). Its physics timestep is 2 ms
 (robosuite 1.4.0 `SIMULATION_TIMESTEP` at `macros.py:11`, written at `models/world.py:13`). The control period is
 50 ms at `control_freq` 20 (`env.py:56`, `:103`) with decimation 25 (`environments/base.py:388-393`). Determinism
-kind is `none`: reset applies the selected YAML poses (`env.py:95`, `:189-212`), and two fresh endpoints given the
-same index diverged at step 1 (measured 2026-11-29). The required `seed` argument selects that initial state. Reset
+kind is `none` and `seed_control` is `none`. Reset selects one YAML initial state and rejects an index that is not
+below `len(task.inits)` (`env.py:189-212`). The required `seed` argument is that selector, not an RNG seed. Two fresh
+endpoints given index `20261129` on 2026-11-29 both recorded a failed reset (`MHS.DEVICE.PRECONDITION_UNMET`) and then
+diverged at the first step after that failure. That is not a same-scenario comparison. Two completed resets with the
+same valid index are required before one is claimed. Reset
 is `full`: `env.py:200-212` delegates to robosuite, which calls `sim.reset()` when `hard_reset` is false
 (`environments/base.py:247-258`) and resets the controllers and robot (`robot_env.py:505-520`, `robot.py:118-153`).
 Contacts come from the task scene and object assets (`env.py:128-156`, `cream_cheese.xml:8-10`,
@@ -122,9 +125,12 @@ budget covers the one-time numba compile (see "Step execution bound"); that is a
 upstream duration.
 
 `driver.py`'s `sim` backend is the real upstream environment. `make_sim_env` imports the installed editable tree's
-`libero.vab.load_task`, loads the README quick-start YAML (`README.md:39-40`) and calls `task.make_env()` with the
-constructor's own `hard_reset=False` (`env.py:59`, supported at `:207-210`) so a gate worker's reset reuses the
-compiled model and its OSMesa context instead of rebuilding them on another thread. The editable install is the
+`libero.vab.load_task`, loads the README quick-start YAML (`README.md:39-40`) and calls `task.make_env()`. The
+factory passes `hard_reset=False` (`driver.py` `make_sim_env`), overriding the constructor default `True`
+(`env.py:59`). Reset applies the indexed YAML object poses and clears the predicate scratch (`env.py:189-212`).
+With `hard_reset` false, robosuite 1.4.0 reuses the compiled model and calls `sim.reset()`
+(`environments/base.py:247-258`, `mj_resetData`, no integration) instead of rebuilding the model and its OSMesa
+context on the gate worker's thread. The editable install is the
 upstream's documented command (`README.md:31-32`) and is required because `setup.py:11-18` omits the assets that
 `env.py:36-38` and the object classes (`hope_objects.py:9`, `google_scanned_objects.py:10`) open. The gate mounts the
 pinned `/src` tree read-only; the factory derives the checkout from `libero.__file__` and never edits `sys.path`,
@@ -136,6 +142,15 @@ robosuite controller configuration sets `input_min=-1` and `input_max=1` and cli
 range; the sim binding declares that range on `action.values` and cites the clone's controller-selection line
 (`env.py:74-75`). The fake schema does not. The real observation's numpy arrays are converted to JSON lists
 without changing their values.
+
+The confirmation review of 2026-11-29 held this package for OpenMHS issue 30, which is not decided. Neither open
+question changes this declaration. The level of a model without contact resolution does not apply: the cream-cheese
+collision box leaves contact enabled (`cream_cheese.xml:10`) and the floor plane does too
+(`libero_floor_base_style.xml:29`), so the sim level stays F1 with the contact and actuator validation gap, the level
+recorded packages on main declare. `timestep_ms` when a tick is a control call does not apply either: the review
+accepts `physics_ticks_v1`, `timestep_ms` stays the 2 ms physics timestep, and the 50 ms control period stays in the
+notes, so FID-015's sentence that `timestep_ms` names the physics timestep stays met. grok-4.7 applied this second
+round.
 
 The package is model-authored and unreviewed (`driver.lock.json` `reviewed_by` is null). The fake backend is checked
 here; this session did not run robosuite, MuJoCo or the clone, so the sim backend is left to the orchestrator's

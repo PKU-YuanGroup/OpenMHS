@@ -14,9 +14,10 @@ The upstream package registers only in its own ``Registry``, never with ``gymnas
 ``gymnasium.make`` cannot build the id; the factory is the package's published class, not a copy or a wrapper.
 
 ``fidelity_by_backend["sim"]`` is the real PyBullet environment's contract (PyBullet 3.2.7 for the recorded
-deployment, articulated cart-pole dynamics with an ideal slider force and no resolved body contacts, so no MHS-005
-level, 20 ms physics/control step at the constructor defaults, a seed-controlled native reset but no determinism kind
-because the bridge's state hash counts episodes, DIRECT/headless, no snapshots).  Every fact cites a line of the clone at the
+deployment, F1 articulated cart-pole dynamics with an ideal slider force and no resolved body contacts, a 20 ms
+physics step at the constructor defaults, where one control call integrates that one step, a seed-controlled native
+reset but no determinism kind because the bridge's state hash counts episodes, DIRECT/headless, no snapshots).
+Every fact cites a line of the clone at the
 pinned commit 6b5391d014f36fdfa0f9d22d92c77387e5274308.  This package is model-authored and unreviewed:
 the fake is checked here (evidence contract_checked, never an MHS-Device level) and the orchestrator's
 ``--backend sim`` run is the check of the real environment; the upstream was not installed, imported or run here.
@@ -173,11 +174,12 @@ class CartPole(GymnasiumDriver):
     #: (benchmark_env.py:54-86, :143-145; cartpole.py:283), not the README's 1000 Hz headless benchmark configuration.
     #: The engine is PyBullet, connected DIRECT when GUI is false (cartpole.py:173-180, :281-285).  setup.py:18
     #: depends on pybullet with no version; the recorded deployment pins PyBullet 3.2.7 (sim.lock.json:37,112).
-    #: No MHS-005 level is declared: reset clears the world and loads one articulated cart-pole without a
-    #: self-collision flag (cartpole.py:281-322), the template supplies linked bodies and collision boxes and no
-    #: ground plane (assets/cartpole_template.urdf:4-76), and the step applies an ideal TORQUE_CONTROL force on the
-    #: slider then calls stepSimulation (cartpole.py:552-583).  F1 requires contacts and F0 requires no dynamics
-    #: (MHS/spec/05-fidelity.md:112-115).  ``fidelity_for`` drops the F0 the fake contract would otherwise inherit.
+    #: The level is F1: the step applies an ideal TORQUE_CONTROL force on the slider and then calls stepSimulation,
+    #: so the model integrates rigid-body dynamics (cartpole.py:552-583).  It resolves no body contacts: loadURDF
+    #: sets no self-collision flag and the template supplies collision boxes and no ground plane (cartpole.py:301-304;
+    #: assets/cartpole_template.urdf:4-76); the gaps say so.  A tick is that one physics step: the served defaults set
+    #: pyb_freq and ctrl_freq to 50 Hz, so PYB_STEPS_PER_CTRL is 1 and both the physics timestep and the control
+    #: period are 20 ms (benchmark_env.py:64-65, :143-145; cartpole.py:283).
     #: reset(seed) reseeds numpy's Generator before the initial state is drawn (benchmark_env.py:193-214, :340-341;
     #: cartpole.py:286-330), but the MHS Gymnasium bridge includes an incrementing episode counter and the tick in
     #: every state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a second reset on one endpoint
@@ -188,6 +190,7 @@ class CartPole(GymnasiumDriver):
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet 3.2.7",
+            "fidelity_level": "F1",
             "determinism": {
                 "kind": "none",
                 "seed_control": "parameter",
@@ -212,9 +215,9 @@ class CartPole(GymnasiumDriver):
             "snapshot_restore": False,
             "gaps": [
                 "The served default integrates articulated cart-pole dynamics with an ideal force at the slider and "
-                "no resolved body contacts (cartpole.py:281-322, :552-583; assets/cartpole_template.urdf:4-76). The "
-                "current taxonomy supplies no accurate fidelity level for this configuration: F1 requires contacts "
-                "and F0 requires no dynamics (MHS/spec/05-fidelity.md:112-115)",
+                "resolves no body contacts: loadURDF sets no self-collision flag and the template supplies cart and "
+                "pole collision boxes and no ground plane (cartpole.py:281-322, :552-583; "
+                "assets/cartpole_template.urdf:4-76)",
                 "the URDF is a simplified cart-pole template and reset() replaces the pole inertia with a slender-rod "
                 "estimate, then overrides the cart and pole masses (cartpole.py:292-322, :764); the mass, inertia, "
                 "joint limits and geometry were not identified against a physical cart-pole "
@@ -249,18 +252,3 @@ class CartPole(GymnasiumDriver):
             ],
         },
     }
-
-    def fidelity_for(self, backend: str | None) -> dict:
-        """Publish the sim contract without an inherited F0–F3 level.
-
-        The class fidelity is the fake's F0. The SDK merge copies that level onto any backend override that
-        omits ``fidelity_level``. The served default integrates articulated cart-pole dynamics with an ideal
-        slider force and no resolved body contacts, which MHS-005 does not classify (FID-004), so the sim view
-        must not keep that inherited level.
-        """
-        out = super().fidelity_for(backend)
-        selected = self.backend if backend is None else backend
-        declared = type(self).fidelity_by_backend.get("sim", {})
-        if selected == "sim" and isinstance(declared, dict) and "fidelity_level" not in declared:
-            out.pop("fidelity_level", None)
-        return out

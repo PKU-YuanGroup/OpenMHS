@@ -137,9 +137,10 @@ class InvertedPendulumCases(unittest.TestCase):
         self.assertEqual(driver.env_module, "pybulletgym.envs")
         sim = driver.fidelity_by_backend["sim"]
         self.assertEqual(sim["engine"], "pybullet-gym:InvertedPendulumPyBulletEnv-v0")
-        # Rigid-body dynamics with no collision contact response: MHS-005 has no level (FID-004).
-        self.assertNotIn("fidelity_level", sim)
-        self.assertTrue(any("no classification for this deployed model" in gap for gap in sim["gaps"]))
+        # Torque through Bullet, and no contacts resolved: F1 is declared in the sim configuration.
+        self.assertEqual(sim["fidelity_level"], "F1")
+        self.assertNotIn("fidelity_for", vars(driver))
+        self.assertTrue(any(gap.startswith("No contacts are resolved:") for gap in sim["gaps"]))
         self.assertGreaterEqual(len(sim["gaps"]), 5)
 
     def test_the_estop_latches_the_simulation(self) -> None:

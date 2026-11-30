@@ -66,19 +66,29 @@ then chooses the oracle state and skips `add_default_scene_light` (`dexpoint/env
 `dexpoint/env/rl_env/relocate_env.py:124-127`, `dexpoint/env/rl_env/base.py:57-59` and
 `dexpoint/utils/random_utils.py:10-18`, but the Gymnasium bridge's state hash counts the episode and tick at
 `MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761` and `:2226`, so successive seeded resets do not reproduce state
-hashes), `seed_control` `parameter` (the bridge stores the seed for the next reset), a 5 ms physics timestep
-(`dexpoint/env/sim_env/relocate_env.py:29`) and a 50 ms control period (constructor `frame_skip` 10 at
+hashes), `seed_control` `parameter` (the bridge stores the seed for the next reset). `timestep_ms` is 50, the
+control period: one native control call integrates `frame_skip` 10 scene steps of 5 ms
+(`dexpoint/env/sim_env/relocate_env.py:28-29`; constructor `frame_skip` 10 at
 `dexpoint/env/rl_env/relocate_env.py:17`; `setup` selects `arm_sim_step` at `dexpoint/env/rl_env/base.py:115-119`
-and that step runs `frame_skip` `scene.step` calls at `dexpoint/env/rl_env/base.py:161-164`),
-`realtime_factor` 0, lockstep, partial reset, no public snapshot/restore, and gaps for the unvalidated contact/actuator
-values, the state-only observation, the legacy `TimeLimit.truncated` mapping, the absence of a physical comparison,
-the unstated physics backend below SAPIEN, the missing determinism claim, and reset coverage. Reset restores packed
-scene state, resamples object and goal poses, and reinitializes the robot pose and position targets. Coverage of
-drive-velocity targets is unverified (`dexpoint/env/rl_env/base.py:186-192`,
-`dexpoint/env/rl_env/relocate_env.py:129-149`; the step path writes that target at
-`dexpoint/env/rl_env/base.py:155-164`). `physics_ticks_v1` is not declared: the constructed SAPIEN 2.1.0 scene
-exposes `scene.timestep` and no elapsed-time attribute, so one protocol tick remains one control step.
+and that step runs `frame_skip` `scene.step` calls at `dexpoint/env/rl_env/base.py:155-164`). The profile
+`operating_notes` and the step capability notes name both numbers. The physics steps inside a tick are not
+counted and the step output counts control ticks, because `current_step` increments once per control call
+(`dexpoint/env/rl_env/base.py:164`) and the pinned path establishes no readable elapsed physics clock (the
+scene timestep is read at `dexpoint/env/rl_env/base.py:113` and `:181`; a search of `dexpoint/env` found no
+elapsed-time attribute). `realtime_factor` is 0, the clock is lockstep, reset is partial, there is no public
+snapshot/restore, and the gaps cover the unvalidated contact/actuator values, the state-only observation, the
+legacy `TimeLimit.truncated` mapping, the absence of a physical comparison, the unstated physics backend below
+SAPIEN, the missing determinism claim, and reset coverage. Reset restores packed scene state, resamples object
+and goal poses, and reinitializes the robot pose and position targets. Coverage of drive-velocity targets is
+unverified (`dexpoint/env/rl_env/base.py:186-192`, `dexpoint/env/rl_env/relocate_env.py:129-149`; the step path
+writes that target at `dexpoint/env/rl_env/base.py:155-164`). `physics_ticks_v1` is not declared.
 Re-verified value by value against the pinned source on 2026-11-29 by `deepseek-v4.1-flash:1017` (a model, not a human).
+
+The confirmation review of 2026-11-29 held this package for an open question of the specification: `timestep_ms`
+when a tick is a control call. The question is filed as OpenMHS issue 30 and is not decided. The package declares
+what recorded packages on main declare, F1 with the stated contact and actuator gap, and the 50 ms control period
+with both numbers in the notes, which leaves FID-015's sentence "timestep_ms MUST name the physics timestep"
+unmet. grok-4.7 applied this second round.
 
 Installation: the run installs the pinned export editable (`editable.txt`, `README.md:34`). `setup.py:17` uses
 `find_packages()`, and `dexpoint/env` has no `__init__.py`, so a normal wheel leaves the environment modules out (`dexpoint/env/rl_env/relocate_env.py:16`). The robot and YCB paths are

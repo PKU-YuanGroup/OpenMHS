@@ -64,20 +64,30 @@ ignores seed and options, timestep 3 ms (30 RK4 updates of 0.0001 s), `realtime_
 `full`, no snapshot and restore. The gaps say that the fake is a kinematic F0 stand-in with no soft-body physics,
 uses four placeholder material points (an observation whose size is not the device's), uses a fixed 5x5 body, and is
 not the upstream environment. `fidelity_by_backend["sim"]` describes the real simulator: engine
-`custom:evogym.simulator_cpp`, no MHS-005 level (deformable voxel point-mass/spring dynamics with collision
-response; the current levels have no classification for this deployed model, `Environment.cpp:186-196`,
-`PhysicsEngine.cpp:500-513`), determinism `none` (commented-out perturbations at `Environment.cpp:175-183`, reset
-ignores the seed at `base.py:65-69`, `EvoSim.reset` reverts to snapshot 0 at `evogym/sim.py:245-249`; the eight-step
-fresh-endpoint comparison on 2026-11-29 matched, and same-endpoint resets change the episode component of the hash,
-`bridge/gymnasium.py:1752-1761,2225-2228`), physics timestep 0.1 ms. Each successful native transition runs
-30 × 0.1 ms updates and an unstable transition can exit early (`Sim.cpp:23`, `Environment.cpp:190`,
-`Sim.cpp:105-114`); the endpoint counts opaque transitions and cannot promise ticks × 0.1 ms. Reset is `partial`:
+`custom:evogym.simulator_cpp`, level F1. The bodies are not rigid: the solver integrates deformable voxel
+point-mass and spring dynamics and resolves collisions (`Environment.cpp:186-196`,
+`PhysicsEngine.cpp:500-513`). Determinism is `none` (commented-out perturbations at `Environment.cpp:175-183`,
+reset ignores the seed at `base.py:65-69`, `EvoSim.reset` reverts to snapshot 0 at `evogym/sim.py:245-249`; the
+eight-step fresh-endpoint comparison on 2026-11-29 matched, and same-endpoint resets change the episode component
+of the hash, `bridge/gymnasium.py:1752-1761,2225-2228`). `timestep_ms` is the nominal 3 ms control period: one
+tick is one control call of 30 RK4 updates of 0.1 ms (`Sim.cpp:23`, `Environment.cpp:190`). The physics steps
+inside a tick are not counted and the step output counts control ticks, because `get_time()` counts completed
+transitions and an unstable call returns before `sim_time` advances, so a call can end early and then advance
+less than the nominal period (`Sim.cpp:105-114`, `Environment.cpp:186-196`, `PythonBindings.cpp:35-38`,
+`base.py:150-157`). The sim profile `operating_notes` and the step input note name both numbers. Reset is `partial`:
 it rewinds point positions, velocities and simulator time to snapshot zero, and actuator equilibrium state is
 outside the snapshot (`evogym/sim.py:245-249`, `Sim.cpp:126-129`, `Environment.cpp:239-260`,
 `PhysicsEngine.cpp:99-115`). No exposed snapshot/restore. With `render_mode=None`, the served reset and step path
 does not initialize the viewer (`walk.py:17-22`, `base.py:35-41,54-69`). The fixed voxel body uses the pinned
 solver's spring, collision and actuator parameters; actuation changes spring equilibrium lengths; physical robot
 validation is absent (`Environment.cpp:186-196,225-236`, `PhysicsEngine.cpp:74-95,99-115`).
+
+The confirmation review of 2026-11-29 held this package for open questions of the specification, filed as
+OpenMHS issue 30 and not decided: the fidelity level of integrated dynamics the F1 row does not name (this
+solver is deformable point-mass and spring dynamics and it resolves collisions), and `timestep_ms` when a tick
+is a control call. The package declares what recorded packages on main declare, F1 with that gap and the nominal
+3 ms control period, with the 0.1 ms physics step and the 30 updates named in the notes. That leaves FID-015's
+sentence "timestep_ms MUST name the physics timestep" unmet. A model (grok-4.7) applied this second round.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch; no native stop exists. After it, no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend is

@@ -177,14 +177,15 @@ class EvogymWalker(GymnasiumDriver):
     }
     #: The real simulator's contract (spec 05-fidelity FID-002).  Importing evogym.envs registers Walker-v0
     #: (envs/__init__.py:13-20) and gymnasium.make builds evogym.envs.walk:WalkingFlat with the body in env_kwargs.
-    #: timestep_ms is the 0.1 ms integrator step (Environment.cpp:190).  physics_ticks_v1 is not enabled: the
-    #: constructed environment has no readable physics-timestep or physics-clock attribute, and an unstable
-    #: Sim::step returns before sim_time advances (Sim.cpp:105-114), so completed substeps are not observable.
-    #: No MHS-005 level classifies the deployed soft body (FID-004).  fidelity_for drops the F0 the fake contract
-    #: would otherwise inherit onto sim.
+    #: Level F1: RK4 integrates point-mass and spring forces and the solver resolves collisions; the bodies are
+    #: not rigid (Environment.cpp:186-196, PhysicsEngine.cpp:500-513).  timestep_ms is the nominal control
+    #: period, 30 RK4 updates of 0.1 ms (Sim.cpp:23, Environment.cpp:190).  An unstable Sim::step returns
+    #: before sim_time advances (Sim.cpp:105-114) and get_time() counts completed transitions
+    #: (PythonBindings.cpp:35-38, base.py:150-157), so no physics-tick declaration is made.
     fidelity_by_backend = {
         "sim": {
             "engine": "custom:evogym.simulator_cpp (C++ point-mass soft-body engine built by CMake)",
+            "fidelity_level": "F1",
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
@@ -196,18 +197,21 @@ class EvogymWalker(GymnasiumDriver):
                          "the state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761,2225-2228). No determinism "
                          "kind is claimed",
             },
-            "timestep_ms": 0.1,
+            "timestep_ms": 3.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "Each successful native transition runs 30 × 0.1 ms updates "
-                "(evogym/simulator/SimulatorCPP/Sim.cpp:23, evogym/simulator/SimulatorCPP/Environment.cpp:190). "
-                "An unstable transition can exit the loop early "
-                "(evogym/simulator/SimulatorCPP/Sim.cpp:105-114). The endpoint currently reports transitions "
-                "without a verified substep count. The current endpoint counts opaque transitions and cannot "
-                "promise ticks × 0.1 ms (MHS/sdk/src/mhs/bridge/gymnasium.py:1817-1824,1846-1865).",
+                "A tick is one control call: a stable Sim::step integrates 30 RK4 updates of 0.1 ms, a nominal "
+                "3 ms, and timestep_ms names that nominal control period (evogym/simulator/SimulatorCPP/"
+                "Sim.cpp:23, evogym/simulator/SimulatorCPP/Sim.cpp:105-114, evogym/simulator/SimulatorCPP/"
+                "Environment.cpp:190). The physics steps inside a tick are not counted and the step output "
+                "counts control ticks, because get_time() counts completed transitions and an unstable call "
+                "returns before sim_time advances, so the call can end early and then advance less than the "
+                "nominal 3 ms (evogym/simulator/SimulatorCPP/Sim.cpp:105-114, evogym/simulator/SimulatorCPP/"
+                "Environment.cpp:186-196, evogym/simulator/SimulatorCPP/PythonBindings.cpp:35-38, "
+                "evogym/envs/base.py:150-157).",
                 "the robot is a fixed 5x5 body with one horizontal actuator supplied through env_kwargs because "
                 "WalkingFlat requires a body (walk.py:17-27); the upstream test samples a 5x5 body with "
                 "sample_robot (tests/screen_free/test_baseline_envs.py:29-30), and the observation width follows "
@@ -228,25 +232,41 @@ class EvogymWalker(GymnasiumDriver):
                 "Actuation changes spring equilibrium lengths. Physical robot validation is absent "
                 "(evogym/simulator/SimulatorCPP/Environment.cpp:186-196,225-236, "
                 "evogym/simulator/SimulatorCPP/PhysicsEngine.cpp:74-95,99-115).",
-                "Deformable voxel point-mass/spring dynamics with collision response. The current MHS-005 levels "
-                "have no classification for this deployed model "
-                "(evogym/simulator/SimulatorCPP/Environment.cpp:186-196, "
+                "The bodies are not rigid: the solver integrates deformable voxel point-mass and spring dynamics "
+                "and resolves collisions (evogym/simulator/SimulatorCPP/Environment.cpp:186-196, "
                 "evogym/simulator/SimulatorCPP/PhysicsEngine.cpp:500-513).",
-                "no wall-clock pacing: realtime_factor 0 and only ticks advance the 3 ms control period",
+                "no wall-clock pacing: realtime_factor 0; only ticks advance the nominal 3 ms control period, "
+                "and an unstable call can end early and then advance less than that period "
+                "(evogym/simulator/SimulatorCPP/Sim.cpp:105-114)",
             ],
         },
     }
 
-    def fidelity_for(self, backend: str | None) -> dict:
-        """Publish the sim contract without an inherited F0–F3 level.
+    @classmethod
+    def _fill_model(cls, model, instance, problems) -> None:
+        """Name the physics step and the nominal control period on the sim profile.
 
-        The class fidelity is the fake's F0. The SDK merge copies that level onto any backend override that
-        omits ``fidelity_level``. This model is deformable voxel dynamics, which MHS-005 does not classify
-        (FID-004), so the sim view must not keep that inherited level.
+        The family writes ``operating_notes`` and the step binding's timing notes only from a
+        ``physics_ticks_v1`` descriptor. This backend does not declare one: ``get_time()`` counts
+        completed control transitions, and an unstable call can return early. The notes below are
+        the same two numbers, and they are not written for the fake backend.
         """
-        out = super().fidelity_for(backend)
-        selected = self.backend if backend is None else backend
-        declared = type(self).fidelity_by_backend.get("sim", {})
-        if selected == "sim" and isinstance(declared, dict) and "fidelity_level" not in declared:
-            out.pop("fidelity_level", None)
-        return out
+        super()._fill_model(model, instance, problems)
+        if instance is None or getattr(instance, "backend", None) != "sim":
+            return
+        note = ("Physics timestep 0.1 ms (one RK4 update, Environment.cpp:190); nominal control period "
+                "3 ms (30 updates per Sim::step, Sim.cpp:23, Sim.cpp:105-114). timestep_ms is that nominal "
+                "control period. An unstable call can return before all 30 updates and then advances less "
+                "than 3 ms. No wall-clock pacing.")
+        model.operating_notes = (note,)
+        step = model.binding("cap.world.step.v1")
+        if step is None:
+            return
+        step.title = note
+        schema = getattr(step, "input_schema", None)
+        ticks = schema.get("properties", {}).get("ticks") if isinstance(schema, dict) else None
+        if isinstance(ticks, dict):
+            ticks["description"] = (
+                "Control ticks to advance. Each tick is one native control call of 30 RK4 physics steps "
+                "of 0.1 ms, a nominal control period of 3 ms; the physics steps inside a tick are not "
+                "counted. An unstable call can end early and advance less than 3 ms.")

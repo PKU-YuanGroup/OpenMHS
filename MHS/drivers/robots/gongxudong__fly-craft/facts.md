@@ -58,17 +58,19 @@ asks for linux/amd64 so those objects can be loaded, and the default configurati
 (`flycraft/env.py:27`, `flycraft/configs/NMR.json:3-9`).
 
 The real simulator's contract is `fidelity_by_backend["sim"]`: engine `custom:flycraft-f16 (upstream C++
-ControlLaw and PlaneModel)`, no MHS-005 level (compiled F16 flight dynamics are served and the pinned sources
-provide no evidence of resolved rigid-body contacts, `flycraft/planes/utils/f16Classes.py:122-126`, `:194-198`,
-`:206-216`, `:259-267`, `flycraft/terminations/crash_termination.py:30-33`; `fidelity_for` drops the F0 the fake
-contract would otherwise inherit, FID-004), determinism
+ControlLaw and PlaneModel)`, level F1 (the compiled ControlLaw and PlaneModel integrate the F16 state,
+`flycraft/planes/f16_plane.py:35-38`, `flycraft/planes/utils/f16Classes.py:259-267`; no contacts are resolved:
+the served model is free-flying, the pinned Python sources show no collision geometry, and the crash
+termination is only a height check against h0, `flycraft/terminations/crash_termination.py:20`, `:30-33`,
+`flycraft/planes/utils/f16Classes.py:206-216`), determinism
 `none` with `seed_control` `parameter` (the bridge defaults the first reset to seed 0; a seeded `reset` reseeds the
 numpy Generator and hands it to the task and goal sampler: `flycraft/env.py:91-94`,
 `flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51`; the MHS Gymnasium bridge includes
 an incrementing episode counter in every state hash: `MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:2226`, so
-no state-hash equality is claimed), timestep 100 ms (the `stepTime` passed to both C++ initializers:
-`flycraft/planes/f16_plane.py:35-38`, `:143-145`, `flycraft/planes/utils/f16Classes.py:145`, `:244`,
-`flycraft/configs/NMR.json:8`), `realtime_factor` 0 and clock `lockstep` (the Gymnasium family derives both at
+no state-hash equality is claimed), timestep 100 ms (the control period of one `stepsim` call, the `stepTime`
+passed to both C++ initializers: `flycraft/planes/f16_plane.py:35-38`, `:143-145`,
+`flycraft/planes/utils/f16Classes.py:145`, `:244`, `flycraft/configs/NMR.json:8`), `realtime_factor` 0 and clock
+`lockstep` (the Gymnasium family derives both at
 `MHS/sdk/src/mhs/driver/families.py:2077-2078`), reset `full` (`flycraft/env.py:96-97`), no snapshot and restore
 (`flycraft/planes/utils/f16Classes.py:229-230`). Its gaps say that the endpoint runs the upstream C++ F16 flight
 model and control law and supplies no physical-aircraft validation record or source-backed contact model
@@ -79,8 +81,9 @@ samples uniform goals without additive goal noise (`flycraft/configs/NMR.json:17
 `flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-78`), the Python observation uses
 plane state directly (`flycraft/env.py:74-79`), and the configuration supplies no explicit sensor-noise or
 wind/gust model, with binary internals unverified; the
-pinned clone ships `f16cl.so`/`f16model.so` compiled and does not state their internal integration or any substep
-count, so 100 ms names the `stepTime` passed to the initializers; the timeout first becomes eligible at step 399
+pinned clone ships `f16cl.so`/`f16model.so` compiled and does not state their physics step or repeat count, so
+the steps inside a tick are not counted and the step output counts control ticks, and 100 ms names that control
+period; the timeout first becomes eligible at step 399
 and returns both `terminated=True` and `truncated=True` if reached, and other configured termination rules can end
 and truncate an episode earlier (`flycraft/terminations/timeout_termination.py:22-26`,
 `flycraft/terminations/termination_base.py:106-107`, `flycraft/configs/NMR.json:8-9`, `flycraft/env.py:168-199`,
@@ -89,7 +92,16 @@ functions only have ctypes signatures (`flycraft/planes/utils/f16Classes.py:229-
 (no render method in `flycraft/env.py:20-234`, and the driver passes no `render_mode`); no wall-clock pacing applies
 (`realtime_factor` 0 and only `cap.world.step.v1` advances simulated time); and no seeded determinism is claimed
 because the bridge's incrementing episode counter changes the state hash on a second reset even when the native
-trajectory repeats (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:2226`).
+trajectory repeats (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:2226`). There is no `timing_by_backend`
+entry for sim. The device profile `operating_notes` and the step notes name the 100 ms control period and state
+that the pinned source does not give a physics step or a repeat count.
+
+The confirmation review of 2026-11-29 held this package for two open questions of the specification: the level
+of a model without contact resolution, and `timestep_ms` when a tick is a control call. Both are filed as
+OpenMHS issue 30 and are not decided. The package declares what recorded packages on main declare (F1 with the
+stated gap that no contacts are resolved; the 100 ms control period, with that period and the unstated binary
+physics step and repeat count in the notes), which leaves FID-015's sentence "timestep_ms MUST name the physics
+timestep" unmet. A model (grok-4.7) applied this second round.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step,
 reset or seed is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and

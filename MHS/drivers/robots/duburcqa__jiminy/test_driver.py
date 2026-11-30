@@ -142,16 +142,22 @@ class CartPoleCases(unittest.TestCase):
         spec.loader.exec_module(module)
         sim = module.JiminyCartPole.fidelity_by_backend["sim"]
         self.assertEqual(sim["engine"], "jiminy:cartpole")
-        # Rigid-body dynamics with joint limits and no contact geometry: MHS-005 has no level (FID-004).
-        self.assertNotIn("fidelity_level", sim)
-        # A 20 ms control call and a 20 ms Euler cap are not a fixed native integration interval.
-        self.assertNotIn("timestep_ms", sim)
+        # Rigid-body integration with no collision geometry is declared F1; the gap says contacts are not resolved.
+        self.assertEqual(sim["fidelity_level"], "F1")
+        # timestep_ms is the 20 ms control period (STEP_DT), not a fixed physics step.
+        self.assertEqual(sim["timestep_ms"], 20.0)
+        self.assertNotIn("fidelity_for", module.JiminyCartPole.__dict__)
         self.assertEqual(sim["determinism"]["kind"], "seeded")
         self.assertEqual((sim["realtime_factor"], sim["clock"]), (0, "lockstep"))
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
-        self.assertTrue(any("no contact geometry" in gap for gap in sim["gaps"]))
-        self.assertTrue(any("fixed native integration interval is unverified" in gap for gap in sim["gaps"]))
-        self.assertTrue(any("shorter intervals at breakpoints" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("no contacts are resolved" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("no collision geometry" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("one control call of 20 ms" in gap and "not counted" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("fixed physics step and repeat count are not established" in gap for gap in sim["gaps"]))
+        self.assertFalse(any("withheld" in gap.lower() for gap in sim["gaps"]))
+        note = module._SIM_STEP_NOTE
+        self.assertIn("Control period 20 ms", note)
+        self.assertIn("Euler cap 20 ms", note)
         self.assertGreaterEqual(len(sim["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:

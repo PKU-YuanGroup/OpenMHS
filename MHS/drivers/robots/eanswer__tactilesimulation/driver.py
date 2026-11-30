@@ -30,6 +30,18 @@ from mhs.driver import Fact, GymnasiumDriver
 
 PUSH = "envs/tactile_push_env.py"
 BASE = "envs/redmax_torch_env.py"
+#: Sim profile and step notes.  One control call is frame_skip 5 physics steps of 5 ms
+#: (envs/assets/pusher/pusher.xml:2, envs/tactile_push_env.py:66-67,195,
+#: envs/redmax_torch_functions.py:121-133), a 25 ms control period.  The fake backend does not use this text.
+_SIM_STEP_NOTE = (
+    "Physics timestep 5 ms (envs/assets/pusher/pusher.xml:2; "
+    "externals/DiffHand/core/projects/redmax/python_interface.cpp:43,90); "
+    "one control call integrates frame_skip 5 physics steps "
+    "(envs/tactile_push_env.py:66-67,195; envs/redmax_torch_functions.py:121-133), "
+    "a 25 ms control period. timestep_ms is that control period. The step output counts control ticks; "
+    "the physics steps inside a tick are not counted, because the Simulation binding exposes sim.options.h "
+    "and no readable physics clock (externals/DiffHand/core/projects/redmax/python_interface.cpp:85-246)."
+)
 
 
 class TactilePush(GymnasiumDriver):
@@ -157,6 +169,9 @@ class TactilePush(GymnasiumDriver):
     #: Importing envs registers TactilePush-v1 (envs/__init__.py:1-13); gym.make builds TactilePushEnv around the
     #: DiffRedMax simulation of envs/assets/pusher/pusher.xml (envs/tactile_push_env.py:22-24,64;
     #: envs/redmax_torch_env.py:33).  The class-level ``fidelity`` above still describes the analytic fake (F0).
+    #: ``timestep_ms`` is the 25 ms control period of five 5 ms physics steps.  The profile operating_notes and
+    #: the step notes name both numbers.  Physics-tick accounting stays off: the pinned binding exposes
+    #: ``sim.options.h`` and no readable physics clock.
     fidelity_by_backend = {
         "sim": {
             "engine": "redmax:DiffRedMax redmax_py (pusher.xml)",
@@ -177,7 +192,7 @@ class TactilePush(GymnasiumDriver):
                          "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226), and that effect applies to "
                          "successive resets of the same endpoint. The endpoint declares no replay guarantee",
             },
-            "timestep_ms": 5.0,
+            "timestep_ms": 25.0,
             "realtime_factor": 0,
             "clock": "lockstep",
             "reset": "full",
@@ -190,22 +205,21 @@ class TactilePush(GymnasiumDriver):
                 "(envs/assets/pusher/pusher.xml:8-12,49-62). The tactile array has no separately configured "
                 "measurement-noise model. Step injects a seeded external-force disturbance "
                 "(envs/tactile_push_env.py:184-195), so the model is not F2/F3",
-                "timestep_ms is the 5 ms physics integration step: the XML sets timestep 5e-3 "
+                "A tick is one control call that integrates frame_skip 5 physics steps of 5 ms, a 25 ms "
+                "control period, and timestep_ms names that control period: the XML sets timestep 5e-3 "
                 "(envs/assets/pusher/pusher.xml:2), the constructor reads it into _options->_h "
-                "(externals/DiffHand/core/projects/redmax/Simulation_Constructor.cpp:107-108), the Python "
-                "binding exposes that value as sim.options.h "
-                "(externals/DiffHand/core/projects/redmax/python_interface.cpp:43,90; "
-                "envs/tactile_push_env.py:67), and forward passes _options->_h to integration_BDF1 "
-                "(externals/DiffHand/core/projects/redmax/Simulation.cpp:1077-1078). One native control call "
-                "integrates frame_skip 5 times, a 25 ms control period with decimation 5 "
-                "(envs/tactile_push_env.py:66-67,195; envs/redmax_torch_functions.py:121-133). The bridge "
-                "advances one native control call per requested tick "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1847). Physics-tick accounting is not enabled: the "
-                "pinned binding exposes no scalar physics clock on the constructed environment "
+                "(externals/DiffHand/core/projects/redmax/Simulation_Constructor.cpp:107-108), the binding "
+                "exposes it as sim.options.h (externals/DiffHand/core/projects/redmax/python_interface.cpp:43,90; "
+                "envs/tactile_push_env.py:67), forward passes _options->_h to integration_BDF1 once per step "
+                "(externals/DiffHand/core/projects/redmax/Simulation.cpp:1066-1078), and step calls "
+                "StepSimFunction with frame_skip 5 (envs/tactile_push_env.py:66-67,195; "
+                "envs/redmax_torch_functions.py:121-133). The physics steps inside a tick are not counted and "
+                "the step output counts control ticks, because the bridge runs one env.step per requested tick "
+                "and increments tick once per call (MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282,3467-3468), "
+                "and the pinned Simulation binding exposes sim.options.h but no readable physics clock "
                 "(externals/DiffHand/core/projects/redmax/python_interface.cpp:85-246); Simulation.h keeps "
                 "state histories and a wall-clock TimeReport "
-                "(externals/DiffHand/core/projects/redmax/Simulation.h:18,168-185), and neither is a clock "
-                "attribute",
+                "(externals/DiffHand/core/projects/redmax/Simulation.h:18,168-185), and neither is a physics clock",
                 "reset is a full state reset: it rebuilds the initial state from sim.get_q_init, sets q[1] and q[4], "
                 "randomizes the goal and updates the goal virtual object, then calls sim.reset and recomputes the "
                 "tactile field (envs/tactile_push_env.py:133-172); sim.reset restores the initial q and qdot and "
@@ -247,3 +261,23 @@ class TactilePush(GymnasiumDriver):
             ],
         },
     }
+
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        super()._fill_model(model, instance, problems)
+        # The fake backend keeps the contract it already publishes.  These notes exist only on the sim model.
+        # The family writes operating_notes and the step binding's timing notes only from a physics_ticks_v1
+        # descriptor.  This backend does not declare one: the Simulation binding exposes no readable physics clock.
+        if instance is None or getattr(instance, "backend", None) != "sim":
+            return
+        step = model.binding("cap.world.step.v1")
+        if step is None:
+            return
+        model.operating_notes = (_SIM_STEP_NOTE,)
+        step.title = _SIM_STEP_NOTE
+        step.semantics = {"notes": _SIM_STEP_NOTE}
+        schema = step.input_schema
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        ticks = properties.get("ticks") if isinstance(properties, dict) else None
+        if isinstance(ticks, dict):
+            ticks["description"] = _SIM_STEP_NOTE

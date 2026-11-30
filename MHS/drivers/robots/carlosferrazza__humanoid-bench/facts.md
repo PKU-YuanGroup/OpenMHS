@@ -48,14 +48,27 @@ model. `fidelity_by_backend["sim"]` describes the real environment: engine `mujo
 `humanoid_bench/env.py:229-242`; the state hash includes the episode count,
 `MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761` and `:2225-2228`. The saved fresh-endpoint test matched, and
 later resets on one endpoint increment the episode count, so that match is not a broader replay claim),
-physics timestep 2 ms (`humanoid_bench/assets/envs/h1_pos_stand.xml:2`). `timing_by_backend["sim"]` serves
-those physics ticks in groups of ten (`frame_skip=10`, `humanoid_bench/tasks.py:10`, `:60-62`), publishes a
-20 ms control period and records completed physics ticks. The fake backend keeps its 20 ms environment-step
+`timestep_ms` 20 ms, the control period. The scene timestep is 2 ms
+(`humanoid_bench/assets/envs/h1_pos_stand.xml:2`) and one `HumanoidEnv.step` integrates `frame_skip` 10
+physics steps (`humanoid_bench/tasks.py:10`, `:60-62`, `humanoid_bench/env.py:150-153`). There is no
+`timing_by_backend` entry for sim. The device profile `operating_notes` and the step capability notes name
+both numbers. The physics steps inside a call are not counted and the step output counts control ticks,
+because MuJoCo 3.1.6 `mj_step` can `mj_resetData` on a bad qpos or qvel
+(`src/engine/engine_forward.c:51-75`, `:1065-1070`) and the bridge samples only the net `data.time` delta
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:3376-3410`). The fake backend keeps its 20 ms environment-step
 contract. `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore; its gaps name the
 ideal position actuators with configured gains, the unset contact parameters, the absent sensor-noise model,
 the unvalidated model, the task reward and termination with `truncated=False` and the registered
 1,000-control-step time limit, the episode-dependent hash, the single registered task, rendering, snapshots
 and the lack of pacing.
+
+The confirmation review of 2026-11-29 held this package for an open question of the specification:
+`timestep_ms` when a tick is a control call. The question is filed as OpenMHS issue 30 and is not decided.
+The package declares what recorded packages on main declare (F1, with the existing gap that the position
+actuators are ideal servos and the scene leaves contact friction, solref and solimp at MuJoCo's defaults;
+the 20 ms control period, with the 2 ms physics step and the ten steps named in the notes), which leaves
+FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. The model grok-4.7 applied this
+second round.
 
 Configuration: `env_module = "humanoid_bench"` imports the module that runs the registration loop
 (`humanoid_bench/__init__.py:1-21`) before `gymnasium.make("h1-stand-v0")`; `env_kwargs = {"render_mode": None}`

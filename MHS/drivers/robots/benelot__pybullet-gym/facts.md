@@ -40,11 +40,10 @@ upstream dynamics with simplified equations and placeholder masses, draws the an
 applies the 1000-step limit itself, and models no rendering or wall-clock pacing.
 
 `fidelity_by_backend["sim"]` publishes the real PyBullet environment instead: engine
-`pybullet-gym:InvertedPendulumPyBulletEnv-v0`, no MHS-005 level (rigid-body cart-and-pole dynamics with joint
-constraints and no collision contact response; the current levels have no classification for this deployed model,
-`inverted_pendulum.xml:3-19`, PyBullet 3.2.7 `BulletMJCFImporter.cpp:353-365,920-938,1624-1637` and
-`PhysicsServerCommandProcessor.cpp:839-851,2721`; `fidelity_for` drops the F0 the fake contract would otherwise
-inherit), determinism `none` with `seed_control` `parameter` (the bridge's legacy reset falls back to
+`pybullet-gym:InvertedPendulumPyBulletEnv-v0`, level F1 (Bullet integrates the slider torque in
+`stepSimulation`, and no contacts are resolved: `inverted_pendulum.xml:3-19`, PyBullet 3.2.7
+`BulletMJCFImporter.cpp:353-365,920-938,1624-1637` and `PhysicsServerCommandProcessor.cpp:839-851,2721`),
+determinism `none` with `seed_control` `parameter` (the bridge's legacy reset falls back to
 `env.seed(seed)` before `reset` when reset rejects the seed keyword,
 `MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2179`; that reaches `BaseBulletEnv.seed` / `_seed`,
 `pybulletgym/envs/roboschool/envs/env_bases.py:41-44,121`, and the robot draws the pole angle from that generator,
@@ -65,6 +64,11 @@ collision group (`BulletMJCFImporter.cpp:353-365,920-938,1624-1637`) and applies
 (`PhysicsServerCommandProcessor.cpp:839-851,2721`), so those geoms have zero group bits, there is no ground geom,
 and the model has no collision contact response. The same gaps state one Bullet step per tick, no rendering or
 bridge checkpoint profile, no wall-clock pacing and no validation against a physical device.
+
+The confirmation review of 2026-11-29 held this package for an open question of the specification: the level of a
+model without contact resolution. That question is filed as OpenMHS issue 30 and is not decided. The sim backend
+declares what recorded packages on main declare, F1 with the gap that no contacts are resolved; a tick is one
+Bullet step of 16.5 ms, so `timestep_ms` stays that physics timestep. A model (grok-4.7) applied this second round.
 
 Sim path: `env_module = "pybulletgym.envs"` (the import-time `register(...)` at `pybulletgym/envs/__init__.py:1-10`).
 The install is the README's editable one (`README.md:87`, which warns at `:90` that a non-editable install copies no

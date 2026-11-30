@@ -40,9 +40,9 @@ class SimDeclaration(unittest.TestCase):
         self.assertNotIn("sim", driver.backends)
         sim = driver.fidelity_by_backend["sim"]
         self.assertEqual((sim["engine"], sim["fidelity_level"]), ("pybullet 3.2.7", "F1"))
-        self.assertEqual(sim["determinism"]["kind"], "statistical")
+        self.assertEqual(sim["determinism"]["kind"], "none")
         self.assertIn("reusing a reset seed does not fix the goal draw", sim["determinism"]["notes"])
-        self.assertEqual(sim["timestep_ms"], 1000.0 / 240.0)
+        self.assertEqual(sim["timestep_ms"], 100.0)
         self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("partial", False))
         self.assertGreaterEqual(len(sim["gaps"]), 5)
 
