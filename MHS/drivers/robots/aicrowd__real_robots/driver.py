@@ -185,7 +185,8 @@ class RealRobot(GymnasiumDriver):
                 "The four touch readings take the maximum qualifying contact force at each skin patch "
                 "(robot.py:131-163)",
                 "goal_mask and goal_positions are None until a goal is set (env.py:97-98,307-309), although the "
-                "declared Box spaces describe arrays",
+                "declared spaces describe an image Box for goal_mask and a Dict of per-object Boxes for "
+                "goal_positions (robot.py:74-78,94-97)",
                 "no snapshot/restore: REALRobotEnv exposes no get_state/set_state",
                 "the real simulator was not compared with the fake backend or a physical device, and no human "
                 "review has checked this contract",

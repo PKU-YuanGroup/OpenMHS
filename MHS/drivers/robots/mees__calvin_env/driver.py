@@ -11,7 +11,7 @@ constructs, on sim, a bridge that supplies the membership limiting the gripper e
 (robot.py:295).  The first six components are scaled and not clipped (robot.py:228-237).  The
 dataset replay script steps the same sequence (``data["rel_actions"]``, reset_env_rendered_episode.py:58).  A
 GymnasiumDriver is configuration only, so this package narrows the reset contract to the seed the legacy ``seed()``
-method supports and does not add methods.
+method supports.  Its one method is the family's bridge hook ``make_bridge``, which constructs the sim bridge.
 
 The device is a simulator (R0): there is no hardware backend and no physical stop.  The
 ``fake`` backend is the package's own pure Python kinematic stand-in for the class named by ``native`` (F0); the

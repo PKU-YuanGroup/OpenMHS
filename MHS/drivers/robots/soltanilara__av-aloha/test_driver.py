@@ -204,7 +204,7 @@ class InsertPegCases(unittest.TestCase):
         self.assertTrue(callable(driver.AVAlohaInsertPeg.backends["sim"]))
         sim = driver.AVAlohaInsertPeg.fidelity_by_backend["sim"]
         self.assertEqual((sim["fidelity_level"], sim["timestep_ms"]), ("F1", 2.0))
-        self.assertEqual(sim["determinism"]["kind"], "statistical")
+        self.assertEqual(sim["determinism"]["kind"], "none")
         self.assertEqual((sim["realtime_factor"], sim["clock"], sim["reset"], sim["snapshot_restore"]),
                          (0, "lockstep", "full", False))
         gaps = " ".join(sim["gaps"])

@@ -48,9 +48,10 @@ and restore. The gaps say that the fake is a kinematic stand-in, and that the re
 are 24x32 (three channels for the images) instead of the device's 240x320x3 and 240x320 (`robot.py:30-31,86-95`).
 Depth, mask and goal_mask are scalar samples of that rank, not four bytes per sample. The values are synthetic
 test data. The wrapper can call legacy `env.seed()` before the unseeded native reset. Seed control of the
-physics transition is unverified (`sim.py:126-141`, `env.py:206-219,326-342`). `goal_mask`
-and `goal_positions` are zero arrays where the upstream extended observation has None until a goal is set
-(`env.py:97-98,307-309`). The simulation is lockstep with `realtime_factor` 0, snapshots are absent, and nothing
+physics transition is unverified (`sim.py:126-141`, `env.py:206-219,326-342`). `goal_mask` is a zero
+array and `goal_positions` a dictionary of zero positions, one per object, where the upstream extended observation
+has None until a goal is set (`env.py:97-98,307-309`; the declared spaces are an image Box and a Dict of
+per-object Boxes, `robot.py:74-78,94-97`). The simulation is lockstep with `realtime_factor` 0, snapshots are absent, and nothing
 was validated against a device.
 
 `fidelity_by_backend["sim"]` describes the **real registered environment** that `open_sim` builds with

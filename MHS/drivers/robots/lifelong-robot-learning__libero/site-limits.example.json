@@ -12,7 +12,7 @@
           "max": 1,
           "unit": "1",
           "source": "operator",
-          "reason": "example only: operator values so the fake gate can step; not a device bound"
+          "reason": "example only: operator values that fill the sim backend's operator_required bound; loaded with the fake, which serves the same id, they narrow the fake to the same range; not a device bound"
         }
       }
     }

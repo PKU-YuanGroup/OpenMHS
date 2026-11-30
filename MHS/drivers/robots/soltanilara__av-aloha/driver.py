@@ -332,13 +332,13 @@ class AVAlohaInsertPeg(GymnasiumDriver):
                       "mujoco:gym_guided_vision/InsertPeg-3Arms-v0 (dm_control mjcf, env.py:53-56)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "statistical",
+                "kind": "none",
                 "seed_control": "none",
                 "notes": "reset(seed) calls the Gymnasium Env reset and seeds np_random (env.py:228-229), but "
                          "InsertPegEnv.reset then draws the peg and hole placement from the global numpy RNG "
                          "(env.py:482, 489), and the registration sets nondeterministic=True because even seeded "
                          "rendered observations differ slightly (__init__.py:92-94): a seed does not reproduce a "
-                         "trajectory, so replay is statistical, not bit-exact",
+                         "trajectory, and no distribution of outcomes is stated, so no determinism is declared",
             },
             "timestep_ms": 2.0,
             "realtime_factor": 0,
@@ -360,8 +360,8 @@ class AVAlohaInsertPeg(GymnasiumDriver):
                 "(env.py:180-190); InsertPegEnv.get_reward reads native contact pairs and scores gripper, table, "
                 "peg-hole and pin contacts (env.py:425-472). Those are a synthetic camera and a native "
                 "contact-derived reward. Their physical calibration and noise fidelity were unvalidated",
-                "reset(seed) does not control the peg and hole placement (env.py:482, 489), so replay is "
-                "statistical",
+                "reset(seed) does not control the peg and hole placement (env.py:482, 489), so a seed does not "
+                "reproduce a trajectory",
                 "no wall-clock pacing: realtime_factor 0; each environment step advances 20 physics steps of "
                 "0.002 s, i.e. 40 ms (constants.py:20-23, env.py:218)",
                 "snapshot and restore are not offered: this package declares no SDK checkpoint profile, so the bridge "

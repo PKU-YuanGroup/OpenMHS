@@ -16,8 +16,10 @@ ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 LIMITS_UNSET = "MHS.SAFETY.LIMITS_UNSET"
 #: Test data, not a fact: the README example uses a seven-element zero action (README.md:131).
 ACTION = {"values": [0.0] * 7}
-CLASS_DEVICE = "mhs://localhost/libero-living-room-tabletop"
-FAKE_DEVICE = "mhs://localhost/libero-coffee-table"
+#: Both backends serve the class device id, the id the package has on main.
+CLASS_DEVICE = "mhs://localhost/libero-coffee-table"
+FAKE_DEVICE = CLASS_DEVICE
+ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 
 
 class _SimStandIn:
@@ -126,11 +128,14 @@ class LiberoCases(unittest.TestCase):
         self.assertEqual(wide["status"], "completed", wide)
         self.assertEqual(self.state(client)["tick"], 2)
 
-    def test_the_example_overlay_does_not_bind_the_fake(self) -> None:
+    def test_the_example_overlay_narrows_the_fake_when_it_is_loaded(self) -> None:
         client = self.serve(with_limits=True)
         self.assertEqual(self.ids["device_id"], FAKE_DEVICE)
-        short = self.step(client, ticks=1, action={"values": [1.1]})
-        self.assertEqual(short["status"], "completed", short)
+        inside = self.step(client, ticks=1, action={"values": [1.0]})
+        self.assertEqual(inside["status"], "completed", inside)
+        outside = self.step(client, ticks=1, action={"values": [1.1]})
+        self.assertEqual((outside["status"], outside["error"]["mhs_code"]), ("rejected", ENVELOPE), outside)
+        self.assertEqual(self.state(client)["tick"], 1)
 
     def test_the_sim_bound_is_filled_by_an_overlay_on_the_class_device_id(self) -> None:
         bare = load(HERE, backend="sim", native=_SimStandIn())

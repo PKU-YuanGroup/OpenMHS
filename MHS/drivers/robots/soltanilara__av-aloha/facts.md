@@ -1,6 +1,6 @@
 # Facts and scope for gh.soltanilara/av-aloha
 
-Facts cite the read-only source at commit `65da5200dda9200ced58bc3dadb5345f4703d017`. The table matches the Fact declarations in driver.py and the generated reference.json. The driver installs and imports `gym_guided_vision` (`env_module`) and builds the registered `InsertPegEnv` through `backends["sim"]`; the fake remains the package's own analytic stand-in.
+Facts cite the read-only source at commit `65da5200dda9200ced58bc3dadb5345f4703d017`. The table matches the Fact declarations in driver.py and the generated reference.json. The simulator record's install steps install `gym_guided_vision` (`sim.lock.json`, `install`); the sim factory `make_sim_env` imports it (`env_module`) and builds the registered `InsertPegEnv` through `backends["sim"]`; the fake remains the package's own analytic stand-in.
 
 | Fact | Source | Ref |
 |---|---|---|
@@ -57,8 +57,9 @@ mixed units: joint targets follow those ctrlranges and gripper actions are norma
 set: `env.py:87` is the unbounded Box and does not state these finite numbers, and the numbers are not all on one
 line. The Python step writes the vector through without clipping. The sim endpoint refuses a value outside the
 derived list before that call. The fake endpoint accepts any finite value of the unbounded Box. The finger
-ctrlrange `0.002 0.037` is meters after unnormalization (`aloha_sim.xml:95`, `env.py:160-161`) and is the finger
-travel after unnormalization. The sim action bound for those elements is the documented 0 to 1 range.
+actuators' position command range is `0.002 0.037` m (`aloha_sim.xml:95`); a normalized gripper action is mapped
+onto it (`env.py:156-161`). The finger joints themselves have the range 0 to 0.041 m (`aloha_sim.xml:97,100`). The
+sim action bound for those elements is the documented 0 to 1 range.
 
 ## Fidelity and safety
 
@@ -67,8 +68,9 @@ no seed control: it has fixed placeholder arm poses and pixels, no task objects 
 simulator, built by `make_sim_env`) is F1. The recorded releases are MuJoCo 3.17.0 (`sim.lock.json:75`) and
 dm_control 1.0.50 (`sim.lock.json:46`). `gym_guided_vision/pyproject.toml:10-11` allows mujoco `^3.2.2` and
 dm-control `^1.0.22`; those lines are ranges. The engine is MuJoCo through dm_control `mjcf` (`env.py:53-56`).
-Determinism is statistical (the registration sets `nondeterministic=True`, `__init__.py:92-94`, and the peg/hole
-placement comes from the global numpy RNG, `env.py:482,489`). The published timestep is the model's 2 ms physics
+Determinism kind is `none` with seed control `none` (the registration sets `nondeterministic=True`,
+`__init__.py:92-94`, and the peg/hole placement comes from the global numpy RNG, `env.py:482,489`): a seed does not
+reproduce a trajectory. The published timestep is the model's 2 ms physics
 timestep (`constants.py:20`, `env.py:54`) with a 40 ms control period of 20 physics ticks (`constants.py:20-23`,
 `env.py:217-218`). Reset is full. Snapshot restore is false because this package declares no SDK checkpoint
 profile. There is no wall-clock pacing. `get_obs` renders each camera with the dm_control physics renderer

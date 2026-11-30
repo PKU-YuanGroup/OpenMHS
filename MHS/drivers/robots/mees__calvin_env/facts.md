@@ -76,9 +76,8 @@ PyBullet integrates rigid bodies with contacts and friction (`play_table_env.py:
 limits (`conf/robot/panda.yaml:6-7,17`; `robot.py:299-329`). Physical validation is absent. Determinism kind `none`
 and seed control `none`: the scene samples object poses using the constructor's generator
 (`play_table_env.py:57-60`, `play_table_scene.py:25-31,45-57`, `movable_object.py:22,47-64`). Later `seed()` calls
-only replace the environment's generator (`play_table_env.py:176-179`). On 2026-11-30, observations and hashes
-matched for one reset and eight steps across two fresh endpoints. That measurement does not show that the requested
-seed reached object sampling. `timestep_ms` is `1000.0 / 30.0`. One protocol tick is one control call of
+only replace the environment's generator (`play_table_env.py:176-179`), so a requested seed is not shown to reach
+object sampling. `timestep_ms` is `1000.0 / 30.0`. One protocol tick is one control call of
 approximately 33.333 ms, comprising eight physics steps of approximately 4.167 ms each
 (`conf/env/play_table_env.yaml:5-12`, `play_table_env.py:53,126,235-243`). The physics steps inside a tick are not
 counted and the step output counts control calls. The stock family publishes no operating notes for an untimed

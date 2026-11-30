@@ -4,8 +4,9 @@ DEVIATION FROM THE CARD: the card proposes the ``MujocoDriver`` family helper an
 classes as entry symbols; its first is ``Libero_Coffee_Table_Manipulation``.  The card has no ``models`` entry and
 none of the entry classes is a raw MJCF model: each parses a BDDL task file and builds a robosuite/MuJoCo scene in
 its constructor (``bddl_base_domain.py:42-160``, ``:297``), so a ``MujocoDriver`` cannot carry it.  This package is a
-direct ``Driver``.  The class device id is the sim endpoint ``mhs://localhost/libero-living-room-tabletop``.
-The acceptance gate keys its test overlay by that class id.  The simulator model is the living-room BDDL task
+direct ``Driver``.  Both backends serve the class device id ``mhs://localhost/libero-coffee-table``, the id the
+package has on main: the acceptance gate addresses its test overlay to the class id, so the backend that declares
+``operator_required`` has to serve it.  The simulator model is the living-room BDDL task
 ``Libero_Living_Room_Tabletop_Manipulation`` (``libero_10`` task 0,
 ``LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket``,
 ``libero_suite_task_map.py:38-39``), not ``FakeLiberoCoffeeTableManipulation``.  ``ControlEnv`` requires a BDDL
@@ -21,10 +22,9 @@ the observation dictionary and the seed.  ``cap.world.step.v1`` calls ``step(act
 The fake schema accepts any nonempty numeric vector.  The sim model requires seven values and
 ``Limit.operator_required``: the clone does not state an OSC_POSE ``env.step`` envelope (``env_wrapper.py:17``;
 ``bddl_base_domain.py:800-809``; ``scripts/get_dataset_info.py:151-154`` checks recorded data).
-``site-limits.example.json`` addresses ``mhs://localhost/libero-living-room-tabletop``, the sim endpoint,
-and keeps that sim limit.  The fake instance publishes ``libero-coffee-table``, main's original URI.  The runtime
-looks an overlay up by device id, so the example binds the sim and does not bind the fake.  The acceptance gate
-builds its test overlay for the class id, which is that sim endpoint, and the sim binding keeps that id.
+``site-limits.example.json`` addresses that shared id.  The runtime looks an overlay up by device id, so the
+example fills the sim requirement, and it narrows the fake to the same range when it is loaded with the fake.
+Without an overlay the fake accepts any nonempty numeric vector, as on main.
 
 The device is simulated (R0): there is no hardware backend and no physical stop path.  The ``fake`` backend
 (``fake.py``) is a physics-free F0 stand-in with placeholder arrays.  The ``sim`` backend builds ``OffScreenRenderEnv``
@@ -185,13 +185,12 @@ def _state_hash(observation: Any, tick: int, reward: float, terminated: bool) ->
 class LiberoCoffeeTable(Driver):
     """The LIBERO coffee-table environment served through the world reset/step capabilities.
 
-    The class device id is the sim endpoint ``libero-living-room-tabletop``.  A sim instance describes the living-room
-    BDDL task ``_make_sim_env`` constructs, and it adds that task's action length and operator-required bound on
-    that id.  The fake instance publishes ``libero-coffee-table``, main's original URI, so the example overlay does
-    not bind it.
+    Both backends serve the class device id ``libero-coffee-table``.  A sim instance describes the living-room
+    BDDL task ``_make_sim_env`` constructs, and it adds that task's action length and operator-required bound.
+    The fake instance is the class contract unchanged.
     """
 
-    device_id = "libero-living-room-tabletop"
+    device_id = "libero-coffee-table"
     device_kind = "world.sim"
     resource_id = "world"
     mode, risk = "simulated", "R0"
@@ -403,22 +402,16 @@ class LiberoCoffeeTable(Driver):
         return contract
 
     def _driver_model(self):
-        """Per-backend identity.  The class device id is the sim endpoint the gate overlay addresses.
+        """The sim instance's description and action contract.  Every other backend is the class contract.
 
-        The acceptance gate keys its test overlay by the class device id
-        (``mhs://localhost/libero-living-room-tabletop``): the overlay device is that hardware id, and the runtime
-        then selects the entry with an exact device-id lookup.  The sim instance keeps the class id, so the
-        seven-value schema and ``operator_required`` stay filled.  Serving the bound on a different id than the
-        class used to leave every in-range step ``MHS.SAFETY.LIMITS_UNSET``.  The fake instance publishes
-        ``libero-coffee-table``, main's original URI, so ``site-limits.example.json`` does not bind it.  The
-        display name still names the task the factory builds.
+        The acceptance gate keys its test overlay by the class device id (``mhs://localhost/libero-coffee-table``)
+        and the runtime selects an overlay entry by an exact device-id lookup, so the sim instance keeps the class
+        id: served under another id, its ``operator_required`` bound stays unset and every in-range step is
+        ``MHS.SAFETY.LIMITS_UNSET``.  The sim instance names the task the factory builds and adds the seven-value
+        schema and the operator-required bound.
         """
 
         model = super()._driver_model()
-        if self.backend == "fake":
-            model = deepcopy(model)
-            model.device_id = "libero-coffee-table"
-            return model
         if self.backend != "sim":
             return model
         model = deepcopy(model)
@@ -541,6 +534,12 @@ class LiberoCoffeeTable(Driver):
             total += float(step_reward)
             self._tick += 1
             terminated = bool(done)
+            # The state of every completed control call is stored before the next one is tried: a later call of
+            # the same request can raise (robosuite refuses a step after its horizon), and the tick then still
+            # belongs to the observation, reward and flag published with it.
+            self._store_observation(observation)
+            self._reward = total
+            self._terminated = terminated
             if terminated:
                 break
         self._store_observation(observation)
