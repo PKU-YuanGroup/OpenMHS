@@ -75,8 +75,8 @@ the existing gap that the position actuators are ideal servos and the scene leav
 and solimp at MuJoCo's defaults; the 20 ms control period, with the 2 ms physics step and the ten steps
 named in the sim gaps), which leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet.
 The model grok-4.7 applied the second round on 2026-11-29 by removing `timing_by_backend["sim"]`. The
-present `sim.lock.json` is the record of the successful simulator rerun of 2026-11-29 at 18:56 PST, made
-after that removal. The model grok-4.7 applied this third round on 2026-11-29 by correcting the served
+present `sim.lock.json` is the record of the simulator run of 2026-11-29 at 19:39 PST, made after the
+last correction round. The model grok-4.7 applied this third round on 2026-11-29 by correcting the served
 timing gap so a multi-tick request can end when its budget is exhausted, when the task terminates on low
 root height, or when the 1,000-step wrapper truncates.
 

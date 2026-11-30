@@ -82,7 +82,7 @@ opens no window at construction (`MujocoRenderer.__init__` only stores its argum
 loads only clone files, and the declared dependencies are installed from setup.py:7-12.
 
 On 2026-10-30 the original gate was fake-only and the sim backend was not run. The first simulator run was
-recorded on 2026-11-29. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim fidelity values (9 kept,
+recorded on 2026-11-28. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim fidelity values (9 kept,
 8 corrected, 0 turned into gaps, 1 citation moved to the executing controller lines). An independent review
 that day found 4 values unsupported, and grok-4.7 applied the first correction round, including
 `timing_by_backend["sim"]` with `native_autoreset` false. The confirmation review of 2026-11-29 held this

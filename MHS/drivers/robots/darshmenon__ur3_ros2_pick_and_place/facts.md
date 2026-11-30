@@ -211,19 +211,19 @@ The confirmation review of 2026-11-29 held this package because the claim that
 the selected path has no native autoreset was unsupported: MuJoCo 3.17.0 can
 reset on an invalid numerical state, and neither the deployed Menagerie XML nor
 the constructor disables it. The pre-disable saved step at
-`the orchestration workspace's `runs/s8-20261128/joint-r2/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3` (not part of this tree)`
+the orchestration workspace's `runs/s8-20261128/joint-r2/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3` (not part of this tree)
 (ended 2026-11-29T17:05:11.666Z) reports five verified physics ticks and 10 ms.
 grok-4.7 applied the second round on 2026-11-29 and disabled that numerical
 autoreset in `make_sim_env`. The post-fix saved step at
-`the orchestration workspace's `runs/s8b-20261129/joint/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3` (not part of this tree)`
+the orchestration workspace's `runs/s8b-20261129/joint/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3` (not part of this tree)
 (ended 2026-11-30T02:58:18.885Z) reports five verified physics ticks and 10 ms.
 The present `sim.lock.json` is the record of the simulator run made after those
-corrections, and it is a separate record from that pre-disable receipt. Neither
-the level of a model without contact resolution nor `timestep_ms` when a tick
-is a control call applies, because the cited post-fix receipt now ended
-2026-11-30T02:58:18.885Z and still verifies five 2 ms physics ticks in one
-10 ms control call. The question is filed as OpenMHS issue 30 and is not
-decided. A model (grok-4.7) applied this third round on 2026-11-29: the
+corrections, and it is a separate record from that pre-disable receipt. Neither open
+question of the specification (OpenMHS issue 30, not decided) applies to this
+package: the level, because the Menagerie model resolves contacts
+(`driver.py:408-413`); `timestep_ms`, because the sim backend accepts ticks in
+physics steps and the post-fix receipt (ended 2026-11-30T02:58:18.885Z) verifies
+five 2 ms physics ticks in one 10 ms control call. A model (grok-4.7) applied this third round on 2026-11-29: the
 post-fix receipt timestamp is 2026-11-30T02:58:18.885Z, the failure-path probe
 runs in its own process, and the net-clock caveat cites the bridge clock
 sampling at `MHS/sdk/src/mhs/bridge/gymnasium.py:3375-3411`.
