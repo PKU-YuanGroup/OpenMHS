@@ -1149,66 +1149,46 @@ def _serve_reference(args: argparse.Namespace) -> int:
         _release_protocol(channel)
 
 
-class _StopSignals:
-    """The stop signals of one ``mhs serve``: one pair of handlers for the whole command.
-
-    SIGTERM unwinds like Ctrl-C, so the server closes its state directory and drivers.  Until
-    ``closing`` is set a stop signal raises ``KeyboardInterrupt`` (Ctrl-C keeps the handler it
-    had).  From then on a signal is counted in ``noted`` and has no other effect: no line of the
-    close is skipped and the pending exit status is kept.  A stdio client closes the pipe and then
-    terminates the process, so that second signal arrives while the server closes; raised inside
-    the close it used to skip the rest of it and could interrupt the release of a native resource
-    between two of its steps.
-
-    The handlers are installed once and removed once, so no signal can fall between an
-    installation and a removal at a boundary inside the command.  A signal whose disposition
-    this interpreter did not set (``signal.getsignal`` gives ``None``) is left alone, because it
-    could not be put back; so is an ignored SIGINT.  Off the main thread nothing is installed.
-    """
+class _StopState:
+    """Whether ``mhs serve`` has begun to close a driver, and how many SIGTERM arrived after that."""
 
     def __init__(self) -> None:
         self.closing = False
         self.noted = 0
-        self._previous: dict[int, Any] = {}
 
-    def install(self) -> "_StopSignals":
-        if threading.current_thread() is not threading.main_thread():
-            return self
-        for name in ("SIGTERM", "SIGINT"):
-            number = getattr(signal, name, None)
-            if number is None:  # pragma: no cover - a platform without the signal
-                continue
-            try:
-                current = signal.getsignal(number)
-            except (ValueError, OSError):  # pragma: no cover
-                continue
-            if current is None or (name == "SIGINT" and current is signal.SIG_IGN):
-                continue
-            try:
-                signal.signal(number, self._handle)
-            except (ValueError, OSError):  # pragma: no cover
-                continue
-            self._previous[int(number)] = current
-        return self
 
-    def _handle(self, signum: int, frame: Any) -> None:
-        if self.closing:
-            self.noted += 1
+def _install_sigterm(state: "_StopState | None" = None) -> Any:
+    """SIGTERM unwinds like Ctrl-C, so the server closes its state directory and drivers.
+
+    Once ``state.closing`` is set the signal is counted and has no other effect.  A stdio
+    client closes the pipe and then terminates the process, so that SIGTERM arrives while the
+    server closes; raised inside the close it skipped the rest of it and could interrupt the
+    release of a native resource between two of its steps.  Ctrl-C is not handled here.
+
+    Returns the previous handler (``None`` when nothing was installed).
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return None
+
+    def _stop(_signum: int, _frame: Any) -> None:
+        if state is not None and state.closing:
+            state.noted += 1
             return None
-        previous = self._previous.get(int(signum))
-        if int(signum) == int(getattr(signal, "SIGINT", -1)) and callable(previous):
-            return previous(signum, frame)
         raise KeyboardInterrupt
 
-    def restore(self) -> None:
-        # ``closing`` stays set: a signal between the two calls below is still only noted.
-        self.closing = True
-        previous, self._previous = self._previous, {}
-        for number, handler in previous.items():
-            try:
-                signal.signal(number, handler)
-            except (ValueError, OSError, TypeError):  # pragma: no cover
-                pass
+    try:
+        return signal.signal(signal.SIGTERM, _stop)
+    except (ValueError, OSError):  # pragma: no cover - platform without SIGTERM
+        return None
+
+
+def _restore_sigterm(previous: Any) -> None:
+    if previous is None:
+        return
+    try:
+        signal.signal(signal.SIGTERM, previous)
+    except (ValueError, OSError, TypeError):  # pragma: no cover
+        pass
 
 
 def _load_error_exit(exc: BaseException) -> int:
@@ -1231,19 +1211,20 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         raise UsageError("--artifacts requires a driver directory or adapter with --stdio or --mcp")
     if mcp_only and not args.mcp:
         raise UsageError(f"{', '.join(mcp_only)} apply to --mcp only")
-    stops = _StopSignals().install()
+    state = _StopState()
+    previous = _install_sigterm(state)
     try:
         if args.target in _REFERENCE_NAMES:
             try:
                 return _serve_reference(args)
             except KeyboardInterrupt:
                 return EXIT_OK
-        return _serve_driver(args, stops)
+        return _serve_driver(args, state)
     finally:
-        stops.restore()
+        _restore_sigterm(previous)
 
 
-def _serve_driver(args: argparse.Namespace, stops: "_StopSignals | None" = None) -> int:
+def _serve_driver(args: argparse.Namespace, state: "_StopState | None" = None) -> int:
     from .adapter import LoadError, close_server, load
 
     if not Path(args.target).exists():
@@ -1272,15 +1253,16 @@ def _serve_driver(args: argparse.Namespace, stops: "_StopSignals | None" = None)
     channel = None
     server = None
     serving = False
-    stops = stops if stops is not None else _StopSignals()   # not installed: only its flag is used
+    state = state if state is not None else _StopState()
     # load() and the assignment sit in the try whose finally closes them.
     # Serving continues in that same body, so no line lies between the
     # assignment and the protection. The channel release is its own finally:
     # a failing close cannot skip it. Until load() returns, the CLI owns the store.
     # Owning a server is not the same as having entered serving. An interrupt
     # before ``serving`` is set returns 130; an interrupt after it returns 0.
-    # The finally closes the server either way, and a stop signal that arrives
-    # while it closes does not interrupt the close.
+    # The finally closes the server either way. ``state.closing`` is set where a
+    # serving mode ends and again where the close begins: from then on SIGTERM
+    # is counted only, so it cannot cut the close short.
     try:
         if getattr(args, "artifacts", False):
             from .artifacts import LocalArtifactStore
@@ -1301,10 +1283,12 @@ def _serve_driver(args: argparse.Namespace, stops: "_StopSignals | None" = None)
                           allow_hardware=args.allow_hardware, state_dir=args.state_dir, **options)
             serving = True
             if args.mcp:
-                return _serve_mcp(server, args, channel)
+                code = _serve_mcp(server, args, channel)
+                state.closing = True
+                return code
             if args.stdio:
                 server.run_stdio(stdout=channel)
-                stops.closing = True    # the client closed the pipe: what follows is the close
+                state.closing = True
                 return EXIT_OK
             port = args.port if args.port is not None else 7400
             try:
@@ -1315,8 +1299,7 @@ def _serve_driver(args: argparse.Namespace, stops: "_StopSignals | None" = None)
             try:
                 threading.Event().wait()
             finally:
-                # Stopping the listener is the first step of the close.
-                stops.closing = True
+                state.closing = True    # stopping the listener is the first step of the close
                 handle.shutdown()
             return EXIT_OK
         except LoadError as exc:
@@ -1337,13 +1320,15 @@ def _serve_driver(args: argparse.Namespace, stops: "_StopSignals | None" = None)
             print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
             return EXIT_REJECTED
         except KeyboardInterrupt:
-            stops.closing = True
+            state.closing = True
             if not serving:
                 raise
             return EXIT_OK
     finally:
-        # The close runs to its end: a stop signal that arrives from here on is noted only.
-        stops.closing = True
+        try:
+            state.closing = True
+        except KeyboardInterrupt:   # a SIGTERM raised on the line above: it is the stop that is being served
+            state.closing = True
         try:
             if server is not None:
                 close_server(server)

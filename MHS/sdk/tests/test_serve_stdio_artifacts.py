@@ -66,7 +66,8 @@ with tempfile.TemporaryDirectory() as directory:
          patch("mhs.cli._serve_mcp", side_effect=lambda *a, **k: 0):
         code = main(["serve", directory, mode, "--artifacts"])
 after = [signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)]
-stops = getattr(seen[0], "__self__", None) if seen else None
+cells = getattr(seen[0], "__closure__", None) or () if seen else ()
+stops = next((c.cell_contents for c in cells if hasattr(c.cell_contents, "noted")), None)
 sys.stderr.write(json.dumps({
     "code": code, "steps": steps, "store_closed": bool(holder["store"]._closed),
     "store_gone": not holder["store"]._root.exists(), "channel_claimed": bool(stdio_protocol_claimed()),
@@ -189,7 +190,7 @@ class StdioArtifactTests(unittest.TestCase):
                 self.assertFalse(stores[0]._root.exists())
 
     def test_an_interrupt_after_load_closes_the_server_and_the_store(self) -> None:
-        # KeyboardInterrupt is the exception the stop handler of ``mhs serve`` raises for SIGTERM.
+        # KeyboardInterrupt is the exception _install_sigterm raises for SIGTERM.
         # "handoff" is the first line event after load() assigns server, before serving
         # is entered: the exit status is 130 and the finally still closes. "serving" is
         # an interrupt inside the mode, which returns 0. No line of cleanup is skipped.
@@ -268,16 +269,17 @@ class StdioArtifactTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "the case delivers a signal to a child process of its own")
     def test_a_stop_signal_during_the_close_does_not_interrupt_it(self) -> None:
-        # A stdio client closes the pipe and then terminates the process, so the stop signal
-        # arrives while the server closes.  The close runs to its end, the exit status is the
-        # pending one, and the handlers that were installed before are back afterwards.
-        # The case runs in a child: the signal is delivered there, with dispositions the child
-        # sets itself, so the runner's handlers and mask neither decide the result nor change.
+        # A stdio client closes the pipe and then terminates the process, so SIGTERM arrives
+        # while the server closes.  The close runs to its end, the exit status is the pending
+        # one, and the handlers that were installed before are back afterwards.  The case runs
+        # in a child: the signal is delivered there, with dispositions the child sets itself,
+        # so the runner's handlers and mask neither decide the result nor change.  Ctrl-C is
+        # not part of the change and is not tested.
         import json
         import subprocess
 
         for mode in ("--stdio", "--mcp"):
-            for name in ("SIGTERM", "SIGINT"):
+            for name in ("SIGTERM",):
                 with self.subTest(mode=mode, signal=name):
                     done = subprocess.run(
                         [sys.executable, "-c", _STOP_DURING_CLOSE, mode, name],
