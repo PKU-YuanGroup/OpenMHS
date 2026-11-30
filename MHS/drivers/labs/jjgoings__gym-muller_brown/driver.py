@@ -5,16 +5,17 @@ environment's spaces.  ``cap.world.step.v1`` takes ``{ticks, action}`` with the 
 ``Discrete(5)`` (0 to 4), ``cap.world.reset.v1`` takes ``{seed, options}`` and ``cap.world.seed.v1`` ``{seed}``.  The
 device is simulated (R0): no hardware backend, no e-stop path to a machine and no operator-required limit.
 
-The upstream clone is a legacy ``gym`` environment; package code never imports it and the gate may run without
-``gym``/``gymnasium``.  The ``fake`` backend is therefore the package's own pure Python re-implementation (fake.py) of
+The upstream clone is a legacy ``gym`` environment; the fake path never imports it and the fake gate may run
+without ``gym``/``gymnasium``.  The ``fake`` backend is the package's own pure Python re-implementation (fake.py) of
 ``MullerBrownDiscreteEnv``.  The card's second entry symbol, ``MullerBrownContinuousEnv``, is a separate environment
-and is not served by this package.  A backend name that ``backends`` does not list (``sim``) is served by
-``gymnasium.make(env_id)`` (GymnasiumDriver.open_native); that path needs the pinned upstream installed and was not
-run here.
+and is not served by this package.  The ``sim`` backend is not listed in ``backends``: the family makes the registered
+environment.  ``env_module`` names the module whose import registers ``MullerBrownDiscrete-v0`` in the legacy ``gym``
+registry (``gym_muller_brown/__init__.py:1-7``), and the family makes it from there with ``env_kwargs``.
 
-The ``fidelity`` attribute is the complete contract of the model as deployed (spec 05-fidelity FID-002).  Every fact
-cites a line of the clone at the pinned commit 41467f4137008045c759a499cdcbb3aadf04f70c.  This package is
-model-authored and unreviewed: it is checked on the fake backend only.
+``fidelity`` is the contract of the fake and ``fidelity_by_backend["sim"]`` the contract of the real class (spec
+05-fidelity FID-002).  Every fact cites a line of the clone at the pinned commit
+41467f4137008045c759a499cdcbb3aadf04f70c.  This package is model-authored and unreviewed (``reviewed_by`` stays
+null).  ``sim.lock.json`` is the record of the gate on the real upstream class.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -25,6 +26,8 @@ DISCRETE = "gym_muller_brown/envs/muller_brown_discrete.py"
 class MullerBrownDiscrete(GymnasiumDriver):
     device_id = "muller-brown"
     env_id = "MullerBrownDiscrete-v0"
+    #: Importing this module registers the environment in the legacy gym registry (gym_muller_brown/__init__.py:1-7).
+    env_module = "gym_muller_brown"
     native = "gym_muller_brown.envs:MullerBrownDiscreteEnv"
     backends = {"fake": ".fake:FakeMullerBrownDiscreteEnv"}
     action_space_ref = f"{DISCRETE}:18"
@@ -104,4 +107,36 @@ class MullerBrownDiscrete(GymnasiumDriver):
             "sets the agent position)",
             "no physical device is modelled and the model was never validated against one",
         ],
+    }
+    #: The contract of the real upstream class, which the sim backend makes through the legacy gym registry.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "gym:MullerBrownDiscrete-v0",
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "reset() takes no seed and draws the start cell from observation_space.sample() "
+                         f"({DISCRETE}:117-120); nothing in the class seeds that space (the imported "
+                         f"gym.utils.seeding is unused, {DISCRETE}:6), so a seed does not repeat a start cell. "
+                         f"The step rule itself has no random draw ({DISCRETE}:101-115)",
+            },
+            "timestep_ms": 0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "an analytic grid world, not a dynamics simulation: the agent moves between the m by n grid points "
+                f"of the analytic Muller-Brown potential ({DISCRETE}:19,101-115); there are no continuous "
+                "dynamics, forces, contacts, actuators, sensors or noise, and timestep_ms is 0 because one tick is "
+                "one grid move with no physical duration",
+                "no wall-clock pacing: realtime_factor 0; only commands advance the world",
+                f"render() draws a matplotlib figure ({DISCRETE}:60-63) and is not bound: cap.world.render.v1 is "
+                "not served",
+                "no protocol snapshot or restore: this backend configures no checkpoint profile; the class's "
+                f"set_state() only sets the agent position ({DISCRETE}:89-90)",
+                "the real class was not compared with the fake, and no physical system is modelled",
+            ],
+        },
     }
