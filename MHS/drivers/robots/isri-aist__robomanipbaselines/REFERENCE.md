@@ -99,15 +99,26 @@ Outputs:
 ## Facts
 
 - MujocoUR5eCableEnv is registered as robo_manip_baselines/MujocoUR5eCableEnv-v0 with entry point robo_manip_baselines.envs.mujoco:MujocoUR5eCableEnv (upstream_code: robo_manip_baselines/envs/__init__.py:5-8)
+- The package imports robo_manip_baselines.envs at package import, so importing the package runs the registrations (upstream_code: robo_manip_baselines/__init__.py:1-2)
+- The documented common installation is pip install -e . (vendor_doc: doc/install.md:8)
+- setup() passes only the distribution name and the version loaded from version.py, with no package data (upstream_code: setup.py:11-14)
+- The setuptools packages.find table includes only robo_manip_baselines and its Python subpackages (upstream_code: pyproject.toml:129-130)
 - The class subclasses MujocoUR5eEnvBase and passes the scene env_ur5e_cable.xml and the init qpos [pi, -pi/2, -0.75*pi, -0.25*pi, pi/2, pi/2] followed by eight zeros (upstream_code: robo_manip_baselines/envs/mujoco/ur5e/MujocoUR5eCableEnv.py:9-32)
+- The scene is loaded relative to the class module file as ../../assets/mujoco/envs/ur5e/env_ur5e_cable.xml (upstream_code: robo_manip_baselines/envs/mujoco/ur5e/MujocoUR5eCableEnv.py:16-19)
 - MujocoEnvBase subclasses gymnasium.envs.mujoco:MujocoEnv and calls it with the model path, frame_skip 8, the observation space, 640x480 rendering and the default camera config (upstream_code: robo_manip_baselines/envs/mujoco/MujocoEnvBase.py:11-38)
+- setup_camera creates one OffScreenViewer of width 640 and height 480 for every camera in the model (upstream_code: robo_manip_baselines/envs/mujoco/MujocoEnvBase.py:52-65)
+- _get_info renders each camera's rgb_array and depth_array into info['rgb_images'] and info['depth_images'] on every step (upstream_code: robo_manip_baselines/envs/mujoco/MujocoEnvBase.py:103-126)
+- The scene declares the front, left and right fixed cameras (upstream_code: robo_manip_baselines/envs/assets/mujoco/envs/ur5e/env_ur5e_cable.xml:17-19)
+- The UR5e body model declares the hand camera (upstream_code: robo_manip_baselines/envs/assets/mujoco/robots/ur5e/ur5e_integrated_body.xml:162)
 - The scene sets the MuJoCo timestep to 0.004 s (upstream_code: robo_manip_baselines/envs/assets/mujoco/envs/ur5e/env_ur5e_common.xml:3)
 - MujocoEnvBase sets sim_timestep to 0.004 s and frame_skip to 8, so one environment step advances 0.032 s (upstream_code: robo_manip_baselines/envs/mujoco/MujocoEnvBase.py:12-13)
 - The observation space is a Dict of three Box spaces: joint_pos (7), joint_vel (7) and wrench (6), each unbounded (-inf, inf) (upstream_code: robo_manip_baselines/envs/mujoco/ur5e/MujocoUR5eEnvBase.py:25-31)
 - The observation concatenates six arm joint positions and velocities with one normalized gripper value (rad2deg of the mean gripper qpos, divided by 45 and multiplied by 255), a three-axis force and a three-axis torque (upstream_code: robo_manip_baselines/envs/mujoco/ur5e/MujocoUR5eEnvBase.py:84-125)
 - step runs do_simulation(action, frame_skip) and returns (observation, reward, terminated=False, truncated=False, info); a TimeLimit wrapper would be the only truncation (upstream_code: robo_manip_baselines/envs/mujoco/MujocoEnvBase.py:82-97)
 - reset_model restores init_qpos and init_qvel and returns the observation, so the environment reset has a fixed start pose and does not draw a random one (upstream_code: robo_manip_baselines/envs/mujoco/MujocoEnvBase.py:163-165)
-- The cable reward is 1 only when the cable stays below the pole tops, its end is past the second pole and the cable crosses the two poles; otherwise it is 0 (upstream_code: robo_manip_baselines/envs/mujoco/ur5e/MujocoUR5eCableEnv.py:48-105)
+- MujocoEnvBase sets world_random_scale to None (upstream_code: robo_manip_baselines/envs/mujoco/MujocoEnvBase.py:42)
+- modify_world adds np.random uniform noise only when world_random_scale is set (upstream_code: robo_manip_baselines/envs/mujoco/ur5e/MujocoUR5eCableEnv.py:107-118)
+- The cable reward is 1 when the position of every cable_B* body is at or below the first pole's geom centre plus 1 cm, the cable_end body meets both the x and the y threshold, and a cable segment crosses the line between the two poles with the required orientation; otherwise it is 0 (upstream_code: robo_manip_baselines/envs/mujoco/ur5e/MujocoUR5eCableEnv.py:48-105)
 - The UR5e model defines six arm joint actuators and one gripper tendon actuator (upstream_code: robo_manip_baselines/envs/assets/mujoco/robots/ur5e/ur5e_integrated_specific_config.xml:4-14)
 - The arm actuator ctrlrange is -6.2831 to 6.2831 and the limited elbow ctrlrange is -3.1415 to 3.1415 (upstream_code: robo_manip_baselines/envs/assets/mujoco/robots/ur5e/ur5e_integrated_shared_config.xml:6-11)
 - The gripper actuator ctrlrange is 0 to 255 (upstream_code: robo_manip_baselines/envs/assets/mujoco/robots/ur5e/ur5e_integrated_specific_config.xml:13)
@@ -116,4 +127,4 @@ Outputs:
 
 Tags: ur5e, cable, manipulation, mujoco, reinforcement-learning, simulation, gymnasium.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:8646b3b8928f5ea940b7a8d22c95e1e7d15f080abdfe5f8ce683b1bb263858ad`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:a8f0f9f4a28ac07530c250151044ef860d4809bb8c902bc0c4460d15313587e7`.

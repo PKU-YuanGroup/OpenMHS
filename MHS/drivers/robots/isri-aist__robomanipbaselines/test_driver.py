@@ -1,8 +1,9 @@
 """Acceptance run of the RoboManipBaselines package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): the upstream package
-needs mujoco, numpy and the training stack, is not installed where the gate runs, and package code never imports the
-clone.  The numbers the cases use are the model's actuator ctrlrange values or test data, never a new bound.
+Add cases, never remove the check_driver call.  The acceptance cases run on the fake backend (fake.py) and the
+envelope case uses an in-memory fixture: the upstream package needs mujoco, numpy and the training stack and is not
+installed where the gate runs.  Only the sim factory imports the pinned clone.  The numbers the cases use are the
+model's actuator ctrlrange values or test data, never a new bound.
 """
 
 import math
@@ -25,6 +26,36 @@ class DriverGate(unittest.TestCase):
     def test_gate(self) -> None:
         report = check_driver(HERE, backend="fake")
         self.assertEqual(report["failed"], [], report)
+
+
+class EnvelopeCases(unittest.TestCase):
+    """The camera ``info`` arrays are carried losslessly and compressed (driver._json_info)."""
+
+    def test_a_camera_array_round_trips_through_zlib_base64(self) -> None:
+        import base64
+        import importlib.util
+        import zlib
+
+        spec = importlib.util.spec_from_file_location("rmb_driver_under_test", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        raw = bytes(range(256)) * 8
+
+        class Dtype:
+            kind, str = "u", "|u1"
+
+        class Array:
+            size, dtype, shape = len(raw), Dtype(), (8, 256)
+
+            def tobytes(self):
+                return raw
+
+        encoded = module._json_info({"rgb_images": {"front": Array()}})["rgb_images"]["front"]
+        self.assertEqual(encoded["encoding"], "zlib+base64")
+        self.assertEqual((encoded["dtype"], encoded["shape"]), ("|u1", [8, 256]))
+        self.assertEqual(zlib.decompress(base64.b64decode(encoded["data"])), raw)
+        self.assertLess(len(encoded["data"]), len(base64.b64encode(raw)))
 
 
 class CableTaskCases(unittest.TestCase):
