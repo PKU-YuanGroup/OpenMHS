@@ -20,8 +20,10 @@ name (``--submodules cited``, the default), every submodule (``all``) or none (`
 gitlink commit, with ``git@github.com:`` URLs read over https; a submodule of such a submodule too, the way the gates
 follow two levels.  With ``--source`` a submodule comes from the source
 clone's own checkout of it.  A submodule that cannot be fetched is an error: the gate would refuse the paths in it.
-One case is a warning instead: a gitlink that the upstream's ``.gitmodules`` names no submodule for has no URL and can
-be fetched by nobody; the gate decides, since it still refuses a fact that cites a path inside such a gitlink.
+One case is a warning instead, in both modes and with ``cited`` and ``all``: a gitlink that the upstream's
+``.gitmodules`` names no submodule for (the file is absent, or readable and without an entry whose path is exactly the
+gitlink's) has no URL and can be fetched by nobody; the gate decides, since it still refuses a fact that cites a path
+inside such a gitlink.  A ``.gitmodules`` that git cannot read, and a path written with a trailing slash, stay errors.
 """
 
 from __future__ import annotations
@@ -58,6 +60,23 @@ def gitlinks(clone: Path) -> list[str]:
     return sorted(line.split("\t", 1)[1] for line in listing.splitlines() if line.startswith("160000 ") and "\t" in line)
 
 
+def gitmodules_paths(clone: Path) -> dict[str, str] | None:
+    """``{submodule name: path}`` of the clone's ``.gitmodules``: empty when the file is absent or names no path,
+    ``None`` when git cannot read the file.  Read with ``--null``, so a name or a path may hold any character."""
+    if not (clone / ".gitmodules").is_file():
+        return {}
+    result = git("config", "--null", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", cwd=clone)
+    if result.returncode not in (0, 1):   # 1: no such key in a readable file
+        return None
+    mapping: dict[str, str] = {}
+    for record in result.stdout.split("\0"):
+        if not record:
+            continue
+        key, _, value = record.partition("\n")
+        mapping[key[len("submodule."):-len(".path")]] = value
+    return mapping
+
+
 def package_text(root: Path, card: dict) -> str:
     """The text of the driver package's files, where a path of the upstream tree may be named."""
     directory = root / (card.get("driver_dir") or "")
@@ -87,13 +106,23 @@ def _fetch_level(clone: Path, prefix: str, source: Path | None, mode: str, text:
         if head == gitlink:
             print(f"ok      {card['package_id']}: submodule {full} is already at {gitlink[:12]}")
         else:
-            listing = git("config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", cwd=clone).stdout
-            names = [line.split()[0][len("submodule."):-len(".path")] for line in listing.splitlines()
-                     if line.split(None, 1)[1:] == [link]]
+            mapping = gitmodules_paths(clone)
+            if mapping is None:
+                print(f"error: {card['package_id']}: git cannot read .gitmodules of {prefix or 'the clone'}, so "
+                      f"submodule {full} cannot be looked up", file=sys.stderr)
+                status = 1
+                continue
+            names = [name for name, path in mapping.items() if path == link]
+            if not names and any(path != link and path.rstrip("/") == link for path in mapping.values()):
+                print(f"error: {card['package_id']}: .gitmodules names submodule {full} with a trailing slash, "
+                      f"which git does not accept", file=sys.stderr)
+                status = 1
+                continue
             if not names:
-                # The upstream records a gitlink that its .gitmodules names no submodule for: there is no URL, so
-                # nobody can fetch it.  That is reported and is not an error of this fetch; the gate still refuses
-                # a fact that cites a path inside it.
+                # The upstream records a gitlink that its .gitmodules names no submodule for (the file is absent, or
+                # readable and without an entry whose path is exactly this one): there is no URL, so nobody can
+                # fetch it.  That is reported and is not an error of this fetch; the gate still refuses a fact that
+                # cites a path inside it.
                 print(f"warning: {card['package_id']}: the upstream records a gitlink at {full} that its "
                       f".gitmodules names no submodule for; it cannot be fetched", file=sys.stderr)
                 continue
