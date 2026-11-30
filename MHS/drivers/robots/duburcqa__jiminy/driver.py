@@ -19,9 +19,11 @@ the fix inputs; the wheel bundles its own eigenpy/hppfcl/pinocchio bindings (man
 The class-level ``fidelity`` describes the packaged fake (F0: a hand-written point-mass stand-in, not the Jiminy
 engine).  ``fidelity_by_backend['sim']`` is the real environment's contract: level F1, because the engine integrates
 the rigid-body cart-pole, with a gap that no contacts are resolved (the toy URDF has no collision geometry).
-``timestep_ms`` is the 20 ms control period (``STEP_DT``).  The Euler cap is also 20 ms and ``Engine::step`` can take
-a shorter interval, so a fixed physics step and repeat count are not established; the profile ``operating_notes`` and
-the step notes name both numbers, and there is no ``timing_by_backend`` entry.  An endpoint opened on the real
+``timestep_ms`` is the 20 ms control period (``STEP_DT``) of a completed call.  The Euler cap is also 20 ms and
+``Engine::step`` can take a shorter interval, so a fixed physics step and repeat count are not established.  A failed
+call can abort before that period without a reported substep count.  The stock Gymnasium family publishes no
+operating notes for an untimed backend, so those numbers are in the sim fidelity gaps and there is no
+``timing_by_backend`` entry.  An endpoint opened on the real
 simulator does not publish the fake's contract.  Every value cites a line of the clone at the pinned commit
 (accdf3629d9d8c08bb97f2905f010f1616d2168a).  This package is model-authored and unreviewed: the fake gate is run here,
 and the orchestrator's ``--backend sim`` run is the evidence for the real environment; this text does not claim that a
@@ -49,9 +51,9 @@ SIMULATOR = "python/jiminy_py/src/jiminy_py/simulator.py"
 ENGINE_CC = "core/src/engine/engine.cc"
 ROBOT_CC = "core/src/robot/robot.cc"
 SENSOR_H = "core/include/jiminy/core/hardware/abstract_sensor.h"
-#: Sim profile and step notes.  One control call requests STEP_DT 0.02 s.  The Euler cap is dtMax = CONTROL_DT,
-#: also 0.02 s, and Engine::step can take a shorter interval, so these notes name both numbers.  The fake backend
-#: does not use this text.
+#: Control-period and Euler-cap wording.  It is not published: the stock Gymnasium family publishes no
+#: operating notes for an untimed backend, and there is no timing_by_backend entry.  The sim fidelity gaps
+#: carry the period, the Euler cap and the early-abort qualification.  The fake backend does not use this text.
 _SIM_STEP_NOTE = (
     "Control period 20 ms (STEP_DT 0.02 s, one simulator.step call; "
     "python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:20-23, "
@@ -179,9 +181,10 @@ class JiminyCartPole(GymnasiumDriver):
     #: The real environment's contract (spec 05-fidelity FID-002), selected for backend "sim" only.  The registration
     #: at ENV_INIT:31-38 makes gymnasium.make build CartPoleJiminyEnv (cartpole.py:38).  Level F1: the engine
     #: integrates the rigid-body cart-pole, and the gaps say that no contacts are resolved.  ``timestep_ms`` is the
-    #: 20 ms control period (STEP_DT 0.02 s).  The profile operating_notes and the step notes name that period and
-    #: the 20 ms Euler cap.  There is no timing_by_backend entry: a fixed physics step and repeat count are not
-    #: established.
+    #: 20 ms control period of a completed call (STEP_DT 0.02 s).  The gaps also name the 20 ms Euler cap and that
+    #: a failed call can abort earlier without a reported substep count.  There is no timing_by_backend entry: a
+    #: fixed physics step and repeat count are not established, and the stock family publishes no operating notes
+    #: for an untimed backend.
     fidelity_by_backend = {
         "sim": {
             "engine": "jiminy:cartpole",
@@ -216,7 +219,11 @@ class JiminyCartPole(GymnasiumDriver):
                 "capped at 20 ms (dtMax = CONTROL_DT) and the engine can take a shorter interval, so a fixed "
                 "physics step and repeat count are not established, the physics steps inside a tick are not "
                 f"counted, and the step output counts control ticks ({CARTPOLE}:139-147; {GENERIC}:805-811; "
-                f"{EULER}:6-22; {ENGINE_CC}:1176, {ENGINE_CC}:2062-2088, {ENGINE_CC}:2220-2228)",
+                f"{EULER}:6-22; {ENGINE_CC}:1176, {ENGINE_CC}:2062-2088, {ENGINE_CC}:2220-2228). "
+                "The 20 ms period applies to a completed call, and a failed call can abort before that period "
+                "without a reported substep count: Engine::step raises and aborts integration "
+                f"({ENGINE_CC}:2340-2384) and BaseJiminyEnv.step stops the simulation and propagates the "
+                f"exception ({GENERIC}:808-814)",
                 "no contacts are resolved: the toy URDF defines visual geometry and joints and has no collision "
                 f"geometry ({URDF}:1-81), while the engine still integrates the rigid-body cart-pole "
                 f"({CARTPOLE}:103-124, {CARTPOLE}:139-147)",
@@ -242,24 +249,3 @@ class JiminyCartPole(GymnasiumDriver):
             ],
         },
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems):
-        """Name the 20 ms control period and the 20 ms Euler cap on the sim profile and the step input.
-
-        The family writes operating_notes from a physics_ticks_v1 descriptor. This backend does not declare
-        one: the engine can take an interval shorter than the 20 ms cap, so a fixed physics step and repeat
-        count are not established. The notes below are those two numbers, and they are not written for the fake.
-        """
-        super()._fill_model(model, instance, problems)
-        if instance is None or getattr(instance, "backend", None) != "sim":
-            return
-        model.operating_notes = (_SIM_STEP_NOTE,)
-        step = model.binding("cap.world.step.v1")
-        if step is None:
-            return
-        schema = step.input_schema
-        properties = schema.get("properties") if isinstance(schema, dict) else None
-        ticks = properties.get("ticks") if isinstance(properties, dict) else None
-        if isinstance(ticks, dict):
-            ticks["description"] = _SIM_STEP_NOTE

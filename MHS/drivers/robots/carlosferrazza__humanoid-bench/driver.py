@@ -36,15 +36,6 @@ TASKS = "humanoid_bench/tasks.py"
 ROBOTS = "humanoid_bench/robots.py"
 LOCOMOTION = "humanoid_bench/envs/basic_locomotion_envs.py"
 STAND_XML = "humanoid_bench/assets/envs/h1_pos_stand.xml"
-#: Sim profile and step notes.  One control call is frame_skip 10 physics steps of 2 ms
-#: (humanoid_bench/assets/envs/h1_pos_stand.xml:2, humanoid_bench/tasks.py:10, :60-62,
-#: humanoid_bench/env.py:150-153), a 20 ms control period.  The fake backend does not use this text.
-_SIM_STEP_NOTE = (
-    "Physics timestep 2 ms (humanoid_bench/assets/envs/h1_pos_stand.xml:2); one control call integrates "
-    "frame_skip 10 physics steps (humanoid_bench/tasks.py:10, :60-62; humanoid_bench/env.py:150-153), "
-    "a 20 ms control period. timestep_ms is that control period. The step output counts control ticks; "
-    "the physics steps inside a tick are not counted."
-)
 
 
 class H1Stand(GymnasiumDriver):
@@ -107,12 +98,10 @@ class H1Stand(GymnasiumDriver):
                   "mhs.safety.reset clears the latch, and the last world state stays readable")
     #: No ``timing_by_backend`` entry for sim.  One ``HumanoidEnv.step`` is one control call of ``frame_skip``
     #: 10 physics steps of the 2 ms scene timestep (``humanoid_bench/tasks.py:10``, ``:60-62``,
-    #: ``humanoid_bench/env.py:150-153``, ``humanoid_bench/assets/envs/h1_pos_stand.xml:2``).  Gymnasium 0.29.1
-    #: stores ``model``, ``data`` and ``frame_skip`` and calls ``mj_step`` with ``nstep`` equal to that
-    #: frame_skip (``setup.py:8``).  MuJoCo 3.1.6 ``mj_step`` calls ``mj_checkPos`` and ``mj_checkVel``, which
-    #: call ``mj_resetData`` on a bad qpos or qvel (``setup.py:12``), and the bridge would account the call from
-    #: the net ``data.time`` delta only (``MHS/sdk/src/mhs/bridge/gymnasium.py:3376-3410``), so physics ticks
-    #: inside the call are not declared.  ``timestep_ms`` on the sim contract is the 20 ms control period.
+    #: ``humanoid_bench/env.py:150-153``, ``humanoid_bench/assets/envs/h1_pos_stand.xml:2``), a nominal 20 ms
+    #: control period.  ``timing_by_backend["sim"]`` declared ``native_autoreset`` false; that declaration was
+    #: removed because the locked MuJoCo 3.1.6 engine can reset its own clock during the call (``setup.py:12``),
+    #: so a net clock delta is not a count of the physics steps.  ``timestep_ms`` is the 20 ms control period.
     #: The fake backend is not listed here and keeps its 20 ms environment-step contract.
     #: The contract of the analytic fake this package deploys (spec 05-fidelity F0), not of the upstream MuJoCo
     #: environment; ``fidelity_by_backend["sim"]`` below is the real environment's contract.
@@ -152,9 +141,9 @@ class H1Stand(GymnasiumDriver):
     #: relative to that source file (humanoid_bench/env.py:123-130,
     #: humanoid_bench/assets/envs/h1_pos_stand.xml:5-7).  The scene sets a 2 ms MuJoCo timestep
     #: (humanoid_bench/assets/envs/h1_pos_stand.xml:2).  One control call integrates frame_skip=10 of those steps,
-    #: a 20 ms control period (humanoid_bench/tasks.py:10, :60-62, humanoid_bench/env.py:150-153);
-    #: timestep_ms names that control period, and the profile operating_notes and the step notes name both
-    #: numbers.  Reset routing passes the seed to env.reset
+    #: a nominal 20 ms control period (humanoid_bench/tasks.py:10, :60-62, humanoid_bench/env.py:150-153);
+    #: timestep_ms names that control period.  The stock family publishes no operating notes for an untimed
+    #: backend, so the sim gaps carry both numbers.  Reset routing passes the seed to env.reset
     #: (MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2179); the state hash includes the episode count
     #: (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2225-2228), so the seeded native reset path publishes no
     #: determinism kind.
@@ -187,18 +176,16 @@ class H1Stand(GymnasiumDriver):
                 "humanoid_bench/assets/robots/h1_pos.xml:1-251); the "
                 "observation returns ideal qpos and qvel with no sensor-noise model "
                 "(humanoid_bench/tasks.py:32-36), and the model was never validated against a physical H1",
-                "a tick is one control call, nominally ten 2 ms physics steps: HumanoidEnv.step delegates to "
-                "Task.step, which runs do_simulation for the environment frame_skip of 10 "
-                "(humanoid_bench/env.py:150-153, :226-227; humanoid_bench/tasks.py:10, :60-62), and Gymnasium "
-                "0.29.1 MujocoEnv stores model, data and frame_skip and calls mj_step with nstep equal to that "
-                "frame_skip of the scene timestep 0.002 s (setup.py:8; humanoid_bench/assets/envs/h1_pos_stand.xml:2; "
-                "gymnasium 0.29.1 gymnasium/envs/mujoco/mujoco_env.py:72-77, :398-401), a 20 ms control period. "
-                "The physics steps inside a tick are not counted and the step output counts control ticks, because "
-                "MuJoCo 3.1.6 mj_step calls mj_checkPos and mj_checkVel, which call mj_resetData when qpos or qvel "
-                "is bad (setup.py:12; mujoco 3.1.6 src/engine/engine_forward.c:51-75, :1065-1070), and the bridge "
-                "samples only the net data.time delta across that opaque call "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3376-3410). The task supplies reward and termination and "
-                "returns truncated=False; the registered 1,000-control-step time limit can truncate the served "
+                "A tick is one control call, nominally ten physics steps of the 2 ms scene timestep, a 20 ms "
+                "control period (humanoid_bench/assets/envs/h1_pos_stand.xml:2; humanoid_bench/tasks.py:10, "
+                ":60-62; humanoid_bench/env.py:150-153, :226-227): the pinned tree shows that call and the "
+                "timestep and does not contain the engine (setup.py:12 requires mujoco==3.1.6), and the period "
+                "is nominal because that locked engine can reset its own clock during the call, so the physics "
+                "steps inside a tick are not counted and the step output counts control ticks. A step call can "
+                "return before the requested tick count once the episode has ended, and a multi-tick request "
+                "ends when the requested control calls finish or at a step limit after the control call that "
+                "terminates or truncates the episode; the task supplies reward and termination and returns "
+                "truncated=False, and the registered 1,000-control-step time limit can truncate the served "
                 "episode without resetting it (humanoid_bench/tasks.py:64-69, :12, "
                 "humanoid_bench/__init__.py:16-20, humanoid_bench/envs/basic_locomotion_envs.py:46-97)",
                 "no seeded determinism claim: the reset noise comes from self.np_random "
@@ -211,7 +198,7 @@ class H1Stand(GymnasiumDriver):
                 "replay of the previous episode",
                 "snapshot and restore are not offered: this driver declares no json_state_v1 checkpoint profile "
                 "for the sim backend, so the bridge does not bind cap.world.snapshot.v1 or cap.world.restore.v1",
-                "rendering is not exercised: the driver passes render_mode=None (driver.py:54), overriding the "
+                "rendering is not exercised: the driver passes render_mode=None (driver.py:45), overriding the "
                 "constructor default rgb_array (humanoid_bench/env.py:114), so Task.__init__ does not create a "
                 "viewer (humanoid_bench/tasks.py:25-26); cap.world.render.v1 is unbound",
                 "the task is the registered h1-stand-v0 only (humanoid_bench/__init__.py:5-21, README.md:131), not "
@@ -220,20 +207,3 @@ class H1Stand(GymnasiumDriver):
             ],
         },
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems):
-        super()._fill_model(model, instance, problems)
-        # The fake backend keeps the contract it already publishes.  These notes exist only on the sim model.
-        if instance is None or getattr(instance, "backend", None) != "sim":
-            return
-        step = model.binding("cap.world.step.v1")
-        if step is None:
-            return
-        model.operating_notes = (_SIM_STEP_NOTE,)
-        step.title = _SIM_STEP_NOTE
-        schema = step.input_schema
-        properties = schema.get("properties") if isinstance(schema, dict) else None
-        ticks = properties.get("ticks") if isinstance(properties, dict) else None
-        if isinstance(ticks, dict):
-            ticks["description"] = _SIM_STEP_NOTE

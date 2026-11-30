@@ -65,11 +65,11 @@ two-endpoint comparison, and FID-019's five-run distribution test is missing, so
 physics timestep is 1000/240 ms, the Bullet server default `m_physicsDeltaTime(1./240.)`
 (PhysicsServerCommandProcessor.cpp:1749 of the PyBullet 3.2.7 tree). A tick is one control call of 24 of those steps,
 and `timestep_ms` is that 100 ms control period (`surrol/tasks/ecm_env.py:47-48`,
-`surrol/utils/pybullet_utils.py:18-20`, `surrol/gym/surrol_env.py:102`). The profile `operating_notes` and the step
-notes name both numbers. The physics steps inside a tick are not counted and the step output counts control ticks:
+`surrol/utils/pybullet_utils.py:18-20`, `surrol/gym/surrol_env.py:102`). The stock family publishes no operating notes for an untimed backend. The physics steps inside a tick are not counted and the step output counts control ticks:
 the constructed environment stores `_duration` and `cid` and has no readable physics clock
 (`surrol/gym/surrol_env.py:39-42`, `:91`), and construction and reset each integrate 60 warm-up steps (`step(0.25)`
-at `surrol/gym/surrol_env.py:72-75` and `:121-135`). `timing_by_backend` is not declared. `realtime_factor` is 0 and
+at `surrol/gym/surrol_env.py:72-75` and `:121-135`). Reaching the 50-step limit can shorten a multi-tick request
+(`surrol/gym/__init__.py:43-47`, `MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282`). `timing_by_backend` is not declared. `realtime_factor` is 0 and
 the clock is `lockstep`. Reset is `partial`: native physics is rebuilt while the goal-ID list persists and grows
 (`surrol/gym/surrol_env.py:67`, `surrol/tasks/ecm_reach.py:24-39`). There is no snapshot/restore. The gaps also
 record that the joints are driven by PyBullet's position-control motor with default gains rather than a dVRK
@@ -78,11 +78,22 @@ not served (`surrol/gym/surrol_env.py:45-48,148-158`), and that `gym.make`'s `Ti
 as `done`, which the bridge maps to `terminated` rather than `truncated` (`surrol/gym/__init__.py:43-47`,
 `surrol/gym/surrol_env.py:109-119`, `MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028`).
 
-The confirmation review of 2026-11-29 held this package for an open question of the specification, `timestep_ms`
-when a tick is a control call. The question is filed as OpenMHS issue 30 and is not decided. The package declares
-what recorded packages on main declare (F1 with the contact gap; `timestep_ms` 100, the control period of 24 physics
-steps of 1000/240 ms, with both numbers in the profile and step notes), which leaves FID-015's sentence
-"`timestep_ms` MUST name the physics timestep" unmet. grok-4.7 applied this second round.
+On 2026-10-30 the original gate was fake-only: `gym.make('ECMReach-v0')` was not run. The first simulator run was
+recorded on 2026-11-29. The first review and correction round on 2026-11-29 re-verified `fidelity_by_backend["sim"]`:
+deepseek-v4.1-flash:1017 kept 13 values, corrected 3 and turned 0 into gaps, and an independent review found 6 values
+unsupported, which grok-4.7 corrected. The confirmation review of 2026-11-29 held this package for an open question of
+the specification, `timestep_ms` when a tick is a control call. The question is filed as OpenMHS issue 30 and is not
+decided. The package declares what recorded packages on main declare (F1 with the contact gap; `timestep_ms` 100, the
+control period of 24 physics steps of 1000/240 ms, with both numbers in the sim gaps), which leaves FID-015's sentence
+"`timestep_ms` MUST name the physics timestep" unmet. grok-4.7 applied that second round, which had published both
+numbers in the profile and step notes. A later confirmation review on 2026-11-29 did not object to the fidelity level
+or the tick interval. It held the package because `driver.py` overrode `_fill_model` to publish those notes, contrary
+to `MHS/spec/driver-profile.md:56`, and because the timing gap did not state that reaching the 50-step limit can
+shorten a multi-tick request. The same review asked to retarget the Bullet initializer from
+PhysicsServerCommandProcessor.cpp:1749 to :1648; at the linked commit that line is `#ifdef USE_DISCRETE_DYNAMICS_WORLD`
+and `m_physicsDeltaTime(1. / 240.)` remains at line 1749, so that citation was not changed. grok-4.7 applied this
+third round on 2026-11-29 by deleting the override and stating the shortened multi-tick request in the sim gaps. The
+present `sim.lock.json` is the record of the simulator run made after the corrections.
 
 ## Safety
 

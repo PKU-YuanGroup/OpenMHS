@@ -63,8 +63,9 @@ and `reward` as top-level modules. The upstream documentation says those scripts
 with `site.addsitedir` (the public site-directory operation a `.pth` file performs; no module is copied or aliased
 and the driver writes no `sys.modules` entry), imports `pendulum_env` unchanged, checks that the loaded file is the
 pinned one, and
-returns `RotaryInvertedPendulumEnv()` with its default constructor (`policy/pendulum_env.py:397-406`). It does not
-subclass, wrap, patch or copy the class, and it changes no space, physics, observation or reward. The environment
+returns `RotaryInvertedPendulumEnv()` with its default constructor (`policy/pendulum_env.py:397-406`), then sets
+`mjDSBL_AUTORESET` on the compiled model. It does not subclass, wrap or copy the class, and it changes no space,
+observation, reward, timestep or integrator. The environment
 reads `model/model.urdf` through `policy/pendulum_geometry.py:28` and `policy/sysid_params_rig1.json` through
 `policy/pendulum_env.py:62`, both inside the pinned tree.
 
@@ -93,8 +94,15 @@ ground or geometric hard-stop contact model (`policy/pendulum_env.py:347,353-381
 MuJoCo position actuator (`:338-339`, `:378-381`) and friction is the rig-1 sysid model (`:364-366`,
 `policy/sysid_params_rig1.json:14,17`), that the default observation reads MuJoCo qpos/qvel and stacks four frames
 (`:426`, `:1212-1269`) without the firmware measurement model (`:444`, `:103`, `:1187-1210`), that domain
-randomisation is off by default (`:502`), that there is no wall-clock pacing and one control step is 20 physics
-steps (`:668-672`, `:1131-1134`), that no get_state/set_state exists (`:750`, `:943`, `:1164`, `:1173`), that the
+randomisation is off by default (`:502`), that there is no wall-clock pacing and one control call integrates 20
+physics steps of 1 ms (`:668-672`, `:1008`, `:1131-1134`), that the pinned option at `:343` sets no autoreset flag
+and the pinned tree does not contain the MuJoCo engine, that `make_sim_env` sets `mjDSBL_AUTORESET` on the compiled
+model, that the bridge counts completed physics ticks from each
+finished call's `data.time` clock delta and accepts the call only when that delta equals 20
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:3393-3411`), that a multi-tick request can stop after a hard stop or the
+episode limit (`policy/pendulum_env.py:1144-1148`) because the bridge breaks the remaining calls once the episode
+is terminated or truncated and its own autoreset is false (`MHS/sdk/src/mhs/bridge/gymnasium.py:3371-3374`), that
+no get_state/set_state exists (`:750`, `:943`, `:1164`, `:1173`), that the
 physical rig path (`policy/real_env.py:48,76,79`) is outside this endpoint, and that the endpoint supplies no F3
 validation record for the deployed configuration: the source's comparison and identification tooling
 (`policy/sim_vs_real.py:1-6`, `policy/freeswing_probe.py:1-7`, `policy/sysid_wizard.py:13-14`) is not a validation
@@ -115,9 +123,23 @@ rigid-body arm and pendulum dynamics with a joint limit and resolves no contacts
 RealRotaryInvertedPendulumEnv (`policy/real_env.py:48,76,79`) and its LowLevelClient binary serial path are outside
 this package; no physical-rig stop is offered.
 
-The confirmation review of 2026-11-29 held this package for an open question of the specification, the level of a
-model without contact resolution. That question is filed as OpenMHS issue 30 and is not decided, and the package
-declares what recorded packages on main declare: F1 with the stated gap that no contacts are resolved
-(`policy/pendulum_env.py:343-381`). The review accepts the existing `physics_ticks_v1` timing, so the
-control-period reading of `timestep_ms` was not applied and FID-015's sentence that `timestep_ms` MUST name the
-physics timestep stays met at 1.0. grok-4.7 applied this second round.
+As of 2026-11-17 the gate was fake-only: one factory, `.fake:FakeRotaryInvertedPendulumEnv`, and the notes recorded
+no upstream run. A first simulator run on 2026-11-29 (seed 20261129) completed reset and 8 steps (ok true; step
+ticks 20, 40, 60, 80, 100, 120, 140 and 160). The first review was MODEL REVIEW (gpt-6.1-sol, 2026-11-17), which
+set the fake contract to F0, and the first correction round was the 2026-11-29 sim-fidelity pass: SIM FIDELITY
+REVIEW (deepseek-v4.1-flash:1017) re-verified 10 values and 9 gaps, kept 11, corrected 5, moved 2 citations and
+added 1 gap, an independent review the same day found 5 values unsupported, and grok-4.7 applied those corrections.
+grok-4.7 applied the second round on 2026-11-29 and kept `physics_ticks_v1` with `timestep_ms` 1.0.
+`sim.lock.json` is the record of the simulator run made after those corrections. The confirmation review of
+2026-11-29, after that second round, held the package for defects of the package itself. It did not object to the
+fidelity level or to the tick interval. The defects were that `timing_by_backend["sim"].native_autoreset` was false
+while the MJCF leaves numerical autoreset enabled (`policy/pendulum_env.py:343`), so MuJoCo 3.11.0 can reset
+`data.time` inside `mj_step`, and that the timing gap omitted an early stop of a multi-tick request after a hard
+stop or the episode limit. The specification's open question for this package is the level of a model without
+contact resolution, filed as OpenMHS issue 30 and not decided. The package declares what recorded packages on main
+declare: F1 with the stated gap that no contacts are resolved (`policy/pendulum_env.py:343-381`). FID-015 stays
+met: `timestep_ms` names the physics timestep, 1.0, and the control period remains 20 ms (20 steps of 1 ms).
+grok-4.7 applied this third round on 2026-11-29: `make_sim_env` sets `mjDSBL_AUTORESET` on the compiled model
+before the environment is served, the `native_autoreset` false declaration is retained, and the sim timing gap now
+states the bridge clock-delta count and that a multi-tick request can stop after a hard stop or the episode limit.
+The stock Gymnasium family publishes no operating notes for an untimed backend.

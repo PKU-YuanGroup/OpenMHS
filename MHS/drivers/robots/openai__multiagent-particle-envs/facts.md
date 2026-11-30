@@ -82,10 +82,30 @@ response is disabled for the agent and landmark (`multiagent/core.py:158-169`, `
 Timestep 100 ms, determinism none, clock `lockstep` (the class advances only in `step`,
 `multiagent/environment.py:80-104` and `multiagent/core.py:117-131`; `GymnasiumDriver` publishes `lockstep` at
 `MHS/sdk/src/mhs/driver/families.py:2153-2155`), no TimeLimit, no rendering or wall-clock pacing, and no snapshots.
-A tick is one `world.step`, which calls `integrate_state` once (`multiagent/environment.py:90`,
-`multiagent/core.py:128,158-169`), so `timestep_ms` 100 names that physics timestep.
+A tick is one control call, `MultiAgentEnv.step`, which calls `world.step` once and `integrate_state` once: one
+physics step of 100 ms (1 x 100 ms; `multiagent/environment.py:90`, `multiagent/core.py:93-94,128,158-169`), so
+the control period is 100 ms and `timestep_ms` 100 names that physics timestep. Those physics steps are not
+counted, because `World` stores `dt` and no elapsed physics clock (`multiagent/core.py:90-96,117-169`) and
+`MultiAgentEnv.time` is set to 0 and never advanced (`multiagent/environment.py:36`), so no physics-clock
+declaration is added. The stock Gymnasium family publishes no operating notes for an untimed backend
+(`MHS/sdk/src/mhs/driver/families.py:1975-1989`), and it likewise publishes no step-capability timing notes
+without a timing descriptor, so this package does not publish either and the sim gaps carry the 1 x 100 ms
+disclosure.
 
-The confirmation review of 2026-11-29 held this package for an open question of the specification, the level of a model without contact resolution, which is filed as OpenMHS issue 30 and is not decided, and the package declares what recorded packages on main declare (F1 with the stated gap that the bodies are point masses and no contacts are resolved); a tick is one physics step of dt 0.1 s (`core.py:93-94,158-169`; `environment.py:90`), so the separate question of `timestep_ms` when a tick is a control call does not apply and `timestep_ms` 100 names that physics timestep. A model (grok-4.7) applied this second round.
+On 2026-10-29 the original gate was fake-only. The first simulator run was recorded on 2026-11-29. On
+2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim fidelity values (16 kept, 1 corrected, 0 turned into
+gaps). An independent review on 2026-11-29 found 3 values unsupported and a model (grok-4.7) applied that
+first correction round. The confirmation review of 2026-11-29 held this package for an open question of the
+specification, and a model (grok-4.7) applied the second round. A later confirmation review on 2026-11-29 did
+not object to the fidelity level or to the tick interval; it held the package because the 1 x 100 ms
+integration was stated in the sim gap and in these facts and was left out of the profile operating notes and
+the step-capability timing notes. The present `sim.lock.json` is the record of the simulator run made after
+the corrections. The question of the level of a model without contact resolution is filed as OpenMHS issue 30
+and is not decided, and the package declares what recorded packages on main declare (F1 with the stated gap
+that the bodies are point masses and no contacts are resolved). A tick is one physics step of dt 0.1 s
+(1 x 100 ms; `core.py:93-94,128,158-169`; `environment.py:90`), so the separate question of `timestep_ms`
+when a tick is a control call of several physics steps does not apply and `timestep_ms` 100 names that physics
+timestep. A model (grok-4.7) applied this third round on 2026-11-29.
 
 The numbers in `fake.py` are placeholder test data, not facts, not limits and not device bounds.
 

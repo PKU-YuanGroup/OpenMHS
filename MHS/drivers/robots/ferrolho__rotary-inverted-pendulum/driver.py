@@ -8,8 +8,11 @@ no hardware backend and no operator-required bound.
 
 The upstream environment integrates one control period as 20 physics steps of 1 ms (``policy/pendulum_env.py:343``
 and ``:668-672``), so ``timing_by_backend`` declares ``physics_ticks_v1`` with a decimation of 20 and reads the clock
-from the environment's ``data.time``.  A step request is therefore counted in physics ticks in multiples of 20 and
-the receipt reports the verified count.
+from the environment's ``data.time``.  The MJCF names no autoreset flag, so MuJoCo 3.11.0 leaves numerical autoreset
+enabled and ``mj_step`` can rewind ``data.time``.  ``make_sim_env`` sets ``mjDSBL_AUTORESET`` on the compiled model
+before the environment is served, which is what keeps ``native_autoreset`` false true of that model.  A step request
+is counted in physics ticks from each control call's clock delta, in multiples of 20, and a multi-tick request can
+stop after a hard stop or the episode limit.
 
 The clone's ``policy`` directory is a set of flat scripts run from that directory, not an installable package
 (``policy/pyproject.toml:27-30``), and ``pendulum_env`` imports ``pendulum_geometry`` and ``reward`` as top-level
@@ -19,8 +22,9 @@ environment.  The ``sim`` backend is ``make_sim_env``: it finds the pinned tree 
 or the clone mounted at its own path), adds the real ``policy`` directory with :func:`site.addsitedir` (the public
 site-directory operation a ``.pth`` file performs; the module is not copied or aliased and the driver writes no
 ``sys.modules`` entry), imports the module unchanged and returns ``RotaryInvertedPendulumEnv()`` with its default
-constructor.  It patches, subclasses and wraps nothing and changes no space, physics, observation or reward.  The
-source path also supplies ``model/model.urdf`` (``policy/pendulum_geometry.py:28``) and
+constructor, then sets ``mjDSBL_AUTORESET`` on the compiled model.  It does not subclass, wrap or copy the class,
+and it changes no space, observation, reward, timestep or integrator.  The source path also supplies
+``model/model.urdf`` (``policy/pendulum_geometry.py:28``) and
 ``policy/sysid_params_rig1.json`` (``policy/pendulum_env.py:62``).
 
 The gate cannot import mujoco here, so the ``fake`` backend is this package's own pure Python reduced model
@@ -76,6 +80,36 @@ def _policy_dir() -> Path:
         f"{_CLONE.as_posix()}")
 
 
+def _disable_numerical_autoreset(model):
+    """Set ``mjDSBL_AUTORESET`` on the compiled model and refuse a write that does not stick.
+
+    The MJCF ``option`` (``policy/pendulum_env.py:343``) names no autoreset flag.  MuJoCo 3.11.0 defaults that
+    flag to enable.  ``mj_step`` then calls ``mj_checkPos``, ``mj_checkVel`` and ``mj_checkAcc``, which call
+    ``mj_resetData`` and set ``data.time`` to 0 while the flag stays enabled.  Setting the disable bit is what
+    makes ``native_autoreset`` false true of the model this factory serves.  The MuJoCo engine sources are not
+    in the pinned tree, so this function does not cite them as package evidence.
+    """
+    import mujoco
+
+    try:
+        bit = int(mujoco.mjtDisableBit.mjDSBL_AUTORESET)
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise RuntimeError(
+            "the installed MuJoCo has no mjDSBL_AUTORESET, so numerical autoreset cannot be disabled"
+        ) from exc
+    if bit <= 0:
+        raise RuntimeError(f"mjDSBL_AUTORESET is not a positive disable bit: {bit}")
+    try:
+        model.opt.disableflags = int(model.opt.disableflags) | bit
+        observed = int(model.opt.disableflags)
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise RuntimeError("the compiled MuJoCo model did not expose disableflags") from exc
+    if observed & bit == 0:
+        raise RuntimeError(
+            "the compiled model did not keep mjDSBL_AUTORESET, so a bad state can rewind data.time"
+        )
+
+
 def make_sim_env(**_options):
     """Build the real ``RotaryInvertedPendulumEnv`` with its default constructor (``policy/pendulum_env.py:397-406``).
 
@@ -86,7 +120,8 @@ def make_sim_env(**_options):
     uv run python ...`` invocation does.  The module object is the pinned file and is not copied, aliased, subclassed,
     wrapped or patched, and the driver writes no ``sys.modules`` entry itself.  The constructor default is
     ``params_path=None``, which loads ``policy/sysid_params_rig1.json`` next to the module
-    (``policy/pendulum_env.py:62``).
+    (``policy/pendulum_env.py:62``).  After that constructor compiles the MJCF, this factory sets
+    ``mjDSBL_AUTORESET`` on the compiled model.  It changes no space, observation, reward, timestep or integrator.
     """
     policy = _policy_dir()
     site.addsitedir(str(policy))
@@ -95,7 +130,16 @@ def make_sim_env(**_options):
     expected = (policy / "pendulum_env.py").resolve()
     if loaded is None or Path(loaded).resolve() != expected:
         raise ImportError(f"loaded {loaded}, not the pinned {expected}")
-    return pendulum_env.RotaryInvertedPendulumEnv()
+    env = pendulum_env.RotaryInvertedPendulumEnv()
+    try:
+        _disable_numerical_autoreset(env.model)
+    except Exception:
+        try:
+            env.close()
+        except Exception:
+            pass
+        raise
+    return env
 
 
 class RotaryInvertedPendulum(GymnasiumDriver):
@@ -194,8 +238,10 @@ class RotaryInvertedPendulum(GymnasiumDriver):
                   "no stop of the physical rotary-pendulum rig is offered")
     #: One native step integrates control_decimation physics ticks of the declared timestep
     #: (policy/pendulum_env.py:668-672 and :1008); a reset restores the clock to zero and integrates nothing.
-    #: The real environment exposes the same ``model.opt.timestep`` and ``data.time`` attributes as the fake, so the
-    #: sim entry is the same descriptor and verifies the real clock on every step.
+    #: The MJCF option (policy/pendulum_env.py:343) names no autoreset flag, so MuJoCo 3.11.0 leaves numerical
+    #: autoreset enabled and mj_step can rewind data.time.  make_sim_env sets mjDSBL_AUTORESET on the compiled
+    #: model before this declaration is served, so native_autoreset false is true of the served model.  The fake
+    #: exposes the same attribute paths and has no MuJoCo autoreset.
     timing_by_backend = {
         "fake": {
             "mode": "physics_ticks_v1",
@@ -295,8 +341,18 @@ class RotaryInvertedPendulum(GymnasiumDriver):
                 "domain_randomization defaults False (policy/pendulum_env.py:502), so the randomized training "
                 "distribution is not reproduced by the default constructor",
                 "no wall-clock pacing: realtime_factor 0, ticks advance simulated time by timestep_ms only; the "
-                "default control step runs 20 physics steps of 1 ms (policy/pendulum_env.py:668-672, :1131-1134), "
-                "so the control period is 20 ms and wall-clock time is not modelled",
+                "default control step runs 20 physics steps of 1 ms (policy/pendulum_env.py:668-672, :1008, "
+                ":1131-1134), so the control period is 20 ms and wall-clock time is not modelled. The pinned MJCF "
+                "option (policy/pendulum_env.py:343) sets the timestep, gravity and integrator and does not set an "
+                "autoreset flag; the pinned tree does not contain the MuJoCo engine, so it does not show that "
+                "engine's default or a clock reset inside mj_step. make_sim_env sets mjDSBL_AUTORESET on the "
+                "compiled model before the environment is served. The bridge counts completed physics ticks from "
+                "each finished control call's data.time clock delta and accepts that call only when the delta "
+                "equals the declared 20 (MHS/sdk/src/mhs/bridge/gymnasium.py:3393-3411). A multi-tick request can "
+                "stop after a hard stop or the episode limit (policy/pendulum_env.py:1144-1148): with the bridge's "
+                "own autoreset left false, the loop breaks once the episode is terminated or truncated "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3371-3374), so the counted ticks can be shorter than the "
+                "request",
                 "The two fresh endpoints matched for the measured seed and eight steps. A second reset on one "
                 "endpoint changes its episode counter and hash. No cross-version or cross-platform result is "
                 "available.",

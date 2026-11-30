@@ -124,7 +124,7 @@ Outputs:
 - PlaneModel loads f16model.so with ctypes.CDLL from the platform-selected library directory (upstream_code: flycraft/planes/utils/f16Classes.py:194-198)
 - PlaneModel.step passes the four control-surface/throttle commands to the C++ stepsim (upstream_code: flycraft/planes/utils/f16Classes.py:259-267)
 - The observation is the plane state vector, not a sensor measurement (upstream_code: flycraft/env.py:74-79)
-- The crash termination is only a height check against h0, not contact or collision geometry (upstream_code: flycraft/terminations/crash_termination.py:30-33)
+- The crash termination is only a height check against h0, not contact or collision geometry (upstream_code: flycraft/terminations/crash_termination.py:30-39)
 - Upstream needs dynamic *.so/*.dll libraries and documents Linux or Windows only (vendor_doc: README.md:74)
 
 Tags: fixed-wing, uav, velocity-vector-control, reinforcement-learning, simulation, gymnasium.

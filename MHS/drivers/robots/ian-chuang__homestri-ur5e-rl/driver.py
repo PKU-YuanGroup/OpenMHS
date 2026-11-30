@@ -39,17 +39,6 @@ from mhs.driver import Fact, GymnasiumDriver
 ENV = "homestri_ur5e_rl/envs/base_robot/base_robot_env.py"
 MUJOCO_ENV = "homestri_ur5e_rl/envs/mujoco/mujoco_env.py"
 SCENE = "homestri_ur5e_rl/envs/assets/base_robot/scene.xml"
-#: Sim profile and step notes.  One control call is frame_skip 40 physics steps of 2 ms
-#: (scene.xml:6, base_robot_env.py:37, :275-296, mujoco_env.py:402-405), an 80 ms control period.
-#: The fake backend does not use this text.
-_SIM_STEP_NOTE = (
-    "Physics timestep 2 ms (homestri_ur5e_rl/envs/assets/base_robot/scene.xml:6); "
-    "one control call integrates frame_skip 40 physics steps "
-    "(homestri_ur5e_rl/envs/base_robot/base_robot_env.py:37, :275-296; "
-    "homestri_ur5e_rl/envs/mujoco/mujoco_env.py:402-405), "
-    "an 80 ms control period. timestep_ms is that control period. The step output counts control ticks; "
-    "the physics steps inside a tick are not counted."
-)
 
 
 class HomestriUR5e(GymnasiumDriver):
@@ -147,9 +136,10 @@ class HomestriUR5e(GymnasiumDriver):
     #: (src/engine/engine_io.c:161) and ``mj_resetData`` sets ``data.time`` to 0 (src/engine/engine_io.c:1900).
     #: A reset at clock zero can still match the nominal before-and-after ``data.time`` delta
     #: (MHS/sdk/src/mhs/bridge/gymnasium.py:3376-3410; MHS/sdk/docs/simulation-timing.md:45-58), so the physics
-    #: steps inside the call are not declared.  Explicit reset calls ``mj_resetData`` and then ``mj_forward``
-    #: and does not call ``mj_step`` (mujoco_env.py:391-400).  The fake backend is not listed and keeps its
-    #: 80 ms environment-step contract.
+    #: steps inside the call are not declared.  The stock family publishes no operating notes for an untimed
+    #: backend, so the sim gaps carry both numbers.  Explicit reset calls ``mj_resetData`` and then
+    #: ``mj_forward`` and does not call ``mj_step`` (mujoco_env.py:391-400).  The fake backend is not listed
+    #: and keeps its 80 ms environment-step contract.
     #: The fidelity contract of the real MuJoCo environment the sim backend opens (spec 05-fidelity section 2.1,
     #: FID-002).  It is F1: rigid-body dynamics with contacts, with no validated actuator/sensor/noise model and no
     #: validation against the physical arm, gripper or cable.  Each value cites the line it describes:
@@ -160,7 +150,8 @@ class HomestriUR5e(GymnasiumDriver):
     #:   do_simulation runs mj_step (base_robot_env.py:275-296; mujoco_env.py:402-410).
     #: * timestep_ms 80.0: the control period.  scene.xml:6 sets the 0.002 s physics timestep and one env.step
     #:   integrates frame_skip 40 of those steps (base_robot_env.py:37, :275-296; mujoco_env.py:402-405).
-    #:   The profile operating_notes and the step notes name both numbers.  There is no timing_by_backend entry.
+    #:   The stock family publishes no operating notes for an untimed backend, so the sim gaps name both
+    #:   numbers.  There is no timing_by_backend entry.
     #: * determinism none and seed_control none: reset passes the seed to Gymnasium (mujoco_env.py:145-155) and
     #:   the inspected physics reset and step do not use it (base_robot_env.py:313-319; mujoco_env.py:391-400;
     #:   base_robot_env.py:270-303).  One fresh-endpoint trajectory matched.  The bridge hash includes the episode
@@ -214,15 +205,20 @@ class HomestriUR5e(GymnasiumDriver):
                 "state_vector (mujoco_env.py:191-193) but no get_state, and this driver declares no "
                 "checkpoint_by_backend, so only a full reset is offered",
                 "no wall-clock pacing (realtime_factor 0): a tick is one control call that integrates frame_skip 40 "
-                "physics steps of 2 ms, an 80 ms control period, and timestep_ms names that control period "
+                "physics steps of 2 ms, a nominal 80 ms control period, and timestep_ms names that period "
                 "(scene.xml:6; base_robot_env.py:37, :275-296; mujoco_env.py:402-405). The physics steps inside "
                 "a tick are not counted and the step output counts control ticks, because the served scene "
                 "enables warmstart and leaves numerical autoreset enabled (scene.xml:6-8; MuJoCo 3.2.7 "
                 "src/engine/engine_io.c:161 sets disableflags to 0) and mj_step calls mj_checkPos, mj_checkVel "
                 "and mj_checkAcc, which call mj_resetData and set data.time to 0 on a bad position, velocity or "
-                "acceleration (src/engine/engine_forward.c:52-98, :1069-1076; src/engine/engine_io.c:1900), so a "
-                "reset at clock zero can still match the nominal before-and-after data.time delta "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3376-3410; MHS/sdk/docs/simulation-timing.md:45-58)",
+                "acceleration (src/engine/engine_forward.c:52-98, :1069-1076; src/engine/engine_io.c:1900), so "
+                "the period is nominal because the engine can reset its own clock and a call can end early, "
+                "advancing less than that 80 ms. A multi-tick request ends on success when the requested "
+                "control calls finish; "
+                "registration sets no episode step limit and step always returns terminated=False and "
+                "truncated=False (homestri_ur5e_rl/__init__.py:1-6; base_robot_env.py:301-303), and the untimed "
+                "bridge stops further ticks only once an episode has already ended "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3277)",
                 "The served scene includes the elasticity cable at scene.xml:14. wire.xml:56-63 supplies model "
                 "constants whose measurement and calibration provenance is undisclosed.",
                 "deployment: the environment is loaded from the editable source tree; a non-editable wheel built "
@@ -233,20 +229,3 @@ class HomestriUR5e(GymnasiumDriver):
             ],
         },
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems):
-        super()._fill_model(model, instance, problems)
-        # The fake backend keeps the contract it already publishes.  These notes exist only on the sim model.
-        if instance is None or getattr(instance, "backend", None) != "sim":
-            return
-        step = model.binding("cap.world.step.v1")
-        if step is None:
-            return
-        model.operating_notes = (_SIM_STEP_NOTE,)
-        step.title = _SIM_STEP_NOTE
-        schema = step.input_schema
-        properties = schema.get("properties") if isinstance(schema, dict) else None
-        ticks = properties.get("ticks") if isinstance(properties, dict) else None
-        if isinstance(ticks, dict):
-            ticks["description"] = _SIM_STEP_NOTE

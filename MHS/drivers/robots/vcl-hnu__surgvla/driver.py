@@ -32,17 +32,6 @@ ECM_ENV = "surrol/tasks/ecm_env.py"
 ECM_REACH = "surrol/tasks/ecm_reach.py"
 ECM_ROBOT = "surrol/robots/ecm.py"
 GYM_INIT = "surrol/gym/__init__.py"
-#: Sim profile and step notes.  One control call is 24 physics steps of 1000/240 ms
-#: (surrol/tasks/ecm_env.py:47-48, surrol/gym/surrol_env.py:102, surrol/utils/pybullet_utils.py:18-20),
-#: a 100 ms control period.  The fake backend does not use this text.
-_SIM_STEP_NOTE = (
-    "Physics timestep 1000/240 ms (Bullet m_physicsDeltaTime(1./240.) at "
-    "PhysicsServerCommandProcessor.cpp:1749 of d3afe76132fc76b0f9b2359cbaef47a3766e7fbb; "
-    "surrol/utils/pybullet_utils.py:18-20). One control call integrates 24 physics steps "
-    "(surrol/tasks/ecm_env.py:47-48; surrol/gym/surrol_env.py:102), a 100 ms control period. "
-    "timestep_ms is that control period. The step output counts control ticks; "
-    "the physics steps inside a tick are not counted."
-)
 
 
 class SurgVLAECMReach(GymnasiumDriver):
@@ -163,8 +152,9 @@ class SurgVLAECMReach(GymnasiumDriver):
     #: ``m_physicsDeltaTime`` and reset integrates 60 warm-up steps, but the constructed environment stores
     #: ``_duration`` and ``cid`` and has no physics-timestep attribute and no physics-clock attribute the bridge
     #: can read.  ``timestep_ms`` is the 100 ms control period (24 times 1000/240 ms) so that ticks times
-    #: timestep_ms is simulated time.  The profile operating_notes and the step notes name both numbers.  The
-    #: fake backend is not listed here and keeps its 1000/240 ms timestep.
+    #: timestep_ms is simulated time.  The stock family publishes no operating notes for an untimed backend,
+    #: so both numbers are in the sim gaps.  The fake backend is not listed here and keeps its 1000/240 ms
+    #: timestep.
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet 3.2.7",
@@ -215,7 +205,12 @@ class SurgVLAECMReach(GymnasiumDriver):
                 "environment gives the bridge a control duration and a client id and no readable physics clock "
                 "(self.cid at surrol/gym/surrol_env.py:39-42, self._duration at surrol/gym/surrol_env.py:91 and "
                 "surrol/tasks/ecm_env.py:48), and construction and reset each integrate 60 warm-up steps with "
-                "step(0.25), with p.resetSimulation on reset (surrol/gym/surrol_env.py:72-75, :121-135)",
+                "step(0.25), with p.resetSimulation on reset (surrol/gym/surrol_env.py:72-75, :121-135). "
+                "Reaching the 50-step limit can shorten a multi-tick request: the registration sets "
+                "max_episode_steps=50 (surrol/gym/__init__.py:43-47) and the untimed step loop breaks once the "
+                "episode has ended, so it does not dispatch the remaining ticks "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282). timing_by_backend is not declared, and the "
+                "stock family publishes no operating notes for this untimed backend",
                 "reset is partial: native physics is rebuilt (p.resetSimulation, the plane and _env_setup, "
                 "surrol/gym/surrol_env.py:121-141) while the goal-ID list persists and grows. obj_ids is created "
                 "only in the constructor (surrol/gym/surrol_env.py:67); ECMReach._env_setup appends a goal id on "
@@ -236,27 +231,3 @@ class SurgVLAECMReach(GymnasiumDriver):
             ],
         },
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems):
-        """Name both periods on the sim profile and the step capability.
-
-        The family writes operating_notes and the step binding's timing notes only from a physics_ticks_v1
-        descriptor. This backend does not declare one: the constructed environment stores ``_duration`` and
-        ``cid`` and has no readable physics clock, and reset integrates 60 warm-up steps. The notes name the
-        1000/240 ms physics timestep and the 100 ms control period. They are not written for the fake.
-        """
-        super()._fill_model(model, instance, problems)
-        if instance is None or getattr(instance, "backend", None) != "sim":
-            return
-        model.operating_notes = (_SIM_STEP_NOTE,)
-        step = model.binding("cap.world.step.v1")
-        if step is None:
-            return
-        step.title = _SIM_STEP_NOTE
-        step.semantics = {"notes": _SIM_STEP_NOTE}
-        schema = step.input_schema
-        properties = schema.get("properties") if isinstance(schema, dict) else None
-        ticks = properties.get("ticks") if isinstance(properties, dict) else None
-        if isinstance(ticks, dict):
-            ticks["description"] = _SIM_STEP_NOTE

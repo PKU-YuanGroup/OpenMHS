@@ -17,6 +17,8 @@ The upstream package registers only in its own ``Registry``, never with ``gymnas
 deployment, F1 articulated cart-pole dynamics with an ideal slider force and no resolved body contacts, a 20 ms
 physics step at the constructor defaults, where one control call integrates that one step, a seed-controlled native
 reset but no determinism kind because the bridge's state hash counts episodes, DIRECT/headless, no snapshots).
+The stock family publishes no operating notes for this untimed backend; the sim gaps carry the 1 x 20 ms
+disclosure and say that the legacy episode limit can shorten a multi-tick request.
 Every fact cites a line of the clone at the
 pinned commit 6b5391d014f36fdfa0f9d22d92c77387e5274308.  This package is model-authored and unreviewed:
 the fake is checked here (evidence contract_checked, never an MHS-Device level) and the orchestrator's
@@ -179,7 +181,12 @@ class CartPole(GymnasiumDriver):
     #: sets no self-collision flag and the template supplies collision boxes and no ground plane (cartpole.py:301-304;
     #: assets/cartpole_template.urdf:4-76); the gaps say so.  A tick is that one physics step: the served defaults set
     #: pyb_freq and ctrl_freq to 50 Hz, so PYB_STEPS_PER_CTRL is 1 and both the physics timestep and the control
-    #: period are 20 ms (benchmark_env.py:64-65, :143-145; cartpole.py:283).
+    #: period are 20 ms (benchmark_env.py:64-65, :143-145; cartpole.py:283).  There is no timing_by_backend entry.
+    #: The pinned source stores PYB_TIMESTEP and increments pyb_step_counter, and it does not expose a time-valued
+    #: physics clock (benchmark_env.py:145, :329, :463), so the stock family publishes no operating notes and no
+    #: step-binding timing notes for this untimed backend (families.py:1975-1989).  The sim gaps carry the 1 x 20 ms
+    #: disclosure.  The legacy episode limit can shorten a multi-tick request (benchmark_env.py:497-502;
+    #: MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282).
     #: reset(seed) reseeds numpy's Generator before the initial state is drawn (benchmark_env.py:193-214, :340-341;
     #: cartpole.py:286-330), but the MHS Gymnasium bridge includes an incrementing episode counter and the tick in
     #: every state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a second reset on one endpoint
@@ -241,9 +248,18 @@ class CartPole(GymnasiumDriver):
                 "terminated and leaves truncated false (MHS/sdk/src/mhs/bridge/gymnasium.py:2016-2041), so a "
                 "time-limit end appears as terminated, while the fake returns the five-tuple and a separate truncated "
                 "flag (fake.py:140)",
-                "no wall-clock pacing: realtime_factor 0 and p.setRealTimeSimulation(0) at cartpole.py:284; each tick "
-                "advances one 20 ms control period and one PyBullet step at the default 50/50 Hz (PYB_STEPS_PER_CTRL=1; "
-                "benchmark_env.py:64-65, :143-145; cartpole.py:283-284)",
+                "One tick is one control call that integrates one physics step of 20 ms (1 x 20 ms): the served defaults "
+                "set pyb_freq and ctrl_freq to 50 Hz, so PYB_STEPS_PER_CTRL is 1, the physics timestep and the control "
+                "period are both 20 ms, and timestep_ms names that physics timestep (benchmark_env.py:64-65, :143-145; "
+                "cartpole.py:283, :532-583), and those physics steps are not counted because the pinned source stores "
+                "PYB_TIMESTEP and increments pyb_step_counter by PYB_STEPS_PER_CTRL (benchmark_env.py:145, :329, :463) "
+                "and does not expose a time-valued physics clock, so timing_by_backend is not declared and the stock "
+                "family publishes no operating notes and no step-binding timing notes for this untimed backend "
+                "(MHS/sdk/src/mhs/driver/families.py:1975-1989) and the step output counts control ticks. The legacy "
+                "episode limit can shorten a multi-tick request, because after_step sets done when ctrl_step_counter "
+                "reaches CTRL_STEPS (benchmark_env.py:497-502) and the untimed step loop breaks when the episode has "
+                "ended (MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282), and there is no wall-clock pacing "
+                "(realtime_factor 0 and p.setRealTimeSimulation(0) at cartpole.py:284)",
                 "no determinism kind is claimed: the MHS state hash includes an incrementing episode counter and the "
                 "tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a second reset on one endpoint "
                 "changes the hash even when the seeded native trajectory repeats, and the pinned source has no replay "

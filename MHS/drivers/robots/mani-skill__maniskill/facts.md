@@ -78,20 +78,31 @@ the default single environment (`sapien_env.py:193,904-909,927-938,950-972,1031-
 clears the episode counter and velocities, initializes the episode and resets the controllers; `rotate_cube.py:121-136`
 sets the cube pose, the goal pose and `prev_norms`, and calls `_initialize_agent`, whose robot qpos and pose are at
 `:236-251`). It has no protocol snapshot, no cameras or visual observation mode, no wall-clock pacing, and no
-validation against a physical TriFinger. On 2026-10-29 it was not installed or run in this workspace.
-`sim.lock.json` records the sim backend on the real simulator on 2026-11-29 (`gymnasium.make` of
-`TriFingerRotateCubeLevel0-v1` with `sim_backend="physx_cpu"` and `render_backend="none"`, SAPIEN 3.0.3). The fake
-remains the backend this package's check runs. Physics-tick accounting is not enabled. `sim_timestep`
-(`sapien_env.py:475-477`) is the 10 ms physics dt, and `elapsed_steps` is a tensor that advances once per control
-call (`sapien_env.py:490-492`, `:1057`), so it cannot establish physics progress inside that call. The device
-profile `operating_notes` and the step capability notes name both the 10 ms physics timestep and the 50 ms control
-period. `timestep_ms` is that control period.
+validation against a physical TriFinger. The fake remains the backend this package's check runs. Physics-tick
+accounting is not enabled. `sim_timestep` (`sapien_env.py:475-477`) is the 10 ms physics dt, and `elapsed_steps` is
+a tensor that advances once per control call (`sapien_env.py:490-492`, `:1057`), so it cannot establish physics
+progress inside that call. The stock Gymnasium family publishes no operating notes for an untimed backend.
+`timestep_ms` is the 50 ms control period, and the sim gaps state that period, the five uncounted 10 ms steps, and
+that a multi-tick request can end on success or at the 250-control-step limit (`rotate_cube.py:218-233,351`;
+`sapien_env.py:1056-1078`; `MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282`).
 
-The confirmation review of 2026-11-29 held this package for an open question of the specification, `timestep_ms`
-when a tick is a control call. That question is filed as OpenMHS issue 30 and is not decided. The package declares
-what recorded packages on main declare (F1 with the stated gap; the control period with both numbers in the notes),
-which leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. grok-4.7 applied this second
-round.
+On 2026-10-29 the original fake-only gate passed and the simulator was not installed or run. The first fidelity
+review on 2026-11-29 (model deepseek-v4.1-flash:1017) re-verified 19 sim values and gaps, kept 10, corrected 5,
+turned 1 unsupported Vulkan claim into a gap and removed 3 fact-only gap entries. The same day an independent
+review found 2 unsupported values and a model (grok-4.7) applied that first correction round. The first simulator
+run was the live sim gate of 2026-11-29 recorded before the later corrections, and that record is not the present
+`sim.lock.json`. The confirmation review of 2026-11-29 held this package for an open question of the
+specification, `timestep_ms` when a tick is a control call. That question is filed as OpenMHS issue 30 and is not
+decided. The package declares what recorded packages on main declare (F1 with the stated gap; `timestep_ms` is the
+50 ms control period, and the gap states both that period and the 10 ms physics timestep), which leaves FID-015's
+sentence "timestep_ms MUST name the physics timestep" unmet. grok-4.7 applied this second round. A later
+confirmation review on 2026-11-29 did not object to the fidelity level or the tick interval. It held the package
+because `driver.py` overrode `_fill_model` to publish timing notes, contrary to `MHS/spec/driver-profile.md:56`,
+because the timing gap omitted that a multi-tick request can end on success or at the 250-control-step limit, and
+because the result notes quoted a simulator-run digest that does not match `sim.lock.json`. grok-4.7 applied this
+third round by deleting that override and stating the early completion in the sim gaps. The present `sim.lock.json`
+is the record of the simulator run made after the corrections (2026-11-29, `gymnasium.make` of
+`TriFingerRotateCubeLevel0-v1` with `sim_backend="physx_cpu"` and `render_backend="none"`, SAPIEN 3.0.3).
 
 The install fixes are `platform.txt` (`linux/amd64`, because `mplib==0.1.1` and `sapien>=3.0.3` publish x86_64 Linux
 wheels), `graphics.txt` (`vulkan`; the fix directory requests it for SAPIEN's render materials, which the pinned source

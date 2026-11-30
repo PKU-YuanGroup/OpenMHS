@@ -58,11 +58,31 @@ MHS Gymnasium bridge includes an incrementing episode counter and the tick in ev
 (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:2226`), so successive resets of one endpoint differ and no
 determinism kind is claimed; timestep 20 ms (physics and control are both 50 Hz with one PyBullet step per control step;
 `benchmark_env.py:64-65`, `:143-145`; `cartpole.py:283`), `realtime_factor` 0 (`cartpole.py:284`), `lockstep`, reset
-`full`, no snapshot. Both gap lists say what is not modelled; the sim gaps name the unresolved body contacts, the simplified URDF/inertia, the ideal
+`full`, no snapshot. One tick is one control call that integrates one physics step of 20 ms (1 x 20 ms), so the
+control period is that same 20 ms and `timestep_ms` names that physics timestep. Those physics steps are not counted:
+the pinned source stores `PYB_TIMESTEP` and increments `pyb_step_counter` (`benchmark_env.py:145`, `:329`, `:463`)
+and does not expose a time-valued physics clock, so `timing_by_backend` is not declared. The stock family publishes
+no operating notes for an untimed backend. The legacy episode limit can shorten a multi-tick request: `after_step`
+sets `done` when `ctrl_step_counter` reaches `CTRL_STEPS` (`benchmark_env.py:497-502`) and the untimed step loop
+breaks when the episode has ended (`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282`). Both gap lists say what is not
+modelled; the sim gaps name the unresolved body contacts, the simplified URDF/inertia, the ideal
 force input, the unset contact/friction/solver parameters and unexercised contact path, the unbound renderer, the
-legacy four-tuple truncation mapping, the absent determinism claim and the missing validation.
+legacy four-tuple truncation mapping, the 1 x 20 ms disclosure and the episode-limit shortening, the absent
+determinism claim and the missing validation.
 
-The confirmation review of 2026-11-29 held this package for an open question of the specification, the level of a model without contact resolution; the question is filed as OpenMHS issue 30 and is not decided, and the package declares what recorded packages on main declare (F1, with the gap that the served default integrates articulated cart-pole dynamics and resolves no body contacts; the served tick is one physics step of 20 ms at `benchmark_env.py:64-65` and `:143-145`, so `timestep_ms` names that physics timestep). Model grok-4.7 applied this second round.
+On 2026-10-30 the original gate was fake-only: the upstream package was not installed or imported and the simulator
+was not run. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim fidelity values (16 kept, 2 corrected, 0
+turned into gaps, and one gap added). An independent review the same day found 2 values unsupported and a model
+(grok-4.7) applied that first correction round. The first simulator run was recorded on 2026-11-29. The confirmation
+review of 2026-11-29 did not object to the fidelity level or to the tick interval; it held the package for a defect
+of the package itself, the timing disclosure. The question that applies is the level of a model without contact
+resolution, filed as OpenMHS issue 30 and not decided. The package declares what recorded packages on main declare
+(F1, with the gap that the served default integrates articulated cart-pole dynamics and resolves no body contacts;
+the served tick is one physics step of 20 ms at `benchmark_env.py:64-65` and `:143-145`, so `timestep_ms` names
+that physics timestep), and the separate question of `timestep_ms` when a tick is a control call of several physics
+steps does not apply. Model grok-4.7 applied the second round on 2026-11-29. The present `sim.lock.json` is the
+record of the simulator run made after those corrections (checked_at 2026-11-29). A model (grok-4.7) applied this
+third round on 2026-11-29.
 
 Sim path: `_build_sim_cartpole` imports `safe_control_gym.envs` (which runs the upstream `register` call) and calls
 `registration.make('cartpole')`; the factory returns the upstream `CartPole` with its constructor defaults (`gui=False`

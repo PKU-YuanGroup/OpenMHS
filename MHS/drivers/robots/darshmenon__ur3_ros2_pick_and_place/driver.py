@@ -29,6 +29,7 @@ from mhs.driver import Fact, GymnasiumDriver
 
 # One hinge and one geom.  No <flag autoreset>, so a compiled model leaves numerical
 # autoreset enabled.  The probe below is this library's failure path, not the robot.
+# It runs in a child process: the serving process never installs the warning callback.
 _AUTORESET_PROBE_XML = (
     "<mujoco><option timestep=\"0.002\"/>"
     "<worldbody><body><joint type=\"hinge\"/><geom size=\"0.1\"/></body></worldbody></mujoco>"
@@ -67,6 +68,11 @@ def _clock_near(left, right):
 
 def _probe_numerical_autoreset(mujoco, bit):
     """Refuse this MuJoCo unless a bad qpos rewinds the clock only while autoreset is enabled.
+
+    Call this only from the probe process.  It swaps MuJoCo's process-global warning
+    callback (python/mujoco/callbacks.cc:173, set at :434 and read at :520).  The lock
+    inside each call does not cover this get-then-set pair, so two overlapping calls in
+    the serving process can leave a no-op handler installed after both return.
 
     MuJoCo 3.17.0 ``mj_checkPos`` / ``mj_checkVel`` / ``mj_checkAcc`` call ``mj_resetData``
     when the bit is clear (src/engine/engine_forward.c:57-114).  ``mj_resetData`` sets
@@ -108,13 +114,60 @@ def _probe_numerical_autoreset(mujoco, bit):
         mujoco.set_mju_user_warning(previous)
 
 
+_AUTORESET_PROBE_ENV = "MHS_UR_REACH_AUTORESET_PROBE"
+
+
+def _autoreset_probe_child():
+    """Entry point of the probe process.  Do not call this in the serving process."""
+    import mujoco
+
+    _probe_numerical_autoreset(mujoco, _autoreset_bit(mujoco))
+
+
+def _probe_failure_path_isolated():
+    """Run the failure-path probe in a child, away from the serving process.
+
+    The compiled flag check on the deployed model stays in the caller.  Only the
+    child installs the no-op warning handler, so an interleaving of two factory
+    calls cannot restore that handler into the process that serves the model.
+    """
+    import os
+    import subprocess
+    import sys
+
+    env = os.environ.copy()
+    env[_AUTORESET_PROBE_ENV] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    parent_path = os.pathsep.join(sys.path)
+    prior = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = parent_path if not prior else parent_path + os.pathsep + prior
+    try:
+        completed = subprocess.run(
+            [sys.executable, __file__],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("the numerical-autoreset failure-path probe did not finish") from exc
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "no output").strip().splitlines()
+        tail = detail[-1] if detail else "no output"
+        raise RuntimeError("numerical autoreset failure-path probe failed: " + tail[:400])
+
+
 def _require_no_numerical_autoreset(model):
-    """Disable numerical autoreset on the deployed model and verify flag and failure path."""
+    """Disable numerical autoreset on the deployed model and verify flag and failure path.
+
+    The compiled ``mjDSBL_AUTORESET`` bit is set and checked on ``model`` in this
+    process.  The one-joint failure-path probe runs in a child process.
+    """
     import mujoco
 
     bit = _autoreset_bit(mujoco)
     _set_autoreset_disabled(model, bit)
-    _probe_numerical_autoreset(mujoco, bit)
+    _probe_failure_path_isolated()
 
 
 def make_sim_env(*, render_mode=None, **options):
@@ -122,9 +175,11 @@ def make_sim_env(*, render_mode=None, **options):
 
     This is the upstream constructor, called with the one keyword it accepts
     (ur_reach_env.py:31).  No class, observation, reward or action is replaced.
-    After compile, ``mjDSBL_AUTORESET`` is set on the model and checked, and a
-    one-joint probe checks that a bad ``qpos`` rewinds ``data.time`` only while
-    that bit is clear.  A model that can still rewind the clock is not served.
+    After compile, ``mjDSBL_AUTORESET`` is set on this model and checked in the
+    serving process.  A one-joint probe, in its own process, checks that a bad
+    ``qpos`` rewinds ``data.time`` only while that bit is clear.  A model that
+    can still rewind the clock is not served.  The serving process does not
+    install MuJoCo's process-global warning callback.
     The upstream ``_menagerie()`` lookup (ur_reach_env.py:11-23) reads
     ``MUJOCO_MENAGERIE_PATH``, which run-env.json points at the read-only asset
     mount of the unchanged Menagerie files.
@@ -158,8 +213,8 @@ class URReach(GymnasiumDriver):
     # mj_resetData and mj_forward without mj_step (ur_reach_env.py:81-98).  The upstream
     # constructor and the Menagerie option leave numerical autoreset enabled
     # (ur_reach_env.py:52, universal_robots_ur5e/ur5e.xml:4).  make_sim_env sets
-    # mjDSBL_AUTORESET on the compiled model and checks the bit and the bad-state clock
-    # (driver.py:32-145) before physics-tick accounting, which is the sim backend
+    # mjDSBL_AUTORESET on the compiled model in this process and runs the bad-state
+    # probe in a child (driver.py:32-200) before physics-tick accounting, which is the sim backend
     # only.  The fake keeps main's untimed step: ticks stay optional and count environment
     # calls.  The deployment must have no external stepper.
     timing_by_backend = {
@@ -174,7 +229,7 @@ class URReach(GymnasiumDriver):
                 "mujoco_ur_rl_ros2/envs/ur_reach_env.py:52-56",
                 "mujoco_ur_rl_ros2/envs/ur_reach_env.py:81-98",
                 "mujoco_ur_rl_ros2/envs/ur_reach_env.py:100-119",
-                "driver.py:32-145",
+                "driver.py:32-200",
             ],
         },
     }
@@ -338,12 +393,14 @@ class URReach(GymnasiumDriver):
                 "physics_ticks_v1 fixes five physics steps per native control call (ur_reach_env.py:52-56,100-104). "
                 "The Menagerie option and the upstream constructor leave numerical autoreset enabled "
                 "(universal_robots_ur5e/ur5e.xml:4, ur_reach_env.py:52). make_sim_env sets mjDSBL_AUTORESET on the "
-                "compiled model and refuses to serve unless that bit sticks and a one-joint probe shows the failure "
-                "path: with the bit clear, a bad qpos rewinds data.time through mj_resetData; with the bit set, the "
-                "same step warns and advances data.time by one timestep (driver.py:32-145; MuJoCo 3.17.0 "
-                "src/engine/engine_forward.c:57-114,2001-2011 and src/engine/engine_io.c:1397). The bridge checks "
-                "for out-of-band clock changes and verifies the net advance per opaque native call "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1921-1927,1950-1986,2122-2129). A hidden discontinuity that "
+                "compiled model in the serving process and refuses to serve unless that bit sticks. A one-joint "
+                "failure-path probe runs in its own process, so the serving process does not install MuJoCo's "
+                "process-global warning callback: with the bit clear, a bad qpos rewinds data.time through "
+                "mj_resetData; with the bit set, the same step warns and advances data.time by one timestep "
+                "(driver.py:32-200; MuJoCo 3.17.0 src/engine/engine_forward.c:57-114,2001-2011 and "
+                "src/engine/engine_io.c:1397). The bridge checks for out-of-band clock changes and verifies the "
+                "net advance per opaque native call (MHS/sdk/src/mhs/bridge/gymnasium.py:3375-3411). A hidden "
+                "discontinuity that "
                 "preserves the expected net delta is outside that check. The pinned clone does not state the 2 ms "
                 "value: the compiled external ur5e.xml sets no <option timestep> (universal_robots_ur5e/ur5e.xml:4), "
                 "so the engine's 0.002 s default applies. The saved live receipt verified 2 ms physics, five "
@@ -364,3 +421,15 @@ class URReach(GymnasiumDriver):
             ],
         },
     }
+
+
+if __name__ == "__main__":
+    import os
+    import sys
+
+    if os.environ.get(_AUTORESET_PROBE_ENV) == "1":
+        try:
+            _autoreset_probe_child()
+        except Exception as exc:
+            sys.stderr.write(f"{type(exc).__name__}: {exc}\n")
+            sys.exit(1)

@@ -70,12 +70,17 @@ hashes), `seed_control` `parameter` (the bridge stores the seed for the next res
 control period: one native control call integrates `frame_skip` 10 scene steps of 5 ms
 (`dexpoint/env/sim_env/relocate_env.py:28-29`; constructor `frame_skip` 10 at
 `dexpoint/env/rl_env/relocate_env.py:17`; `setup` selects `arm_sim_step` at `dexpoint/env/rl_env/base.py:115-119`
-and that step runs `frame_skip` `scene.step` calls at `dexpoint/env/rl_env/base.py:155-164`). The profile
-`operating_notes` and the step capability notes name both numbers. The physics steps inside a tick are not
-counted and the step output counts control ticks, because `current_step` increments once per control call
-(`dexpoint/env/rl_env/base.py:164`) and the pinned path establishes no readable elapsed physics clock (the
-scene timestep is read at `dexpoint/env/rl_env/base.py:113` and `:181`; a search of `dexpoint/env` found no
-elapsed-time attribute). `realtime_factor` is 0, the clock is lockstep, reset is partial, there is no public
+and that step runs `frame_skip` `scene.step` calls at `dexpoint/env/rl_env/base.py:155-164`). One tick is one
+control call. The physics steps inside a tick are not counted and the step output counts control ticks, because
+`current_step` increments once per control call (`dexpoint/env/rl_env/base.py:164`) and the pinned path
+establishes no readable elapsed physics clock (the scene timestep is read at `dexpoint/env/rl_env/base.py:113`
+and `:181`; a search of `dexpoint/env` found no elapsed-time attribute), so `timing_by_backend` is not declared.
+The stock Gymnasium family publishes no operating notes for an untimed backend. The bridge makes one `env.step`
+per completed tick and breaks after a terminal result (`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282`). A
+multi-tick request ends early on object drop, when `object_lift` falls below `OBJECT_LIFT_LOWER_LIMIT`
+(`dexpoint/env/rl_env/relocate_env.py:152-153`; `step` sets `done` from `is_done` at
+`dexpoint/env/rl_env/base.py:210`), or at the 200-step horizon (`dexpoint/env/rl_env/relocate_env.py:155-157`,
+`dexpoint/env/rl_env/base.py:214-216`). `realtime_factor` is 0, the clock is lockstep, reset is partial, there is no public
 snapshot/restore, and the gaps cover the unvalidated contact/actuator values, the state-only observation, the
 legacy `TimeLimit.truncated` mapping, the absence of a physical comparison, the unstated physics backend below
 SAPIEN, the missing determinism claim, and reset coverage. Reset restores packed scene state, resamples object
@@ -84,11 +89,19 @@ unverified (`dexpoint/env/rl_env/base.py:186-192`, `dexpoint/env/rl_env/relocate
 writes that target at `dexpoint/env/rl_env/base.py:155-164`). `physics_ticks_v1` is not declared.
 Re-verified value by value against the pinned source on 2026-11-29 by `deepseek-v4.1-flash:1017` (a model, not a human).
 
-The confirmation review of 2026-11-29 held this package for an open question of the specification: `timestep_ms`
-when a tick is a control call. The question is filed as OpenMHS issue 30 and is not decided. The package declares
-what recorded packages on main declare, F1 with the stated contact and actuator gap, and the 50 ms control period
-with both numbers in the notes, which leaves FID-015's sentence "timestep_ms MUST name the physics timestep"
-unmet. grok-4.7 applied this second round.
+On 2026-10-30 the original fake-only gate passed (model deepseek-v4.1-flash:1017, run wC-058) and the simulator
+was not run. The first fidelity review on 2026-11-29 (model deepseek-v4.1-flash:1017) kept 12 of 17 sim values,
+corrected 3, moved 1 citation and turned 1 into a gap; the same day an independent review found 3 unsupported
+values and a model (grok-4.7) applied that first correction round. The first simulator run was a live sim gate
+on 2026-11-29. The confirmation review of 2026-11-29 did not object to the fidelity level or to the tick
+interval; it held the package for defects of the package itself. The open question of the specification that
+applies is `timestep_ms` when a tick is a control call. The question is filed as OpenMHS issue 30 and is not
+decided. The package declares what recorded packages on main declare, F1 with the stated contact and actuator
+gap, and the 50 ms control period with the 5 ms physics step and ten steps per call named in the gaps, which
+leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. The second round (2026-11-29,
+model grok-4.7) kept that declaration. The present `sim.lock.json` is the record of the simulator run made
+after those corrections (checked_at 2026-11-29, evidence contract_checked). A model (grok-4.7) applied this
+third round.
 
 Installation: the run installs the pinned export editable (`editable.txt`, `README.md:34`). `setup.py:17` uses
 `find_packages()`, and `dexpoint/env` has no `__init__.py`, so a normal wheel leaves the environment modules out (`dexpoint/env/rl_env/relocate_env.py:16`). The robot and YCB paths are

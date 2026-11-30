@@ -284,8 +284,13 @@ class ParticleSimple(GymnasiumDriver):
     #: determinism none: reset() takes no seed (multiagent/environment.py:106) and draws from numpy's global
     #: generator (multiagent/scenarios/simple.py:34-38); the wrapper accepts the bridge's seed keyword and ignores it
     #: (driver.py:136-140);
-    #: timestep_ms 100: world.dt is 0.1 s (multiagent/core.py:93-94) and integrate_state applies it once per step
-    #: (multiagent/core.py:161-169);
+    #: timestep_ms 100: one tick is one control call that integrates one physics step of world.dt 0.1 s
+    #: (1 x 100 ms; multiagent/environment.py:90; multiagent/core.py:93-94,128,158-169).  No timing_by_backend
+    #: entry and no physics-clock declaration: World stores dt and no elapsed clock (multiagent/core.py:90-96,117-169)
+    #: and MultiAgentEnv.time is set to 0 and never advanced (multiagent/environment.py:36).  The stock family
+    #: publishes profile operating notes and step-capability timing notes only from a timing descriptor
+    #: (MHS/sdk/src/mhs/driver/families.py:1975-1989), so this untimed backend publishes neither and the sim gaps
+    #: carry the 1 x 100 ms disclosure;
     #: realtime_factor 0 and clock lockstep: the class only advances in step() (multiagent/environment.py:80-104;
     #: multiagent/core.py:117-131), and GymnasiumDriver._derived_fidelity sets clock lockstep
     #: (MHS/sdk/src/mhs/driver/families.py:2153-2155);
@@ -319,6 +324,15 @@ class ParticleSimple(GymnasiumDriver):
                 "position-velocity state with scalar mass (core.py:7-9,47-51,93-94,158-169), and collide is False "
                 "on the agent and the landmark so get_collision_force returns [None, None] "
                 "(simple.py:12,18; core.py:180-182).",
+                "One tick is one control call that integrates one physics step of 100 ms (1 x 100 ms), so the "
+                "control period is 100 ms and timestep_ms names that physics timestep: MultiAgentEnv.step calls "
+                "world.step once (environment.py:90), World.step calls integrate_state once (core.py:128), and "
+                "integrate_state applies dt 0.1 s once (core.py:93-94,158-169). Those physics steps are not "
+                "counted and the step output counts control ticks, because World stores dt and no elapsed physics "
+                "clock (core.py:90-96,117-169) and MultiAgentEnv.time is set to 0 and never advanced "
+                "(environment.py:36), so no physics-clock declaration is added; the stock Gymnasium family "
+                "publishes profile operating notes and step-capability timing notes only from a timing descriptor "
+                "(MHS/sdk/src/mhs/driver/families.py:1975-1989) and this untimed backend publishes neither.",
                 "the sim backend builds MultiAgentEnv through the upstream's own make_env('simple') factory "
                 "(make_env.py:32-44), not through gym.make: the registered entry points name the absent module "
                 "multiagent.envs (multiagent/__init__.py:9-21)",

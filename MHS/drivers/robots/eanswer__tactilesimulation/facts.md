@@ -85,15 +85,16 @@ The sim backend publishes `fidelity_by_backend["sim"]` instead (spec 05-fidelity
 A fresh-endpoint comparison matched for the measured seed 20261129 and eight steps (measured 2026-11-29).
 The kind stays `none`: the bridge includes an incrementing episode counter in each state hash
 (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760,2226`), and that effect applies to successive resets of the
-same endpoint. The endpoint declares no replay guarantee. `timestep_ms` is 25, the control period: one native
-control call integrates `frame_skip` 5 physics steps of 5 ms (`envs/assets/pusher/pusher.xml:2`, stored as
+same endpoint. The endpoint declares no replay guarantee. `timestep_ms` is 25, the control period: one tick is one
+control call that integrates `frame_skip` 5 physics steps of 5 ms (`envs/assets/pusher/pusher.xml:2`, stored as
 `_options->_h` at `externals/DiffHand/core/projects/redmax/Simulation_Constructor.cpp:107-108` and exposed as
-`sim.options.h`; `envs/tactile_push_env.py:66-67,195`; `envs/redmax_torch_functions.py:121-133`). The profile
-`operating_notes` and the step capability notes name both numbers. The physics steps inside a tick are not
-counted and the step output counts control ticks, because the bridge runs one `env.step` per requested tick
-and increments `tick` once per call (`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282,3467-3468`), and the pinned
-`Simulation` binding exposes `sim.options.h` (`externals/DiffHand/core/projects/redmax/python_interface.cpp:43,90`)
-but no readable physics clock (`externals/DiffHand/core/projects/redmax/python_interface.cpp:85-246`).
+`sim.options.h`; `envs/tactile_push_env.py:66-67,195`; `envs/redmax_torch_functions.py:121-133`). The physics
+steps inside a tick are not counted and the step output counts control ticks, because the bridge runs one
+`env.step` per requested tick and increments `tick` once per call
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282,3467-3468`), and the pinned DiffHand binding exposes
+`options.h` without a readable physics clock
+(`externals/DiffHand/core/projects/redmax/python_interface.cpp:43,85-246`). The stock Gymnasium family
+publishes no operating notes for an untimed backend.
 `realtime_factor` is 0, the clock is
 `lockstep`, reset is `full` (`envs/tactile_push_env.py:133-172`), and there is no snapshot/restore
 (`envs/redmax_torch_env.py:77-87`). Its gaps name the fixed XML contact and ideal force-actuator parameters,
@@ -102,11 +103,19 @@ the 13x10 tactile array with no measurement-noise model, the seeded external-for
 every-step force draw, the unexercised viewer, the absence of wall-clock pacing, and the WSG-50 and GelSlim
 geometry with no validation record against a physical device (`envs/assets/pusher/pusher.xml:1,26-30,60-62`).
 
-The confirmation review of 2026-11-29 held this package for an open question of the specification: `timestep_ms`
-when a tick is a control call. The question is filed as OpenMHS issue 30 and is not decided. The package declares
-what recorded packages on main declare, F1 with the stated contact and actuator gap, and the 25 ms control period
-with both numbers in the notes, which leaves FID-015's sentence "timestep_ms MUST name the physics timestep"
-unmet. grok-4.7 applied this second round.
+On 2026-11-06 the opening note recorded the original fake-only gate: the sim backend had not been run. The first
+simulator run was on 2026-11-29. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified all 20 original sim fidelity
+values and gaps (16 kept, 3 corrected, 1 unsupported claim turned into a gap), and grok-4.7 applied the independent
+review's corrections after it found 7 values unsupported. The confirmation review of 2026-11-29 held this package
+for an open question of the specification: `timestep_ms` when a tick is a control call. The question is filed as
+OpenMHS issue 30 and is not decided. The package declares what recorded packages on main declare, F1 with the
+stated contact and actuator gap, and the 25 ms control period with the 5 ms physics step and five steps per call
+named in the sim fidelity gaps, which leaves FID-015's sentence "timestep_ms MUST name the physics timestep"
+unmet. grok-4.7 applied this second round. A later confirmation review on 2026-11-29 did not object to the
+fidelity level or the tick interval. It held the package because `driver.py` overrode `_fill_model` to publish
+profile and step notes, contrary to `MHS/spec/driver-profile.md:56`. grok-4.7 applied this third round on
+2026-11-29 by deleting that override and leaving the same timing in the sim fidelity gaps. The present
+`sim.lock.json` is the record of the simulator run made after the corrections.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend is

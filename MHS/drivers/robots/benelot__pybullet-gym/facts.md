@@ -50,10 +50,11 @@ determinism `none` with `seed_control` `parameter` (the bridge's legacy reset fa
 `pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18`; the state hash includes the episode
 counter and each reset increments it, `MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761,2225-2228`, so no
 hash-equality claim is made), timestep
-16.5 ms (the scene sets `fixedTimeStep` to 0.0165 s with one substep and calls `stepSimulation` once per environment
-step, `pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:13-14`,
-`pybulletgym/envs/roboschool/scenes/scene_bases.py:73,76`), `realtime_factor` 0, clock `lockstep`, reset `full` (the
-environment restores its saved Bullet state on later resets and redraws the pole,
+16.5 ms (the scene is created with timestep 0.0165 s and frame_skip 1, `dt` is that product, `fixedTimeStep` is
+the same product, `numSubSteps` is frame_skip, and `stepSimulation` runs once per environment step,
+`pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:13-14`,
+`pybulletgym/envs/roboschool/scenes/scene_bases.py:14-17`, `:73-76`), `realtime_factor` 0, clock `lockstep`, reset
+`full` (the environment restores its saved Bullet state on later resets and redraws the pole,
 `pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:16-24`,
 `pybulletgym/envs/roboschool/envs/env_bases.py:41-44`,
 `pybulletgym/envs/roboschool/robots/pendula/interted_pendulum.py:16-18`), no snapshot and restore. Its gaps state the
@@ -62,13 +63,25 @@ whose default geom sets `contype="0"`, whose ground geom is commented out, and w
 geoms set no contype (`inverted_pendulum.xml:5,12-19`). PyBullet 3.2.7 copies that zero contype into each geom's
 collision group (`BulletMJCFImporter.cpp:353-365,920-938,1624-1637`) and applies the group/mask predicate
 (`PhysicsServerCommandProcessor.cpp:839-851,2721`), so those geoms have zero group bits, there is no ground geom,
-and the model has no collision contact response. The same gaps state one Bullet step per tick, no rendering or
-bridge checkpoint profile, no wall-clock pacing and no validation against a physical device.
+and the model has no collision contact response. The same gaps state that one tick is one control call of one
+16.5 ms physics step, so the physics timestep and the control period are the same single-step interval and
+`timestep_ms` is 16.5. Those steps are not counted: the pinned source stores the intervals and does not expose a
+simulation clock (`env_bases.py:65` sets `frame` to 0 and the pendulum step never increments it), so
+`timing_by_backend` is not declared. The stock Gymnasium family publishes no operating notes for an untimed backend.
+The gaps also state no rendering or bridge checkpoint profile, no wall-clock pacing and no validation against a
+physical device.
 
-The confirmation review of 2026-11-29 held this package for an open question of the specification: the level of a
-model without contact resolution. That question is filed as OpenMHS issue 30 and is not decided. The sim backend
-declares what recorded packages on main declare, F1 with the gap that no contacts are resolved; a tick is one
-Bullet step of 16.5 ms, so `timestep_ms` stays that physics timestep. A model (grok-4.7) applied this second round.
+On 2026-10-29 the original fake-only gate passed and the simulator was not run. The first fidelity review on
+2026-11-29 (model deepseek-v4.1-flash:1017) kept 11 sim values, corrected 4 and turned 0 into gaps; the same day
+an independent review found 3 unsupported values and a model (grok-4.7) applied that first correction round. The
+historical FID-004 refusal was strict validation while `fidelity_for` stripped the level; it is not a successful
+simulator record. The first simulator run was the live sim gate of 2026-11-29 recorded before the second-round
+corrections, and that record is not the present `sim.lock.json`. The confirmation review of 2026-11-29 held this
+package for an open question of the specification: the level of a model without contact resolution. That question
+is filed as OpenMHS issue 30 and is not decided. The sim backend declares what recorded packages on main declare,
+F1 with the gap that no contacts are resolved. The second round (2026-11-29, model grok-4.7) removed `fidelity_for`
+and declared F1. The present `sim.lock.json` is the record of the simulator run made after those corrections
+(2026-11-29). A model (grok-4.7) applied this third round.
 
 Sim path: `env_module = "pybulletgym.envs"` (the import-time `register(...)` at `pybulletgym/envs/__init__.py:1-10`).
 The install is the README's editable one (`README.md:87`, which warns at `:90` that a non-editable install copies no

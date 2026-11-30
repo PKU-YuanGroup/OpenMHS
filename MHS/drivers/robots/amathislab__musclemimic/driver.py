@@ -228,9 +228,10 @@ class MuscleMimicMyoFullBody(Driver):
             "no physical device is modelled and nothing was validated against hardware",
         ],
     }
-    #: The contract of the real simulator served by ``backends["sim"]``.  ``timestep_ms`` is the 10 ms control
-    #: period (5 physics steps of 2 ms), so ``ticks`` times ``timestep_ms`` is simulated time.  The endpoint counts
-    #: those control calls.  Every field overrides the fake's contract for that backend.
+    #: The contract of the real simulator served by ``backends["sim"]``.  ``timestep_ms`` is the nominal 10 ms
+    #: control period (5 physics steps of 2 ms).  The direct driver counts returned control calls and does not
+    #: measure net physics time; the engine can reset its clock, so elapsed time is not unconditionally
+    #: ``ticks`` times that period.  Every field overrides the fake's contract for that backend.
     fidelity_by_backend = {
         "sim": {
             "engine": "mujoco",
@@ -244,7 +245,7 @@ class MuscleMimicMyoFullBody(Driver):
                          "NoDomainRandomization (mujoco_base.py:95), but the run is not compared with a reference "
                          "trajectory and no determinism test supports a stronger kind.",
             },
-            #: Control period: 5 physics steps of 0.002 s (myofullbody.py:56-57).
+            #: Nominal control period: 5 physics steps of 0.002 s (myofullbody.py:56-57).
             "timestep_ms": 10.0,
             "realtime_factor": 0,
             "clock": "lockstep",
@@ -261,13 +262,15 @@ class MuscleMimicMyoFullBody(Driver):
                 "at loco_mujoco/core/observations/base.py:1415-1450. The served default applies no domain randomization "
                 "(mujoco_base.py:95) and no sensor or observation noise model is declared; contact and actuator "
                 "parameters are the model's and are not validated against a physical human",
-                "A tick is one control call of 5 physics steps of 2 ms, a 10 ms control period, and timestep_ms names "
-                "that control period (myofullbody.py:54-57, mujoco_base.py:253-260, :1315-1333). The direct driver "
-                "calls native.step and increments its count once (driver.py:388-395), so the step output counts "
-                "control ticks, the physics steps inside a tick are not counted, and there are no measured "
-                "physics-tick receipts: the Gymnasium physics_ticks_v1 opt-in was omitted because physics-tick "
-                "accounting could not be enabled on this direct driver (mujoco_base.py:158, :1296-1303), with no "
-                "wall-clock pacing (realtime_factor 0)",
+                "A tick is one control call: DefaultControl leaves run_with_simulation_frequency false "
+                "(loco_mujoco/core/control_functions/base.py:75-79), so the pinned step calls mujoco.mj_step once "
+                "with n_substeps 5 of the 0.002 s timestep, a nominal 10 ms period that timestep_ms names "
+                "(myofullbody.py:56-57, mujoco_base.py:118-119, :150-152, :253-260, :1315-1333), and this direct "
+                "driver counts each returned control call without reading the engine clock, so the physics steps "
+                "are not counted. The period is nominal because the locked MuJoCo 3.4.0 engine can reset its own "
+                "clock during a numerical failure, which this clone does not show, so a completed call can "
+                "advance less than the nominal 10 ms; a multi-tick request ends on success or earlier at the "
+                "episode step limit (mujoco_base.py:397)",
                 "the model and its meshes come from the installed musclemimic_models package (myofullbody.py:449-453, "
                 "pyproject.toml:70); this clone ships no MJCF",
                 "no snapshot or restore: this driver declares no checkpoint method, so mhs.snapshot/mhs.restore are "
@@ -288,21 +291,25 @@ class MuscleMimicMyoFullBody(Driver):
         return contract
 
     def _driver_model(self):
-        """Class contract; the sim profile and step notes name the 2 ms step and the 10 ms period."""
+        """Class contract; the sim profile and step notes name the 2 ms step and the nominal 10 ms period."""
         model = super()._driver_model()
         if self.backend != "sim":
             return model
         model = copy.deepcopy(model)
         model.operating_notes = (
-            "Physics timestep 2 ms (myofullbody.py:56); one control call integrates 5 physics steps "
-            "(myofullbody.py:57, loco_mujoco/core/mujoco_base.py:258-260), a 10 ms control period.",
+            "Physics timestep 2 ms (myofullbody.py:56); one control call dispatches 5 physics steps "
+            "(myofullbody.py:57, loco_mujoco/core/mujoco_base.py:253-260), a nominal 10 ms control period. "
+            "The direct driver counts returned control calls and does not measure net physics time. "
+            "The engine can reset its clock during a numerical failure, so elapsed time is not "
+            "unconditionally ticks times 10 ms.",
         )
         step = model.binding("cap.world.step.v1")
         if step is None:
             return model
         step.title = (
             "Advance the MyoFullBody simulation by bounded control calls with one normalized muscle command. "
-            "Physics timestep 2 ms; control period 10 ms (5 physics steps per call)."
+            "Physics timestep 2 ms; nominal control period 10 ms (5 physics steps per call). "
+            "The output counts returned control calls and does not measure net physics time."
         )
         schema = step.input_schema
         properties = schema.get("properties") if isinstance(schema, dict) else None
@@ -311,9 +318,10 @@ class MuscleMimicMyoFullBody(Driver):
             properties["ticks"] = {
                 **ticks,
                 "description": (
-                    "Control calls to advance; the command is applied at every call. Physics timestep 2 ms; "
-                    "each call integrates 5 physics steps, a 10 ms control period. The output tick counts "
-                    "these control calls, not the physics steps inside them."
+                    "Control calls to advance; the command is applied at every returned call. Physics timestep "
+                    "2 ms; each call dispatches 5 physics steps, a nominal 10 ms period. The output tick counts "
+                    "returned control calls and does not measure net physics time. A multi-tick request ends on "
+                    "success or earlier at the episode step limit."
                 ),
             }
         return model

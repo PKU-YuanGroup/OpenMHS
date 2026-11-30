@@ -122,19 +122,6 @@ def make_sim_env(**options):
     return CPUGymWrapper(gym.make("ArrayCan-v1", **kwargs))
 
 
-#: Sim profile and step notes.  One ``env.step`` integrates five PhysX steps of 10 ms
-#: (mani_skill/utils/structs/types.py:84-87, mani_skill/envs/sapien_env.py:279-283, :1123-1128, :1227),
-#: a 50 ms control period.  The fake backend does not use this text.
-_SIM_STEP_NOTE = (
-    "Physics timestep 10 ms (mani_skill/utils/structs/types.py:84-87, mani_skill/envs/sapien_env.py:474-477, "
-    ":1227); one env.step integrates five PhysX steps (mani_skill/envs/sapien_env.py:279-283, :1123-1128), "
-    "a 50 ms control period. timestep_ms is that control period. The step output counts control ticks; the "
-    "physics steps inside a tick are not counted, because elapsed_steps increments once per env.step "
-    "(mani_skill/envs/sapien_env.py:489-491, :1049) and SAPIEN 3.0.3 PhysxCpuSystem and PhysxSystem expose "
-    "the timestep with no independently readable substep clock (sapien/pysapien/physx.pyi:576-591, :1170-1200)."
-)
-
-
 class ArrayCan(GymnasiumDriver):
     device_id = "array-can"
     env_id = "ArrayCan-v1"
@@ -213,8 +200,8 @@ class ArrayCan(GymnasiumDriver):
     #: The real simulator's contract (spec 05-fidelity FID-002), selected for ``--backend sim``; the class-level
     #: ``fidelity`` above stays the fake's F0 contract.  The sim factory builds the registered task with its default
     #: ``panda_wristcam`` robot, CPU PhysX physics and no rendering.  ``timestep_ms`` names the 50 ms control period
-    #: of five 10 ms PhysX steps.  The profile operating notes and the step notes name both numbers.  Physics-tick
-    #: accounting stays off: ``elapsed_steps`` counts control calls and the PhysX system exposes no substep clock.
+    #: of five 10 ms PhysX steps.  Both numbers are in the sim gaps.  Physics-tick accounting stays off:
+    #: ``elapsed_steps`` is a control-call counter and PhysX exposes the timestep with no substep clock.
     fidelity_by_backend = {
         "sim": {
             "engine": "sapien:PhysX CPU (physx_cpu) in ManiSkill 3.0.1, ArrayCan-v1",
@@ -243,10 +230,10 @@ class ArrayCan(GymnasiumDriver):
                 "A tick is one env.step control call that integrates five PhysX steps of 10 ms, a 50 ms control "
                 "period, and timestep_ms names that control period (mani_skill/utils/structs/types.py:84-87; "
                 "mani_skill/envs/sapien_env.py:279-283, :474-477, :1123-1128, :1227). The steps inside a tick are "
-                "not counted and the step output counts control ticks, because elapsed_steps increments once per "
-                "env.step (mani_skill/envs/sapien_env.py:489-491, :1049) and SAPIEN 3.0.3 PhysxCpuSystem and "
-                "PhysxSystem expose the timestep with no independently readable substep clock "
-                "(sapien/pysapien/physx.pyi:576-591, :1170-1200).",
+                "not counted and the step output counts control ticks, because elapsed_steps is a control-call "
+                "counter that increments once per env.step (mani_skill/envs/sapien_env.py:489-491, :1049) while "
+                "SAPIEN 3.0.3 PhysxCpuSystem and PhysxSystem expose the physics timestep and no independently "
+                "readable substep clock (sapien/pysapien/physx.pyi:576-591, :1170-1200).",
                 "The reset seed controls the task's placement draws (envs/array_can.py:85-100; ManiSkill 3.0.1 "
                 "mani_skill/envs/sapien_env.py:950-953). The fresh-endpoint trajectory matched. The bridge hash "
                 "includes episode count (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2225-2228), and "
@@ -263,21 +250,3 @@ class ArrayCan(GymnasiumDriver):
             ],
         },
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems):
-        super()._fill_model(model, instance, problems)
-        # The fake backend keeps the contract it already publishes.  These notes exist only on the sim model.
-        if instance is None or getattr(instance, "backend", None) != "sim":
-            return
-        step = model.binding("cap.world.step.v1")
-        if step is None:
-            return
-        model.operating_notes = (_SIM_STEP_NOTE,)
-        step.title = _SIM_STEP_NOTE
-        step.semantics = {"notes": _SIM_STEP_NOTE}
-        schema = step.input_schema
-        properties = schema.get("properties") if isinstance(schema, dict) else None
-        ticks = properties.get("ticks") if isinstance(properties, dict) else None
-        if isinstance(ticks, dict):
-            ticks["description"] = _SIM_STEP_NOTE

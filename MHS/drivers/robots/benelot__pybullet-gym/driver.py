@@ -141,8 +141,11 @@ class InvertedPendulum(GymnasiumDriver):
     #: 2156-2179), which reaches BaseBulletEnv.seed / _seed
     #: (pybulletgym/envs/roboschool/envs/env_bases.py:41-44,121); the scene sets the engine fixed timestep to
     #: 0.0165 s with one substep and steps it with stepSimulation
-    #: (pybulletgym/envs/roboschool/scenes/scene_bases.py:73,76).  The level is F1: that call integrates the
-    #: slider torque, and the MJCF resolves no contacts
+    #: (pybulletgym/envs/roboschool/scenes/scene_bases.py:73,76).  One tick is one control call of that single
+    #: 16.5 ms step (physics timestep and control period are the same).  There is no ``timing_by_backend`` entry:
+    #: the pinned source stores the intervals and does not expose a simulation clock, so the steps are not counted
+    #: and the stock family publishes no operating notes for this untimed backend.  ``timestep_ms`` is 16.5.
+    #: The level is F1: that call integrates the slider torque, and the MJCF resolves no contacts
     #: (pybulletgym/envs/assets/mjcf/inverted_pendulum.xml:3-19).
     fidelity_by_backend = {
         "sim": {
@@ -187,12 +190,20 @@ class InvertedPendulum(GymnasiumDriver):
                 "PyBullet 3.2.7 copies that zero contype into each geom's collision group "
                 "(examples/Importers/ImportMJCFDemo/BulletMJCFImporter.cpp:353-365,920-938,1624-1637) and the server "
                 "applies the group/mask predicate (examples/SharedMemory/PhysicsServerCommandProcessor.cpp:839-851,2721).",
-                "one MHS tick is one Bullet step of 0.0165 s: the scene sets fixedTimeStep=0.0165 with one substep "
-                "(pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:13-14; "
-                "pybulletgym/envs/roboschool/scenes/scene_bases.py:73), stepSimulation is called once per env.step "
-                "(pybulletgym/envs/roboschool/scenes/scene_bases.py:76; "
-                "pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:26-29), and the bridge does not "
-                "render or expose a camera or HUD output "
+                "One tick is one control call that integrates one physics step of 16.5 ms: the scene is created with "
+                "timestep 0.0165 s and frame_skip 1 "
+                "(pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:13-14), dt is timestep times "
+                "frame_skip (pybulletgym/envs/roboschool/scenes/scene_bases.py:14-17), setPhysicsEngineParameter "
+                "sets fixedTimeStep to timestep times frame_skip and numSubSteps to frame_skip, and step calls "
+                "stepSimulation once (pybulletgym/envs/roboschool/scenes/scene_bases.py:73-76; "
+                "pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:26-29), so the physics timestep "
+                "and the control period are both 16.5 ms and timestep_ms is that single-step interval. Those steps "
+                "are not counted: the pinned source stores the intervals and sets the engine parameter, and it does "
+                "not expose a simulation clock (BaseBulletEnv._reset sets frame to 0 and this step never increments "
+                "it, pybulletgym/envs/roboschool/envs/env_bases.py:65; "
+                "pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:26-39), so timing_by_backend is "
+                "not declared and the stock family publishes no operating notes and no step-binding timing notes "
+                "for this untimed backend. The bridge does not render or expose a camera or HUD output "
                 "(pybulletgym/envs/roboschool/envs/env_bases.py:21,50-53,109-110)",
                 "no snapshot/restore through the bridge: the environment keeps an internal saveState/restoreState "
                 "id (pybulletgym/envs/roboschool/envs/pendulum/inverted_pendulum_env.py:16-24) but the driver "

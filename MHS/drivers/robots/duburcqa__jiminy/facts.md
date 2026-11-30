@@ -90,8 +90,11 @@ with `STEP_DT` 0.02 s (`cartpole.py:20-23`, `generic.py:810`). Explicit Euler is
 (`dtMax = CONTROL_DT`, `cartpole.py:139-147`) and the engine can take a shorter interval
 (`generic.py:805-811`; `core/src/stepper/euler_explicit_stepper.cc:6-22`; `core/src/engine/engine.cc:1176`,
 `:2062-2088`, `:2220-2228`), so a fixed physics step and repeat count are not established. The physics steps inside
-a tick are not counted and the step output counts control ticks. The device profile `operating_notes` and the step
-notes name both the 20 ms control period and the 20 ms Euler cap. There is no `timing_by_backend` entry for sim.
+a tick are not counted and the step output counts control ticks. The 20 ms period applies to a completed call.
+A failed call can abort before that period without a reported substep count: `Engine::step` raises and aborts
+integration (`core/src/engine/engine.cc:2340-2384`) and `BaseJiminyEnv.step` stops the simulation and propagates
+the exception (`generic.py:808-814`). The stock family publishes no operating notes for an untimed backend.
+There is no `timing_by_backend` entry for sim.
 `realtime_factor` 0, clock
 `lockstep`, reset `full` (`generic.py:552`, `:599`, `:658`; `cartpole.py:184-195`), no snapshot and restore (no
 `checkpoint_by_backend`; the pinned environment defines no `get_state`/`set_state`), the registration's 500-step
@@ -101,12 +104,20 @@ creates no viewer, `generic.py:127`, `:172-198`; the viewer is created by `rende
 `python/jiminy_py/src/jiminy_py/simulator.py:763-780`), no wall-clock pacing (`generic.py:810`; only ticks advance the
 simulation), and only the registered `cartpole` id served (`__init__.py:31-38`).
 
+History: the original fake-only gate on 2026-10-29 did not run the sim backend. The first simulator run was recorded
+on 2026-11-28 (historical run). On 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim fidelity values (kept 11,
+corrected 7, turned 0 into gaps). An independent review on 2026-11-29 found 4 values unsupported and a model
+(grok-4.7) applied the first correction round.
+
 The confirmation review of 2026-11-29 held this package for two open questions of the specification: the level of a
 model without contact resolution, and `timestep_ms` when a tick is a control call. Both are filed as OpenMHS issue
 30 and are not decided. The package declares what recorded packages on main declare (F1 with the stated gap that no
-contacts are resolved; the 20 ms control period, with both the control call and the Euler cap in the notes), which
+contacts are resolved; the 20 ms control period, with the control call and the Euler cap in the fidelity gaps), which
 leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. A model (grok-4.7) applied this second
-round.
+round. The present `sim.lock.json` is the record of the simulator rerun made on 2026-11-29 after those corrections.
+A later confirmation review on 2026-11-29 did not object to the fidelity level or to the tick interval; it held the
+package for defects of the package itself (the family method override, the omitted early abort of a control call,
+and the run-history date). A model (grok-4.7) applied this third round.
 
 Sim install: `env_module = "gym_jiminy.envs"` is the module whose import runs the registration (`__init__.py:1-12`,
 `:31-38`); the real distributions are the published 1.8.13 wheels (README.md:78-85, `CMakeLists.txt:5`,

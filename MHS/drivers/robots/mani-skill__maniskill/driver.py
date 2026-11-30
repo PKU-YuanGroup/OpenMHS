@@ -39,18 +39,6 @@ REGISTRATION = "mani_skill/utils/registration.py"
 BACKEND = "mani_skill/envs/utils/system/backend.py"
 TRIFINGER_URDF = "mani_skill/assets/robots/trifinger/trifingerpro.urdf"
 TABLE_URDF = "mani_skill/assets/robots/trifinger/table_without_border.urdf"
-#: Sim profile and step notes.  One env.step is five PhysX steps of 10 ms
-#: (mani_skill/utils/structs/types.py:83-86, mani_skill/envs/sapien_env.py:279-282,
-#: :1132-1137, :1236), a 50 ms control period.  The fake backend does not use this text.
-_SIM_STEP_NOTE = (
-    "Physics timestep 10 ms (mani_skill/utils/structs/types.py:83-86; "
-    "mani_skill/envs/sapien_env.py:475-477, :1236); one control call integrates five PhysX steps "
-    "(mani_skill/envs/sapien_env.py:279-282, :1132-1137), a 50 ms control period. "
-    "timestep_ms is that control period. The step output counts control ticks; the physics steps "
-    "inside a tick are not counted, because elapsed_steps advances once per env.step "
-    "(mani_skill/envs/sapien_env.py:490-492, :1057) and sim_timestep is the physics dt, not a clock "
-    "of progress inside the call."
-)
 
 
 class TriFingerRotateCube(GymnasiumDriver):
@@ -212,6 +200,7 @@ class TriFingerRotateCube(GymnasiumDriver):
             #: not declared: elapsed_steps is a torch.Tensor that advances once per control call
             #: (sapien_env.py:490-492, :1057) and cannot establish physics progress inside the call.
             #: timestep_ms is the 50 ms control period, so ticks times timestep_ms is the simulated time.
+            #: A multi-tick request can end on success or at the 250-control-step limit.
             "timestep_ms": 50.0,
             "realtime_factor": 0,
             "clock": "lockstep",
@@ -226,7 +215,15 @@ class TriFingerRotateCube(GymnasiumDriver):
                 ":474-482, :1132-1137, :1236). The steps inside a tick are not counted and the step output counts "
                 "control ticks, because elapsed_steps is a torch.Tensor that advances once per control call "
                 "(mani_skill/envs/sapien_env.py:490-492, :1057) and cannot establish physics progress inside that "
-                "call; sim_timestep (mani_skill/envs/sapien_env.py:475-477) is the physics dt, not a clock.",
+                "call, and sim_timestep (mani_skill/envs/sapien_env.py:475-477) is the physics dt, not a clock; "
+                "a multi-tick request can end on success or at the 250-control-step limit, because BaseEnv.step "
+                "sets terminated from success and returns truncated as zeros "
+                "(mani_skill/envs/sapien_env.py:1056-1078), success is the pose test "
+                "(mani_skill/envs/tasks/rotate_cube.py:218-233), registration sets max_episode_steps=250 "
+                "(mani_skill/envs/tasks/rotate_cube.py:351) and TimeLimitWrapper sets truncated once elapsed_steps "
+                "reaches that count (mani_skill/utils/registration.py:160-163, :242-256), and with autoreset left "
+                "false the bridge stops the remaining ticks when the episode is terminated or truncated "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282).",
                 "the default single-environment reset is full: with no options env_idx, reset selects "
                 "torch.arange(0, num_envs) and the constructor default num_envs is 1 "
                 "(mani_skill/envs/sapien_env.py:193,904-909), zeroes _elapsed_steps and calls _clear_sim_state "
@@ -255,23 +252,3 @@ class TriFingerRotateCube(GymnasiumDriver):
             ],
         },
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems):
-        super()._fill_model(model, instance, problems)
-        # The fake backend keeps the contract it already publishes.  These notes exist only on the sim model.
-        # The family writes operating_notes and the step binding's timing notes only from a physics_ticks_v1
-        # descriptor.  This backend does not declare one: elapsed_steps advances once per control call.
-        if instance is None or getattr(instance, "backend", None) != "sim":
-            return
-        step = model.binding("cap.world.step.v1")
-        if step is None:
-            return
-        model.operating_notes = (_SIM_STEP_NOTE,)
-        step.title = _SIM_STEP_NOTE
-        step.semantics = {"notes": _SIM_STEP_NOTE}
-        schema = step.input_schema
-        properties = schema.get("properties") if isinstance(schema, dict) else None
-        ticks = properties.get("ticks") if isinstance(properties, dict) else None
-        if isinstance(ticks, dict):
-            ticks["description"] = _SIM_STEP_NOTE

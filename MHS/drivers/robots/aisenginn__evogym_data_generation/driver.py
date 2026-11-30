@@ -178,7 +178,7 @@ class EvogymWalker(GymnasiumDriver):
     #: The real simulator's contract (spec 05-fidelity FID-002).  Importing evogym.envs registers Walker-v0
     #: (envs/__init__.py:13-20) and gymnasium.make builds evogym.envs.walk:WalkingFlat with the body in env_kwargs.
     #: Level F1: RK4 integrates point-mass and spring forces and the solver resolves collisions; the bodies are
-    #: not rigid (Environment.cpp:186-196, PhysicsEngine.cpp:500-513).  timestep_ms is the nominal control
+    #: not rigid (Environment.cpp:186-201, PhysicsEngine.cpp:500-513).  timestep_ms is the nominal control
     #: period, 30 RK4 updates of 0.1 ms (Sim.cpp:23, Environment.cpp:190).  An unstable Sim::step returns
     #: before sim_time advances (Sim.cpp:105-114) and get_time() counts completed transitions
     #: (PythonBindings.cpp:35-38, base.py:150-157), so no physics-tick declaration is made.
@@ -207,11 +207,19 @@ class EvogymWalker(GymnasiumDriver):
                 "3 ms, and timestep_ms names that nominal control period (evogym/simulator/SimulatorCPP/"
                 "Sim.cpp:23, evogym/simulator/SimulatorCPP/Sim.cpp:105-114, evogym/simulator/SimulatorCPP/"
                 "Environment.cpp:190). The physics steps inside a tick are not counted and the step output "
-                "counts control ticks, because get_time() counts completed transitions and an unstable call "
-                "returns before sim_time advances, so the call can end early and then advance less than the "
-                "nominal 3 ms (evogym/simulator/SimulatorCPP/Sim.cpp:105-114, evogym/simulator/SimulatorCPP/"
-                "Environment.cpp:186-196, evogym/simulator/SimulatorCPP/PythonBindings.cpp:35-38, "
-                "evogym/envs/base.py:150-157).",
+                "counts control ticks, because get_time() returns the engine's sim_time of completed "
+                "transitions: an unstable call can end early, before that clock increments, and then advances "
+                "less than the nominal 3 ms, and the period is nominal because the engine sets that clock "
+                "itself and can reset it to an earlier snapshot, including 0 on reset; a multi-tick request "
+                "can end on success, when the requested calls complete or the goal is met, or when WalkingFlat "
+                "terminates for instability, and the registration sets max_episode_steps=500 while "
+                "WalkingFlat.step itself always returns truncated=False, so the pinned step does not apply "
+                "that limit "
+                "(evogym/simulator/SimulatorCPP/Sim.cpp:105-114, evogym/simulator/SimulatorCPP/Sim.cpp:126-129, "
+                "evogym/simulator/SimulatorCPP/Sim.cpp:135-136, "
+                "evogym/simulator/SimulatorCPP/Environment.cpp:186-201, "
+                "evogym/simulator/SimulatorCPP/PythonBindings.cpp:35-38, evogym/envs/base.py:150-157, "
+                "evogym/sim.py:245-249, evogym/envs/walk.py:62-72, evogym/envs/__init__.py:19).",
                 "the robot is a fixed 5x5 body with one horizontal actuator supplied through env_kwargs because "
                 "WalkingFlat requires a body (walk.py:17-27); the upstream test samples a 5x5 body with "
                 "sample_robot (tests/screen_free/test_baseline_envs.py:29-30), and the observation width follows "
@@ -233,7 +241,7 @@ class EvogymWalker(GymnasiumDriver):
                 "(evogym/simulator/SimulatorCPP/Environment.cpp:186-196,225-236, "
                 "evogym/simulator/SimulatorCPP/PhysicsEngine.cpp:74-95,99-115).",
                 "The bodies are not rigid: the solver integrates deformable voxel point-mass and spring dynamics "
-                "and resolves collisions (evogym/simulator/SimulatorCPP/Environment.cpp:186-196, "
+                "and resolves collisions (evogym/simulator/SimulatorCPP/Environment.cpp:186-201, "
                 "evogym/simulator/SimulatorCPP/PhysicsEngine.cpp:500-513).",
                 "no wall-clock pacing: realtime_factor 0; only ticks advance the nominal 3 ms control period, "
                 "and an unstable call can end early and then advance less than that period "
@@ -241,32 +249,3 @@ class EvogymWalker(GymnasiumDriver):
             ],
         },
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems) -> None:
-        """Name the physics step and the nominal control period on the sim profile.
-
-        The family writes ``operating_notes`` and the step binding's timing notes only from a
-        ``physics_ticks_v1`` descriptor. This backend does not declare one: ``get_time()`` counts
-        completed control transitions, and an unstable call can return early. The notes below are
-        the same two numbers, and they are not written for the fake backend.
-        """
-        super()._fill_model(model, instance, problems)
-        if instance is None or getattr(instance, "backend", None) != "sim":
-            return
-        note = ("Physics timestep 0.1 ms (one RK4 update, Environment.cpp:190); nominal control period "
-                "3 ms (30 updates per Sim::step, Sim.cpp:23, Sim.cpp:105-114). timestep_ms is that nominal "
-                "control period. An unstable call can return before all 30 updates and then advances less "
-                "than 3 ms. No wall-clock pacing.")
-        model.operating_notes = (note,)
-        step = model.binding("cap.world.step.v1")
-        if step is None:
-            return
-        step.title = note
-        schema = getattr(step, "input_schema", None)
-        ticks = schema.get("properties", {}).get("ticks") if isinstance(schema, dict) else None
-        if isinstance(ticks, dict):
-            ticks["description"] = (
-                "Control ticks to advance. Each tick is one native control call of 30 RK4 physics steps "
-                "of 0.1 ms, a nominal control period of 3 ms; the physics steps inside a tick are not "
-                "counted. An unstable call can end early and advance less than 3 ms.")

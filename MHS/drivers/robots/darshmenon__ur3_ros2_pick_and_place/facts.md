@@ -88,11 +88,13 @@ branch (`ur_reach_env.py:121-125`) although the class metadata lists
 The 2 ms timestep is MuJoCo's library default for the pinned external
 `ur5e.xml`, which sets no `<option timestep>` (`universal_robots_ur5e/ur5e.xml:4`);
 neither that number nor the XML file is in the cloned repository. The bridge
-checks for out-of-band clock changes and verifies the net advance per opaque
-native call (`MHS/sdk/src/mhs/bridge/gymnasium.py:1921-1927,1950-1986,2122-2129`).
+samples the physics clock before and after each native call, rejects an
+out-of-band change, and checks the net advance against the declared decimation
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:3375-3411`).
 A hidden discontinuity that preserves the expected net delta is outside that
-check. The saved live receipt verified 2 ms physics, five completed ticks and
-a 10 ms control call. Determinism is `none` with seed control `parameter`: the
+check. The post-fix saved step reports five verified physics ticks and 10 ms;
+the present `sim.lock.json` is a separate record (run history below).
+Determinism is `none` with seed control `parameter`: the
 reset seeds Gymnasium's `np_random` and draws the target
 (`ur_reach_env.py:81-98`, including the draws at 86-88) and the step path draws
 no random values (`ur_reach_env.py:100-119`). Two fresh endpoints matched on
@@ -121,7 +123,7 @@ as `action_space_ref`.
 
 `gymnasium`, `mujoco`, `simulation`, `ur5e`, `reach`, `rl`
 
-## Explicit simulator deployment (not run here)
+## Explicit simulator deployment
 
 The `sim` backend is the module-level `make_sim_env` function in `driver.py`;
 it never falls back to the fake. It installs no source and edits nothing: it
@@ -141,8 +143,8 @@ the unchanged Menagerie `universal_robots_ur5e/ur5e.xml`,
 `robotiq_2f85/2f85.xml` and every mesh they name. The upstream `_menagerie()`
 lookup (`ur_reach_env.py:11-23`) still performs the lookup, and
 `ur_reach_env.py:34-36` still calls `mujoco.MjSpec.from_file` on those exact
-files; missing source, dependencies or assets fail explicitly. No install or
-simulator launch was performed here.
+files; missing source, dependencies or assets fail explicitly. The present
+`sim.lock.json` is the record of the simulator run made after the corrections.
 
 `fidelity_by_backend` keeps the fake analytical F0 separate from the simulator's
 MuJoCo F1 deployment declaration. The upstream compiles its model and reads
@@ -158,8 +160,9 @@ keeps `_dt` as five physics steps (`ur_reach_env.py:56`), and each upstream
 pacing, exact snapshot or hardware calibration claim. Determinism is `none`:
 two fresh endpoints matched on the recorded seeded eight-step trajectory, and
 subsequent resets on one endpoint increment the hash's episode counter (see
-"Fidelity contract"). The saved live receipt verified 2 ms physics, five
-completed ticks and a 10 ms control call.
+"Fidelity contract"). The post-fix saved step reports five verified physics
+ticks and 10 ms; the present `sim.lock.json` is a separate record (run history
+below).
 
 ## Physics-tick declaration
 
@@ -176,21 +179,53 @@ command-local measured timing in receipts. Reset uses
 (`ur_reach_env.py:100-104`). The Menagerie option and the upstream constructor
 leave numerical autoreset enabled (`universal_robots_ur5e/ur5e.xml:4`,
 `ur_reach_env.py:52`). `make_sim_env` sets `mjDSBL_AUTORESET` on the compiled
-model and refuses to serve unless the bit sticks and a one-joint probe shows
-that a bad `qpos` rewinds `data.time` only while the bit is clear
-(`driver.py:32-145`). The bridge checks for out-of-band clock changes
-and verifies the net advance per opaque native call
-(`MHS/sdk/src/mhs/bridge/gymnasium.py:1921-1927,1950-1986,2122-2129`). A hidden
+model in the serving process and refuses to serve unless that bit sticks. A
+one-joint failure-path probe runs in its own process, so the serving process
+does not install MuJoCo's process-global warning callback: with the bit clear,
+a bad `qpos` rewinds `data.time`; with the bit set, the same step warns and
+advances `data.time` by one timestep (`driver.py:32-200`). The bridge samples
+the physics clock before and after each native call, rejects an out-of-band
+change, and checks the net advance against the declared decimation
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:3375-3411`). A hidden
 discontinuity that preserves the expected net delta is outside that check. The
-saved live receipt verified 2 ms physics, five completed ticks and a 10 ms
-control call. The fake keeps main's timing contract: `timestep_ms` 0, optional
-ticks that count environment calls, and no bookkeeping physics clock.
+post-fix saved step reports five verified physics ticks and 10 ms; the present
+`sim.lock.json` is a separate record (run history below). The fake keeps main's
+timing contract: `timestep_ms` 0, optional ticks that count environment calls,
+and no bookkeeping physics clock.
 
-The confirmation review of 2026-11-29 held this package for an open question of
-the specification. Neither the level of a model without contact resolution nor
-`timestep_ms` when a tick is a control call applies: the model resolves contacts,
-so the sim level stays F1 with the contact and actuator gap, and `physics_ticks_v1`
-stays, so `timestep_ms` remains the 2 ms physics timestep (five steps, a 10 ms
-control period, both numbers in the timing notes) and FID-015's sentence that
-`timestep_ms` must name the physics timestep stays met. The question is filed as
-OpenMHS issue 30 and is not decided. A model (grok-4.7) applied this second round.
+On 2026-11-02 the original gate was fake-only: no ROS graph, Gazebo, MuJoCo
+simulator, dependency installation or hardware run. Model review gpt-6 (a model,
+reviewed_by null) accepted that fake contract the same day. On 2026-11-04
+registry7 and Camera1 refreshed task.json and RESULT.json; the decision was
+unchanged. The first simulator run was recorded on 2026-11-28. On 2026-11-29
+the first review and correction round re-checked the sim fidelity contract:
+deepseek-v4.1-flash:1017 re-checked 10 fidelity values and 4 gap entries (8
+kept, one with a gap for external-model timestep provenance; 2 corrected,
+determinism.kind seeded to none; 0 turned into gaps; of the original gaps 1
+kept, 3 corrected, and 1 determinism gap added), and an independent review by
+grok-4.7 found 4 values unsupported and applied those corrections. A superseded
+2026-11-29 note by deepseek-v4.1-flash:1017 had put physics_ticks_v1 on both
+backends; the served fake contract stays optional ticks and timestep_ms 0.
+
+The confirmation review of 2026-11-29 held this package because the claim that
+the selected path has no native autoreset was unsupported: MuJoCo 3.17.0 can
+reset on an invalid numerical state, and neither the deployed Menagerie XML nor
+the constructor disables it. The pre-disable saved step at
+`/Users/gongbozhang/Documents/ai4s-dev/runs/s8-20261128/joint-r2/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3`
+(ended 2026-11-29T17:05:11.666Z) reports five verified physics ticks and 10 ms.
+grok-4.7 applied the second round on 2026-11-29 and disabled that numerical
+autoreset in `make_sim_env`. The post-fix saved step at
+`/Users/gongbozhang/Documents/ai4s-dev/runs/s8b-20261129/joint/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3`
+(ended 2026-11-30T01:33:46.399Z) reports five verified physics ticks and 10 ms.
+The present `sim.lock.json` is the record of the simulator run made after those
+corrections, and it is a separate record from that pre-disable receipt. Neither
+the level of a model without contact resolution nor `timestep_ms` when a tick
+is a control call applies: the model resolves contacts, so the sim level stays
+F1 with the contact and actuator gap, and `physics_ticks_v1` stays, so
+`timestep_ms` remains the 2 ms physics timestep (five steps, a 10 ms control
+period, both numbers in the timing notes) and FID-015's sentence that
+`timestep_ms` must name the physics timestep stays met. The question is filed
+as OpenMHS issue 30 and is not decided. A model (grok-4.7) applied this third
+round on 2026-11-29: the failure-path probe runs in its own process, and the
+net-clock caveat cites the bridge clock sampling at
+`MHS/sdk/src/mhs/bridge/gymnasium.py:3375-3411`.

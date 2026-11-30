@@ -65,16 +65,22 @@ ignores seed and options, timestep 3 ms (30 RK4 updates of 0.0001 s), `realtime_
 uses four placeholder material points (an observation whose size is not the device's), uses a fixed 5x5 body, and is
 not the upstream environment. `fidelity_by_backend["sim"]` describes the real simulator: engine
 `custom:evogym.simulator_cpp`, level F1. The bodies are not rigid: the solver integrates deformable voxel
-point-mass and spring dynamics and resolves collisions (`Environment.cpp:186-196`,
+point-mass and spring dynamics and resolves collisions (`Environment.cpp:186-201`,
 `PhysicsEngine.cpp:500-513`). Determinism is `none` (commented-out perturbations at `Environment.cpp:175-183`,
 reset ignores the seed at `base.py:65-69`, `EvoSim.reset` reverts to snapshot 0 at `evogym/sim.py:245-249`; the
 eight-step fresh-endpoint comparison on 2026-11-29 matched, and same-endpoint resets change the episode component
 of the hash, `bridge/gymnasium.py:1752-1761,2225-2228`). `timestep_ms` is the nominal 3 ms control period: one
 tick is one control call of 30 RK4 updates of 0.1 ms (`Sim.cpp:23`, `Environment.cpp:190`). The physics steps
-inside a tick are not counted and the step output counts control ticks, because `get_time()` counts completed
-transitions and an unstable call returns before `sim_time` advances, so a call can end early and then advance
-less than the nominal period (`Sim.cpp:105-114`, `Environment.cpp:186-196`, `PythonBindings.cpp:35-38`,
-`base.py:150-157`). The sim profile `operating_notes` and the step input note name both numbers. Reset is `partial`:
+inside a tick are not counted and the step output counts control ticks, because `get_time()` returns the
+engine's `sim_time` of completed transitions: an unstable call can end early, before that clock increments, and
+then advances less than the nominal period, and the period is nominal because the engine sets that clock itself
+and can reset it to an earlier snapshot, including 0 on reset (`Sim.cpp:105-114`, `Sim.cpp:126-129`,
+`Sim.cpp:135-136`, `Environment.cpp:186-201`, `PythonBindings.cpp:35-38`, `base.py:150-157`,
+`evogym/sim.py:245-249`). A multi-tick request can end on success, when the requested calls complete or the goal
+is met, or when WalkingFlat terminates for instability; the registration sets max_episode_steps=500 and
+WalkingFlat.step itself always returns truncated=False, so the pinned step does not apply that limit
+(`walk.py:62-72`, `evogym/envs/__init__.py:19`). The stock
+Gymnasium family publishes no operating notes for an untimed backend. Reset is `partial`:
 it rewinds point positions, velocities and simulator time to snapshot zero, and actuator equilibrium state is
 outside the snapshot (`evogym/sim.py:245-249`, `Sim.cpp:126-129`, `Environment.cpp:239-260`,
 `PhysicsEngine.cpp:99-115`). No exposed snapshot/restore. With `render_mode=None`, the served reset and step path
@@ -82,12 +88,26 @@ does not initialize the viewer (`walk.py:17-22`, `base.py:35-41,54-69`). The fix
 solver's spring, collision and actuator parameters; actuation changes spring equilibrium lengths; physical robot
 validation is absent (`Environment.cpp:186-196,225-236`, `PhysicsEngine.cpp:74-95,99-115`).
 
-The confirmation review of 2026-11-29 held this package for open questions of the specification, filed as
-OpenMHS issue 30 and not decided: the fidelity level of integrated dynamics the F1 row does not name (this
-solver is deformable point-mass and spring dynamics and it resolves collisions), and `timestep_ms` when a tick
-is a control call. The package declares what recorded packages on main declare, F1 with that gap and the nominal
-3 ms control period, with the 0.1 ms physics step and the 30 updates named in the notes. That leaves FID-015's
-sentence "timestep_ms MUST name the physics timestep" unmet. A model (grok-4.7) applied this second round.
+On 2026-11-17 the original gate was fake-only. It was authored by deepseek-v4.1-flash:1017 (run
+retriage-drivers-1-037) and reviewed as a model by gpt-6.1-sol; no simulator was run. On 2026-11-29T09:01:34-0800
+the first simulator run, a joint Walker-v0 hello, drive and MCP for mhs://localhost/evogym_walker_v0, completed.
+That earlier record predates the fidelity corrections. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim
+fidelity values: that pass kept 13, corrected 4 (timestep_ms 3.0 to the 0.1 ms physics step with the 3 ms control
+period in the timing gap, determinism.kind exact to none, and the matching determinism note), and turned 0 into
+gaps. An independent review the same day found 7 values unsupported, and a model (grok-4.7) applied that first
+correction round. The confirmation review of 2026-11-29 held this package for Q2 of OpenMHS issue 30, which is
+not decided: `timestep_ms` when a tick is a control call. The contact-free Q1 proposal, the level of a model
+without contact resolution, does not apply, because these deformable bodies resolve collisions
+(`Environment.cpp:186-201`); the related F1 classification question is separate, because the F1 row names
+rigid-body dynamics with contacts and this solver integrates deformable point-mass and spring dynamics while
+resolving collisions. The package declares what recorded packages on main declare, F1 with that gap and the
+nominal 3 ms control period, with the 0.1 ms physics step and the 30 updates named in the gaps. That leaves
+FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. A model (grok-4.7) applied this second
+round. The present `sim.lock.json` is the record of the simulator run made after those corrections (checked_at
+2026-11-29). It is not the earlier joint run and it is not pre-correction evidence. A later confirmation review
+did not object to the fidelity level or the tick interval. It found the family subclass's `_fill_model` override
+and the history that called that lock pre-correction and blurred Q1 with the collision-resolving bodies. A model
+(grok-4.7) applied this third round.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch; no native stop exists. After it, no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend is

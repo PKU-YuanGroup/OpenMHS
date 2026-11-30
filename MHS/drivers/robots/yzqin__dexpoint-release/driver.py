@@ -37,18 +37,6 @@ YCB_UTILS = "dexpoint/utils/ycb_object_utils.py"
 ROBOT_UTILS = "dexpoint/utils/common_robot_utils.py"
 CONSTRUCTOR = "dexpoint/env/sim_env/constructor.py"
 RENDER_UTILS = "dexpoint/utils/render_scene_utils.py"
-#: Sim profile and step notes.  One control call is frame_skip 10 scene steps of 5 ms
-#: (dexpoint/env/sim_env/relocate_env.py:28-29, dexpoint/env/rl_env/relocate_env.py:17,
-#: dexpoint/env/rl_env/base.py:113, :155-164), a 50 ms control period.  The fake backend does not use this text.
-_SIM_STEP_NOTE = (
-    "Physics timestep 5 ms (dexpoint/env/sim_env/relocate_env.py:28-29); one control call integrates "
-    "frame_skip 10 scene steps of that timestep (dexpoint/env/rl_env/relocate_env.py:17; "
-    "dexpoint/env/rl_env/base.py:113, :155-164), a 50 ms control period. timestep_ms is that control "
-    "period. The step output counts control ticks; the physics steps inside a tick are not counted, "
-    "because current_step increments once per control call (dexpoint/env/rl_env/base.py:164) and the "
-    "pinned path establishes no readable elapsed physics clock (the scene timestep is read at "
-    "dexpoint/env/rl_env/base.py:113 and :181)."
-)
 
 
 def _build_sim_env(**_options):
@@ -208,11 +196,11 @@ class DexPointAllegroRelocate(GymnasiumDriver):
     #:   declared.  The scene exposes its timestep (``dexpoint/env/rl_env/base.py:113``, ``:181``) and
     #:   ``current_step`` increments once per control call (``dexpoint/env/rl_env/base.py:164``).  The
     #:   pinned path establishes no readable elapsed physics clock, so the steps inside a tick are not
-    #:   counted and the step output counts control ticks.  The profile ``operating_notes`` and the step
-    #:   notes name both numbers.
+    #:   counted and the step output counts control ticks.  Both numbers are in the sim gaps.  The stock
+    #:   Gymnasium family publishes no operating notes for an untimed backend.
     #: * realtime_factor 0 and clock lockstep: ``arm_sim_step`` advances the scene only when called and contains no
-    #:   sleep (``dexpoint/env/rl_env/base.py:141-164``); the bridge runs one ``env.step`` per requested tick
-    #:   (``MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282``).
+    #:   sleep (``dexpoint/env/rl_env/base.py:141-164``); the bridge makes one ``env.step`` per completed tick
+    #:   and breaks after a terminal result (``MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282``).
     #: * reset partial: ``reset_internal`` restores the packed scene and rerandomises the object and target
     #:   (``dexpoint/env/rl_env/base.py:186-192``); ``reset`` then restores joint positions, the position drive
     #:   target and the robot pose (``dexpoint/env/rl_env/relocate_env.py:129-149``).  The step path writes a
@@ -253,12 +241,14 @@ class DexPointAllegroRelocate(GymnasiumDriver):
                 "(dexpoint/env/rl_env/base.py:115-119) and that step writes the drive targets, runs frame_skip "
                 "scene.step calls and increments current_step once (dexpoint/env/rl_env/base.py:155-164). The "
                 "physics steps inside a tick are not counted and the step output counts control ticks, because "
-                "current_step increments once per control call (dexpoint/env/rl_env/base.py:164), the bridge runs "
-                "one env.step per requested tick and adds one to the output tick per call "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282, :3296, :3467-3468), and the pinned path "
-                "establishes no readable elapsed physics clock: the scene members this environment reads are the "
-                "timestep interval (dexpoint/env/rl_env/base.py:113, :181) and a search of dexpoint/env found no "
-                "elapsed-time attribute",
+                "current_step increments once per control call (dexpoint/env/rl_env/base.py:164) and the pinned "
+                "path establishes no readable elapsed physics clock: the scene members this environment reads are "
+                "the timestep interval (dexpoint/env/rl_env/base.py:113, :181) and a search of dexpoint/env found "
+                "no elapsed-time attribute, so timing_by_backend is not declared; the bridge makes one env.step per "
+                "completed tick and breaks after a terminal result, so a multi-tick request ends early on object "
+                "drop or at the 200-step horizon (MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282, "
+                "dexpoint/env/rl_env/relocate_env.py:152-157, dexpoint/env/rl_env/base.py:210, :214-216), and each "
+                "completed call adds one to the output tick (MHS/sdk/src/mhs/bridge/gymnasium.py:3467-3468)",
                 "F1, not F3: the rigid-body scene uses the engine's contact solver plus the code's hand-set PD "
                 "gains, collision materials and densities (dexpoint/utils/common_robot_utils.py:119-149, "
                 "dexpoint/utils/ycb_object_utils.py:77-81, dexpoint/env/sim_env/relocate_env.py:129-130, :165); none "
@@ -273,11 +263,13 @@ class DexPointAllegroRelocate(GymnasiumDriver):
                 "scene.pack/unpack internally only (dexpoint/env/rl_env/base.py:186-192) and the bridge binds no "
                 "checkpoint profile",
                 "no wall-clock pacing: realtime_factor 0 and only commands advance simulated time",
-                "the episode ends when object_lift falls below -0.03 m (dexpoint/env/rl_env/relocate_env.py:13, "
-                ":152-153); at 200 control steps the upstream puts TimeLimit.truncated in info "
-                "(dexpoint/env/rl_env/relocate_env.py:155-157, dexpoint/env/rl_env/base.py:212-217) and the legacy "
-                "4-tuple makes the bridge report that done flag as terminated, not truncated "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028)",
+                "a multi-tick request ends early on object drop or at the 200-step horizon: the episode is done when "
+                "object_lift falls below -0.03 m (dexpoint/env/rl_env/relocate_env.py:13, :152-153; step sets done "
+                "from is_done at dexpoint/env/rl_env/base.py:210), and at 200 control steps the upstream sets done "
+                "and puts TimeLimit.truncated in info (dexpoint/env/rl_env/relocate_env.py:155-157, "
+                "dexpoint/env/rl_env/base.py:214-216). Either terminal result makes the bridge break before the next "
+                "native call (MHS/sdk/src/mhs/bridge/gymnasium.py:3275-3277). The legacy 4-tuple makes the bridge "
+                "report that done flag as terminated, not truncated (MHS/sdk/src/mhs/bridge/gymnasium.py:3452-3453)",
                 "the upstream was not compared with a physical robot and no real-world trajectory was recorded",
                 "the pinned source pins SAPIEN 2.1.0 (setup.py:23) and creates a sapien.Engine "
                 "(dexpoint/env/sim_env/constructor.py:33) but does not name the underlying physics backend, its "
@@ -296,23 +288,3 @@ class DexPointAllegroRelocate(GymnasiumDriver):
             ],
         },
     }
-
-    @classmethod
-    def _fill_model(cls, model, instance, problems):
-        super()._fill_model(model, instance, problems)
-        # The fake backend keeps the contract it already publishes.  These notes exist only on the sim model.
-        # The family writes operating_notes and the step binding's timing notes only from a physics_ticks_v1
-        # descriptor.  This backend does not declare one: the pinned path has no readable elapsed physics clock.
-        if instance is None or getattr(instance, "backend", None) != "sim":
-            return
-        step = model.binding("cap.world.step.v1")
-        if step is None:
-            return
-        model.operating_notes = (_SIM_STEP_NOTE,)
-        step.title = _SIM_STEP_NOTE
-        step.semantics = {"notes": _SIM_STEP_NOTE}
-        schema = step.input_schema
-        properties = schema.get("properties") if isinstance(schema, dict) else None
-        ticks = properties.get("ticks") if isinstance(properties, dict) else None
-        if isinstance(ticks, dict):
-            ticks["description"] = _SIM_STEP_NOTE

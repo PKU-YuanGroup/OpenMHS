@@ -49,17 +49,20 @@ to Gymnasium (`mujoco_env.py:145-155`) before the fixed `init_qpos`/`init_qvel` 
 (`base_robot_env.py:313-319`); the inspected physics reset and step do not use that generator
 (`mujoco_env.py:391-400`; `base_robot_env.py:270-303`). One fresh-endpoint trajectory matched. The MHS Gymnasium
 bridge includes the episode counter in the state hash (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1760, :2226`).
-`timestep_ms` is 80, the control period: one `env.step` integrates `frame_skip` 40 physics steps of 0.002 s
-(`scene.xml:6`, `base_robot_env.py:37`, `:275-296`, `mujoco_env.py:402-405`). There is no `timing_by_backend`
-entry for sim. The device profile `operating_notes` and the step capability notes name both numbers. The
-physics steps inside a tick are not counted and the step output counts control ticks, because the served scene
-enables warmstart and leaves numerical autoreset at MuJoCo's default (`scene.xml:6-8`; MuJoCo 3.2.7
-`src/engine/engine_io.c:161` sets `disableflags` to 0), and `mj_step` calls `mj_checkPos`, `mj_checkVel` and
-`mj_checkAcc`, which call `mj_resetData` and set `data.time` to 0 on a bad position, velocity or acceleration
-(`src/engine/engine_forward.c:52-98`, `:1069-1076`, `src/engine/engine_io.c:1900`). A reset at clock zero can
-still match the nominal before-and-after `data.time` delta
-(`MHS/sdk/src/mhs/bridge/gymnasium.py:3376-3410`; `MHS/sdk/docs/simulation-timing.md:45-58`). The fake backend
-keeps its 80 ms step.
+`timestep_ms` is 80, the control period: one tick is one control call that integrates `frame_skip` 40 physics
+steps of 0.002 s (`scene.xml:6`, `base_robot_env.py:37`, `:275-296`, `mujoco_env.py:402-405`). There is no
+`timing_by_backend` entry for sim. The stock family publishes no operating notes for an untimed backend, so
+the sim gaps name both numbers. The physics steps inside a tick are not counted and the step output counts
+control ticks, because the served scene enables warmstart and leaves numerical autoreset at MuJoCo's default
+(`scene.xml:6-8`; MuJoCo 3.2.7 `src/engine/engine_io.c:161` sets `disableflags` to 0), and `mj_step` calls
+`mj_checkPos`, `mj_checkVel` and `mj_checkAcc`, which call `mj_resetData` and set `data.time` to 0 on a bad
+position, velocity or acceleration (`src/engine/engine_forward.c:52-98`, `:1069-1076`,
+`src/engine/engine_io.c:1900`). The period is nominal because that engine can reset its own clock, and a call
+can end early, advancing less than 80 ms. A multi-tick request ends on success when the requested control
+calls finish. Registration sets no episode step limit and `step` always returns `terminated=False` and
+`truncated=False` (`homestri_ur5e_rl/__init__.py:1-6`, `base_robot_env.py:301-303`); the untimed bridge stops
+further ticks only once an episode has already ended (`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3277`). The
+fake backend keeps its 80 ms step.
 `realtime_factor` 0, `lockstep`, full reset, no snapshot (no `get_state`, mujoco_env.py:394-400); gaps for the
 unvalidated contacts/actuators/sensors/cable, the gripper `ctrlrange` 0..255 against the action space [-1, 1]
 (scene.xml:404-408, base_robot_env.py:65, :294), the constant zero reward (base_robot_env.py:301-303), no pacing,
@@ -75,13 +78,22 @@ with `pip install -e .` (README.md:48-50) and a non-editable wheel from `find_pa
 opens no window at construction (`MujocoRenderer.__init__` only stores its arguments, mujoco_rendering.py:610-627),
 loads only clone files, and the declared dependencies are installed from setup.py:7-12.
 
-The confirmation review of 2026-11-29 held this package for an open question of the specification,
-`timestep_ms` when a tick is a control call. The question is filed as OpenMHS issue 30 and is not decided.
-The package declares what recorded packages on main declare (F1, with the stated gap that contacts, friction,
-the Robotiq 2F-85 actuator model and the flexible cable are not validated against a physical UR5e, gripper or
-cable; the 80 ms control period, with both the 2 ms physics step and the 40 steps named in the notes), which
-leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. The model grok-4.7 applied this
-second round.
+On 2026-10-30 the original gate was fake-only and the sim backend was not run. The first simulator run was
+recorded on 2026-11-29. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim fidelity values (9 kept,
+8 corrected, 0 turned into gaps, 1 citation moved to the executing controller lines). An independent review
+that day found 4 values unsupported, and grok-4.7 applied the first correction round, including
+`timing_by_backend["sim"]` with `native_autoreset` false. The confirmation review of 2026-11-29 held this
+package. The earlier review identified the unsupported `native_autoreset=False` declaration: the locked
+MuJoCo 3.2.7 engine can reset its own clock during a control call, so that flag does not establish
+physics-tick accounting. grok-4.7 applied the second round on 2026-11-29 by removing
+`timing_by_backend["sim"]`. The package now declares the 80 ms control period, 40 physics steps of 2 ms.
+The present `sim.lock.json` is the record of the simulator run made after those corrections. The question
+of `timestep_ms` when a tick is a control call is filed as OpenMHS issue 30 and is not decided. The package
+declares what recorded packages on main declare (F1, with the stated gap that contacts, friction, the
+Robotiq 2F-85 actuator model and the flexible cable are not validated against a physical UR5e, gripper or
+cable; the 80 ms control period, with the 2 ms physics step and the 40 steps named in the sim gaps), which
+leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. The model grok-4.7 applied
+this third round on 2026-11-29 by removing the `_fill_model` override.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch; after it no step or reset is accepted until
 `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend exists.

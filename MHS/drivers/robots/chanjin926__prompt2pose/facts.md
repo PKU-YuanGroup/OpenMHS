@@ -44,6 +44,12 @@ unchanged `coke.obj`, `coke.mtl` and `coca_cola.jpg` there (`mtllib` at `models/
 `models/coke/coke.mtl:22`). The default robot's URDF visual materials need a Vulkan device even with
 `render_backend="none"`, so `graphics.txt` selects Mesa's software Vulkan driver (lavapipe).
 
+That factory is what the recorded simulator run executed. Through the model review of 2026-10-30 and the metadata
+syncs of 2026-11-02 and 2026-11-04 the package record was fake-only and named no simulator run. The first simulator
+run that served and stepped was on 2026-11-28. The present `sim.lock.json` is the record of the simulator run
+made after the corrections (`checked_at` 2026-11-29, gate evidence `contract_checked`). The saved joint report of
+that day shows the simulated device served and the drive stage completed a reset and steps.
+
 The driver sets `seed = 3` for the bridge's first reset. At the bridge's default seed 0 the task's random placement
 already satisfies `is_equally_spaced` (`envs/array_can.py:111-114`; the two smallest gaps differ by 0.0072, within
 the 0.01 tolerance), so the first `step` returns `terminated=True` (`envs/array_can.py:128-131`) and the conformance
@@ -65,10 +71,11 @@ per control step, `mani_skill/envs/sapien_env.py:474-477` exposes `sim_timestep`
 `mani_skill/envs/sapien_env.py:1123-1128` runs that many `scene.step` calls inside one `env.step`, and
 `mani_skill/envs/sapien_env.py:1227` sets `scene.px.timestep = 1.0 / self._sim_freq`. One protocol tick is one
 control call of five 10 ms PhysX steps. The steps inside a tick are not counted and the step output counts control
-ticks, because `elapsed_steps` increments once per `env.step` (`mani_skill/envs/sapien_env.py:489-491`, `:1049`) and
-SAPIEN 3.0.3 `PhysxCpuSystem` and `PhysxSystem` expose the timestep with no independently readable substep clock
-(`sapien/pysapien/physx.pyi:576-591`, `:1170-1200`). The device profile `operating_notes` and the step capability
-notes name both the 10 ms physics timestep and the 50 ms control period. Physics-tick accounting stays off.
+ticks, because `elapsed_steps` is a control-call counter that increments once per `env.step`
+(`mani_skill/envs/sapien_env.py:489-491`, `:1049`), while SAPIEN 3.0.3 `PhysxCpuSystem` and `PhysxSystem` expose
+the physics timestep and no independently readable substep clock (`sapien/pysapien/physx.pyi:576-591`,
+`:1170-1200`). The stock Gymnasium family publishes no operating notes for an untimed backend. Physics-tick
+accounting stays off.
 `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore, no wall-clock pacing. Gaps say the
 observation is state only with no camera images, a tick is one control call of five 10 ms steps, the reset seed
 controls the task's placement draws, the fresh-endpoint trajectory matched, the bridge hash includes episode count
@@ -78,9 +85,14 @@ physical robot.
 
 The confirmation review of 2026-11-29 held this package for an open question of the specification, `timestep_ms`
 when a tick is a control call. That question is filed as OpenMHS issue 30 and is not decided. The package declares
-what recorded packages on main declare (F1 with the stated gap; the control period with both numbers in the notes),
-which leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. grok-4.7 applied this second
-round.
+what recorded packages on main declare (F1 with the stated gap; `timestep_ms` is the 50 ms control period, and the
+gap states both that period and the 10 ms physics timestep), which leaves FID-015's sentence "timestep_ms MUST name
+the physics timestep" unmet. grok-4.7 applied this second round. A later confirmation review on 2026-11-29 did not
+object to the fidelity level or the tick interval. It held the package because `driver.py` overrode `_fill_model`
+to publish timing notes, contrary to `MHS/spec/driver-profile.md:56`, and because the result notes still opened
+with no simulator run while this page described the factory without the simulator record. grok-4.7 applied this
+third round by deleting that override and leaving the same timing in the sim fidelity gaps. The present
+`sim.lock.json` is the record of the simulator run made after the corrections.
 
 Safety: simulated R0 device with only `cap.world.*` classes (all R0). The e-stop is the runtime's software latch (no
 native stop exists); after it no step or reset is accepted until `mhs.safety.reset` clears the latch, and the state
