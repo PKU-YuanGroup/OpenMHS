@@ -108,7 +108,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:18682defcdbe71ca1ffe49dd3ac1aeb66817ab49eba44d040ba8db337fd55b7b",
+  "digest": "sha256:6170abd7f9b728191b1b6c6fb0973d123adf568ab3e480790d84f793ca4c8b52",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",

@@ -85,7 +85,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:afed5b966a0aa3e096cc4f5b635b3e609b359721f3b1c8134237c482c76ec49f",
+  "digest": "sha256:52a844444ec13b3a26423053aa57ea51b4ccb0aeb441a430d29e07382f355b61",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -94,7 +94,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:eee72592a1957a1427b2ddcf1ede5f66fca97afaece24856b12c4dab02af7f4a",
+ "fake_gate_digest": "sha256:06f63360b5c0b664ee0c1a9aef2780732787fb8218c9fb65a9a8c67ae3ebabf3",
  "checked_at": "2026-11-30",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): tacto"
 }
