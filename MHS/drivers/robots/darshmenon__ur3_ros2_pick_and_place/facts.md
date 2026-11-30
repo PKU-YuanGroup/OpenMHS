@@ -211,11 +211,11 @@ The confirmation review of 2026-11-29 held this package because the claim that
 the selected path has no native autoreset was unsupported: MuJoCo 3.17.0 can
 reset on an invalid numerical state, and neither the deployed Menagerie XML nor
 the constructor disables it. The pre-disable saved step at
-`/Users/gongbozhang/Documents/ai4s-dev/runs/s8-20261128/joint-r2/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3`
+`the orchestration workspace's `runs/s8-20261128/joint-r2/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3` (not part of this tree)`
 (ended 2026-11-29T17:05:11.666Z) reports five verified physics ticks and 10 ms.
 grok-4.7 applied the second round on 2026-11-29 and disabled that numerical
 autoreset in `make_sim_env`. The post-fix saved step at
-`/Users/gongbozhang/Documents/ai4s-dev/runs/s8b-20261129/joint/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3`
+`the orchestration workspace's `runs/s8b-20261129/joint/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3` (not part of this tree)`
 (ended 2026-11-30T01:33:46.399Z) reports five verified physics ticks and 10 ms.
 The present `sim.lock.json` is the record of the simulator run made after those
 corrections, and it is a separate record from that pre-disable receipt. Neither
