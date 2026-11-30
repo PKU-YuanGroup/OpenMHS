@@ -8,13 +8,22 @@ backend, no e-stop path to a machine and no operator-required limit.
 
 The gate never imports or runs the clone.  Upstream FlyCraft needs platform-specific compiled ``*.so``/``*.dll``
 libraries and is documented as Linux/Windows only (README.md:74), so the ``fake`` backend is this package's own
-pure Python stand-in (fake.py).  A backend name that ``backends`` does not list (``sim``) is served by
-``gymnasium.make(env_id)`` (GymnasiumDriver.open_native); that path needs the upstream package installed and was
-not run here.
+pure Python stand-in (fake.py).  The ``sim`` backend is the real upstream environment: importing ``flycraft`` runs
+its module-level registration (flycraft/__init__.py:8-11) and the bridge calls ``gymnasium.make("FlyCraft-v0")``;
+``FlyCraftEnv.reset`` then
+constructs the compiled flight model, which loads the committed Linux x86-64 libraries
+(flycraft/planes/f16_plane.py:35-38, flycraft/planes/utils/f16Classes.py:122-126, :194-198).  The run inputs ask
+for linux/amd64 for those objects; the driver never imports or patches the clone itself.
 
-The ``fidelity`` attribute is the contract of the model as deployed (spec 05-fidelity FID-002).  It is F0: the
-fake models the spaces and the reset/step/reward/termination protocol, not the F16 flight dynamics.  This package
-is model-authored and unreviewed: it is checked on the fake backend only.
+The ``fidelity`` attribute is the contract of the model as deployed on the fake backend (spec 05-fidelity
+FID-002).  It is F0: the fake models the spaces and the reset/step/reward/termination protocol, not the F16 flight
+dynamics.  ``fidelity_by_backend["sim"]`` publishes the real environment's contract instead: level F1, because
+the pinned Linux ``f16model.so`` calculates aerodynamic forces and integrates them, and the Python crash path
+is a height predicate, and ``timestep_ms`` is 100 because one ``stepsim`` integrates one step of that
+``stepTime`` (1 x 100 ms).  There is no ``timing_by_backend`` entry.  The environment exposes no physics
+clock, so the stock family publishes no operating notes for this untimed backend and the sim gaps carry the
+timing.  This package is model-authored and unreviewed: the fake gate was run here; the orchestrator's sim
+run is the evidence for the sim path, which this session did not run.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -30,6 +39,7 @@ CONFIG = "flycraft/configs/NMR.json"
 class FlyCraft(GymnasiumDriver):
     device_id = "flycraft"
     env_id = "FlyCraft-v0"
+    env_module = "flycraft"  # importing it runs register(...) at flycraft/__init__.py:8-11
     native = "flycraft.env:FlyCraftEnv"
     backends = {"fake": ".fake:FakeFlyCraftEnv"}
     action_space_ref = f"{PLANE}:161-172"
@@ -41,6 +51,8 @@ class FlyCraft(GymnasiumDriver):
              "control based on Gymnasium", source="vendor_doc", ref="README.md:3"),
         Fact("FlyCraft-v0 is registered with entry point flycraft.env:FlyCraftEnv", source="upstream_code",
              ref="flycraft/__init__.py:8-10"),
+        Fact("Importing flycraft runs the module-level register(...) call that registers FlyCraft-v0",
+             source="upstream_code", ref="flycraft/__init__.py:8-11"),
         Fact("FlyCraft-Level-Turn-v0 is registered with entry point flycraft.env_level_turn:FlyCraftLevelTurnEnv",
              source="upstream_code", ref="flycraft/__init__.py:13-15"),
         Fact("FlyCraftEnv is a gymnasium.Env subclass", source="upstream_code", ref=f"{ENV}:20"),
@@ -64,14 +76,30 @@ class FlyCraft(GymnasiumDriver):
              ref=f"{PLANE}:144-145"),
         Fact("The default NMR configuration sets step_frequence to 10", source="upstream_code",
              ref=f"{CONFIG}:8"),
+        Fact("The default NMR configuration uses guidance_law_mode, h0 5000, v0 200, step_frequence 10 and "
+             "max_simulate_time 40", source="upstream_code", ref=f"{CONFIG}:3-9"),
         Fact("reset(seed, options) reseeds the task and goal sampler when a seed is given, resets the plane and the "
              "task, and returns (observation, info)", source="upstream_code", ref=f"{ENV}:91-107"),
+        Fact("The goal sampler draws a random goal from the environment's numpy Generator", source="upstream_code",
+             ref="flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51"),
         Fact("step(action) returns (observation, reward, terminated, truncated, info)", source="upstream_code",
              ref=f"{ENV}:234"),
         Fact("The timeout termination reports terminated and truncated when step_cnt >= max_episode_steps - 1",
              source="upstream_code", ref=f"{TIMEOUT}:22-26"),
         Fact("max_episode_steps is max_simulate_time times step_frequence", source="upstream_code",
              ref=f"{TERMINATION}:106-107"),
+        Fact("F16Plane.reset constructs ControlLaw in guidance_law_mode and PlaneModel in every mode",
+             source="upstream_code", ref=f"{PLANE}:35-38"),
+        Fact("ControlLaw loads f16cl.so with ctypes.CDLL from the platform-selected library directory",
+             source="upstream_code", ref="flycraft/planes/utils/f16Classes.py:122-126"),
+        Fact("PlaneModel loads f16model.so with ctypes.CDLL from the platform-selected library directory",
+             source="upstream_code", ref="flycraft/planes/utils/f16Classes.py:194-198"),
+        Fact("PlaneModel.step passes the four control-surface/throttle commands to the C++ stepsim",
+             source="upstream_code", ref="flycraft/planes/utils/f16Classes.py:259-267"),
+        Fact("The observation is the plane state vector, not a sensor measurement", source="upstream_code",
+             ref=f"{ENV}:74-79"),
+        Fact("The crash termination is only a height check against h0, not contact or collision geometry",
+             source="upstream_code", ref="flycraft/terminations/crash_termination.py:30-39"),
         Fact("Upstream needs dynamic *.so/*.dll libraries and documents Linux or Windows only",
              source="vendor_doc", ref="README.md:74"),
     ]
@@ -112,4 +140,109 @@ class FlyCraft(GymnasiumDriver):
             "Python lists where upstream returns float32 numpy arrays",
             "snapshot and restore are not offered: FlyCraftEnv exposes no get_state/set_state",
         ],
+    }
+    #: The real upstream environment's contract (spec 05-fidelity FID-002).  Importing flycraft registers FlyCraft-v0
+    #: (flycraft/__init__.py:8-11); gymnasium.make builds flycraft.env:FlyCraftEnv, whose constructor reads the
+    #: default NMR.json and only stores the plane (flycraft/env.py:24-59).  reset constructs the compiled
+    #: ControlLaw/PlaneModel (flycraft/env.py:96, flycraft/planes/f16_plane.py:35-38), which load the committed
+    #: Linux x86-64 flight-model libraries (flycraft/planes/utils/f16Classes.py:122-126, :194-198).
+    #: Level F1: the pinned Linux f16model.so calculates aerodynamic forces and integrates them
+    #: (F16Plane::step at 0xfc27 and 0xfc88, MyPlane::runQuan at 0x15121-0x151ac).  That disassembly is not
+    #: source text.  The pinned Python source passes stepTime into PlaneModel.init and calls stepsim once
+    #: (flycraft/planes/utils/f16Classes.py:244, :259-267) and does not show those calculations.  No contacts
+    #: are resolved: the Python crash path is a height predicate
+    #: (flycraft/terminations/crash_termination.py:30-39).  ``timestep_ms`` is 100 because one stepsim
+    #: integrates one step of stepTime (1 x 100 ms).  There is no timing_by_backend entry, and the stock
+    #: family publishes no operating notes for this untimed backend.
+    fidelity_by_backend = {
+        "sim": {
+            # ControlLaw loads f16cl.so (flycraft/planes/utils/f16Classes.py:122-126); PlaneModel loads f16model.so
+            # (:194-198).  PlaneModel.init passes stepTime (f16Classes.py:244).  The Linux constructor stores it
+            # and passes it to MyPlane (f16model.so 0xe96e).
+            "engine": "custom:flycraft-f16 (upstream C++ ControlLaw and PlaneModel)",
+            # F1: Linux f16model.so F16Plane::step calls F16Aero::calAeroWithDamage (0xfc27) and
+            # MyPlane::runQuan (0xfc88); runQuan updates state from derivatives (0x15121-0x151ac).
+            # The contact gap says the served crash path is a height predicate.
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "parameter",
+                "notes": "the bridge passes a supplied seed to FlyCraftEnv.reset, defaulting to 0 on the first "
+                         "reset (MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2166); reset calls super().reset(seed) "
+                         "and, when seed is not None, points the task and goal sampler at that numpy Generator "
+                         "(flycraft/env.py:91-94), which the goal draws use "
+                         "(flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51).  The "
+                         "pinned source contains no replay or state-hash equality test, and the bridge's state hash "
+                         "includes an incrementing episode counter "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so no seeded determinism kind is "
+                         "claimed; a later reset(seed=None) keeps the previous Generator.",
+            },
+            # 1 x 100 ms: step_time is 1/step_frequence (f16_plane.py:143-145, NMR.json:8) and the Linux
+            # stepsim runs one integration update of that stepTime (f16model.so 0xe96e, 0x16ad0, 0x1517e-0x151ac).
+            "timestep_ms": 100.0,
+            # no sleep in flycraft/env.py:112-234; the Gymnasium family derives 0.
+            "realtime_factor": 0,
+            # the Gymnasium family declares lockstep.
+            "clock": "lockstep",
+            # FlyCraftEnv.reset rebuilds the plane and resets the task (flycraft/env.py:96-97).
+            "reset": "full",
+            # no get_state/set_state; see the snapshot gap.
+            "snapshot_restore": False,
+            "gaps": [
+                "No contacts are resolved. The pinned Python source passes stepTime into PlaneModel.init and "
+                "calls stepsim once (flycraft/planes/utils/f16Classes.py:244, :259-267) and does not calculate "
+                "aerodynamic forces or update state from derivatives. Read-only disassembly of the pinned Linux "
+                "f16model.so, which is not source text and is not a source citation, shows F16Plane::step calling "
+                "F16Aero::calAeroWithDamage at 0xfc27 and MyPlane::runQuan at 0xfc88, and runQuan updating state "
+                "from derivatives at 0x15121-0x151ac. The Python crash path is a height predicate: h below h0 "
+                "returns terminated and truncated (flycraft/terminations/crash_termination.py:30-39)",
+                "The endpoint loads the upstream C++ F16 flight model and control law and calls them. The "
+                "endpoint supplies no physical-aircraft validation record "
+                "(flycraft/planes/utils/f16Classes.py:122-126, :194-198, :244, :259-267; README.md:346)",
+                "The served crash predicate uses aircraft height. The Python crash path reads next_state.h and "
+                "returns terminated and truncated when h is below h0 "
+                "(flycraft/terminations/crash_termination.py:30-39)",
+                "The default task samples uniform goals without additive goal noise. The Python observation uses "
+                "plane state directly. The configuration supplies no explicit sensor-noise or wind/gust model "
+                "(flycraft/configs/NMR.json:17, :26; "
+                "flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-78; "
+                "flycraft/env.py:74-79)",
+                "One tick is one control call that integrates one physics step of 100 ms (1 x 100 ms): FlyCraftEnv.step "
+                "calls the plane once, PlaneModel.step calls stepsim once, and step_time is 1/step_frequence with "
+                "the default NMR step_frequence of 10 (flycraft/env.py:133, flycraft/planes/f16_plane.py:143-145, "
+                "flycraft/planes/utils/f16Classes.py:244, :259-267, flycraft/configs/NMR.json:8). The pinned Python "
+                "source shows that call and that stepTime and does not show the integrator. Read-only disassembly "
+                "of the pinned Linux f16model.so, which is not source text and is not a source citation, passes "
+                "that stepTime into MyPlane at 0xe96e and runs one integration update per stepsim at 0x16ad0 and "
+                "0x1517e-0x151ac, so timestep_ms names that physics timestep. Those physics steps are not counted "
+                "because the environment exposes no physics clock and timing_by_backend is not declared, so the "
+                "step output counts control ticks, and a multi-tick request can stop when the episode ends "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282)",
+                "reset constructs a new ControlLaw and PlaneModel and samples a new goal "
+                "(flycraft/env.py:96-97, flycraft/planes/f16_plane.py:35-38, "
+                "flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51); it is a full "
+                "reset, not a replay of the previous episode",
+                "The timeout first becomes eligible at step 399 and returns both `terminated=True` and "
+                "`truncated=True` if reached. Other configured termination rules can end and truncate an episode "
+                "earlier (flycraft/terminations/timeout_termination.py:22-26, "
+                "flycraft/terminations/termination_base.py:106-107, flycraft/configs/NMR.json:8-9, "
+                "flycraft/env.py:168-199, flycraft/terminations/crash_termination.py:30-33)",
+                "snapshot and restore are not offered: FlyCraftEnv exposes no get_state/set_state, the C++ "
+                "saveStates/loadStates functions only have ctypes signatures "
+                "(flycraft/planes/utils/f16Classes.py:229-230), and the driver configures no JSON checkpoint "
+                "profile, so the bridge declares snapshot_restore=False",
+                "no wall-clock pacing: realtime_factor 0, and only cap.world.step.v1 advances simulated time "
+                "(no sleep in flycraft/env.py:112-234; the Gymnasium family declares realtime_factor 0 and lockstep "
+                "at MHS/sdk/src/mhs/driver/families.py:2077-2078)",
+                "rendering is not part of the contract: FlyCraftEnv defines no render method "
+                "(flycraft/env.py:20-234) and the driver passes no render_mode",
+                "no seeded determinism claim: a supplied seed reseeds the numpy Generator used by the task and "
+                "goal sampler (flycraft/env.py:91-94, "
+                "flycraft/tasks/goal_samplers/goal_sampler_for_velocity_vector_control.py:46-51), but the pinned "
+                "source contains no replay or state-hash equality test, and the MHS Gymnasium bridge includes an "
+                "incrementing episode counter in every state hash "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a second reset on one endpoint changes "
+                "the hash even when the native trajectory repeats",
+            ],
+        },
     }

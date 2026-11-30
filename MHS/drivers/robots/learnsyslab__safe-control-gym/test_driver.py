@@ -1,7 +1,9 @@
 """Acceptance run of the safe-control-gym CartPole package: the gate, plus cases for this driver.
 
-The cases run on the fake backend (``fake.py``): the upstream package is not installed where the gate runs, so nothing
-here compares the fake with the PyBullet environment.  Keep ``check_driver``; add cases, never remove it.
+The cases run on the fake backend (``fake.py``): the upstream package is not installed where the fake gate runs, so
+nothing here compares the fake with the PyBullet environment.  The ``sim`` backend is the upstream registry factory
+(``driver.py``); the orchestrator's ``--backend sim`` run checks it, not this file.  Keep ``check_driver``; add cases,
+never remove it.
 """
 
 import unittest
@@ -84,7 +86,7 @@ class CartPoleCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("safe-control-gym:cartpole", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("analytic", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),

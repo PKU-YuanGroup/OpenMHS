@@ -389,6 +389,11 @@ class PlannerTests(_Case):
                 self.assertTrue(path_keys <= set(planned["paths"]), str(path))
                 continue
             self.assertEqual(set(planned["paths"]), path_keys, str(path))
+            if "graphics" in declared:
+                # Software Vulkan alone (no lfs, no assets) has its own image: trixie, a vulkan tag and
+                # XDG_RUNTIME_DIR. The graphics tests of this module cover that plan.
+                self.assertIn("slim-trixie", planned["image"]["dockerfile"], str(path))
+                continue
             self.assertIn("slim-bookworm", planned["image"]["dockerfile"])
             self.assertIn("/env/bin/python", _command(planned["gate"]["argv"]))
             self.assertNotIn("-vulkan-", planned["image"]["tag"])

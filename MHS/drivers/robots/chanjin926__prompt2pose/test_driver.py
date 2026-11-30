@@ -1,8 +1,9 @@
 """Acceptance run of the ArrayCan package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): ManiSkill and SAPIEN are
-not installed where the gate runs, so nothing here compares the fake with the upstream environment.  The fake's
-observation has no space of its own, so the bridge wraps each leaf: a list is ``{"values": [...]}``.
+Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): the fake is the package's
+kinematic task model, so nothing here compares it with the upstream environment.  The sim backend is the real
+SAPIEN/ArrayCan-v1 environment and is exercised by the orchestrator's ``--backend sim`` gate, not by these cases.
+The fake's observation has no space of its own, so the bridge wraps each leaf: a list is ``{"values": [...]}``.
 """
 
 import math

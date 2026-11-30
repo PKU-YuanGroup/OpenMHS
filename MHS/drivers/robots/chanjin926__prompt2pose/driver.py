@@ -5,42 +5,144 @@ the environment's spaces.  ``cap.world.step.v1`` takes ``{ticks, action}``, ``ca
 ``{seed, options}`` and ``cap.world.seed.v1`` ``{seed}``.  The environment is simulated (R0): it has no hardware
 backend, no e-stop path to a machine and no operator-required limit.
 
-The upstream repository is not a standalone package: its files are meant to be copied into ManiSkill
-(README.md:40-70) and it needs ManiSkill 3.x and SAPIEN 3.x (README.md:7-8).  Those are not installed where the
-gate runs, and package code never imports the clone.  The ``fake`` backend is therefore the package's own task-level
-Python model of ``ArrayCanEnv`` (fake.py): it models the five cans, the placement region, the success predicate and
-the reaching reward, but not the Panda arm, contacts or physics.  The upstream environment inherits ``reset``,
-``step``, ``action_space`` and ``observation_space`` from ManiSkill's ``BaseEnv``, which is external to the clone;
-the fake does not invent those spaces, so the step action is an open object and the driver's fidelity ``gaps`` and
-RESULT.json record that the full action and observation arrays are not covered.  A backend name that ``backends``
-does not list (``sim``) would be served by ``gymnasium.make("ArrayCan-v1")`` only after the upstream files are
-copied into ManiSkill; that path needs ManiSkill and was not run here.
+The upstream repository is an overlay: README.md:40-49 says to copy its files into ManiSkill, and README.md:7-9
+names SAPIEN 3.x, ManiSkill 3.x and mplib 0.2.x.  The ``fake`` backend is this package's task-level Python model of
+``ArrayCanEnv`` (fake.py).  It models the five cans, the placement region, the success predicate and the reaching
+reward.  It leaves out the Panda arm, contacts and physics.  The upstream environment inherits ``reset``, ``step``,
+``action_space`` and ``observation_space`` from ManiSkill's ``BaseEnv``, which is external to the clone; the fake
+does not invent those spaces, so the step action is an open object and the driver's fidelity ``gaps`` and
+RESULT.json record that the full action and observation arrays are not covered.
 
-The ``fidelity`` attribute is the contract of the model as deployed (spec 05-fidelity FID-002): the fake is a
-kinematic task model with no dynamics (F0), a zero simulated timestep because the clone does not state ManiSkill's
-control period, and explicit gaps.  Every fact cites a line of the clone at the pinned commit
-(615098ccc37f2af4e7e1a1ed2d705c5fef279c23).  This package is model-authored and unreviewed: it is checked on the
-fake backend only.
+The ``sim`` backend is ``make_sim_env``.  It executes the pinned ``envs/array_can.py`` (the decorator at
+envs/array_can.py:21 registers ``ArrayCan-v1``) and returns ``gymnasium.make("ArrayCan-v1")`` wrapped by ManiSkill's
+``CPUGymWrapper``, which turns that one environment's batched tensors into numpy values of the same numbers.  The
+environment is the registered task with its default robot ``panda_wristcam`` (envs/array_can.py:27): ``obs_mode`` is
+``state`` (the branch at envs/array_can.py:142), the CPU physics backend is ``physx_cpu``, and rendering is
+``none`` so no viewer or sensor frame is produced.  SAPIEN still parses the default robot's URDF visual materials
+when the render backend is ``none``; the run therefore asks for Mesa's software Vulkan driver (lavapipe) through
+work/sim-fix/.../graphics.txt instead of switching to another supported robot.
+
+``envs/array_can.py:64`` loads ``../../../assets/models/coke/coke.obj`` relative to its own file.  When the pinned
+tree is on ``/src`` (``source-path.txt``), that walk is exactly ``/assets/models/coke``, so ``assets.json`` mounts
+the upstream's own unchanged ``coke.obj``, ``coke.mtl`` and ``coca_cola.jpg`` there; no model content is edited.
+
+The bridge's first reset uses the driver's ``seed``.  With its default 0 the upstream placement already satisfies
+the task's ``is_equally_spaced`` predicate (envs/array_can.py:111-114), so the first ``step`` returns
+``terminated=True`` (envs/array_can.py:128-131) and the conformance probe cannot advance.  ``seed = 3`` selects an
+initial episode whose placement is not successful; no task code, physics, reward, observation or predicate changes.
+
+The ``fidelity`` attribute is the contract of the model as deployed on the fake backend (spec 05-fidelity FID-002):
+a kinematic task model with no dynamics (F0), a zero simulated timestep because the clone does not state
+ManiSkill's control period, and explicit gaps.  ``fidelity_by_backend["sim"]`` is the real SAPIEN/PhysX CPU
+simulator's contract (F1).  Every fact cites a line of the clone at the pinned commit
+(615098ccc37f2af4e7e1a1ed2d705c5fef279c23).  This package is model-authored and unreviewed.
 """
+
+import importlib.util
+import os
+from pathlib import Path
 
 from mhs.driver import Fact, GymnasiumDriver
 
 ENV = "envs/array_can.py"
+_CLONE = Path("robots/chanjin926/prompt2pose")
+#: Not a package name of the clone or of ManiSkill.  ``envs/__init__.py:1-22`` imports sibling tasks the archive
+#: does not contain, so the registered file is executed by path under this name and is not inserted into sys.modules.
+_MODULE_NAME = "prompt2pose_array_can"
+
+
+def _clone_root() -> Path:
+    """The pinned tree that holds ``envs/array_can.py`` and ``models/coke/coke.obj``."""
+    roots: list[Path] = [Path("/src"), Path.cwd()]
+    for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+        if entry:
+            roots.append(Path(entry))
+    here = Path(__file__).resolve()
+    roots.extend(parent / _CLONE for parent in here.parents)
+    seen: set[str] = set()
+    for root in roots:
+        key = os.path.normcase(str(root))
+        if key in seen:
+            continue
+        seen.add(key)
+        script = root / "envs" / "array_can.py"
+        mesh = root / "models" / "coke" / "coke.obj"
+        try:
+            if script.is_file() and mesh.is_file():
+                return root
+        except OSError:
+            continue
+    raise FileNotFoundError(
+        "envs/array_can.py and models/coke/coke.obj are not under /src, PYTHONPATH, or "
+        f"{_CLONE.as_posix()}")
+
+
+def _load_array_can():
+    """Execute the pinned ``envs/array_can.py``.  Its decorator registers ``ArrayCan-v1`` (envs/array_can.py:21)."""
+    root = _clone_root()
+    script = root / "envs" / "array_can.py"
+    spec = importlib.util.spec_from_file_location(_MODULE_NAME, script)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load the pinned {script}")
+    module = importlib.util.module_from_spec(spec)
+    # The module object is the pinned file.  It is not inserted into the import table and it is not an alias of
+    # ``envs`` or ``mani_skill``.  ``envs/array_can.py`` does not import itself, so execution does not need an entry.
+    spec.loader.exec_module(module)
+    loaded = getattr(module, "__file__", None)
+    if loaded is None or Path(loaded).resolve() != script.resolve():
+        raise ImportError(f"loaded {loaded}, not the pinned {script}")
+    return module
+
+
+def make_sim_env(**options):
+    """Build the real ``ArrayCan-v1`` the registration at ``envs/array_can.py:21`` creates.
+
+    ``ArrayCanEnv`` keeps its constructor default ``robot_uids="panda_wristcam"`` (envs/array_can.py:27); the robot
+    is one of the task's supported robots (envs/array_can.py:23) and the default the registration builds.
+    ``obs_mode="state"`` is the branch at envs/array_can.py:142, ``render_backend="none"`` disables the scene
+    RenderSystem, and ``render_mode=None`` leaves the ``--vis`` viewer (README.md:108) unopened.  The default
+    robot's URDF visual materials are still parsed and need a Vulkan device, which the run supplies as Mesa
+    lavapipe (``graphics.txt``).  ``CPUGymWrapper`` then converts the one-environment batched step result to numpy
+    of the same values; its defaults ``record_metrics=False`` and ``ignore_terminations=False`` add no metrics and
+    leave terminations unchanged.
+    """
+    _load_array_can()
+    import gymnasium as gym
+    from mani_skill.utils.wrappers.gymnasium import CPUGymWrapper
+
+    kwargs = {
+        "num_envs": 1,
+        "obs_mode": "state",
+        "sim_backend": "physx_cpu",
+        "render_backend": "none",
+        "render_mode": None,
+        "disable_env_checker": True,
+    }
+    kwargs.update(options)
+    return CPUGymWrapper(gym.make("ArrayCan-v1", **kwargs))
 
 
 class ArrayCan(GymnasiumDriver):
     device_id = "array-can"
     env_id = "ArrayCan-v1"
     native = "envs.array_can:ArrayCanEnv"
-    backends = {"fake": ".fake:FakeArrayCanEnv"}
+    #: ``sim`` is a callable, so the locked string backends stay ``{"fake": ".fake:FakeArrayCanEnv"}``.
+    backends = {"fake": ".fake:FakeArrayCanEnv", "sim": make_sim_env}
     display_name = "ManiSkill ArrayCan-v1 (can arraying)"
     vendor, model = "chanjin926", "ArrayCan-v1"
     tags = ["arraycan", "maniskill", "sapien", "tabletop", "reinforcement-learning", "simulation", "gymnasium"]
+    #: The bridge's first reset uses this seed.  With its default 0 the five cans land in a placement that already
+    #: satisfies the task's is_equally_spaced predicate (envs/array_can.py:111-114), so the first step returns
+    #: terminated=True (envs/array_can.py:128-131) and the conformance probe cannot advance.  Seed 3 is a placement
+    #: that is not successful; no task code, physics, reward, observation or predicate changes.
+    seed = 3
     facts = [
         Fact("ArrayCan-v1 is registered with max_episode_steps=50", source="upstream_code", ref=f"{ENV}:21"),
         Fact("The default robot is panda_wristcam, the initial joint-position noise is 0.02, and the task holds 5 "
              "cans", source="upstream_code", ref=f"{ENV}:27-30"),
         Fact("The supported robots are panda_wristcam, panda and fetch", source="upstream_code", ref=f"{ENV}:23"),
+        Fact("The can model is loaded from ../../../assets/models/coke/coke.obj relative to envs/array_can.py",
+             source="upstream_code", ref=f"{ENV}:64"),
         Fact("The can model is scaled by 0.03 with radius 1 m and height 3.5 m", source="upstream_code",
              ref=f"{ENV}:52-54"),
         Fact("Each can has mass 0.5", source="upstream_code", ref=f"{ENV}:59"),
@@ -62,8 +164,9 @@ class ArrayCan(GymnasiumDriver):
     ]
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
-    #: The contract of the model as deployed (spec 05-fidelity section 2).  The fake is kinematic, so F0; the
-    #: timestep is 0 because the clone does not state ManiSkill's control period, and the gaps say what is absent.
+    #: The contract of the model as deployed on the fake backend (spec 05-fidelity section 2).  The fake is
+    #: kinematic, so F0; the timestep is 0 because the clone does not state ManiSkill's control period, and the
+    #: gaps say what is absent.
     fidelity = {
         "engine": "ManiSkill:SAPIEN/ArrayCan-v1",
         "fidelity_level": "F0",
@@ -91,7 +194,59 @@ class ArrayCan(GymnasiumDriver):
             "ManiSkill's UniformPlacementSampler and torch's RNG, so one seed gives different coordinates",
             "timestep_ms is 0 because the clone does not state ManiSkill's control timestep; ticks count fake "
             "transitions, not simulated seconds",
-            "no rendering and no snapshots; the fake was never compared with the upstream environment because "
-            "ManiSkill and SAPIEN were not installed where the gate ran",
+            "no rendering and no snapshots; the fake was never compared with the upstream environment",
         ],
+    }
+    #: The real simulator's contract (spec 05-fidelity FID-002), selected for ``--backend sim``; the class-level
+    #: ``fidelity`` above stays the fake's F0 contract.  The sim factory builds the registered task with its default
+    #: ``panda_wristcam`` robot, CPU PhysX physics and no rendering.  ``timestep_ms`` names the 50 ms control period
+    #: of five 10 ms PhysX steps.  Both numbers are in the sim gaps.  Physics-tick accounting stays off:
+    #: ``elapsed_steps`` is a control-call counter and PhysX exposes the timestep with no substep clock.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "sapien:PhysX CPU (physx_cpu) in ManiSkill 3.0.1, ArrayCan-v1",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "parameter",
+                "notes": "cap.world.reset.v1(seed) calls ManiSkill's BaseEnv.reset(seed), which sets the main and "
+                         "episode RNG and seeds torch before _initialize_episode (ManiSkill 3.0.1 "
+                         "mani_skill/envs/sapien_env.py:911-922, :950-953); envs/array_can.py:85-100 draws the "
+                         "can xy positions and orientations from that seeded torch RNG. cap.world.seed.v1 stores "
+                         "the seed and the next reset applies it (MHS/sdk/src/mhs/bridge/gymnasium.py:1791-1800, "
+                         ":2156-2179). No determinism kind is claimed: the bridge hash includes the episode count "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2225-2228), and the source does not "
+                         "establish bit-identical PhysX CPU replay across thread schedules.",
+            },
+            "timestep_ms": 50.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "the observation is state only: obs_mode='state' adds the TCP and can poses but no camera images, "
+                "depth or point cloud (envs/array_can.py:140-150); render_backend='none' disables the scene "
+                "RenderSystem, and cap.world.render.v1 is not bound",
+                "A tick is one env.step control call that integrates five PhysX steps of 10 ms, a 50 ms control "
+                "period, and timestep_ms names that control period (mani_skill/utils/structs/types.py:84-87; "
+                "mani_skill/envs/sapien_env.py:279-283, :474-477, :1123-1128, :1227). The steps inside a tick are "
+                "not counted and the step output counts control ticks, because elapsed_steps is a control-call "
+                "counter that increments once per env.step (mani_skill/envs/sapien_env.py:489-491, :1049) while "
+                "SAPIEN 3.0.3 PhysxCpuSystem and PhysxSystem expose the physics timestep and no independently "
+                "readable substep clock (sapien/pysapien/physx.pyi:576-591, :1170-1200).",
+                "The reset seed controls the task's placement draws (envs/array_can.py:85-100; ManiSkill 3.0.1 "
+                "mani_skill/envs/sapien_env.py:950-953). The fresh-endpoint trajectory matched. The bridge hash "
+                "includes episode count (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2225-2228), and "
+                "cross-schedule PhysX replay remains unverified.",
+                "F1, not F3: contact and actuator fidelity are not validated: each can uses a convex collision "
+                "mesh (envs/array_can.py:69) with mass and inertia set by the task (envs/array_can.py:59-70), the "
+                "task sets no friction, restitution or contact-solver parameters, and the Panda is ManiSkill's "
+                "default panda_wristcam agent (envs/array_can.py:27) with its default controller; none of these "
+                "was compared with a physical Panda or can, so the model was not validated against a physical "
+                "robot or a physical can-arraying task",
+                "no protocol snapshot or restore: snapshot_restore is false because this driver declares no "
+                "checkpoint_by_backend profile for the sim backend",
+                "no wall-clock pacing: realtime_factor 0 and clock lockstep; only commands advance simulated time",
+            ],
+        },
     }
