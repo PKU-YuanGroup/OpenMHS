@@ -53,7 +53,9 @@ later resets on one endpoint increment the episode count, so that match is not a
 physics steps (`humanoid_bench/tasks.py:10`, `:60-62`, `humanoid_bench/env.py:150-153`). There is no
 `timing_by_backend` entry for sim. The stock Gymnasium family publishes no operating notes for an untimed
 backend. The sim gaps name both numbers, say that the physics steps inside a call are not counted, and say
-that the period is nominal because the locked engine can reset its own clock during a control call. The fake
+that the period is nominal because the locked engine can reset its own clock during a control call. They also
+say a multi-tick request can end when its budget is exhausted, when the task terminates on low root height, or
+when the 1,000-step wrapper truncates, and the bridge stops on either episode flag. The fake
 backend keeps its 20 ms environment-step contract. `realtime_factor` 0, clock `lockstep`, reset `full`, no
 snapshot and restore; its gaps name the ideal position actuators with configured gains, the unset contact
 parameters, the absent sensor-noise model, the unvalidated model, the task reward and termination with
@@ -63,18 +65,20 @@ registered task, rendering, snapshots and the lack of pacing.
 On 2026-10-29 the original gate was fake-only. The first simulator run was recorded on 2026-11-28. On
 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim fidelity values (10 kept, 5 corrected, 1 citation
 moved, 1 turned into a gap) and grok-4.7 applied the independent review's corrections, including
-`timing_by_backend["sim"]` with `native_autoreset` false. The present `sim.lock.json` is the record of the
-simulator run made after those corrections. The fresh-endpoint comparison named in the determinism notes is
-the older comparison, from before the timing change. The confirmation review of 2026-11-29 held this
-package. The earlier review identified the unsupported `native_autoreset=False` declaration: the locked
-engine can reset its own clock during a control call, so that flag does not establish physics-tick
-accounting. The question of `timestep_ms` when a tick is a control call is filed as OpenMHS issue 30 and is
-not decided. The package declares what recorded packages on main declare (F1, with the existing gap that
-the position actuators are ideal servos and the scene leaves contact friction, solref and solimp at
-MuJoCo's defaults; the 20 ms control period, with the 2 ms physics step and the ten steps named in the sim
-gaps), which leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. The model
-grok-4.7 applied the second round on 2026-11-29 by removing `timing_by_backend["sim"]`. The model grok-4.7
-applied this third round on 2026-11-29 by removing the `_fill_model` override.
+`timing_by_backend["sim"]` with `native_autoreset` false. The fresh-endpoint comparison named in the
+determinism notes is the older comparison, from before the timing change. The confirmation review of
+2026-11-29 held this package. The earlier review identified the unsupported `native_autoreset=False`
+declaration: the locked engine can reset its own clock during a control call, so that flag does not
+establish physics-tick accounting. The question of `timestep_ms` when a tick is a control call is filed as
+OpenMHS issue 30 and is not decided. The package declares what recorded packages on main declare (F1, with
+the existing gap that the position actuators are ideal servos and the scene leaves contact friction, solref
+and solimp at MuJoCo's defaults; the 20 ms control period, with the 2 ms physics step and the ten steps
+named in the sim gaps), which leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet.
+The model grok-4.7 applied the second round on 2026-11-29 by removing `timing_by_backend["sim"]`. The
+present `sim.lock.json` is the record of the successful simulator rerun of 2026-11-29 at 18:56 PST, made
+after that removal. The model grok-4.7 applied this third round on 2026-11-29 by correcting the served
+timing gap so a multi-tick request can end when its budget is exhausted, when the task terminates on low
+root height, or when the 1,000-step wrapper truncates.
 
 Configuration: `env_module = "humanoid_bench"` imports the module that runs the registration loop
 (`humanoid_bench/__init__.py:1-21`) before `gymnasium.make("h1-stand-v0")`; `env_kwargs = {"render_mode": None}`

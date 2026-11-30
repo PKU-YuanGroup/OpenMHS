@@ -55,16 +55,21 @@ operator seed selects a trajectory.
 (`myofullbody.py:17-22` and `:54-58`, model path `:449-453`) and calls its own `reset()` once. The reset is required
 before the first step because the constructor leaves `_additional_carry` unset: `Mujoco.reset` installs it
 (`mujoco_base.py:212`) and `Mujoco.step` replaces and reads it (`:244-245`). The returned object is the upstream
-environment unchanged. The present `sim.lock.json` (checked_at 2026-11-29) is the record of the simulator run made
-after the corrections; the saved joint report records completed reset and step checks.
+environment unchanged. The first recorded simulator run was on 2026-11-28 PST; the saved joint report from that
+evening records completed reset and step checks. The present `sim.lock.json` (checked_at 2026-11-29) is the record
+of the simulator run made after the corrections.
 
 The sim contract is published through `fidelity_by_backend["sim"]` and `fidelity_for`: engine `mujoco`, level F1,
 `timestep_ms` 10, the nominal control period (5 physics steps of 0.002 s; `myofullbody.py:56-57`,
 `mujoco_base.py:253-260`, `:1315-1333`). The direct driver counts returned control calls and does not measure net
-physics time: each requested tick calls the complete native step once, the physics steps inside the call are not
-counted, and the pinned clone does not show the engine clock. The period is nominal because the locked MuJoCo
-3.4.0 engine can reset its own clock during a numerical failure, so a completed call can advance less than
-10 ms, and a multi-tick request ends on success or earlier at the episode step limit (`mujoco_base.py:397`).
+physics time: one native call per tick advanced, up to the requested count or the episode horizon. The physics
+steps inside the call are not counted, and the pinned clone does not show the engine clock. The factory builds
+`MyoFullBody()` with the default non-absorbing handler (`terminal_state_type` defaults to `NoTerminalStateHandler`
+at `mujoco_base.py:93`, and `is_absorbing` returns false at
+`loco_mujoco/core/terminal_state_handler/no_terminal.py:73`); `done` is absorbing or the horizon
+(`mujoco_base.py:397`) and the driver breaks on those episode flags. The period is nominal because the locked
+MuJoCo 3.4.0 engine can reset its own clock during a numerical failure, so a completed call can advance less than
+10 ms.
 The sim device profile's `operating_notes` and the step capability notes name the 2 ms physics timestep and the
 nominal 10 ms control period. The stock Gymnasium family publishes no operating notes for an untimed backend; this
 package is a direct Driver and publishes those sim notes from its own model. `realtime_factor` 0, clock
@@ -80,17 +85,19 @@ a tick is one control call of five 2 ms physics steps with no measured physics-t
 support and the lack of validation against hardware or a reference trajectory.
 
 On 2026-11-17 the original gate was fake-only (authored_by deepseek-v4.1-flash:1017, run retriage-drivers-1-026);
-no sim backend ran. On 2026-11-17 gpt-6.1-sol reviewed the package and no live backend was loaded. On 2026-11-29
-deepseek-v4.1-flash:1017 re-verified the sim values: 8 of 10 were kept and 2 were corrected (timestep_ms 10.0 to
-2.0), and 2 of 5 gaps were kept and 3 were corrected, with none turned into a gap. The first simulator run on
-2026-11-29 executed `_build_sim_env`. An independent review that day found 2 values unsupported, and grok-4.7
-applied that first correction round. The confirmation review of 2026-11-29 held the package until the direct
-driver had verified physics-tick receipts and published the control period in the profile and the step binding.
-The question that applies is `timestep_ms` when a tick is a control call, filed as OpenMHS issue 30 and not
-decided. The package declares what recorded packages on main declare (F1 with the stated gap; the nominal 10 ms
-control period, with the 2 ms physics timestep and 5 steps per call named in the notes), which leaves FID-015's
-sentence "timestep_ms MUST name the physics timestep" unmet. grok-4.7 applied this second round. The confirmation
-review after that round did not object to the fidelity level or the tick interval. The present `sim.lock.json` is
+no sim backend ran. On 2026-11-17 gpt-6.1-sol reviewed the package and no live backend was loaded. The first
+recorded simulator run was on 2026-11-28 PST and executed `_build_sim_env`; the saved joint report records
+completed reset and step checks. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim values: 8 of 10 were
+kept and 2 were corrected (timestep_ms 10.0 to 2.0), and 2 of 5 gaps were kept and 3 were corrected, with none
+turned into a gap. An independent review on 2026-11-29 found 2 values unsupported, and grok-4.7 applied that
+first correction round. The confirmation review of 2026-11-29 held the package until the direct driver had verified physics-tick
+receipts and published the control period in the profile and the step binding. The question that applies is
+`timestep_ms` when a tick is a control call, filed as OpenMHS issue 30 and not decided. The package declares what
+recorded packages on main declare (F1 with the stated gap; the nominal 10 ms control period, with the 2 ms physics
+timestep and 5 steps per call named in the notes), which leaves FID-015's sentence "timestep_ms MUST name the
+physics timestep" unmet. grok-4.7 applied this second round. The confirmation review after that round did not
+object to the fidelity level or the tick interval; the defects it left are the date of the first simulator run
+and step wording that said a request ends on success and runs each requested tick. The present `sim.lock.json` is
 the record of the simulator run made after the corrections. grok-4.7 applied this third round on 2026-11-29.
 
 ## Safety

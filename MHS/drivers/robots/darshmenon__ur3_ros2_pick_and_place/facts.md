@@ -216,16 +216,14 @@ the constructor disables it. The pre-disable saved step at
 grok-4.7 applied the second round on 2026-11-29 and disabled that numerical
 autoreset in `make_sim_env`. The post-fix saved step at
 `the orchestration workspace's `runs/s8b-20261129/joint/joint-work/robots__darshmenon__ur3_ros2_pick_and_place/drive/evidence.jsonl:3` (not part of this tree)`
-(ended 2026-11-30T01:33:46.399Z) reports five verified physics ticks and 10 ms.
+(ended 2026-11-30T02:58:18.885Z) reports five verified physics ticks and 10 ms.
 The present `sim.lock.json` is the record of the simulator run made after those
 corrections, and it is a separate record from that pre-disable receipt. Neither
 the level of a model without contact resolution nor `timestep_ms` when a tick
-is a control call applies: the model resolves contacts, so the sim level stays
-F1 with the contact and actuator gap, and `physics_ticks_v1` stays, so
-`timestep_ms` remains the 2 ms physics timestep (five steps, a 10 ms control
-period, both numbers in the timing notes) and FID-015's sentence that
-`timestep_ms` must name the physics timestep stays met. The question is filed
-as OpenMHS issue 30 and is not decided. A model (grok-4.7) applied this third
-round on 2026-11-29: the failure-path probe runs in its own process, and the
-net-clock caveat cites the bridge clock sampling at
-`MHS/sdk/src/mhs/bridge/gymnasium.py:3375-3411`.
+is a control call applies, because the cited post-fix receipt now ended
+2026-11-30T02:58:18.885Z and still verifies five 2 ms physics ticks in one
+10 ms control call. The question is filed as OpenMHS issue 30 and is not
+decided. A model (grok-4.7) applied this third round on 2026-11-29: the
+post-fix receipt timestamp is 2026-11-30T02:58:18.885Z, the failure-path probe
+runs in its own process, and the net-clock caveat cites the bridge clock
+sampling at `MHS/sdk/src/mhs/bridge/gymnasium.py:3375-3411`.

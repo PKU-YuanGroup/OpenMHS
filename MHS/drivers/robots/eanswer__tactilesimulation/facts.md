@@ -104,18 +104,22 @@ every-step force draw, the unexercised viewer, the absence of wall-clock pacing,
 geometry with no validation record against a physical device (`envs/assets/pusher/pusher.xml:1,26-30,60-62`).
 
 On 2026-11-06 the opening note recorded the original fake-only gate: the sim backend had not been run. The first
-simulator run was on 2026-11-29. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified all 20 original sim fidelity
+recorded simulator run was on November 28 PST: the joint report at 21:08 PST already shows a passing gate and
+completed reset and step checks. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified all 20 original sim fidelity
 values and gaps (16 kept, 3 corrected, 1 unsupported claim turned into a gap), and grok-4.7 applied the independent
 review's corrections after it found 7 values unsupported. The confirmation review of 2026-11-29 held this package
 for an open question of the specification: `timestep_ms` when a tick is a control call. The question is filed as
 OpenMHS issue 30 and is not decided. The package declares what recorded packages on main declare, F1 with the
 stated contact and actuator gap, and the 25 ms control period with the 5 ms physics step and five steps per call
 named in the sim fidelity gaps, which leaves FID-015's sentence "timestep_ms MUST name the physics timestep"
-unmet. grok-4.7 applied this second round. A later confirmation review on 2026-11-29 did not object to the
-fidelity level or the tick interval. It held the package because `driver.py` overrode `_fill_model` to publish
-profile and step notes, contrary to `MHS/spec/driver-profile.md:56`. grok-4.7 applied this third round on
-2026-11-29 by deleting that override and leaving the same timing in the sim fidelity gaps. The present
-`sim.lock.json` is the record of the simulator run made after the corrections.
+unmet. grok-4.7 applied this second round. A confirmation review on 2026-11-29 held the package because
+`driver.py` overrode `_fill_model` to publish profile and step notes, contrary to `MHS/spec/driver-profile.md:56`;
+grok-4.7 deleted that override and left the same timing in the sim fidelity gaps. A later confirmation review on
+2026-11-29 did not object to the fidelity level or the tick interval. It held the package because both files dated
+the first recorded simulator run 2026-11-29, while the joint report at 21:08 PST on November 28 already shows a
+passing gate and completed reset and step checks. The present `sim.lock.json` is the record of the simulator run
+made after the corrections. grok-4.7 applied this third round on 2026-11-29 by dating that first recorded
+simulator run November 28 PST.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend is

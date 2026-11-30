@@ -115,9 +115,11 @@ model without contact resolution, and `timestep_ms` when a tick is a control cal
 contacts are resolved; the 20 ms control period, with the control call and the Euler cap in the fidelity gaps), which
 leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. A model (grok-4.7) applied this second
 round. The present `sim.lock.json` is the record of the simulator rerun made on 2026-11-29 after those corrections.
-A later confirmation review on 2026-11-29 did not object to the fidelity level or to the tick interval; it held the
-package for defects of the package itself (the family method override, the omitted early abort of a control call,
-and the run-history date). A model (grok-4.7) applied this third round.
+A later confirmation review on 2026-11-29 did not object to the fidelity level or to the tick interval. It held the
+package for a defect of the package itself: `_SIM_STEP_NOTE` was unused after the family override was removed, and
+it duplicated the served sim gap without the early-abort qualification at `generic.py:808` (a failed
+`simulator.step` stops the simulation and raises). A model (grok-4.7) applied this third round on 2026-11-29 by
+deleting `_SIM_STEP_NOTE`.
 
 Sim install: `env_module = "gym_jiminy.envs"` is the module whose import runs the registration (`__init__.py:1-12`,
 `:31-38`); the real distributions are the published 1.8.13 wheels (README.md:78-85, `CMakeLists.txt:5`,

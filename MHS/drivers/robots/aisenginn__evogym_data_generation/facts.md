@@ -77,10 +77,12 @@ then advances less than the nominal period, and the period is nominal because th
 and can reset it to an earlier snapshot, including 0 on reset (`Sim.cpp:105-114`, `Sim.cpp:126-129`,
 `Sim.cpp:135-136`, `Environment.cpp:186-201`, `PythonBindings.cpp:35-38`, `base.py:150-157`,
 `evogym/sim.py:245-249`). A multi-tick request can end on success, when the requested calls complete or the goal
-is met, or when WalkingFlat terminates for instability; the registration sets max_episode_steps=500 and
-WalkingFlat.step itself always returns truncated=False, so the pinned step does not apply that limit
-(`walk.py:62-72`, `evogym/envs/__init__.py:19`). The stock
-Gymnasium family publishes no operating notes for an untimed backend. Reset is `partial`:
+is met, when WalkingFlat terminates for instability, or at the step limit. The served endpoint can truncate
+on the 500th control call, because WalkingFlat.step returns truncated=False internally (`walk.py:72`) and the
+SDK gym.make path applies the registered Gymnasium TimeLimit, which sets truncated=True at 500 in its in-memory
+elapsed-step check. The pinned registration sets max_episode_steps=500 (`evogym/envs/__init__.py:16-19`) and the
+pinned step does not apply that limit; the TimeLimit wrapper is not in the pinned tree. The stock Gymnasium
+family publishes no operating notes for an untimed backend. Reset is `partial`:
 it rewinds point positions, velocities and simulator time to snapshot zero, and actuator equilibrium state is
 outside the snapshot (`evogym/sim.py:245-249`, `Sim.cpp:126-129`, `Environment.cpp:239-260`,
 `PhysicsEngine.cpp:99-115`). No exposed snapshot/restore. With `render_mode=None`, the served reset and step path
@@ -89,9 +91,10 @@ solver's spring, collision and actuator parameters; actuation changes spring equ
 validation is absent (`Environment.cpp:186-196,225-236`, `PhysicsEngine.cpp:74-95,99-115`).
 
 On 2026-11-17 the original gate was fake-only. It was authored by deepseek-v4.1-flash:1017 (run
-retriage-drivers-1-037) and reviewed as a model by gpt-6.1-sol; no simulator was run. On 2026-11-29T09:01:34-0800
+retriage-drivers-1-037) and reviewed as a model by gpt-6.1-sol; no simulator was run. On 2026-11-28T20:26:08-0800
 the first simulator run, a joint Walker-v0 hello, drive and MCP for mhs://localhost/evogym_walker_v0, completed.
-That earlier record predates the fidelity corrections. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim
+On 2026-11-29T09:01:34-0800 a rerun of that joint report completed for the same endpoint. Those earlier records
+predate the fidelity corrections. On 2026-11-29 deepseek-v4.1-flash:1017 re-verified the sim
 fidelity values: that pass kept 13, corrected 4 (timestep_ms 3.0 to the 0.1 ms physics step with the 3 ms control
 period in the timing gap, determinism.kind exact to none, and the matching determinism note), and turned 0 into
 gaps. An independent review the same day found 7 values unsupported, and a model (grok-4.7) applied that first
@@ -104,10 +107,14 @@ resolving collisions. The package declares what recorded packages on main declar
 nominal 3 ms control period, with the 0.1 ms physics step and the 30 updates named in the gaps. That leaves
 FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. A model (grok-4.7) applied this second
 round. The present `sim.lock.json` is the record of the simulator run made after those corrections (checked_at
-2026-11-29). It is not the earlier joint run and it is not pre-correction evidence. A later confirmation review
+2026-11-29). It is not either joint report and it is not pre-correction evidence. A later confirmation review
 did not object to the fidelity level or the tick interval. It found the family subclass's `_fill_model` override
-and the history that called that lock pre-correction and blurred Q1 with the collision-resolving bodies. A model
-(grok-4.7) applied this third round.
+and the history that called that lock pre-correction and blurred Q1 with the collision-resolving bodies; the
+override is removed, the timing stays in the sim gaps, and the stock family publishes no operating notes for an
+untimed backend. The remaining defects were the served timing gap, which stopped at the pinned step's
+truncated=False, and the history that called the 2026-11-29T09:01:34-0800 joint run the first simulator run.
+A model (grok-4.7) applied this third round: the sim gaps state that the served endpoint can truncate on the
+500th control call, and that joint run is labeled a rerun of the report that starts 2026-11-28T20:26:08-0800.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch; no native stop exists. After it, no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend is

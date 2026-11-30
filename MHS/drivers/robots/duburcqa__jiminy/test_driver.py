@@ -155,9 +155,8 @@ class CartPoleCases(unittest.TestCase):
         self.assertTrue(any("one control call of 20 ms" in gap and "not counted" in gap for gap in sim["gaps"]))
         self.assertTrue(any("fixed physics step and repeat count are not established" in gap for gap in sim["gaps"]))
         self.assertFalse(any("withheld" in gap.lower() for gap in sim["gaps"]))
-        note = module._SIM_STEP_NOTE
-        self.assertIn("Control period 20 ms", note)
-        self.assertIn("Euler cap 20 ms", note)
+        self.assertTrue(any("abort before that period" in gap for gap in sim["gaps"]))
+        self.assertFalse(hasattr(module, "_SIM_STEP_NOTE"))
         self.assertGreaterEqual(len(sim["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:

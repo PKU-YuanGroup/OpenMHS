@@ -51,18 +51,6 @@ SIMULATOR = "python/jiminy_py/src/jiminy_py/simulator.py"
 ENGINE_CC = "core/src/engine/engine.cc"
 ROBOT_CC = "core/src/robot/robot.cc"
 SENSOR_H = "core/include/jiminy/core/hardware/abstract_sensor.h"
-#: Control-period and Euler-cap wording.  It is not published: the stock Gymnasium family publishes no
-#: operating notes for an untimed backend, and there is no timing_by_backend entry.  The sim fidelity gaps
-#: carry the period, the Euler cap and the early-abort qualification.  The fake backend does not use this text.
-_SIM_STEP_NOTE = (
-    "Control period 20 ms (STEP_DT 0.02 s, one simulator.step call; "
-    "python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:20-23, "
-    "python/gym_jiminy/common/gym_jiminy/common/envs/generic.py:810). "
-    "Euler cap 20 ms (dtMax = CONTROL_DT; "
-    "python/gym_jiminy/envs/gym_jiminy/envs/cartpole.py:139-147). "
-    "timestep_ms is the 20 ms control period. The step output counts control ticks; "
-    "the physics steps inside a tick are not counted."
-)
 
 
 class JiminyCartPole(GymnasiumDriver):

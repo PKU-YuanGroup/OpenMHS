@@ -212,13 +212,15 @@ class HomestriUR5e(GymnasiumDriver):
                 "src/engine/engine_io.c:161 sets disableflags to 0) and mj_step calls mj_checkPos, mj_checkVel "
                 "and mj_checkAcc, which call mj_resetData and set data.time to 0 on a bad position, velocity or "
                 "acceleration (src/engine/engine_forward.c:52-98, :1069-1076; src/engine/engine_io.c:1900), so "
-                "the period is nominal because the engine can reset its own clock and a call can end early, "
-                "advancing less than that 80 ms. A multi-tick request ends on success when the requested "
-                "control calls finish; "
-                "registration sets no episode step limit and step always returns terminated=False and "
-                "truncated=False (homestri_ur5e_rl/__init__.py:1-6; base_robot_env.py:301-303), and the untimed "
-                "bridge stops further ticks only once an episode has already ended "
-                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3277)",
+                "the period is nominal because the engine can reset its own clock. The control call does not "
+                "end early: base_robot_env.py:275-296 runs all frame_skip 40 iterations and each do_simulation "
+                "requests n_frames=1, mujoco_env.py:402-405 passes that n_frames to mj_step as nstep, and "
+                "MuJoCo 3.2.7's Python binding loops through every nstep even if numerical autoreset rewinds "
+                "data.time (python/mujoco/functions.cc:88-90). base_robot_env.py:301-303 returns both "
+                "episode-end flags false. A multi-tick request ends on success when the requested control "
+                "calls finish; registration sets no episode step limit "
+                "(homestri_ur5e_rl/__init__.py:1-6), and the untimed bridge stops further ticks only once an "
+                "episode has already ended (MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3277)",
                 "The served scene includes the elasticity cable at scene.xml:14. wire.xml:56-63 supplies model "
                 "constants whose measurement and calibration provenance is undisclosed.",
                 "deployment: the environment is loaded from the editable source tree; a non-editable wheel built "

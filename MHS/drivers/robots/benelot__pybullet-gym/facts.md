@@ -71,17 +71,20 @@ simulation clock (`env_bases.py:65` sets `frame` to 0 and the pendulum step neve
 The gaps also state no rendering or bridge checkpoint profile, no wall-clock pacing and no validation against a
 physical device.
 
-On 2026-10-29 the original fake-only gate passed and the simulator was not run. The first fidelity review on
-2026-11-29 (model deepseek-v4.1-flash:1017) kept 11 sim values, corrected 4 and turned 0 into gaps; the same day
-an independent review found 3 unsupported values and a model (grok-4.7) applied that first correction round. The
-historical FID-004 refusal was strict validation while `fidelity_for` stripped the level; it is not a successful
-simulator record. The first simulator run was the live sim gate of 2026-11-29 recorded before the second-round
-corrections, and that record is not the present `sim.lock.json`. The confirmation review of 2026-11-29 held this
-package for an open question of the specification: the level of a model without contact resolution. That question
-is filed as OpenMHS issue 30 and is not decided. The sim backend declares what recorded packages on main declare,
-F1 with the gap that no contacts are resolved. The second round (2026-11-29, model grok-4.7) removed `fidelity_for`
-and declared F1. The present `sim.lock.json` is the record of the simulator run made after those corrections
-(2026-11-29). A model (grok-4.7) applied this third round.
+On 2026-10-29 the original fake-only gate passed and the simulator was not run. The first recorded simulator run was
+on 2026-11-28 PST: the report at 20:28 PST records a passing simulator gate and completed reset and step checks. The
+first fidelity review on 2026-11-29 (model deepseek-v4.1-flash:1017) kept 11 sim values, corrected 4 and turned 0 into
+gaps; the same day an independent review found 3 unsupported values and a model (grok-4.7) applied that first
+correction round. The historical FID-004 refusal was strict validation while `fidelity_for` stripped the level; it is
+not a successful simulator record. The November 29 pre-correction gate, the live sim gate recorded before the
+second-round corrections, is a later run, and that record is not the present `sim.lock.json`. The confirmation review
+of 2026-11-29 did not object to the fidelity level or to the tick interval; it held this package for a defect of the
+package itself, the run history. The question that applies is the level of a model without contact resolution. That
+question is filed as OpenMHS issue 30 and is not decided. The sim backend declares what recorded packages on main
+declare, F1 with the gap that no contacts are resolved. The second round (2026-11-29, model grok-4.7) removed
+`fidelity_for` and declared F1. The present `sim.lock.json` is the record of the simulator run made after those
+corrections (2026-11-29). A model (grok-4.7) applied this third round, dating the first recorded simulator run
+2026-11-28 PST and identifying the November 29 pre-correction gate as a later run.
 
 Sim path: `env_module = "pybulletgym.envs"` (the import-time `register(...)` at `pybulletgym/envs/__init__.py:1-10`).
 The install is the README's editable one (`README.md:87`, which warns at `:90` that a non-editable install copies no

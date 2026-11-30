@@ -269,8 +269,12 @@ class MuscleMimicMyoFullBody(Driver):
                 "driver counts each returned control call without reading the engine clock, so the physics steps "
                 "are not counted. The period is nominal because the locked MuJoCo 3.4.0 engine can reset its own "
                 "clock during a numerical failure, which this clone does not show, so a completed call can "
-                "advance less than the nominal 10 ms; a multi-tick request ends on success or earlier at the "
-                "episode step limit (mujoco_base.py:397)",
+                "advance less than the nominal 10 ms. The factory leaves the default non-absorbing handler "
+                "(NoTerminalStateHandler.is_absorbing returns false at "
+                "loco_mujoco/core/terminal_state_handler/no_terminal.py:73; terminal_state_type defaults to "
+                "NoTerminalStateHandler at mujoco_base.py:93) and the driver breaks on the returned episode flags "
+                "(done is absorbing or the horizon at mujoco_base.py:397): one native call per tick advanced, "
+                "up to the requested count or the episode horizon",
                 "the model and its meshes come from the installed musclemimic_models package (myofullbody.py:449-453, "
                 "pyproject.toml:70); this clone ships no MJCF",
                 "no snapshot or restore: this driver declares no checkpoint method, so mhs.snapshot/mhs.restore are "
@@ -318,10 +322,11 @@ class MuscleMimicMyoFullBody(Driver):
             properties["ticks"] = {
                 **ticks,
                 "description": (
-                    "Control calls to advance; the command is applied at every returned call. Physics timestep "
-                    "2 ms; each call dispatches 5 physics steps, a nominal 10 ms period. The output tick counts "
-                    "returned control calls and does not measure net physics time. A multi-tick request ends on "
-                    "success or earlier at the episode step limit."
+                    "One native call per tick advanced, up to the requested count or the episode horizon. "
+                    "Physics timestep 2 ms; each call dispatches 5 physics steps, a nominal 10 ms period. "
+                    "The output tick counts returned control calls and does not measure net physics time. "
+                    "The factory leaves the default non-absorbing handler, and the driver breaks on the "
+                    "returned episode flags."
                 ),
             }
         return model

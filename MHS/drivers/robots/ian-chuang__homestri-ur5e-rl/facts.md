@@ -57,11 +57,14 @@ control ticks, because the served scene enables warmstart and leaves numerical a
 (`scene.xml:6-8`; MuJoCo 3.2.7 `src/engine/engine_io.c:161` sets `disableflags` to 0), and `mj_step` calls
 `mj_checkPos`, `mj_checkVel` and `mj_checkAcc`, which call `mj_resetData` and set `data.time` to 0 on a bad
 position, velocity or acceleration (`src/engine/engine_forward.c:52-98`, `:1069-1076`,
-`src/engine/engine_io.c:1900`). The period is nominal because that engine can reset its own clock, and a call
-can end early, advancing less than 80 ms. A multi-tick request ends on success when the requested control
-calls finish. Registration sets no episode step limit and `step` always returns `terminated=False` and
-`truncated=False` (`homestri_ur5e_rl/__init__.py:1-6`, `base_robot_env.py:301-303`); the untimed bridge stops
-further ticks only once an episode has already ended (`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3277`). The
+`src/engine/engine_io.c:1900`). The period is nominal because that engine can reset its own clock. The
+control call does not end early: `base_robot_env.py:275-296` runs all `frame_skip` 40 iterations and each
+`do_simulation` requests `n_frames=1`, `mujoco_env.py:402-405` passes that `n_frames` to `mj_step` as
+`nstep`, and MuJoCo 3.2.7's Python binding loops through every `nstep` even if numerical autoreset rewinds
+`data.time` (`python/mujoco/functions.cc:88-90`). `base_robot_env.py:301-303` returns both episode-end
+flags false. A multi-tick request ends on success when the requested control calls finish. Registration
+sets no episode step limit (`homestri_ur5e_rl/__init__.py:1-6`), and the untimed bridge stops further ticks
+only once an episode has already ended (`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3277`). The
 fake backend keeps its 80 ms step.
 `realtime_factor` 0, `lockstep`, full reset, no snapshot (no `get_state`, mujoco_env.py:394-400); gaps for the
 unvalidated contacts/actuators/sensors/cable, the gripper `ctrlrange` 0..255 against the action space [-1, 1]
@@ -93,7 +96,11 @@ declares what recorded packages on main declare (F1, with the stated gap that co
 Robotiq 2F-85 actuator model and the flexible cable are not validated against a physical UR5e, gripper or
 cable; the 80 ms control period, with the 2 ms physics step and the 40 steps named in the sim gaps), which
 leaves FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. The model grok-4.7 applied
-this third round on 2026-11-29 by removing the `_fill_model` override.
+this third round on 2026-11-29. The proposed MuJoCo 3.2.7 lines `engine_io.c:146`, `:1726`, `:1814-1816`
+and `engine_forward.c:45-89`, `:975-981` do not state the option defaults, the clock reset, the reset
+entry point or the numerical-check caller, so `engine_io.c:161`, `:1900` and `engine_forward.c:52-98`,
+`:1069-1076` stay. The sim gaps no longer say that numerical autoreset ends a control call early. No
+`_fill_model` override was present.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch; after it no step or reset is accepted until
 `mhs.safety.reset` clears the latch, and the state stays readable. No hardware backend exists.
