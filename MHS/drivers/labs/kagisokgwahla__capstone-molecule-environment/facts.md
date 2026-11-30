@@ -33,15 +33,25 @@ Capabilities: `cap.world.step.v1` and `cap.world.reset.v1` only. `cap.world.seed
 upstream `seed(Smiles)` takes a SMILES start molecule, not an integer RNG seed; no faithful integer mapping exists.
 The step contract's `action` object is documented as `{action_c, pos, mol}` because those are the three attributes
 `MoleculeEnvironment.step` reads (`molecule_env.py:45-55`); this narrows the class's open action object without
-changing its type. The reset contract takes the class's `options` object with an optional `smiles` member that is
-passed to `MoleculeEnvironment.seed` (`molecule_env.py:77-79`), so a reset can start from a chosen SMILES; without it
-the start is carbon.
+changing its type. Omit `options` to start from carbon. To choose a start molecule, pass `options.smiles`
+as a non-empty string; it is passed to `MoleculeEnvironment.seed` (`molecule_env.py:77-79`).
 
 Fidelity contract (`driver.py`, `fidelity = {...}`): engine `custom:gym_molecule-molecule-v0`, level F0 (a discrete
 molecule-list editor with no dynamics or time step), determinism `none` with `seed_control` `none` (the environment
 has no integer seed and no state snapshot), timestep 0 ms, `realtime_factor` 0, clock `lockstep`, reset `full`, no
 snapshot and restore. The gaps say what is not modelled, including that the fake replaces RDKit with plain SMILES
 string concatenation.
+
+The real class's contract (`fidelity_by_backend["sim"]`): the sim backend constructs the upstream
+`MoleculeEnvironment` itself (`molecule_env.py:14,38-43`), unwrapped. It is the same list editor with the same
+level and clock; what differs from the fake is that RDKit parses the concatenated SMILES after every successful
+step (`molecule_env.py:57`), and that its reset is `partial`: the sim reset restores the selected start molecule,
+the fragment list and the protocol tick while it retains the native observation object and the render history
+(`molecule_env.py:38-43,65-79`). Rendering is not served. The upstream distribution is `gym_molecule` 0.0.1
+(`setup.py:3-5`); its `setup.py:5` declares only `gym`, and `environment.yml:9` names `rdkit` without a release.
+The simulator record installs RDKit 2022.9.5 and gym 0.26.2. No limit is declared on either capability: the only
+numeric input is `ticks`, with the catalogue's 1 to 10000 schema bound, and the edit fields are strings. Neither open question of OpenMHS issue 30 applies: nothing is integrated, so there is no physics step
+and no contact model to speak of.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the molecule and tick stay readable.

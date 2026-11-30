@@ -33,11 +33,28 @@ grid world: positions and state transitions are modelled directly, with no dynam
 clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what is not modelled, that the fake's seed
 control is an extension of the upstream reset, and that the fake was not compared with the upstream environment.
 
+The real class's contract (`fidelity_by_backend["sim"]`): the sim backend is the upstream's own
+`MullerBrownDiscreteEnv`, built by `host.py` inside the SDK's isolated simulator host. The factory imports
+`gym_muller_brown`, which registers `MullerBrownDiscrete-v0` in the legacy `gym` registry
+(`gym_muller_brown/__init__.py:1-7`), and makes it with the registered `m=5`, `n=5`. Level F0 (the same analytic
+grid world, `gym_muller_brown/envs/muller_brown_discrete.py:19,101-115`), determinism `none` with `seed_control`
+`none`: `reset()` accepts no seed and samples the `MultiDiscrete` observation space (`:17,117-120`), so on sim the
+reset accepts a protocol seed that is not used, returns the seed 0 and calls the native `reset()` without
+arguments, and `cap.world.seed.v1` is not bound; given a starting cell and action `step()` makes no random draw
+(`:101-115`). Timestep 0 ms (one protocol tick is one `step(action)` call, which may leave the cell unchanged),
+`realtime_factor` 0, clock `lockstep`, reset `full`, no protocol snapshot or restore. `render()` draws a matplotlib
+figure (`:60-63`) and is not bound. The e-stop on sim is the simulator host's built-in halt; the fake keeps the
+runtime's software latch. The simulator record installs Gym 0.23.1, NumPy below 2 and Matplotlib 3.10.9, and
+imports the pinned source tree from `PYTHONPATH`: upstream `setup.py:3-6` specifies no package list. This package
+claims no behavioural equivalence between the fake and sim backends. Neither open question of OpenMHS issue 30
+applies: nothing is integrated, so there is no physics step and no contact model to speak of.
+
 Scope: this package serves the card's `MullerBrownDiscreteEnv` entry symbol only. The card's second entry symbol,
 `MullerBrownContinuousEnv`, is a separate registered environment and is not modelled here.
 
-Safety: simulated R0 device. The e-stop is the runtime's software latch (there is no native stop); after it no step
-or reset is accepted until `mhs.safety.reset` clears the latch, and the grid state stays readable. No hardware
-backend exists, so no physical stop is claimed.
+Safety: simulated R0 device. On the fake the e-stop is the runtime's software latch alone (there is no native
+stop). On sim the endpoint's latch is combined with the simulator host's built-in halt (`builtin:halt`): the host
+refuses to advance the simulation. After an e-stop no step or reset is accepted until `mhs.safety.reset` clears the
+latch, and the grid state stays readable. No hardware backend exists, so no physical stop is claimed.
 
 Tags: muller-brown, potential-energy-surface, gridworld, reinforcement-learning, simulation, gymnasium

@@ -1185,6 +1185,59 @@ class FetchCloneTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("submodule models is already at", out)
 
+    def test_a_gitlink_the_upstream_gives_no_url_for_is_a_warning(self):
+        # One upstream records a gitlink and has no .gitmodules entry for it: nobody can fetch that submodule.
+        # A card that names a path inside it must not make the fetch fail; the gate decides about facts.
+        up, _ = self.source_with_submodule()
+        git("rm", "-q", "--cached", ".gitmodules", cwd=up)
+        (up / ".gitmodules").unlink()
+        git("commit", "-q", "-m", "drop .gitmodules, keep the gitlink", cwd=up)
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=up, capture_output=True, text=True,
+                                check=True).stdout.strip()
+        root = self.package_root(commit, 'HINT = "models/scene.xml"\n')
+        dest = root / "labs/acme/widgetron"
+        code, out, err = run_main(fetch_clone, ["gh.acme/widgetron", "--root", str(root), "--source", str(up)])
+        self.assertEqual(code, 0, err)
+        self.assertIn("names no submodule for", err)
+        self.assertIn("models", err)
+        self.assertFalse((dest / "models/scene.xml").exists())
+        self.assertTrue((dest / "a.txt").is_file())
+
+    def _refetch(self, up, message):
+        git("add", "-A", cwd=up)
+        git("commit", "-q", "-m", message, cwd=up)
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=up, capture_output=True, text=True,
+                                check=True).stdout.strip()
+        root = self.package_root(commit, 'HINT = "models/scene.xml"\n')
+        code, out, err = run_main(fetch_clone, ["gh.acme/widgetron", "--root", str(root), "--source", str(up)])
+        return root / "labs/acme/widgetron", code, out, err
+
+    def test_a_gitmodules_file_git_cannot_read_stays_an_error(self):
+        up, _ = self.source_with_submodule()
+        (up / ".gitmodules").write_text("[submodule \"models\n\tpath = models\n", encoding="utf-8")
+        dest, code, out, err = self._refetch(up, "break .gitmodules")
+        self.assertEqual(code, 1, out)
+        self.assertIn("cannot read .gitmodules", err)
+
+    def test_a_path_with_a_trailing_slash_stays_an_error(self):
+        up, _ = self.source_with_submodule()
+        text = (up / ".gitmodules").read_text(encoding="utf-8")
+        (up / ".gitmodules").write_text(text.replace("path = models", "path = models/"), encoding="utf-8")
+        dest, code, out, err = self._refetch(up, "a trailing slash in .gitmodules")
+        self.assertEqual(code, 1, out)
+        self.assertIn("trailing slash", err)
+
+    def test_a_submodule_whose_name_has_a_space_is_fetched(self):
+        up, _ = self.source_with_submodule()
+        text = (up / ".gitmodules").read_text(encoding="utf-8")
+        self.assertIn('[submodule "models"]', text)
+        (up / ".gitmodules").write_text(text.replace('[submodule "models"]', '[submodule "model files"]'),
+                                        encoding="utf-8")
+        dest, code, out, err = self._refetch(up, "a submodule name with a space")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("names no submodule for", err)
+        self.assertTrue((dest / "models/scene.xml").is_file())
+
     def test_a_submodule_the_package_does_not_name_is_fetched_only_with_all(self):
         up, commit = self.source_with_submodule()
         root = self.package_root(commit, 'MODEL = "assets/scene.xml"  # not in the models submodule\n')

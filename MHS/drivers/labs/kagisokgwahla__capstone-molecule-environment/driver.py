@@ -22,11 +22,14 @@ The environment exposes no state snapshot either, so the fidelity contract claim
 
 The device is simulated (R0): there is no hardware backend, no e-stop path to a machine and no operator-required
 limit.  The fake backend (``fake.py``) is the package's own pure Python stand-in; it was not compared with the
-upstream environment (RDKit and gym were not run where the gate ran).  This package is model-authored and
-unreviewed, and is checked on the fake backend only.
+upstream environment.  The ``sim`` backend constructs the upstream ``MoleculeEnvironment`` itself
+(``gym_molecule/envs/molecule_env.py:14,38-43``), which needs RDKit (``molecule_env.py:4-12``);
+``fidelity_by_backend["sim"]`` is its contract and ``sim.lock.json`` the record of the gate on it.  This package is
+model-authored and unreviewed (``reviewed_by`` stays null).
 """
 
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass
 
 from mhs import canonical
@@ -45,6 +48,13 @@ class _Action:
     mol: str
 
 
+def _make_sim_env(**_options):
+    """Construct the upstream environment (``gym_molecule/envs/molecule_env.py:14,38-43``); nothing is wrapped."""
+    from gym_molecule.envs import MoleculeEnvironment
+
+    return MoleculeEnvironment()
+
+
 class MoleculeEnvironmentDriver(Driver):
     device_id = "molecule-v0"
     device_kind = "world.sim"
@@ -52,7 +62,7 @@ class MoleculeEnvironmentDriver(Driver):
     mode = "simulated"
     risk = "R0"
     native = "gym_molecule.envs:MoleculeEnvironment"
-    backends = {"fake": ".fake:FakeMoleculeEnvironment"}
+    backends = {"fake": ".fake:FakeMoleculeEnvironment", "sim": _make_sim_env}
     display_name = "molecule-v0 molecular editing environment"
     vendor, model = "kagisokgwahla", "capstone-molecule-environment"
     tags = ["molecule", "drug-design", "reinforcement-learning", "simulation", "smiles"]
@@ -123,6 +133,58 @@ class MoleculeEnvironmentDriver(Driver):
             "no physical device is modelled and the model was never validated against one",
         ],
     }
+    #: The contract of the real upstream class (the sim backend).  It is the same list editor; what differs from the
+    #: fake is that RDKit parses the concatenated SMILES after every edit.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "custom:gym_molecule-molecule-v0",
+            "fidelity_level": "F0",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "the environment's step, reset and start-state setter make no explicit RNG calls "
+                         f"({MOLECULE_ENV}:45-66,77-79). seed(Smiles) sets the start molecule. The endpoint makes "
+                         "no replay claim",
+            },
+            "timestep_ms": 0.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "partial",
+            "snapshot_restore": False,
+            "gaps": [
+                "recognized Add and Remove operations at front or back edit the fragment list. Each successful "
+                "step parses the concatenated SMILES. The model has no dynamics, physics timestep or continuous "
+                f"state ({MOLECULE_ENV}:45-63,81-85)",
+                "no wall-clock pacing. Each tick invokes one synchronous molecule-edit call "
+                f"({MOLECULE_ENV}:38-63)",
+                "the upstream distribution is gym_molecule 0.0.1 (setup.py:3-5) and names no RDKit release "
+                "(environment.yml:9); the simulator record installs RDKit 2022.9.5 and gym 0.26.2, and the parse "
+                "results are those of that RDKit release",
+                f"the class initializes no action or observation spaces ({MOLECULE_ENV}:38-43). step returns an "
+                "Observation and reset returns None. There is no Gym-style reward, termination, truncation or "
+                f"separate info return ({MOLECULE_ENV}:45-66). The observation object's feature accessor is "
+                f"unbound ({MOLECULE_ENV}:100-112)",
+                f"no seed control: the upstream seed(Smiles) selects a start molecule ({MOLECULE_ENV}:77-79), so "
+                "cap.world.seed.v1 is not bound",
+                "the reset restores the selected start molecule, the fragment list and the protocol tick; the "
+                "native observation object and the two lists that render() draws from are kept "
+                f"({MOLECULE_ENV}:38-43,65-79); rendering is not served",
+                "no protocol snapshot or restore. The native API can read the current SMILES and select a start "
+                f"molecule, with no complete-state capture or restore hook ({MOLECULE_ENV}:38-85)",
+                "the model edits molecular graphs. It has no physical dynamics, contact model, or sensor/noise "
+                f"model ({MOLECULE_ENV}:38-63,100-119)",
+            ],
+        },
+    }
+
+    def fidelity_for(self, backend=None):
+        """The contract of the backend actually selected: the fake above, the real class's for ``sim``."""
+        selected = self.backend if backend is None else backend
+        contract = deepcopy(dict(type(self).fidelity or {}))
+        override = type(self).fidelity_by_backend.get(selected)
+        if isinstance(override, Mapping):
+            contract.update(deepcopy(dict(override)))
+        return contract
 
     # ------------------------------------------------------------------ state
     def _tick_value(self) -> int:
