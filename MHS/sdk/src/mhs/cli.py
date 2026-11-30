@@ -1149,8 +1149,21 @@ def _serve_reference(args: argparse.Namespace) -> int:
         _release_protocol(channel)
 
 
-def _install_sigterm() -> Any:
+class _StopState:
+    """Whether ``mhs serve`` has begun to close a driver, and how many SIGTERM arrived after that."""
+
+    def __init__(self) -> None:
+        self.closing = False
+        self.noted = 0
+
+
+def _install_sigterm(state: "_StopState | None" = None) -> Any:
     """SIGTERM unwinds like Ctrl-C, so the server closes its state directory and drivers.
+
+    Once ``state.closing`` is set the signal is counted and has no other effect.  A stdio
+    client closes the pipe and then terminates the process, so that SIGTERM arrives while the
+    server closes; raised inside the close it skipped the rest of it and could interrupt the
+    release of a native resource between two of its steps.  Ctrl-C is not handled here.
 
     Returns the previous handler (``None`` when nothing was installed).
     """
@@ -1158,6 +1171,9 @@ def _install_sigterm() -> Any:
         return None
 
     def _stop(_signum: int, _frame: Any) -> None:
+        if state is not None and state.closing:
+            state.noted += 1
+            return None
         raise KeyboardInterrupt
 
     try:
@@ -1195,19 +1211,20 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         raise UsageError("--artifacts requires a driver directory or adapter with --stdio or --mcp")
     if mcp_only and not args.mcp:
         raise UsageError(f"{', '.join(mcp_only)} apply to --mcp only")
-    previous = _install_sigterm()
+    state = _StopState()
+    previous = _install_sigterm(state)
     try:
         if args.target in _REFERENCE_NAMES:
             try:
                 return _serve_reference(args)
             except KeyboardInterrupt:
                 return EXIT_OK
-        return _serve_driver(args)
+        return _serve_driver(args, state)
     finally:
         _restore_sigterm(previous)
 
 
-def _serve_driver(args: argparse.Namespace) -> int:
+def _serve_driver(args: argparse.Namespace, state: "_StopState | None" = None) -> int:
     from .adapter import LoadError, close_server, load
 
     if not Path(args.target).exists():
@@ -1236,13 +1253,17 @@ def _serve_driver(args: argparse.Namespace) -> int:
     channel = None
     server = None
     serving = False
+    state = state if state is not None else _StopState()
     # load() and the assignment sit in the try whose finally closes them.
     # Serving continues in that same body, so no line lies between the
     # assignment and the protection. The channel release is its own finally:
     # a failing close cannot skip it. Until load() returns, the CLI owns the store.
     # Owning a server is not the same as having entered serving. An interrupt
     # before ``serving`` is set returns 130; an interrupt after it returns 0.
-    # The finally closes the server either way.
+    # The finally closes the server either way. ``state.closing`` is set where a
+    # serving mode ends and for the close call of an acquired server or store,
+    # and cleared when that call returns: in between SIGTERM is counted only,
+    # so it cannot cut the close of the driver short.
     try:
         if getattr(args, "artifacts", False):
             from .artifacts import LocalArtifactStore
@@ -1263,9 +1284,12 @@ def _serve_driver(args: argparse.Namespace) -> int:
                           allow_hardware=args.allow_hardware, state_dir=args.state_dir, **options)
             serving = True
             if args.mcp:
-                return _serve_mcp(server, args, channel)
+                code = _serve_mcp(server, args, channel)
+                state.closing = True
+                return code
             if args.stdio:
                 server.run_stdio(stdout=channel)
+                state.closing = True
                 return EXIT_OK
             port = args.port if args.port is not None else 7400
             try:
@@ -1276,6 +1300,7 @@ def _serve_driver(args: argparse.Namespace) -> int:
             try:
                 threading.Event().wait()
             finally:
+                state.closing = True    # stopping the listener is the first step of the close
                 handle.shutdown()
             return EXIT_OK
         except LoadError as exc:
@@ -1298,13 +1323,26 @@ def _serve_driver(args: argparse.Namespace) -> int:
         except KeyboardInterrupt:
             if not serving:
                 raise
+            state.closing = True
             return EXIT_OK
     finally:
         try:
+            # SIGTERM is counted only while the close call itself runs: the mark is set for the
+            # call and cleared when it returns, so the lines around it unwind as before.
             if server is not None:
-                close_server(server)
+                state.closing = True
+                try:
+                    close_server(server)
+                finally:
+                    state.closing = False
             elif artifact_store is not None:
-                artifact_store.close()
+                state.closing = True
+                try:
+                    artifact_store.close()
+                finally:
+                    state.closing = False
+            else:
+                state.closing = False
         finally:
             _release_protocol(channel)
 
