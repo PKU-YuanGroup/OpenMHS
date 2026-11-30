@@ -1261,8 +1261,9 @@ def _serve_driver(args: argparse.Namespace, state: "_StopState | None" = None) -
     # Owning a server is not the same as having entered serving. An interrupt
     # before ``serving`` is set returns 130; an interrupt after it returns 0.
     # The finally closes the server either way. ``state.closing`` is set where a
-    # serving mode ends and again where the close begins: from then on SIGTERM
-    # is counted only, so it cannot cut the close short.
+    # serving mode ends and again where the close of an acquired server or store
+    # begins, and cleared when the close is over: in between SIGTERM is counted
+    # only, so it cannot cut the close short.
     try:
         if getattr(args, "artifacts", False):
             from .artifacts import LocalArtifactStore
@@ -1320,22 +1321,24 @@ def _serve_driver(args: argparse.Namespace, state: "_StopState | None" = None) -
             print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
             return EXIT_REJECTED
         except KeyboardInterrupt:
-            state.closing = True
             if not serving:
                 raise
+            state.closing = True
             return EXIT_OK
     finally:
         try:
-            state.closing = True
-        except KeyboardInterrupt:   # a SIGTERM raised on the line above: it is the stop that is being served
-            state.closing = True
-        try:
-            if server is not None:
-                close_server(server)
-            elif artifact_store is not None:
-                artifact_store.close()
+            try:
+                # Only the close of something this command acquired is shielded from SIGTERM.
+                if server is not None or artifact_store is not None:
+                    state.closing = True
+                if server is not None:
+                    close_server(server)
+                elif artifact_store is not None:
+                    artifact_store.close()
+            finally:
+                _release_protocol(channel)
         finally:
-            _release_protocol(channel)
+            state.closing = False   # the close is over: SIGTERM unwinds again
 
 
 # ---------------------------------------------------------------------------
