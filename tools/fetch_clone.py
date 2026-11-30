@@ -20,6 +20,8 @@ name (``--submodules cited``, the default), every submodule (``all``) or none (`
 gitlink commit, with ``git@github.com:`` URLs read over https; a submodule of such a submodule too, the way the gates
 follow two levels.  With ``--source`` a submodule comes from the source
 clone's own checkout of it.  A submodule that cannot be fetched is an error: the gate would refuse the paths in it.
+One case is a warning instead: a gitlink that the upstream's ``.gitmodules`` names no submodule for has no URL and can
+be fetched by nobody; the gate decides, since it still refuses a fact that cites a path inside such a gitlink.
 """
 
 from __future__ import annotations
@@ -85,6 +87,16 @@ def _fetch_level(clone: Path, prefix: str, source: Path | None, mode: str, text:
         if head == gitlink:
             print(f"ok      {card['package_id']}: submodule {full} is already at {gitlink[:12]}")
         else:
+            listing = git("config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", cwd=clone).stdout
+            names = [line.split()[0][len("submodule."):-len(".path")] for line in listing.splitlines()
+                     if line.split(None, 1)[1:] == [link]]
+            if not names:
+                # The upstream records a gitlink that its .gitmodules names no submodule for: there is no URL, so
+                # nobody can fetch it.  That is reported and is not an error of this fetch; the gate still refuses
+                # a fact that cites a path inside it.
+                print(f"warning: {card['package_id']}: the upstream records a gitlink at {full} that its "
+                      f".gitmodules names no submodule for; it cannot be fetched", file=sys.stderr)
+                continue
             config = ["-c", "protocol.file.allow=always"]
             for ssh, https in HTTPS_FOR.items():
                 config += ["-c", f"url.{https}.insteadOf={ssh}"]
@@ -95,9 +107,6 @@ def _fetch_level(clone: Path, prefix: str, source: Path | None, mode: str, text:
                           file=sys.stderr)
                     status = 1
                     continue
-                listing = git("config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", cwd=clone).stdout
-                names = [line.split()[0][len("submodule."):-len(".path")] for line in listing.splitlines()
-                         if line.split(None, 1)[1:] == [link]]
                 if len(names) != 1:
                     print(f"error: {card['package_id']}: .gitmodules does not name submodule {full} once",
                           file=sys.stderr)
