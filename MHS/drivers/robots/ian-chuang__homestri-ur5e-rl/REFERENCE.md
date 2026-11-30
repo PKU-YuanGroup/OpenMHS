@@ -102,6 +102,8 @@ Outputs:
 - The repository combines a MuJoCo simulation of the arm, gripper and flexible cable with Gymnasium integration and a graphical environment view (vendor_doc: README.md:11-13)
 - The repository declares the dependencies gymnasium-robotics, mujoco, gymnasium and pynput (upstream_code: setup.py:7-12)
 - The package registers the environment id BaseRobot-v0 with entry point homestri_ur5e_rl.envs.base_robot:BaseRobot (upstream_code: homestri_ur5e_rl/__init__.py:3-6)
+- The README installs the repository with pip install -e . (vendor_doc: README.md:48-50)
+- setup.py installs find_packages() and declares no package data or include_package_data (upstream_code: setup.py:3-13)
 - BaseRobot is a subclass of the repository's MujocoEnv (upstream_code: homestri_ur5e_rl/envs/base_robot/base_robot_env.py:24)
 - The BaseRobot constructor defaults are model_path ../assets/base_robot/scene.xml and frame_skip=40 (upstream_code: homestri_ur5e_rl/envs/base_robot/base_robot_env.py:34-40)
 - The observation space is a Box with low=-inf, high=inf, shape=(28,) and dtype float64 (upstream_code: homestri_ur5e_rl/envs/base_robot/base_robot_env.py:46)
@@ -112,6 +114,8 @@ Outputs:
 - step returns the observation with reward 0.0, terminated=False, truncated=False and an empty info dictionary (upstream_code: homestri_ur5e_rl/envs/base_robot/base_robot_env.py:301-303)
 - The observation concatenates the robot qpos and qvel returned by robot_get_obs (upstream_code: homestri_ur5e_rl/envs/base_robot/base_robot_env.py:305-311)
 - reset_model restores init_qpos and init_qvel with set_state and returns the observation (upstream_code: homestri_ur5e_rl/envs/base_robot/base_robot_env.py:313-319)
+- MujocoEnv.reset accepts seed and options and calls gymnasium's super().reset(seed=seed) before the model reset (upstream_code: homestri_ur5e_rl/envs/mujoco/mujoco_env.py:145-160)
+- The gripper actuator robot0:2f85:fingers_actuator is a general actuator with ctrlrange 0 to 255 and forcerange -5 to 5 (upstream_code: homestri_ur5e_rl/envs/assets/base_robot/scene.xml:404-408)
 - The README states that the repository is not actively maintained and is experimental (vendor_doc: README.md:27)
 
 Tags: homestri, ur5e, robotiq-2f85, mujoco, gymnasium, simulation, reinforcement-learning.

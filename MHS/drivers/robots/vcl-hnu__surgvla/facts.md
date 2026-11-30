@@ -3,12 +3,21 @@
 Every fact cites its source at commit `9446d6544757830c8ad184a5faadcde5cd2e4905` in the clone
 `robots/vcl-hnu/surgvla`.  The same facts are written into `driver.py` (`facts = [...]`); `reference.json` and
 `REFERENCE.md` are generated from the driver, not from this page.  The upstream clone carries no LICENSE file and the
-task card records `NOASSERTION` / `unknown`; the package is model-authored, unreviewed and checked on the fake backend
-only.
+task card records `NOASSERTION` / `unknown`; the package is model-authored and unreviewed.  The fake backend is
+checked here; the sim backend is declared in `driver.py` and its evidence is the orchestrator's `--backend sim` run,
+not a claim made by this session.
 
 | fact | source | ref |
 |---|---|---|
 | ECMReach-v0 is registered with entry point surrol.tasks.ecm_reach:ECMReach and max_episode_steps=50 | upstream_code | surrol/gym/__init__.py:43-47 |
+| Importing surrol.gym executes the module-level register(...) calls; ECMReach-v0 is registered at lines 43-47 | upstream_code | surrol/gym/__init__.py:1 |
+| The constructor connects a PyBullet DIRECT client unless render_mode is 'human', so the default construction opens no window | upstream_code | surrol/gym/surrol_env.py:31-42 |
+| On the DIRECT path the constructor loads the eglRenderer plugin through pkgutil and p.loadPlugin | upstream_code | surrol/gym/surrol_env.py:45-48 |
+| Ecm.URDF_PATH is ASSET_DIR_PATH/ecm/ecm.urdf and ASSET_DIR_PATH is the assets directory beside surrol/const.py | upstream_code | surrol/robots/ecm.py:59 |
+| ASSET_DIR_PATH is os.path.join(os.path.dirname(surrol/const.py), 'assets') | upstream_code | surrol/const.py:3-4 |
+| ECMReach._env_setup loads sphere/sphere.urdf from ASSET_DIR_PATH | upstream_code | surrol/tasks/ecm_reach.py:25-26 |
+| setup.py passes packages=['surrol'] and declares no package_data or include_package_data, so a normal wheel installs only surrol/const.py and omits the registered subpackages and assets | upstream_code | setup.py:11-24 |
+| The README installs the checkout with pip install -e . | vendor_doc | README.md:35 |
 | The ECM action size is 3 | upstream_code | surrol/tasks/ecm_env.py:25 |
 | The action space is a Box from -1.0 to 1.0 with one bound per action element | upstream_code | surrol/gym/surrol_env.py:77 |
 | ECMReach selects the dmove action mode | upstream_code | surrol/tasks/ecm_reach.py:11 |
@@ -39,14 +48,34 @@ No value is `operator_required`: this is a simulated R0 device and the action sp
 
 ## Fidelity contract
 
-`engine` is `pybullet`, level **F1** (the upstream scene is rigid-body dynamics with contacts and ECM inverse
-kinematics), determinism `seeded` with `seed_control` `parameter`, physics timestep 1000/240 ms
-(`surrol/utils/pybullet_utils.py:18-20`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot/restore.
-The control period is 100 ms: one `env.step` advances `_duration = 0.1` s, i.e. 24 physics steps
-(`surrol/tasks/ecm_env.py:48`, `surrol/gym/surrol_env.py:102`), and one bridge tick is one `env.step`.  The gaps say
-that the checked backend is the package's kinematic fake (action * 0.01 m, zero orientation, no URDF or rendering), that
-the seed path is a stand-in because upstream's `seed()` generator is not the one `_sample_goal` uses, and that the sim
-backend (`gym.make("ECMReach-v0")`) was not run where the gate ran.
+The class-level contract describes the delivered fake: engine `analytic:kinematic (fake.py)`, level **F0**,
+determinism `seeded` with `seed_control` `parameter`, timestep 1000/240 ms, `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot/restore.  Its gaps say the fake has no rigid-body dynamics, contacts or inverse
+kinematics, that one fake step is a kinematic transition and does not model the 24 physics substeps, that it returns
+a zero orientation placeholder, and that the sim backend is declared separately.
+
+`fidelity_by_backend["sim"]` publishes the real environment's contract: engine `pybullet 3.2.7` (the recorded
+deployment, `sim.lock.json:35` and `:62`; `setup.py:16` only requires `pybullet>=3.0.7`), level **F1** (PyBullet
+rigid-body dynamics with ECM link collision geometry and a ground plane). Goal contact, tissue contact and hardware
+calibration are outside the model: the goal sphere is visual-only (`surrol/assets/sphere/sphere.urdf:7-20`) and the
+robot is loaded with no self-collision flag (`surrol/robots/arm.py:56-60`). Determinism is `statistical`, scoped to
+the uniform reset-goal distribution (`surrol/tasks/ecm_reach.py:29-34`). Reusing a reset seed does not fix the goal
+draw, because `seed()` stores a generator `_sample_goal` never reads (`surrol/gym/surrol_env.py:160-162`). The
+supplied run is a two-endpoint comparison, and FID-019's five-run distribution test is missing. The physics timestep
+is 1000/240 ms, the Bullet server default `m_physicsDeltaTime(1./240.)` (PhysicsServerCommandProcessor.cpp:1749 of
+the PyBullet 3.2.7 tree). The control period is separate: 24 physics steps and 100 ms
+(`surrol/tasks/ecm_env.py:47-48`, `surrol/utils/pybullet_utils.py:18-20`). `realtime_factor` is 0 and the clock is
+`lockstep`. Construction and reset each run 60 warm-up physics steps (`step(0.25)` at
+`surrol/gym/surrol_env.py:72-75` and `:131-135`); a normal environment step runs 24. Reset is `partial`: native
+physics is rebuilt while the goal-ID list persists and grows (`surrol/gym/surrol_env.py:67`,
+`surrol/tasks/ecm_reach.py:24-39`). There is no snapshot/restore. One bridge tick remains one environment step
+because the constructed environment has no readable physics-timestep or physics-clock attribute, so
+`timing_by_backend` is not declared. The gaps also record that the joints are driven by PyBullet's position-control
+motor with default gains rather than a dVRK actuator model (`surrol/robots/arm.py:136-152`), that the EGL plugin is
+loaded on the DIRECT path but rendering is not served (`surrol/gym/surrol_env.py:45-48,148-158`), and that
+`gym.make`'s `TimeLimit` reports the 50-step limit as `done`, which the bridge maps to `terminated` rather than
+`truncated` (`surrol/gym/__init__.py:43-47`, `surrol/gym/surrol_env.py:109-119`,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:2024-2028`).
 
 ## Safety
 

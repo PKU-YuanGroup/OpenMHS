@@ -6,15 +6,20 @@ only: ``env_id`` names the registered environment and the bridge derives the con
 ``Box(-10, 10)``, ``cap.world.reset.v1`` takes ``{seed}`` and ``cap.world.seed.v1`` ``{seed}``.  The device is simulated
 (R0): there is no hardware backend, no e-stop path to a machine and no operator-required limit.
 
-The gate cannot import or run the upstream package (PyBullet, CasADi, gymnasium, numpy and matplotlib are in
-``setup.py:5-31``, and package code never imports the clone), so the ``fake`` backend is the package's own pure Python
-CartPole in ``fake.py``.  A backend name that ``backends`` does not list (``sim``) goes through
-``gymnasium.make(env_id)`` in ``GymnasiumDriver.open_native``; that path needs the upstream package and was not run.
+The ``fake`` backend is the package's own pure Python CartPole in ``fake.py``; the class-level ``fidelity`` describes
+that fake and is honestly F0 (it integrates a two-link approximation, not PyBullet's physics).  The ``sim`` backend is
+``_build_sim_cartpole``: it imports ``safe_control_gym.envs`` (whose module body runs the upstream ``register`` call)
+and calls the upstream registry's ``make('cartpole')``, which instantiates ``CartPole`` with its constructor defaults.
+The upstream package registers only in its own ``Registry``, never with ``gymnasium.register``, so ``env_module`` and
+``gymnasium.make`` cannot build the id; the factory is the package's published class, not a copy or a wrapper.
 
-The ``fidelity`` attribute is the complete contract of the model as deployed (spec 05-fidelity FID-002): every member
-of ``device.schema.json`` that applies to a simulator without a physical counterpart.  Every fact cites a line of the
-clone at the pinned commit 6b5391d014f36fdfa0f9d22d92c77387e5274308.  This package is model-authored and unreviewed: it
-is checked on the fake backend only (evidence contract_checked, never an MHS-Device level).
+``fidelity_by_backend["sim"]`` is the real PyBullet environment's contract (PyBullet 3.2.7 for the recorded
+deployment, articulated cart-pole dynamics with an ideal slider force and no resolved body contacts, so no MHS-005
+level, 20 ms physics/control step at the constructor defaults, a seed-controlled native reset but no determinism kind
+because the bridge's state hash counts episodes, DIRECT/headless, no snapshots).  Every fact cites a line of the clone at the
+pinned commit 6b5391d014f36fdfa0f9d22d92c77387e5274308.  This package is model-authored and unreviewed:
+the fake is checked here (evidence contract_checked, never an MHS-Device level) and the orchestrator's
+``--backend sim`` run is the check of the real environment; the upstream was not installed, imported or run here.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -24,11 +29,33 @@ BENCHMARK = "safe_control_gym/envs/benchmark_env.py"
 REGISTRATION = "safe_control_gym/envs/__init__.py"
 
 
+def _build_sim_cartpole(**_options):
+    """Build the registered ``CartPole`` for the ``sim`` backend through the upstream registry.
+
+    ``safe_control_gym/envs/__init__.py:5-7`` calls ``register(idx='cartpole', entry_point=...CartPole, ...)``; the
+    module-level ``registry`` (``registration.py:138-139``) is the upstream's own ``Registry``, not gymnasium's, so
+    ``gymnasium.make`` cannot see the id and ``env_module`` has nothing to import it into.  Importing the package here
+    runs that registration, then ``registration.make`` (``registration.py:123-125``) calls ``Spec.make``
+    (``registration.py:61-69``), which loads the entry point and instantiates ``CartPole`` with the constructor
+    defaults (no kwargs); ``BenchmarkEnv`` defaults ``gui=False`` and ``output_dir=os.getcwd()``
+    (``benchmark_env.py:54-57``, ``:129-131``), and ``CartPole`` then connects PyBullet DIRECT
+    (``cartpole.py:173-178``).  The returned object is the upstream instance; the import is inside the function so the
+    fake backend never loads the clone.
+    """
+    import safe_control_gym.envs  # noqa: F401 - runs the register(...) call at envs/__init__.py:5-7
+    from safe_control_gym.utils.registration import make
+
+    return make("cartpole")
+
+
 class CartPole(GymnasiumDriver):
     device_id = "cartpole"
     env_id = "cartpole"
     native = "safe_control_gym.envs.gym_control.cartpole:CartPole"
-    backends = {"fake": ".fake:FakeCartPole"}
+    #: ``fake`` is this package's pure Python stand-in.  ``sim`` is a callable, so the lock's string backends stay
+    #: ``{"fake": ".fake:FakeCartPole"}`` (gate G2 compares only an all-string mapping); the callable imports the
+    #: upstream package and calls its own registry factory, so the fake run never loads the clone.
+    backends = {"fake": ".fake:FakeCartPole", "sim": _build_sim_cartpole}
     display_name = "Safe-Control-Gym CartPole (PyBullet)"
     vendor, model = "LearnSysLab", "safe-control-gym cartpole"
     tags = ["cartpole", "safe-control-gym", "pybullet", "reinforcement-learning", "simulation", "gymnasium"]
@@ -36,6 +63,30 @@ class CartPole(GymnasiumDriver):
         Fact("The environment is registered under the id 'cartpole' with entry point "
              "'safe_control_gym.envs.gym_control.cartpole:CartPole'", source="upstream_code",
              ref=f"{REGISTRATION}:5-7"),
+        Fact("Importing safe_control_gym runs the registrations: its __init__ imports safe_control_gym.envs, whose "
+             "module body calls register(...)", source="upstream_code", ref="safe_control_gym/__init__.py:1-5"),
+        Fact("register stores the Spec in the module-level Registry; make(idx) calls registry.make, which calls "
+             "Spec.make", source="upstream_code", ref="safe_control_gym/utils/registration.py:85-89"),
+        Fact("Spec.make loads the entry point and instantiates it with the kwargs it is given; make('cartpole') "
+             "passes none", source="upstream_code", ref="safe_control_gym/utils/registration.py:61-69"),
+        Fact("The module-level registry is the upstream's own Registry singleton, not gymnasium's registration table",
+             source="upstream_code", ref="safe_control_gym/utils/registration.py:111-139"),
+        Fact("BenchmarkEnv's constructor defaults gui to False", source="upstream_code",
+             ref=f"{BENCHMARK}:54-57"),
+        Fact("BenchmarkEnv uses os.getcwd() as output_dir when none is passed", source="upstream_code",
+             ref=f"{BENCHMARK}:129-131"),
+        Fact("CartPole connects PyBullet's DIRECT client when GUI is false and disables URDF file caching",
+             source="upstream_code", ref=f"{CARTPOLE}:173-180"),
+        Fact("CartPole.reset adds pybullet_data's data path to the PyBullet search path", source="upstream_code",
+             ref=f"{CARTPOLE}:285"),
+        Fact("CartPole.reset writes the randomized URDF into output_dir, loads it and removes it", source="upstream_code",
+             ref=f"{CARTPOLE}:298-306"),
+        Fact("The package declares python ^3.10 and its dependency ranges in [tool.poetry.dependencies]",
+             source="upstream_code", ref="pyproject.toml:8-34"),
+        Fact("pyproject.toml selects the poetry.core.masonry.api build backend", source="upstream_code",
+             ref="pyproject.toml:38-40"),
+        Fact("The README installs the repository with pip install -e . and says to install libgmp-dev for pycddlib",
+             source="vendor_doc", ref="README.md:57-76"),
         Fact("CartPole extends BenchmarkEnv, the benchmark's base gymnasium environment", source="upstream_code",
              ref=f"{CARTPOLE}:29"),
         Fact("CartPole is a physics-based environment that uses PyBullet", source="upstream_code", ref=f"{CARTPOLE}:1-8"),
@@ -82,18 +133,19 @@ class CartPole(GymnasiumDriver):
     _RESET_INPUTS = {
         "seed": {"type": "integer", "minimum": 0, "description": "Seed of the environment's random generator"},
     }
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  The bridge derives the engine,
-    #: determinism kind and lockstep clock; the whole contract is written out here so it reads in one place.
+    #: The fake's contract (spec 05-fidelity FID-002).  The bridge derives the engine, the determinism kind and the
+    #: lockstep clock; the whole contract is written out so it reads in one place.  The fake integrates a two-link
+    #: approximation with Euler at the control timestep, not PyBullet's physics, so its honest level is F0.
     fidelity = {
-        "engine": "safe-control-gym:cartpole",
-        "fidelity_level": "F1",
+        "engine": "analytic",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "cap.world.seed.v1 sets the seed of the next reset and cap.world.reset.v1 accepts a seed; the "
-                     "dynamics are deterministic for a fixed seed and action sequence.  This package's fake draws "
-                     "initial states with Python's random.Random and upstream draws them from numpy's generator, so "
-                     "one seed gives different trajectories on the two",
+            "notes": "cap.world.seed.v1 sets the seed of the next reset and cap.world.reset.v1 accepts a seed; "
+                     "reset(seed) replaces the fake's Python random.Random, so the fake is deterministic for a fixed "
+                     "seed and action sequence.  It draws with Python's random.Random while upstream draws from "
+                     "numpy's generator, so one seed gives different trajectories on the two",
         },
         "timestep_ms": 20.0,
         "realtime_factor": 0,
@@ -101,16 +153,114 @@ class CartPole(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "the fake backend is a two-link rigid-body approximation with a force input, not PyBullet: the upstream "
-            "URDF contact, damping, inertia and PyBullet solver behaviour are not modelled, and the fake was never "
-            "compared with the upstream environment",
-            "no actuator, sensor, noise or disturbance model: the force is an ideal clipped input and no observation "
-            "or action disturbance is applied",
+            "analytic F0: the fake integrates a two-link rigid-body approximation with fixed-step Euler, not "
+            "PyBullet; the URDF contacts, damping, solver, cart/pole collision geometry, inertial randomization and "
+            "PyBullet's joint/contact behaviour are not modelled, and the fake was never compared with the upstream "
+            "environment",
+            "no actuator, sensor, noise or disturbance model: the force is an ideal clipped input and no observation, "
+            "action or dynamics disturbance is applied",
             "no wall-clock pacing: realtime_factor 0, so ticks advance simulated time by timestep_ms (20 ms) only",
             "no rendering, GUI, video recording, symbolic model, constraint evaluation or adversarial control",
-            "snapshot and restore are not offered: the upstream environment exposes no get_state/set_state pair",
+            "snapshot and restore are not offered: the fake has no get_state/set_state pair and the bridge binds no "
+            "checkpoint profile",
             "the fake draws initial states with Python's random.Random while upstream uses numpy's generator, and "
             "the fake returns the modern five-tuple while upstream returns the legacy four-tuple, so one seed gives "
             "different trajectories on the two",
         ],
     }
+    #: The real environment's contract.  The served factory passes no kwargs, so CartPole keeps the constructor
+    #: defaults: pyb_freq and ctrl_freq are both 50 Hz and one control step runs one PyBullet step of 1/50 s
+    #: (benchmark_env.py:54-86, :143-145; cartpole.py:283), not the README's 1000 Hz headless benchmark configuration.
+    #: The engine is PyBullet, connected DIRECT when GUI is false (cartpole.py:173-180, :281-285).  setup.py:18
+    #: depends on pybullet with no version; the recorded deployment pins PyBullet 3.2.7 (sim.lock.json:37,112).
+    #: No MHS-005 level is declared: reset clears the world and loads one articulated cart-pole without a
+    #: self-collision flag (cartpole.py:281-322), the template supplies linked bodies and collision boxes and no
+    #: ground plane (assets/cartpole_template.urdf:4-76), and the step applies an ideal TORQUE_CONTROL force on the
+    #: slider then calls stepSimulation (cartpole.py:552-583).  F1 requires contacts and F0 requires no dynamics
+    #: (MHS/spec/05-fidelity.md:112-115).  ``fidelity_for`` drops the F0 the fake contract would otherwise inherit.
+    #: reset(seed) reseeds numpy's Generator before the initial state is drawn (benchmark_env.py:193-214, :340-341;
+    #: cartpole.py:286-330), but the MHS Gymnasium bridge includes an incrementing episode counter and the tick in
+    #: every state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a second reset on one endpoint
+    #: changes the hash even when the native trajectory repeats; the pinned source has no replay or state-hash
+    #: equality test, so no determinism kind is claimed.  reset() rebuilds the world with p.resetSimulation
+    #: (cartpole.py:279-306) and the class exposes no get_state/set_state pair, so there is no snapshot.  gui defaults
+    #: to False and the connection is DIRECT (benchmark_env.py:57, cartpole.py:173-178), so no renderer is bound.
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet 3.2.7",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "parameter",
+                "notes": "cap.world.seed.v1 sets the seed used by the next reset "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:1789-1800) and CartPole.reset(seed) passes it to "
+                         "before_reset, which calls BenchmarkEnv.seed and replaces numpy's Generator "
+                         "(benchmark_env.py:193-214, :340-341); the initial state and the inertial randomization "
+                         "(when enabled) draw from that generator (cartpole.py:286-330).  The world is rebuilt with "
+                         "p.resetSimulation, PyBullet is not wall-clock paced (cartpole.py:281-284) and the physics "
+                         "step is fixed at 1/50 s by the constructor defaults (benchmark_env.py:64-65, :143-145) and "
+                         "p.setTimeStep (cartpole.py:283), one PyBullet step per 20 ms control step.  No determinism "
+                         "kind is claimed: the MHS Gymnasium bridge includes an incrementing episode counter and the "
+                         "tick in every state hash (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so "
+                         "successive resets of one endpoint return different hashes for the same seeded native "
+                         "trajectory, and the pinned source has no replay or state-hash equality test; no comparison "
+                         "with a physical cart-pole was made",
+            },
+            "timestep_ms": 20.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "The served default integrates articulated cart-pole dynamics with an ideal force at the slider and "
+                "no resolved body contacts (cartpole.py:281-322, :552-583; assets/cartpole_template.urdf:4-76). The "
+                "current taxonomy supplies no accurate fidelity level for this configuration: F1 requires contacts "
+                "and F0 requires no dynamics (MHS/spec/05-fidelity.md:112-115)",
+                "the URDF is a simplified cart-pole template and reset() replaces the pole inertia with a slender-rod "
+                "estimate, then overrides the cart and pole masses (cartpole.py:292-322, :764); the mass, inertia, "
+                "joint limits and geometry were not identified against a physical cart-pole "
+                "(assets/cartpole_template.urdf:20-76)",
+                "the force is applied to the slider joint through TORQUE_CONTROL and the served default applies no "
+                "motor/gear dynamics, sensor noise or disturbance (cartpole.py:479-500, :532-600; "
+                "benchmark_env.py:54-86); the input is an ideal clipped force",
+                "contact, friction and solver parameters are not set by the served path: the only engine-parameter "
+                "call disables file caching (cartpole.py:180), reset sets damping, mass and joint motors but no "
+                "friction, contact or solver parameter (cartpole.py:307-322), the served loadURDF call enables no "
+                "self-collision and the template has no ground plane (cartpole.py:301-304; "
+                "assets/cartpole_template.urdf:1-78), so the contact path is not part of the served episode's stated "
+                "model and no contact model was identified or validated",
+                "gui defaults to False and the environment connects PyBullet DIRECT (benchmark_env.py:57, "
+                "cartpole.py:173-178); the bridge leaves cap.world.render.v1 unbound "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:1814) and no frame is produced",
+                "no snapshot/restore: reset() rebuilds the world with p.resetSimulation and the class exposes no "
+                "get_state/set_state pair (cartpole.py:279-306)",
+                "upstream step returns the legacy four-tuple (cartpole.py:238-264) and records the time limit only "
+                "in info['TimeLimit.truncated'] (benchmark_env.py:497-502); the bridge maps the four-tuple's done to "
+                "terminated and leaves truncated false (MHS/sdk/src/mhs/bridge/gymnasium.py:2016-2041), so a "
+                "time-limit end appears as terminated, while the fake returns the five-tuple and a separate truncated "
+                "flag (fake.py:140)",
+                "no wall-clock pacing: realtime_factor 0 and p.setRealTimeSimulation(0) at cartpole.py:284; each tick "
+                "advances one 20 ms control period and one PyBullet step at the default 50/50 Hz (PYB_STEPS_PER_CTRL=1; "
+                "benchmark_env.py:64-65, :143-145; cartpole.py:283-284)",
+                "no determinism kind is claimed: the MHS state hash includes an incrementing episode counter and the "
+                "tick (MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761, :2226), so a second reset on one endpoint "
+                "changes the hash even when the seeded native trajectory repeats, and the pinned source has no replay "
+                "or state-hash equality test",
+                "no validation against a physical cart-pole was performed and no physical device is modelled",
+            ],
+        },
+    }
+
+    def fidelity_for(self, backend: str | None) -> dict:
+        """Publish the sim contract without an inherited F0–F3 level.
+
+        The class fidelity is the fake's F0. The SDK merge copies that level onto any backend override that
+        omits ``fidelity_level``. The served default integrates articulated cart-pole dynamics with an ideal
+        slider force and no resolved body contacts, which MHS-005 does not classify (FID-004), so the sim view
+        must not keep that inherited level.
+        """
+        out = super().fidelity_for(backend)
+        selected = self.backend if backend is None else backend
+        declared = type(self).fidelity_by_backend.get("sim", {})
+        if selected == "sim" and isinstance(declared, dict) and "fidelity_level" not in declared:
+            out.pop("fidelity_level", None)
+        return out

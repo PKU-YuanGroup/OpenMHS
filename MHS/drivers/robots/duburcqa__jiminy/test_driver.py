@@ -128,11 +128,31 @@ class CartPoleCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("gymnasium:cartpole", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("python:point-mass cart-pole stand-in (no Jiminy engine)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (20.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+
+    def test_the_sim_fidelity_contract_is_declared(self) -> None:
+        spec = importlib.util.spec_from_file_location("jiminy_cartpole_driver_for_tests", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        sim = module.JiminyCartPole.fidelity_by_backend["sim"]
+        self.assertEqual(sim["engine"], "jiminy:cartpole")
+        # Rigid-body dynamics with joint limits and no contact geometry: MHS-005 has no level (FID-004).
+        self.assertNotIn("fidelity_level", sim)
+        # A 20 ms control call and a 20 ms Euler cap are not a fixed native integration interval.
+        self.assertNotIn("timestep_ms", sim)
+        self.assertEqual(sim["determinism"]["kind"], "seeded")
+        self.assertEqual((sim["realtime_factor"], sim["clock"]), (0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertTrue(any("no contact geometry" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("fixed native integration interval is unverified" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("shorter intervals at breakpoints" in gap for gap in sim["gaps"]))
+        self.assertGreaterEqual(len(sim["gaps"]), 4)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

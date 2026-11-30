@@ -19,6 +19,7 @@ reference file is generated from the driver, not from this page.
 | The environment registry registers MyoFullBody when the humanoids package is imported | upstream_code | musclemimic/environments/humanoids/__init__.py:1-9 |
 | LocoEnv.reset forwards to the MuJoCo reset with a JAX key and returns the initial observation | upstream_code | musclemimic/environments/base.py:687-701 |
 | The MuJoCo reset restores the data with mj_resetData and mj_forward and returns the initial observation | upstream_code | loco_mujoco/core/mujoco_base.py:194-228 |
+| The MuJoCo reset installs the AdditionalCarry that step replaces and reads, so the environment has to be reset before its first step | upstream_code | loco_mujoco/core/mujoco_base.py:194-245 |
 | The MuJoCo step preprocesses the action, writes data.ctrl, runs mj_step for n_substeps and returns observation, reward, absorbing, done and info | upstream_code | loco_mujoco/core/mujoco_base.py:230-288 |
 | done is absorbing or the current step count reaches the configured episode horizon | upstream_code | loco_mujoco/core/mujoco_base.py:378-398 |
 | The default episode horizon is 1000 steps | upstream_code | loco_mujoco/core/mujoco_base.py:80-85 |
@@ -36,16 +37,40 @@ therefore a direct `Driver` (see `RESULT.json`, DEVIATION FROM THE CARD) with tw
 Limits: `action.values` is bounded to [-1, 1] per element, the control range the environment sets on every muscle
 actuator (`myofullbody.py:317-322`). The vector length is model-dependent: the action specification takes every
 actuator name (`myofullbody.py:394-407`), and the README lists 354 muscles with finger muscles disabled
-(`README.md:48`), but this driver does not hard-code a length and the native environment rejects a wrong-sized row.
-No `operator_required` limit is needed and no `site-limits.example.json` is shipped. The device is simulated (R0).
+(`README.md:48`), but this driver does not hard-code a length. The upstream control function rescales the row with
+NumPy broadcasting (`loco_mujoco/core/control_functions/default.py:85-90` and `:104-116`), so a one-element row is
+broadcast over every actuator and a row that matches neither one element nor the actuator count fails in the
+native call. No `operator_required` limit is needed and no `site-limits.example.json` is shipped. The device is
+simulated (R0).
 
-## Fidelity contract
+## Backends and fidelity contract
 
-Engine `analytic:FakeMyoFullBody`, level F0, timestep 10 ms (0.002 s times 5 substeps per environment step,
+`backends["fake"]` is the package's pure Python stand-in and the default view; its contract is engine
+`analytic:FakeMyoFullBody`, level F0, timestep 10 ms (0.002 s times 5 substeps per environment step,
 `myofullbody.py:56-57` and `mujoco_base.py:1326-1333`), `realtime_factor` 0, clock `lockstep`, reset `full`, no
 snapshot and restore. Determinism is `none`: the native reset takes a JAX key, the driver passes no key, and no
-operator seed selects a trajectory. The `gaps` in `driver.py` list the fake stand-in, the external model, the
-model-dependent vector lengths and the dependencies that were not run.
+operator seed selects a trajectory.
+
+`backends["sim"]` is `_build_sim_env`, which imports the upstream `MyoFullBody` class, builds the default model
+(`myofullbody.py:17-22` and `:54-58`, model path `:449-453`) and calls its own `reset()` once. The reset is required
+before the first step because the constructor leaves `_additional_carry` unset: `Mujoco.reset` installs it
+(`mujoco_base.py:212`) and `Mujoco.step` replaces and reads it (`:244-245`). The returned object is the upstream
+environment unchanged.
+
+The sim contract is published through `fidelity_by_backend["sim"]` and `fidelity_for`: engine `mujoco`, level F1,
+`timestep_ms` 2 (the physics interval, `myofullbody.py:56` and `:77`, `mujoco_base.py:105-115,1323`). The served
+endpoint counts 10 ms control calls: each requested tick calls the complete native step once, and that step is five
+physics steps (`myofullbody.py:57`, `:78`, `mujoco_base.py:258-260`, `:1326-1333`). `realtime_factor` 0, clock
+`lockstep`, reset `full`, no snapshot and restore. Determinism is `none`: the driver makes no determinism claim or
+replay comparison, `reset` takes a JAX key and uses `jax.random.key(0)` when none is passed
+(`mujoco_base.py:194-209`), the served default has no domain randomization (`mujoco_base.py:95`), the driver passes
+no key and does not apply an operator seed. The sim `gaps` name the locked `musclemimic_models==1.0.6` model: the
+floor at `model/scene/musclemimic_scene.xml:16`, the contact pairs at `model/body/myofullbody.xml:38-58`, and the four
+touch sensors at `model/leg/assets/myolegs_assets.xml:124-128`. The pinned clone selects that XML at
+`myofullbody.py:449-453`, enables touch observations at line 66, and reads native touch values at
+`loco_mujoco/core/observations/base.py:1415-1450`. The gaps also name the served default without a noise model, that
+the endpoint counts 10 ms control calls, the absent snapshot support and the lack of validation against hardware or a
+reference trajectory.
 
 ## Safety
 

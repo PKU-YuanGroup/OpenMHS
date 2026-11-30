@@ -7,7 +7,11 @@ of the clone, here README.md) or `upstream_code` (`path/in/clone:LINE`). The sam
 | fact | source | ref |
 |---|---|---|
 | h1-stand-v0 is registered by the loop that registers one <robot>-<task>-v0 environment for every robot and task, with entry point humanoid_bench.env:HumanoidEnv and the task's max_episode_steps | upstream_code | humanoid_bench/__init__.py:5-21 |
+| Importing humanoid_bench runs the registration loop; before that import the id is not in the registry | upstream_code | humanoid_bench/__init__.py:1-21 |
 | The environment id h1-stand-v0 is documented in the benchmark's environment list | vendor_doc | README.md:131 |
+| The README installs the checkout with pip install -e . | vendor_doc | README.md:30 |
+| HumanoidEnv's constructor takes render_mode and defaults it to rgb_array | upstream_code | humanoid_bench/env.py:109-114 |
+| Task.__init__ creates the renderer viewer only when render_mode is not None | upstream_code | humanoid_bench/tasks.py:25-26 |
 | The H1 robot has dof 26 | upstream_code | humanoid_bench/robots.py:1-2 |
 | The Stand observation space is a Box from -inf to +inf with shape (robot.dof * 2 - 1,) | upstream_code | humanoid_bench/envs/basic_locomotion_envs.py:40-44 |
 | The observation concatenates qpos and qvel into one flat vector | upstream_code | humanoid_bench/tasks.py:32-36 |
@@ -33,11 +37,33 @@ derives from the environment (`Box(-1, 1)` with the model's actuator shape, `hum
 with no source and the ref `action_space of the fake backend .fake:FakeHumanoidStand`, plus the bridge's
 `ticks` bound (1 to 10000). The device is simulated (R0), so no limit is `operator_required`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `mujoco:h1-stand-v0`, level F1 (MuJoCo rigid-body
-dynamics with contacts, no validation), determinism `seeded` with `seed_control` `parameter`, timestep 20 ms
-(10 frames of 0.002 s, `humanoid_bench/tasks.py:10` and `humanoid_bench/assets/envs/h1_pos_stand.xml:2`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. The gaps say what the fake does
-not model and that it was never compared with the upstream environment.
+Fidelity contracts (`driver.py`): the class-level `fidelity` describes the analytic fake: engine
+`analytic:humanoid-bench h1-stand fake (no physics)`, level F0 (kinematic/analytic, no dynamics, contacts or
+actuators), determinism `seeded` with `seed_control` `parameter` (Python `random.Random`), timestep 20 ms,
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore. Its gaps say what the fake does not
+model. `fidelity_by_backend["sim"]` describes the real environment: engine `mujoco:h1-stand-v0`, level F1
+(MuJoCo rigid-body dynamics with contacts, no physical validation), determinism `none` with `seed_control`
+`parameter` (reset routing passes a supplied seed to `env.reset`,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:2156-2179`, and `reset_model` draws qpos noise from `self.np_random`,
+`humanoid_bench/env.py:229-242`; the state hash includes the episode count,
+`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761` and `:2225-2228`. The saved fresh-endpoint test matched, and
+later resets on one endpoint increment the episode count, so that match is not a broader replay claim),
+physics timestep 2 ms (`humanoid_bench/assets/envs/h1_pos_stand.xml:2`). `timing_by_backend["sim"]` serves
+those physics ticks in groups of ten (`frame_skip=10`, `humanoid_bench/tasks.py:10`, `:60-62`), publishes a
+20 ms control period and records completed physics ticks. The fake backend keeps its 20 ms environment-step
+contract. `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore; its gaps name the
+ideal position actuators with configured gains, the unset contact parameters, the absent sensor-noise model,
+the unvalidated model, the task reward and termination with `truncated=False` and the registered
+1,000-control-step time limit, the episode-dependent hash, the single registered task, rendering, snapshots
+and the lack of pacing.
+
+Configuration: `env_module = "humanoid_bench"` imports the module that runs the registration loop
+(`humanoid_bench/__init__.py:1-21`) before `gymnasium.make("h1-stand-v0")`; `env_kwargs = {"render_mode": None}`
+overrides the constructor's default `rgb_array` (`humanoid_bench/env.py:109-114`), so the viewer is not created
+(`humanoid_bench/tasks.py:25-26`). The tree is installed editable (`README.md:30`) because `find_packages()`
+(`setup.py:31`) leaves out `humanoid_bench/dmc_deps` (imported at `humanoid_bench/env.py:9-16`),
+`humanoid_bench/envs` (imported at `humanoid_bench/env.py:27-56`) and the XML assets; the gate then puts the
+pinned source tree on `PYTHONPATH` (`/src`).
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no
 step or reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that),

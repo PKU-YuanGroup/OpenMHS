@@ -121,6 +121,21 @@ Outputs:
 - The default proprioception is the robot's qpos and qvel, plus a controller state when it is non-empty (upstream_code: mani_skill/agents/base_agent.py:339-347)
 - The RotateCube task adds goal_pos, goal_q, obj_p and obj_q to the extra observation (upstream_code: mani_skill/envs/tasks/rotate_cube.py:253-263)
 - A state observation is flattened with flatten_state_dict before it is returned (upstream_code: mani_skill/envs/sapien_env.py:536-539)
+- Importing mani_skill.envs.tasks.rotate_cube runs the decorator at mani_skill/envs/tasks/rotate_cube.py:351, whose gym.register call is mani_skill/utils/registration.py:242-249 (upstream_code: mani_skill/utils/registration.py:242-249)
+- mani_skill/__init__.py:70 runs from .envs import *, so importing the registration module loads the envs package (upstream_code: mani_skill/__init__.py:70)
+- The environment constructor defaults num_envs to 1 and sim_backend to auto (upstream_code: mani_skill/envs/sapien_env.py:191-210)
+- sim_backend auto selects physx_cpu when num_envs is 1 (upstream_code: mani_skill/envs/sapien_env.py:232-236)
+- physx_cpu builds sapien.Device("cpu") and torch.device("cpu") (upstream_code: mani_skill/envs/utils/system/backend.py:58-60)
+- The Linux install requires sapien>=3.0.3 (upstream_code: setup.py:50)
+- render_backend "none" sets the render device to None (upstream_code: mani_skill/envs/utils/system/backend.py:87-88)
+- BaseEnv imports sapien.render and sapien.utils.viewer.control_window at module scope (upstream_code: mani_skill/envs/sapien_env.py:10-13)
+- With render_backend none the scene creates no RenderSystem (upstream_code: mani_skill/envs/sapien_env.py:1216-1224)
+- Sensors are set up only when the scene can render, and the viewer opens only for render_mode human (upstream_code: mani_skill/envs/sapien_env.py:749-751)
+- The TriFingerPro URDF declares the finger materials (upstream_code: mani_skill/assets/robots/trifinger/trifingerpro.urdf:16-29)
+- The table URDF declares a material and assigns it to the table visual (upstream_code: mani_skill/assets/robots/trifinger/table_without_border.urdf:9-19)
+- The constructor resets with the fixed seeds 2022..2022+num_envs-1 (upstream_code: mani_skill/envs/sapien_env.py:318-325)
+- reset(seed) sets the main RNG, the episode RNG and torch's RNG for episode initialization (upstream_code: mani_skill/envs/sapien_env.py:911-953)
+- TriFingerPro adds tip_poses (21 values) and tip_velocities (9 values) to the default qpos/qvel proprioception (upstream_code: mani_skill/agents/robots/trifingerpro/trifingerpro.py:157-164)
 
 Tags: mani-skill, trifinger, rotate-cube, reinforcement-learning, simulation, gymnasium.
 

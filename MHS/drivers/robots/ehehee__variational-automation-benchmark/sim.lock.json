@@ -1,0 +1,79 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install -e .",
+   "pip install robosuite==1.4.0 termcolor==3.3.0 PyYAML==6.0.2 easydict==1.13 pydantic==2.10.3"
+  ],
+  "constraints": [
+   "numpy<2",
+   "mujoco==3.1.6",
+   "opencv-python==4.11.0.86"
+  ],
+  "resolved": [
+   "absl-py==2.5.1",
+   "annotated-types==0.8.0",
+   "easydict==1.13",
+   "etils==1.13.0",
+   "fsspec==2026.9.0",
+   "glfw==2.11.0",
+   "importlib-resources==7.1.0",
+   "llvmlite==0.50.0",
+   "mujoco==3.1.6",
+   "numba==0.68.1",
+   "numpy==1.26.4",
+   "opencv-python==4.11.0.86",
+   "pillow==12.3.0",
+   "pydantic==2.10.3",
+   "pydantic-core==2.27.1",
+   "pyopengl==3.1.10",
+   "pyyaml==6.0.2",
+   "robosuite==1.4.0",
+   "scipy==1.15.3",
+   "termcolor==3.3.0",
+   "typing-extensions==4.16.0",
+   "zipp==4.1.2"
+  ],
+  "source_on_path": true
+ },
+ "upstream": {
+  "commit": "edcc4bf005446839c0c6f43f8a3bf416702af030"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:94e7829b0928d029bc8e97cf125d15bdc587e3b55503b4a560053a799ea321a7",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G4.REF_VALUE",
+   "G5.FIDELITY_UNREAD",
+   "G7.MAYBE_ABSENT"
+  ]
+ },
+ "fake_gate_digest": "sha256:b1b0382fe766808570d60040c7116a298f0fb549b0aae3b5a82c053b7376850d",
+ "checked_at": "2026-11-29",
+ "notes": "the source tree of the pinned commit is on PYTHONPATH (installed editable, as the upstream documents)"
+}

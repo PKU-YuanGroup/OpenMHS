@@ -11,7 +11,6 @@ from mhs.adapter import close_server, load
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
-ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 PRECONDITION = "MHS.DEVICE.PRECONDITION_UNMET"
@@ -102,6 +101,22 @@ class VABCases(unittest.TestCase):
         self.assertEqual(refused["error"]["mhs_code"], INPUT_INVALID)
         self.assertEqual(self.state(client)["tick"], 0)
 
+    def test_a_short_action_is_padded_and_advances(self) -> None:
+        client = self.serve()
+        self.reset(client)
+        receipt = self.step(client, values=[0.0])
+        self.assertEqual(receipt["status"], "completed")
+        self.assertEqual(receipt["output"]["tick"], 1)
+        self.assertEqual(self.state(client)["tick"], 1)
+
+    def test_an_action_outside_unit_range_is_accepted_by_the_fake(self) -> None:
+        client = self.serve()
+        self.reset(client)
+        receipt = self.step(client, values=[2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(receipt["status"], "completed")
+        self.assertEqual(receipt["output"]["tick"], 1)
+        self.assertEqual(self.state(client)["tick"], 1)
+
     def test_the_reset_seed_is_required(self) -> None:
         client = self.serve()
         refused = client.invoke("cap.world.reset.v1", {}, **self.ids)
@@ -121,10 +136,26 @@ class VABCases(unittest.TestCase):
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["safety"]["risk_class"], "R0")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("robosuite:libero.vab.env/VABEnv", "F1"))
+                         ("analytic:libero.vab.env/VABEnv fake (no physics)", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual(fidelity["timestep_ms"], 50.0)
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+
+    def test_the_sim_fidelity_contract_is_declared(self) -> None:
+        from mhs.adapter import load_driver
+        driver = load_driver(HERE, "fake")
+        self.addCleanup(driver.close)
+        sim = driver.fidelity_for("sim")
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("mujoco:libero.vab.env/VABEnv", "F1"))
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("none", "none"))
+        self.assertIn("diverged at step 1", sim["determinism"]["notes"])
+        self.assertIn("measured 2026-11-29", sim["determinism"]["notes"])
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (2.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertGreaterEqual(len(sim["gaps"]), 6)
+        self.assertIn("Franka Panda", sim["gaps"][7])
+        self.assertEqual(type(driver).timing_by_backend["sim"]["control_decimation"], 25)
+        self.assertEqual(type(driver).timing_by_backend["sim"]["physics_timestep_attr"], "sim.model.opt.timestep")
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()
