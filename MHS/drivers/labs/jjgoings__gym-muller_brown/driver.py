@@ -8,9 +8,11 @@ device is simulated (R0): no hardware backend, no e-stop path to a machine and n
 The upstream clone is a legacy ``gym`` environment; the fake path never imports it and the fake gate may run
 without ``gym``/``gymnasium``.  The ``fake`` backend is the package's own pure Python re-implementation (fake.py) of
 ``MullerBrownDiscreteEnv``.  The card's second entry symbol, ``MullerBrownContinuousEnv``, is a separate environment
-and is not served by this package.  The ``sim`` backend is not listed in ``backends``: the family makes the registered
-environment.  ``env_module`` names the module whose import registers ``MullerBrownDiscrete-v0`` in the legacy ``gym``
-registry (``gym_muller_brown/__init__.py:1-7``), and the family makes it from there with ``env_kwargs``.
+and is not served by this package.  The ``sim`` backend is the upstream's own class, built by ``host.py`` inside
+the SDK's isolated simulator host (``process_by_backend``): the factory imports ``gym_muller_brown``, which registers
+``MullerBrownDiscrete-v0`` in the legacy ``gym`` registry (``gym_muller_brown/__init__.py:1-7``), and makes it.  On
+sim the reset takes neither a seed nor options, because the native ``reset()`` has no parameters
+(``gym_muller_brown/envs/muller_brown_discrete.py:117-120``), and the e-stop is the host's built-in halt.
 
 ``fidelity`` is the contract of the fake and ``fidelity_by_backend["sim"]`` the contract of the real class (spec
 05-fidelity FID-002).  Every fact cites a line of the clone at the pinned commit
@@ -26,10 +28,17 @@ DISCRETE = "gym_muller_brown/envs/muller_brown_discrete.py"
 class MullerBrownDiscrete(GymnasiumDriver):
     device_id = "muller-brown"
     env_id = "MullerBrownDiscrete-v0"
-    #: Importing this module registers the environment in the legacy gym registry (gym_muller_brown/__init__.py:1-7).
-    env_module = "gym_muller_brown"
     native = "gym_muller_brown.envs:MullerBrownDiscreteEnv"
-    backends = {"fake": ".fake:FakeMullerBrownDiscreteEnv"}
+    backends = {"fake": ".fake:FakeMullerBrownDiscreteEnv", "sim": ".host:make_env"}
+    #: The sim bounds are package choices, not upstream numbers.  ``reset_kwargs`` is empty because the native
+    #: reset() has no parameters (DISCRETE:117-120).  The stop is the SDK host's built-in halt: the class has no
+    #: pause or stop (MHS/sdk/docs/sim-host.md).  The fake backend is not hosted and keeps the software latch.
+    process_by_backend = {
+        "sim": {"mode": "isolated_process_v1", "reset_kwargs": [], "stop": {"builtin": "halt"},
+                "readback": {"builtin": "halt"}, "source_refs": [], "start_timeout_s": 300.0,
+                "step_timeout_s": 30.0, "reset_timeout_s": 30.0, "close_timeout_s": 30.0, "stop_timeout_s": 5.0,
+                "settle_timeout_s": 30.0},
+    }
     action_space_ref = f"{DISCRETE}:18"
     display_name = "gym-muller_brown discrete Muller-Brown potential"
     vendor, model = "jjgoings", "gym-muller_brown"
@@ -116,10 +125,9 @@ class MullerBrownDiscrete(GymnasiumDriver):
             "determinism": {
                 "kind": "none",
                 "seed_control": "none",
-                "notes": "reset() takes no seed and draws the start cell from observation_space.sample() "
-                         f"({DISCRETE}:117-120); nothing in the class seeds that space (the imported "
-                         f"gym.utils.seeding is unused, {DISCRETE}:6), so a seed does not repeat a start cell. "
-                         f"The step rule itself has no random draw ({DISCRETE}:101-115)",
+                "notes": "reset() accepts no seed and samples the MultiDiscrete observation space "
+                         f"({DISCRETE}:17,117-120). A protocol seed does not control that draw. Given a starting "
+                         f"cell and action, step() makes no random draw ({DISCRETE}:101-115)",
             },
             "timestep_ms": 0,
             "realtime_factor": 0,
@@ -129,14 +137,20 @@ class MullerBrownDiscrete(GymnasiumDriver):
             "gaps": [
                 "an analytic grid world, not a dynamics simulation: the agent moves between the m by n grid points "
                 f"of the analytic Muller-Brown potential ({DISCRETE}:19,101-115); there are no continuous "
-                "dynamics, forces, contacts, actuators, sensors or noise, and timestep_ms is 0 because one tick is "
-                "one grid move with no physical duration",
+                "dynamics, forces, contacts, actuators, sensors or noise",
+                "one protocol tick calls step(action) once. The call applies a grid transition, which may leave "
+                "the cell unchanged. It advances no physical time and has no physics substeps or frame skip",
                 "no wall-clock pacing: realtime_factor 0; only commands advance the world",
+                "the runtime is the legacy gym release the simulator record installs; the pinned upstream names "
+                "gym without a release (setup.py:5)",
+                "the e-stop on this backend is the simulator host's built-in halt: the host refuses to advance the "
+                "simulation; the upstream class has no stop or pause",
                 f"render() draws a matplotlib figure ({DISCRETE}:60-63) and is not bound: cap.world.render.v1 is "
                 "not served",
                 "no protocol snapshot or restore: this backend configures no checkpoint profile; the class's "
                 f"set_state() only sets the agent position ({DISCRETE}:89-90)",
-                "the real class was not compared with the fake, and no physical system is modelled",
+                "this package claims no behavioural equivalence between the fake and sim backends, and no "
+                "physical system is modelled",
             ],
         },
     }
