@@ -116,18 +116,17 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:97557148ed88428a5382a3abcc2c3efde6fbd5ae13e3f2fd37c5a229a58c919b",
+  "digest": "sha256:ea4885bd6c0f178ddb97c6bfc45855e8af10779179ec935049baf2adc8b16200",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
    "G6.NOT_EXERCISED",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
-   "G8.NO_UNIT",
-   "G8.SAFE014_NOT_APPLICABLE"
+   "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:77c8d34c081c2015ec3846e09f331d03e235ea7b7845ce3951ed4e29c0e12d58",
+ "fake_gate_digest": "sha256:49e265dd5832e201733a56159ef2bf1f9fcef2800688732cbe6750cd920330c3",
  "checked_at": "2026-11-30",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): lerobot"
 }

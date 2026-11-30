@@ -90,12 +90,6 @@
     "bytes": 42560492,
     "path": "flybody_repo",
     "unpack": "tar"
-   },
-   {
-    "url": "https://raw.githubusercontent.com/NeLy-EPFL/flygym/38c8ec61034cd59bc5ba0de20688d4a3c0000d60/src/flygym/assets/model/flybody/fruitfly.xml",
-    "sha256": "66e495951d1713559066e18eae55e9ed0e368350dd9006bea0be2b615bfb1a2c",
-    "bytes": 67648,
-    "path": "flybody_repo/flybody-d015e9bfe441bd90ae431bac24c55cb74bdbce26/flybody/fruitfly/fruitfly.xml"
    }
   ]
  },
@@ -114,6 +108,6 @@
   ]
  },
  "fake_gate_digest": "sha256:d03b9f8dc10ba80940dcb66b61cfc92bbd865b710fe2aedb574b0e00921bd6c1",
- "checked_at": "2026-11-29",
+ "checked_at": "2026-11-30",
  "notes": "the version 0.0.0+g38c8ec610 was given to the build (SETUPTOOLS_SCM_PRETEND_VERSION) because the tree is exported without git metadata (`git describe` of the pinned commit: no tag)"
 }
