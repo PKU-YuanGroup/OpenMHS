@@ -1314,7 +1314,12 @@ def _serve_driver(args: argparse.Namespace) -> int:
             try:
                 threading.Event().wait()
             finally:
-                handle.shutdown()
+                # Stopping the listener is part of the close: a second stop signal is noted only.
+                held_listener = _hold_stop_signals()
+                try:
+                    handle.shutdown()
+                finally:
+                    _release_stop_signals(held_listener)
             return EXIT_OK
         except LoadError as exc:
             # These three handlers belong to load(). Serving shares the try so
