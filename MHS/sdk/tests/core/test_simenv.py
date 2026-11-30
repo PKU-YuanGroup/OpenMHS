@@ -97,6 +97,29 @@ def _has(argv: list[str], flag: str, value: str | None = None) -> bool:
                for index in range(len(argv)))
 
 
+def origin_main_simenv() -> Any:
+    """``mhs.simenv`` as it is on ``origin/main``.
+
+    A plan with ``artifacts`` left off has to match this module, including a record that sets
+    ``TMPDIR``, ``TEMP`` or ``TMP``. Loading it does not change the worktree.
+    """
+    cached = getattr(origin_main_simenv, "module", None)
+    if cached is not None:
+        return cached
+    import types
+
+    repo = Path(__file__).resolve().parents[4]
+    module = types.ModuleType("mhs._origin_main_simenv")
+    module.__package__ = "mhs"
+    module.__file__ = "<origin/main:MHS/sdk/src/mhs/simenv.py>"
+    source = subprocess.check_output(
+        ["git", "-C", str(repo), "show", "origin/main:MHS/sdk/src/mhs/simenv.py"],
+    )
+    exec(compile(source, module.__file__, "exec"), module.__dict__)
+    origin_main_simenv.module = module  # type: ignore[attr-defined]
+    return module
+
+
 class _Case(unittest.TestCase):
     def setUp(self) -> None:
         self._saved = {key: os.environ.pop(key, None) for key in _ENV_KEYS}
@@ -375,14 +398,24 @@ class PlannerTests(_Case):
         self.assertIn(str(limits.resolve()), command)
 
     def test_artifacts_appends_to_the_serve_command_and_the_default_plan_is_unchanged(self) -> None:
+        # The tail is the in-container argv, written out so a change of every plan cannot compare equal.
+        package = str(self.pkg.resolve())
         for mode in ("stdio", "mcp"):
+            flag = "--mcp" if mode == "mcp" else "--stdio"
+            tail = [
+                "/env/bin/python", "-m", "mhs", "serve", package, "--backend", "sim", flag,
+                "--state-dir", "/state",
+            ]
             with self.subTest(mode=mode, artifacts=False):
                 omitted = plan(self.pkg, home=self.home, mode=mode)
                 same = plan(self.pkg, home=self.home, mode=mode, artifacts=False)
-                self.assertEqual(omitted, same)
-                self.assertEqual(format_plan(omitted), format_plan(same))
-                self.assertNotIn("--artifacts", omitted["serve"]["argv"])
+                self.assertEqual(_command(omitted["serve"]["argv"]), tail)
+                self.assertEqual(_command(same["serve"]["argv"]), tail)
                 self.assertNotIn("--artifacts", format_plan(omitted))
+                self.assertNotIn("--artifacts", format_plan(same))
+            with self.subTest(mode=mode, artifacts=True):
+                given = plan(self.pkg, home=self.home, mode=mode, artifacts=True)
+                self.assertEqual(_command(given["serve"]["argv"]), [*tail, "--artifacts"])
         limits = self.root / "site-limits.json"
         limits.write_text("{}\n", encoding="utf-8")
         cases: list[tuple[str, Path | None, dict[str, Any]]] = [
@@ -421,26 +454,50 @@ class PlannerTests(_Case):
                         1,
                     ),
                 )
-        message = ("--artifacts is refused for a record that sets TMPDIR: "
-                   "the store must stay on the serve container's /tmp")
-        for value in ("/state", "", "anywhere"):
-            with self.subTest(tmpdir=value):
-                lock = self._lock(run_env={"TMPDIR": value, "ASSET_ROOT": "/assets/models"})
-                omitted = plan(self.pkg, lock, home=self.home)
-                self.assertEqual(omitted, plan(self.pkg, lock, home=self.home, artifacts=False))
-                self.assertNotIn("--artifacts", omitted["serve"]["argv"])
-                self.assertNotIn("--artifacts", format_plan(omitted))
-                self.assertEqual(omitted["record_digest"], plan(self.pkg, lock, home=self.home)["record_digest"])
-                with self.assertRaises(SimUsage) as caught:
-                    plan(self.pkg, lock, home=self.home, artifacts=True)
-                self.assertEqual(str(caught.exception), message)
-                self._write(lock)
-                with self.assertRaises(SimUsage) as served:
-                    serve(self.pkg, home=self.home, artifacts=True)
-                self.assertEqual(str(served.exception), message)
-                with self.assertRaises(SimError) as missing:
-                    serve(self.pkg, home=self.home)
-                self.assertIn("no built environment", str(missing.exception))
+        origin = origin_main_simenv()
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            message = (
+                f"--artifacts is refused for a record that sets {name}: "
+                "the store must stay on the serve container's /tmp"
+            )
+            for value in ("/state", "", "anywhere"):
+                for mode in ("stdio", "mcp"):
+                    with self.subTest(name=name, value=value, mode=mode):
+                        lock = self._lock(run_env={name: value, "ASSET_ROOT": "/assets/models"})
+                        omitted = plan(self.pkg, lock, home=self.home, mode=mode)
+                        previous = origin.plan(self.pkg, lock, home=self.home, mode=mode)
+                        self.assertEqual(omitted, previous)
+                        self.assertEqual(format_plan(omitted), origin.format_plan(previous))
+                        self.assertNotIn("--artifacts", omitted["serve"]["argv"])
+                        with self.assertRaises(SimUsage) as caught:
+                            plan(self.pkg, lock, home=self.home, mode=mode, artifacts=True)
+                        self.assertEqual(str(caught.exception), message)
+                        self._write(lock)
+                        with patch("mhs.simenv.staleness", side_effect=AssertionError("staleness")), \
+                             patch("mhs.simenv._deployment_binding",
+                                   side_effect=AssertionError("deployment")), \
+                             patch("mhs.simenv._built_for_serve", side_effect=AssertionError("build")), \
+                             patch("mhs.simenv.start_process", side_effect=AssertionError("process")):
+                            with self.assertRaises(SimUsage) as served:
+                                serve(self.pkg, home=self.home, mode=mode, artifacts=True)
+                        self.assertEqual(str(served.exception), message)
+                        self.assertFalse((self.home / "build").exists())
+                        self.assertFalse((self.home / "state").exists())
+                        with self.assertRaises(SimError) as missing:
+                            serve(self.pkg, home=self.home, mode=mode)
+                        with self.assertRaises(origin.SimError) as origin_missing:
+                            origin.serve(self.pkg, home=self.home, mode=mode)
+                        self.assertEqual(str(missing.exception), str(origin_missing.exception))
+                        self.assertIn("no built environment", str(missing.exception))
+        # tempfile tries TMPDIR, then TEMP, then TMP. The message names the first that is set.
+        ranked = self._lock(run_env={"TMP": "/state", "TEMP": "", "TMPDIR": "anywhere"})
+        with self.assertRaises(SimUsage) as first:
+            plan(self.pkg, ranked, home=self.home, artifacts=True)
+        self.assertEqual(
+            str(first.exception),
+            "--artifacts is refused for a record that sets TMPDIR: "
+            "the store must stay on the serve container's /tmp",
+        )
 
     def test_a_symlink_clone_is_mounted_at_the_path_the_gate_resolves(self) -> None:
         outside = Path(self.tmp.name) / "outside"

@@ -1562,6 +1562,28 @@ def _deployment_hex(explicit: str | None, document: Mapping[str, Any], package_d
     raise SimUsage(f"{package_dir} has environment.ros and no deployment digest")
 
 
+#: ``tempfile.gettempdir`` tries these in order. Any one of them moves the store off the container's ``/tmp``.
+_ARTIFACT_TEMP_ENV = ("TMPDIR", "TEMP", "TMP")
+
+
+def _refuse_artifact_temp_env(document: Mapping[str, Any]) -> None:
+    """Refuse ``--artifacts`` when ``environment.run_env`` sets ``TMPDIR``, ``TEMP`` or ``TMP``.
+
+    The message names the first of those that is present. Callers run this before they start a process,
+    look up a build or write a file.
+    """
+    environment = document.get("environment") if isinstance(document.get("environment"), Mapping) else {}
+    run_env = environment.get("run_env") if isinstance(environment, Mapping) else None
+    if not isinstance(run_env, Mapping):
+        return
+    for name in _ARTIFACT_TEMP_ENV:
+        if name in run_env:
+            raise SimUsage(
+                f"--artifacts is refused for a record that sets {name}: "
+                "the store must stay on the serve container's /tmp"
+            )
+
+
 def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
          home: str | Path | None = None, runtime: str | None = None, mode: str = "stdio",
          state_dir: str | Path | None = None, site_limits: str | Path | None = None,
@@ -1573,9 +1595,9 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     ``mode`` is ``stdio`` (the default) or ``mcp``. ``source`` is recorded for :func:`build`; the export is the
     only thing it changes. ``companions_root`` is the gate's ``--companions-root`` for this plan. The default
     leaves the gate command unchanged. ``artifacts`` appends ``--artifacts`` to the in-container ``mhs serve``
-    command. The default leaves that command unchanged. A record whose ``environment.run_env`` sets ``TMPDIR``
-    is refused when ``artifacts`` is set, so the store stays on the serve container's ``/tmp``. A ROS plan names
-    ``build/inputs/<sha256>.json`` and ``build/inputs/<sha256>.sh`` and does not create them.
+    command. The default leaves that command unchanged. A record whose ``environment.run_env`` sets ``TMPDIR``,
+    ``TEMP`` or ``TMP`` is refused when ``artifacts`` is set, so the store stays on the serve container's ``/tmp``.
+    A ROS plan names ``build/inputs/<sha256>.json`` and ``build/inputs/<sha256>.sh`` and does not create them.
     """
     if mode not in ("stdio", "mcp"):
         raise SimUsage(f"unknown serve mode {mode!r} (stdio or mcp)")
@@ -1591,12 +1613,11 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     fetched = run_settings(document)
     if document.get("environment", {}).get("display") not in (None, "xvfb") and "display" in environment:
         raise SimUsage("environment.display must be xvfb")
-    # The serve container mounts a tmpfs at /tmp and sets no TMPDIR. A record that
-    # points TMPDIR at the host-backed /state mount would put captured images there.
-    run_env = environment.get("run_env")
-    if artifacts and isinstance(run_env, Mapping) and "TMPDIR" in run_env:
-        raise SimUsage("--artifacts is refused for a record that sets TMPDIR: "
-                       "the store must stay on the serve container's /tmp")
+    # tempfile.gettempdir() tries TMPDIR, then TEMP, then TMP. The serve container
+    # mounts a tmpfs at /tmp and sets none of them. One of them pointed at the
+    # host-backed /state mount would put captured images there.
+    if artifacts:
+        _refuse_artifact_temp_env(document)
     build_env = _checked_build_env(fetched)
     # Four keys only. A record with none of the fetch fields keeps the plan it had before they existed.
     settings = {
@@ -2870,12 +2891,16 @@ def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
     checks a completed lock's ``deployment_digest``, and publishes those bytes and the entry script as
     immutable ``build/inputs/<sha256>`` files. An edit after that read is not what the endpoint opens.
     ``artifacts`` passes ``--artifacts`` through to the in-container ``mhs serve``. The default does not.
-    A record whose ``environment.run_env`` sets ``TMPDIR`` is refused, so the store stays on ``/tmp``.
+    A record whose ``environment.run_env`` sets ``TMPDIR``, ``TEMP`` or ``TMP`` is refused when ``artifacts``
+    is set, so the store stays on ``/tmp``.
     """
     package_dir = Path(package_dir).resolve()
     if site_limits is not None and not Path(site_limits).expanduser().is_file():
         raise SimUsage(f"--site-limits {site_limits} is not a file")
     document = _load_lock(package_dir, None)
+    # Before staleness, the deployment read, the build lookup, and any write or process.
+    if artifacts:
+        _refuse_artifact_temp_env(document)
     reasons = staleness(package_dir, document)
     if reasons:
         raise SimError("the simulator record is stale: " + "; ".join(reasons))

@@ -262,7 +262,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 original = ros_images.convert_image
                 def blocked(*args, **kwargs):
                     entered.set()
-                    if not release.wait(3):
+                    if not release.wait(seconds()):
                         raise AssertionError("controlled converter was not released")
                     return original(*args, **kwargs)
                 with patch.object(ros_images, "convert_image", side_effect=blocked):
@@ -273,7 +273,7 @@ class RosImageArtifactTests(unittest.TestCase):
                     if cancel:
                         operation.cancel_event.set()
                     release.set()
-                    self.assertTrue(operation.done.wait(2))
+                    self.assertTrue(operation.done.wait(seconds()))
                 self.assertIn(operation.final_receipt["status"], ("failed", "cancelled"))
                 self.assertEqual(store._grants, {})
                 self.assertNotIn("artifacts", operation.final_receipt)
@@ -302,7 +302,7 @@ class RosImageArtifactTests(unittest.TestCase):
             descriptor = original(publisher, *args)
             staged.append(descriptor)
             entered.set()
-            if not release.wait(3):
+            if not release.wait(seconds()):
                 raise AssertionError("staged image was not released")
             return descriptor
         with patch.object(ArtifactPublisher, "publish", blocked):
@@ -315,7 +315,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 client.read_artifact(staged[0]["uri"], session_id=client.session_id)
             release.set()
             operation = server._operations[early["operation_id"]]
-            self.assertTrue(operation.done.wait(2))
+            self.assertTrue(operation.done.wait(seconds()))
         final = client.get_operation(early["operation_id"])
         self.assertEqual(final["status"], "completed", final)
         self.assertEqual(final["x-vendor"]["reconciles"]["receipt_id"], early["receipt_id"])
@@ -354,7 +354,7 @@ class RosImageArtifactTests(unittest.TestCase):
         def blocked(publisher, *args):
             descriptor = original(publisher, *args)
             staged.append(descriptor)
-            if not release.wait(3):
+            if not release.wait(seconds()):
                 raise AssertionError("controlled publisher was not released")
             return descriptor
         with patch.object(ArtifactPublisher, "publish", blocked):
@@ -367,7 +367,7 @@ class RosImageArtifactTests(unittest.TestCase):
             operation = server._operations[early["operation_id"]]
             self.assertFalse(operation.done.is_set())
             release.set()
-            self.assertTrue(operation.done.wait(2))
+            self.assertTrue(operation.done.wait(seconds()))
         self.assertEqual(operation.final_receipt["status"], "failed")
         self.assertNotIn("artifacts", operation.final_receipt)
 

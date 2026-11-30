@@ -1235,9 +1235,10 @@ def _serve_driver(args: argparse.Namespace) -> int:
     artifact_store = None
     channel = None
     server = None
-    # From allocation through serving. load() hands the store to the server;
-    # until then the CLI still owns it. The channel release is its own finally
-    # so a failing close cannot skip it.
+    # load() and the assignment sit in the try whose finally closes them.
+    # Serving continues in that same body, so no line lies between the
+    # assignment and the protection. The channel release is its own finally:
+    # a failing close cannot skip it. Until load() returns, the CLI owns the store.
     try:
         if getattr(args, "artifacts", False):
             from .artifacts import LocalArtifactStore
@@ -1256,16 +1257,6 @@ def _serve_driver(args: argparse.Namespace) -> int:
         try:
             server = load(args.target, backend=args.backend or "fake", site_limits=args.site_limits,
                           allow_hardware=args.allow_hardware, state_dir=args.state_dir, **options)
-        except LoadError as exc:
-            print(f"mhs serve: refused ({exc.reason}): {exc}", file=sys.stderr)
-            return _load_error_exit(exc)
-        except PermissionError as exc:
-            print(f"mhs serve: refused: {exc}", file=sys.stderr)
-            return EXIT_AUTH
-        except ValueError as exc:
-            print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
-            return EXIT_REJECTED
-        try:
             if args.mcp:
                 return _serve_mcp(server, args, channel)
             if args.stdio:
@@ -1282,7 +1273,26 @@ def _serve_driver(args: argparse.Namespace) -> int:
             finally:
                 handle.shutdown()
             return EXIT_OK
+        except LoadError as exc:
+            # These three handlers belong to load(). Serving shares the try so
+            # the assignment has no unprotected line after it.
+            if server is not None:
+                raise
+            print(f"mhs serve: refused ({exc.reason}): {exc}", file=sys.stderr)
+            return _load_error_exit(exc)
+        except PermissionError as exc:
+            if server is not None:
+                raise
+            print(f"mhs serve: refused: {exc}", file=sys.stderr)
+            return EXIT_AUTH
+        except ValueError as exc:
+            if server is not None:
+                raise
+            print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
+            return EXIT_REJECTED
         except KeyboardInterrupt:
+            if server is None:
+                raise
             return EXIT_OK
     finally:
         try:
