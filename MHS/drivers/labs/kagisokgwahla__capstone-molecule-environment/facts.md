@@ -43,6 +43,15 @@ has no integer seed and no state snapshot), timestep 0 ms, `realtime_factor` 0, 
 snapshot and restore. The gaps say what is not modelled, including that the fake replaces RDKit with plain SMILES
 string concatenation.
 
+The real class's contract (`fidelity_by_backend["sim"]`): the sim backend constructs the upstream
+`MoleculeEnvironment` itself (`molecule_env.py:14,38-43`), unwrapped. It is the same list editor with the same
+values of level, clock, reset and snapshot; what differs from the fake is that RDKit parses the concatenated SMILES
+after every edit (`molecule_env.py:57`). The upstream's `setup.py:5` declares only `gym`, and `environment.yml:9`
+names `rdkit` without a release; the simulator record installs an RDKit release and pins `gym`. `reset` and `seed`
+do not clear `mol_Steps` and `smiles`, the history that `render()` draws (`molecule_env.py:65-79`); rendering is
+not served. Neither open question of OpenMHS issue 30 applies: nothing is integrated, so there is no physics step
+and no contact model to speak of.
+
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the molecule and tick stay readable.
 
