@@ -23,15 +23,15 @@ directly, with ``basic.cfg`` and ``max_buttons_pressed=1`` from the registration
 ``reset``, ``step``, or observation collection.  The Gymnasium wrapper calls ``set_window_visible(False)`` unless
 ``window_visible`` is passed (``gymnasium_wrapper/base_gymnasium_env.py:150-153``); the binding then sets the
 hidden-window and no-X flags (``src/lib/ViZDoomGame.cpp:802-805``).  The controller initializes window hiding off
-(``src/lib/ViZDoomController.cpp:132-133``).  The recorded build and the simulator gate are ``sim.lock.json`` lines
-8-33 and 44-60 (checked on 2026-11-30).  The saved public-launcher report of 2026-11-30 is the seven-stage run of
-that simulator.
+(``src/lib/ViZDoomController.cpp:132-133``).  The package was run on its real simulator through the public
+launcher at default limits twice on 2026-11-30, before and after the corrections.  The later run reached CL3
+with the optional SAFE-028 check failing (the stop is software only) while the latch works.  ``sim.lock.json``
+is the record of the gate on the real simulator.
 
 The class-level ``fidelity`` attribute describes the fake (F0).  ``fidelity_by_backend["sim"]`` is the contract of
 the real ViZDoom environment (F1), so the sim endpoint does not publish the fake's contract (spec 05-fidelity
 FID-002).  Every fact cites a line of the clone at the pinned commit
-26a9958970a3b1069325cf9e00c4119a69664128.  ``sim.lock.json`` is the record of the gate on the real simulator, and
-the 2026-11-30 launcher report is the served-device evidence.  ``reviewed_by`` stays null.
+26a9958970a3b1069325cf9e00c4119a69664128.  ``reviewed_by`` stays null.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -101,7 +101,11 @@ class VizdoomBasic(GymnasiumDriver):
              "(src/lib/ViZDoomGame.cpp:88-89), and the engine blocks in the tic-message loop until a tic request "
              "arrives", source="upstream_code", ref="src/vizdoom/src/viz_message_queue.cpp:93-129"),
         Fact("The native binding provides file save/load and read-only state getters. This endpoint has no "
-             "configured protocol snapshot/restore", source="upstream_code",
+             "configured protocol snapshot/restore: checkpoint_by_backend defaults to empty and this class does "
+             "not set it (MHS/sdk/src/mhs/driver/families.py:1923-1925); make_bridge passes that backend's "
+             "checkpoint config into the bridge (MHS/sdk/src/mhs/driver/families.py:2186-2190); snapshot_supported "
+             "is true only when a checkpoint profile is configured "
+             "(MHS/sdk/src/mhs/bridge/gymnasium.py:2206-2214)", source="upstream_code",
              ref="src/lib_python/ViZDoomPythonModule.cpp:661-665"),
         Fact("The default ViZDoom tic rate is 35 tics per second and the default frame time is 1/35 s",
              source="upstream_code", ref=f"{CONSTS}:34-37"),
@@ -155,7 +159,8 @@ class VizdoomBasic(GymnasiumDriver):
                       "(CMakeLists.txt:6; README.md:10; gymnasium_wrapper/__init__.py:26-34). "
                       "Player side thrust changes velocity (src/vizdoom/src/p_user.cpp:1661-1667) and movement "
                       "copies that velocity and advances position, including a blocked move and wall sliding "
-                      "(src/vizdoom/src/p_mobj.cpp:1785-1788; src/vizdoom/src/p_mobj.cpp:1902-1927)",
+                      "(src/vizdoom/src/p_mobj.cpp:1785-1788; src/vizdoom/src/p_mobj.cpp:1902-1949; "
+                      "src/vizdoom/src/p_map.cpp:2108-2123)",
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "seeded",
@@ -175,7 +180,8 @@ class VizdoomBasic(GymnasiumDriver):
                          "tests/test_gymnasium_wrapper.py:351-381). Movement uses fixed-point positions "
                          "(src/vizdoom/src/p_mobj.cpp:1734-1736; src/vizdoom/src/p_mobj.cpp:1902-1912). A saved "
                          "eight-step run on two fresh endpoints agreed on observations and state hashes. world.seed "
-                         "queues the seed for the next reset, and world.reset(seed=...) supplies it directly "
+                         "queues the seed for the next reset without an explicit seed, and a reset with an explicit "
+                         "seed leaves the queued seed pending. world.reset(seed=...) supplies that seed directly "
                          "(MHS/sdk/src/mhs/bridge/gymnasium.py:3215-3224; MHS/sdk/src/mhs/bridge/gymnasium.py:3581-3596).",
             },
             "timestep_ms": TIMESTEP_MS,
@@ -190,7 +196,10 @@ class VizdoomBasic(GymnasiumDriver):
                 "Basic uses game-rule wall collisions and hitscan damage against a randomly placed stationary "
                 "target (src/vizdoom/src/p_mobj.cpp:1912-1927; src/vizdoom/src/p_pspr.cpp:927-940; "
                 "scenarios/basic.wad SCRIPTS lump lines 44-55). Observations are the rendered screen and AMMO2 "
-                "(scenarios/basic.cfg:14; scenarios/basic.cfg:38; gymnasium_wrapper/base_gymnasium_env.py:294-315). "
+                "(scenarios/basic.cfg:14; scenarios/basic.cfg:38). Optional depth, labels, automap, object, sector, "
+                "audio and notification buffers default off (src/lib/ViZDoomController.cpp:100-118), and the wrapper "
+                "adds depth, labels, automap, audio, notifications and gamevariables only when they are enabled "
+                "(gymnasium_wrapper/base_gymnasium_env.py:294-315). "
                 "Physical actuator dynamics, sensor noise, and physical-device validation are gaps.",
                 "one protocol tick advances one engine tic: the registered constructor forwards frame_skip, whose "
                 "default is 1, into make_action (gymnasium_wrapper/gymnasium_env_defns.py:38; "
