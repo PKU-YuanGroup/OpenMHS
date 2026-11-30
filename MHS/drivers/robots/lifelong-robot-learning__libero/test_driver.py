@@ -1,18 +1,17 @@
 """Acceptance run of the LIBERO package: the gate, plus cases for what is specific to this driver.
 
-The cases run on the fake backend (fake.py).  The upstream simulator (robosuite 1.4.0 and MuJoCo) is not installed
-where the gate runs and package code never imports the clone, so nothing here compares the fake with the upstream
-environment or claims a hardware run.
+The cases run on the fake backend (fake.py).  This module never imports the upstream simulator (robosuite 1.4.0 and
+MuJoCo) and package code never imports the clone here, so nothing compares the fake with the upstream environment or
+claims a simulator or hardware run.
 """
 
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
-ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 ZERO_ACTION = {"values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}
@@ -26,6 +25,7 @@ class DriverGate(unittest.TestCase):
 
 class LiberoOffScreenCases(unittest.TestCase):
     def serve(self):
+        # The in-memory fake declares no action Limit. A zero action and an element of 1.1 both complete.
         server = load(HERE, backend="fake")
         self.addCleanup(close_server, server)
         client = client_for(server)
@@ -89,6 +89,31 @@ class LiberoOffScreenCases(unittest.TestCase):
         second = self.reset(client, seed=21)["output"]["observation"]
         self.assertEqual(first, second)
 
+    def test_an_action_outside_the_dataset_range_still_steps(self) -> None:
+        client = self.serve()
+        self.assertEqual(self.reset(client, seed=5)["status"], "completed")
+        # scripts/get_dataset_info.py:151-153 checks recorded extrema. It is not a live bound of this fake.
+        receipt = self.step(client, [1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(receipt["status"], "completed", receipt)
+        self.assertEqual(self.state(client)["tick"], 1)
+
+    def test_only_the_sim_model_marks_the_action_operator_required(self) -> None:
+        fake = load_driver(HERE, "fake")
+        self.addCleanup(fake.close)
+        sim = load_driver(HERE, "sim", native=object())
+        self.addCleanup(sim.close)
+
+        def action_limit(driver):
+            binding = driver._model.binding("cap.world.step.v1")
+            return (binding.limits or {}).get("action.values")
+
+        self.assertIsNone(action_limit(fake))
+        self.assertEqual(action_limit(sim), "operator_required")
+        cached = type(sim).driver_model()
+        self.assertIs(fake._model, cached)
+        self.assertIsNone((cached.binding("cap.world.step.v1").limits or {}).get("action.values"))
+        self.assertIn("action.values", sim._model.binding("cap.world.step.v1").operator_reasons)
+
     def test_the_catalogue_schema_bounds_ticks_and_seed(self) -> None:
         client = self.serve()
         for refused in (self.step(client, ZERO_ACTION["values"], ticks=0),
@@ -105,7 +130,8 @@ class LiberoOffScreenCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["resources"][0]["kind"], "world.sim")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:libero", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("custom:libero offscreen pure-Python fake (no physics)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (50.0, 0, "lockstep"))

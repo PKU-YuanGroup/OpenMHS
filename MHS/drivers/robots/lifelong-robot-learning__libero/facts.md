@@ -8,6 +8,12 @@ The package is a direct `Driver` over `libero.libero.envs.env_wrapper:OffScreenR
 because that upstream object is a BDDL-driven robosuite environment, not a bare MJCF model. This is a DEVIATION from
 the card's `MujocoDriver` helper; the card's `decision` is already `direct-driver`.
 
+The package publishes two backends: `fake` (the pure Python stand-in in `fake.py`) and `sim` (the clone's own
+`OffScreenRenderEnv`). The sim factory is `driver._make_sim_env`; it builds the real class on the kitchen BDDL task,
+and the gate mounts the pinned tree at `/src` for the upstream's own editable install (`README.md:59-61`), because
+`setup.py:16` calls `find_packages()` and that walk finds no package for this tree (the package initializer is
+`libero/libero/__init__.py:1` under a top-level directory with no `__init__.py`).
+
 | fact | source | ref |
 |---|---|---|
 | ControlEnv reads the BDDL problem information and builds the robosuite task class TASK_MAPPING[problem_name] from the BDDL file | upstream_code | libero/libero/envs/env_wrapper.py:49-56 |
@@ -20,6 +26,7 @@ the card's `MujocoDriver` helper; the card's `decision` is already `direct-drive
 | ControlEnv.get_sim_state returns the flattened MuJoCo simulation state | upstream_code | libero/libero/envs/env_wrapper.py:118-120 |
 | ControlEnv.close closes the robosuite environment | upstream_code | libero/libero/envs/env_wrapper.py:147-149 |
 | ControlEnv defaults to the OSC_POSE controller | upstream_code | libero/libero/envs/env_wrapper.py:17 |
+| The dataset helper raises when any demonstration action element is outside [-1, 1] | upstream_code | scripts/get_dataset_info.py:151-153 |
 | ControlEnv defaults control_freq to 20 control steps per second, so one control step lasts 50 ms | upstream_code | libero/libero/envs/env_wrapper.py:27 |
 | ControlEnv defaults horizon to 1000 | upstream_code | libero/libero/envs/env_wrapper.py:28 |
 | The default camera names are agentview and robot0_eye_in_hand with camera heights and widths 128 | upstream_code | libero/libero/envs/env_wrapper.py:31-36 |
@@ -33,26 +40,68 @@ the card's `MujocoDriver` helper; the card's `decision` is already `direct-drive
 | The Libero_Kitchen_Tabletop_Manipulation problem class is registered with register_problem and extends BDDLBaseDomain | upstream_code | libero/libero/envs/problems/libero_kitchen_tabletop_manipulation.py:11-12 |
 | The kitchen BDDL file defines the problem LIBERO_Kitchen_Tabletop_Manipulation and its language instruction | upstream_code | libero/libero/bddl_files/libero_10/KITCHEN_SCENE3_turn_on_the_stove_and_put_the_moka_pot_on_it.bddl:1-3 |
 | The clone pins robosuite 1.4.0 and bddl 1.0.1 as its simulation and BDDL dependencies | upstream_code | requirements.txt:10-11 |
+| setup.py installs only the find_packages() packages and declares install_requires=[] | upstream_code | setup.py:16-17 |
+| The README installs the checkout with pip install -e . | vendor_doc | README.md:59-61 |
+| Importing libero.libero reads LIBERO_CONFIG_PATH or ~/.libero | upstream_code | libero/libero/__init__.py:5-8 |
+| Importing libero.libero prompts for and writes a config file when config.yaml is missing | upstream_code | libero/libero/__init__.py:62-94 |
+| The clone ships its own config.yaml under libero/configs | upstream_code | libero/configs/config.yaml:1 |
+| ControlEnv defaults hard_reset to True | upstream_code | libero/libero/envs/env_wrapper.py:30 |
+| ControlEnv forwards hard_reset to the robosuite task constructor | upstream_code | libero/libero/envs/env_wrapper.py:72 |
+| BDDLBaseDomain defaults hard_reset to True | upstream_code | libero/libero/envs/bddl_base_domain.py:66 |
+| BDDLBaseDomain forwards hard_reset to SingleArmEnv | upstream_code | libero/libero/envs/bddl_base_domain.py:152 |
+| BDDLBaseDomain._reset_internal samples the object placements and calls mujoco.mj_step1 | upstream_code | libero/libero/envs/bddl_base_domain.py:731-777 |
+| DIR_PATH is the directory of the imported module | upstream_code | libero/libero/envs/bddl_base_domain.py:24 |
+| BDDLBaseDomain resolves its custom asset directory as DIR_PATH/../assets | upstream_code | libero/libero/envs/bddl_base_domain.py:122 |
 
 ## Limits
 
-The driver declares **no `Limit`**. The only bounds that exist without a device-specific source are the catalogue
-class's own input-schema bounds on `cap.world.step.v1` (`ticks` 1 to 10000) and `cap.world.reset.v1` (`seed` at least
-0); the runtime validates them as input schema before any native call (`MHS.CAPABILITY.INPUT_INVALID`), which the
-driver test checks. The seven OSC_POSE action values have no bound in the clone: the controller and its input range
-come from robosuite 1.4.0, which `requirements.txt:10` pins but the clone does not state. The driver therefore does not
-invent an action envelope and declares no `operator_required` path; an operator who needs an envelope should supply a
-site-limits overlay for the deployed model, and the driver's `observation`/`tick`/`seed` state makes the applied
-actions auditable. No limit came from the exemplar.
+The shared class field declares no live OSC_POSE bound, so without an operator overlay the fake completes a zero
+action and an action element of 1.1. The sim backend's served model marks `cap.world.step.v1` `action.values`
+`Limit.operator_required`. The pinned clone states no live OSC_POSE input bound: `env_wrapper.py:17` names the
+controller, `:47` loads it from
+robosuite, and `:87-88` forwards the action. `scripts/get_dataset_info.py:151-153` raises when a recorded
+demonstration action element is outside [-1, 1]; that check is not the live input bound.
+`site-limits.example.json` fills `mhs://localhost/libero`, `cap.world.step.v1`, `action.values` with example
+operator values -1 and 1 so a sim gate can fill the operator-required path. Those numbers are operator values,
+not a device bound. The in-memory fake tests load the fake with no operator overlay and do not load that file.
+Explicitly loading the example overlay rejects 1.1, on this revision and the previous one. The catalogue class
+still bounds `ticks`
+(1 to 10000) and `seed` (at least 0) as input-schema checks (`MHS.CAPABILITY.INPUT_INVALID`).
 
 ## Fidelity contract
 
-`driver.py` publishes engine `mujoco:libero`, level `F1` (rigid-body dynamics with contacts), determinism `seeded`
-with `seed_control` `parameter`, `timestep_ms` 50.0 (the clone's default `control_freq` 20, `env_wrapper.py:27`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, `snapshot_restore` false, and eight `gaps`. The gaps disclose that
-the fake is not MuJoCo/robosuite, that the task reward and success predicate are not modelled, that the camera images
-(128 x 128 x 3 per camera) are **NOT COVERED** and only the low-dimensional observation members are returned, that the
-fake's nine-number state is not the MuJoCo qpos layout, and that snapshot/restore and rendering are not bound.
+The class-level `fidelity` describes the **fake**: engine `custom:libero offscreen pure-Python fake (no physics)`,
+level `F0` (a placeholder that does not integrate the upstream physics), determinism `seeded` with `seed_control`
+`parameter`, `timestep_ms` 50.0 (one driver tick is one control step, the clone's default `control_freq` 20 at
+`env_wrapper.py:27`), `realtime_factor` 0, clock `lockstep`, reset `full`, `snapshot_restore` false, and eight
+`gaps`. The gaps disclose that the fake is not MuJoCo/robosuite, that the task reward and success predicate are not
+modelled, that the camera images (128 x 128 x 3 per camera) are **NOT COVERED** and only the low-dimensional
+observation members are returned, that the fake's nine-number state is not the MuJoCo qpos layout, and that
+snapshot/restore and rendering are not bound.
+
+`fidelity_by_backend["sim"]` is the real environment's F1 contract: MuJoCo 3.1.6 and robosuite 1.4.0
+(`sim.lock.json:65,82`; the clone imports MuJoCo and subclasses `SingleArmEnv` at `bddl_base_domain.py:13,37`).
+Determinism is `none` / `none`. The saved run's nine compact observations and hashes agreed, and only the cited
+samplers' RNG routing was established (`bddl_base_domain.py:162-163,731-777`,
+`regions/base_region_sampler.py:80-107,179-182`, `regions/object_property_sampler.py:99,117`). Those lines do not
+cover robosuite's reset samplers or the observables updated inside `env.step`. One protocol tick is one 20 Hz
+`env.step`, 50 ms (`env_wrapper.py:27`, forwarded at `:69`), nominally 25 steps of 2 ms
+(`SIMULATION_TIMESTEP` 0.002 at
+https://github.com/ARISE-Initiative/robosuite/blob/v1.4.0/robosuite/macros.py#L9-L11
+and the step loop at
+https://github.com/ARISE-Initiative/robosuite/blob/v1.4.0/robosuite/environments/base.py#L386-L393).
+The inner steps are not counted and the step output counts calls. Reset is full and snapshot/restore is false.
+Its gaps disclose the camera and object observables this driver does not publish, the `hard_reset=False` reset
+lifecycle (`env_wrapper.py:30,72`; `bddl_base_domain.py:66,152`), Mesa OSMesa software rendering, and that no
+recorded upstream trajectory was compared. `driver.fidelity_for(backend)` selects the contract of the backend
+actually opened; the gate's `sim` manifest therefore does not publish the fake's F0 contract.
+
+`reviewed_by` stays null. `Limit.operator_required` is declared for `action.values` on the sim backend only; the
+fake declares no action limit. The open question of OpenMHS issue 30 that applies is the one about `timestep_ms`
+when a tick is a control call (FID-015): `timestep_ms` is 50, the control period, and the 2 ms physics step is in
+the sim gaps. The question of a level for a model without contact resolution does not apply: the sim contract is
+F1, and actuator, contact and sensor parameters are those of the configured LIBERO task and are not identified
+against a physical arm. The dated history of the package is in `RESULT.json`.
 
 ## Safety
 
@@ -64,9 +113,23 @@ No hardware was attached, no hardware backend is declared, and this package is m
 ## Coverage of the upstream interface
 
 Served: `cap.world.reset.v1` (optional seed; calls `env.seed(seed)` and `env.reset()`), `cap.world.step.v1` (one
-control step per tick, seven action values, output observation, reward, terminal flags, tick and state hash) and the
-world resource (`observation`, `reward`, `terminated`, `truncated`, `tick`, `episode`, `seed`). NOT COVERED: the camera
-arrays, the full MuJoCo state, rendering, snapshot/restore, the BDDL task predicate and the task success reward. The
-upstream simulator itself was not opened; the only exercised backend is `fake`.
+control step per tick; seven OSC_POSE action values, with no live bound on the fake and `action.values`
+operator-required on the sim backend; output observation,
+reward, terminal flags, tick and state hash) and the world resource (`observation`, `reward`, `terminated`,
+`truncated`, `tick`, `episode`, `seed`). The fake does not model the BDDL task predicate or the success reward: it
+always returns reward 0.0 and done false. The sim backend returns the task reward and success.
+`BDDLBaseDomain.reward` returns 1.0 when `_check_success()` and 0.0 otherwise (`bddl_base_domain.py:179-189`), and
+`BDDLBaseDomain.step` sets `done` to `_check_success()` (`bddl_base_domain.py:800-809`). The driver publishes that
+reward and `done` as `terminated` and always returns `truncated=False` (`driver.py:438-451`). Robosuite still
+enforces its internal horizon: `step` raises when `self.done` is already set
+(https://github.com/ARISE-Initiative/robosuite/blob/v1.4.0/robosuite/environments/base.py#L375-L376) and
+`_post_action` sets that flag from the horizon
+(https://github.com/ARISE-Initiative/robosuite/blob/v1.4.0/robosuite/environments/base.py#L428-L429); the wrapper
+defaults `horizon` to 1000 (`env_wrapper.py:28`). NOT COVERED on both backends: the camera arrays, the full MuJoCo
+state, rendering and snapshot/restore. The `sim` backend is `driver._make_sim_env`: on the gate it adds the pinned
+tree mounted at `/src` (`editable.txt`) to the import path, the operation the upstream's own `pip install -e .`
+(`README.md:59-61`) performs, and constructs the clone's `OffScreenRenderEnv` (`env_wrapper.py:152-161`) on the
+kitchen BDDL task with the constructor's `hard_reset` option (`env_wrapper.py:30`, forwarded at `:72` and
+`bddl_base_domain.py:152`). `sim.lock.json` is the record of the simulator run made after the corrections.
 
 Tags: libero, robosuite, mujoco, simulation, manipulation, reinforcement-learning

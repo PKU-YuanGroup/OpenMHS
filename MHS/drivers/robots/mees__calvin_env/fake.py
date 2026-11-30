@@ -10,6 +10,12 @@ state is carried through ``scene_obs``.  There are no contacts, no inverse kinem
 Every number below is test data, not a device fact: each one is marked ``# placeholder`` and none is used in a Fact, a
 Limit or a reference.  The real camera sizes are named in the driver's fidelity ``gaps`` and in facts.md.
 
+The fake publishes no ``action_space``.  The public step action is therefore the open object, and the four dictionaries
+``Robot.apply_action`` accepts (``joint_rel``, ``joint_abs``, ``cartesian_rel``, ``cartesian_abs``,
+calvin_env/robot/robot.py:245-291) pass through unchanged.  A length-7 sequence is still accepted, the same
+non-dictionary branch (robot.py:281-283).  An invalid gripper command raises, which the bridge reports as a device
+fault; the fake does not publish the sim binding's ``-1`` or ``1`` membership limit.
+
 What this is not, all listed in the fidelity ``gaps`` of the driver:
 
 * no pybullet: objects never move and contacts are empty;

@@ -1,7 +1,8 @@
 """Acceptance run of the CALVIN package: the gate, plus cases for what is specific to this driver.
 
-The cases run on the fake backend (fake.py).  pybullet, EGL, hydra and a CALVIN dataset are not installed where the
-gate runs, so nothing here compares the fake with the upstream simulator.
+The cases run on the fake backend (fake.py).  pybullet, EGL, hydra and a CALVIN dataset are not installed where this
+fake check runs, so nothing here compares the fake with the upstream simulator; the real environment is built by
+``backends["sim"]`` and is exercised only by the orchestrator's ``--backend sim`` run.
 """
 
 import unittest
@@ -54,6 +55,24 @@ class CalvinCases(unittest.TestCase):
         self.assertAlmostEqual(after[0] - before[0], 0.5 * 0.02, places=9)
         self.assertEqual((after[1], after[2]), (before[1], before[2]))
         self.assertEqual(output["tick"], 1)
+
+    def test_a_closing_gripper_is_recorded(self) -> None:
+        client = self.serve()
+        self.reset(client, seed=4)
+        action = {"type": "cartesian_rel", "action": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0]}
+        after = self.step(client, action)["output"]["observation"]["robot_obs"]["values"]
+        self.assertEqual(after[14], -1)                      # the gripper command (robot.py:295)
+        self.assertEqual(after[6], 0.0)                      # closed: the configured limit 0 (panda.yaml:12)
+
+    def test_a_pose_delta_outside_one_is_applied(self) -> None:
+        client = self.serve()
+        before = self.reset(client, seed=9)["output"]["observation"]["robot_obs"]["values"]
+        # The environment scales the first six components and does not clip them (robot.py:228-237).
+        action = {"type": "cartesian_rel", "action": [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]}
+        receipt = self.step(client, action)
+        self.assertEqual(receipt["status"], "completed")
+        after = receipt["output"]["observation"]["robot_obs"]["values"]
+        self.assertAlmostEqual(after[0] - before[0], 2.0 * 0.02, places=9)
 
     def test_a_joint_action_moves_a_joint_and_the_gripper(self) -> None:
         client = self.serve()
@@ -122,7 +141,7 @@ class CalvinCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("pybullet:PlayTableSimEnv", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("analytic:kinematic", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 30.0, places=6)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))

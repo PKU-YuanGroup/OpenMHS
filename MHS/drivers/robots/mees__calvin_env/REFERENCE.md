@@ -59,7 +59,7 @@ Inputs:
 
 | Field | Type | Unit | Required | Limit | Description |
 |---|---|---|---|---|---|
-| `seed` | integer |  |  |  | Seed applied through the legacy seed() before reset; it fixes the fake's scene draw |
+| `seed` | integer |  |  |  | Seed passed to the legacy seed() method before reset. On sim, the scene retains its constructor RNG. |
 
 Outputs:
 
@@ -97,18 +97,31 @@ Outputs:
 ## Facts
 
 - PlayTableSimEnv is a gym.Env subclass (upstream_code: calvin_env/envs/play_table_env.py:27)
+- calvin_env registers no gym or gymnasium environment id; its package __init__ holds only version and author metadata (upstream_code: calvin_env/__init__.py:1-10)
+- The README clones the repository recursively and installs the checkout with pip install -e . (vendor_doc: README.md:5-12)
+- setup.py installs only the packages find_packages returns and declares no package_data (upstream_code: setup.py:40-42)
+- PlayTableScene keeps an absolute data_path as given and otherwise joins a relative one to Path(__file__).parents[2] (upstream_code: calvin_env/scene/play_table_scene.py:21-35)
 - The constructor takes bullet_time_step and control_freq (default 30) and sets action_repeat to int(bullet_time_step // control_freq) (upstream_code: calvin_env/envs/play_table_env.py:28-53)
 - The play_table_env configuration sets bullet_time_step 240.0 and control_freq 30 (upstream_code: conf/env/play_table_env.yaml:5-12)
 - initialize_bullet sets the physics timestep to 1.0 / bullet_time_step (upstream_code: calvin_env/envs/play_table_env.py:126)
-- reset(scene_obs, robot_obs) resets the scene and robot, advances one physics step and returns get_obs() (upstream_code: calvin_env/envs/play_table_env.py:170-174)
+- initialize_bullet connects a DIRECT pybullet client, and the use_egl branch loads the eglRenderer plugin into it (upstream_code: calvin_env/envs/play_table_env.py:94-113)
+- The physics engine parameter deterministicOverlappingPairs is set to 1 (upstream_code: calvin_env/envs/play_table_env.py:123)
+- reset(robot_obs, scene_obs) resets the scene and robot, advances one physics step and returns get_obs() (upstream_code: calvin_env/envs/play_table_env.py:170-174)
 - seed(seed) sets np_random with gym.utils.seeding.np_random and returns [seed] (upstream_code: calvin_env/envs/play_table_env.py:176-179)
 - step(action) applies robot.apply_action(action), advances physics action_repeat times, steps the scene and returns obs, 0, False, info (upstream_code: calvin_env/envs/play_table_env.py:222-243)
 - get_camera_obs renders every camera to an rgb and a depth array (upstream_code: calvin_env/envs/play_table_env.py:181-189)
 - get_obs returns the camera observations and the robot and scene state observations (upstream_code: calvin_env/envs/play_table_env.py:191-196)
 - get_state_obs returns robot_obs from Robot.get_observation() and scene_obs from PlayTableScene.get_obs() (upstream_code: calvin_env/envs/play_table_env.py:198-213)
 - get_info returns robot_info and, when use_scene_info is set, scene_info (upstream_code: calvin_env/envs/play_table_env.py:215-220)
+- serialize returns the robot and scene state, and reset_from_storage loads a pickle file; there is no get_state/set_state pair (upstream_code: calvin_env/envs/play_table_env.py:245-264)
+- The constructor logs get_git_commit_hash(Path(calvin_env.__file__)) after the environment is loaded and the cameras are built (upstream_code: calvin_env/envs/play_table_env.py:72)
+- get_git_commit_hash opens git.Repo(search_parent_directories=True) on the package's parent, reads repo.index.diff(None) and returns repo.head.object.hexsha (upstream_code: calvin_env/utils/utils.py:113-119)
+- The replay script's headless environment configuration composes config_data_collection and instantiates cfg.env with show_gui=False, use_vr=False and use_scene_info=True (upstream_code: calvin_env/scripts/reset_env_rendered_episode.py:35-37)
+- config_data_collection selects no_cameras, calvin_scene_D and panda_longer_finger (upstream_code: conf/config_data_collection.yaml:12-16)
+- The play_table_env configuration keeps use_egl true and show_gui false (upstream_code: conf/env/play_table_env.yaml:7-11)
 - Robot.get_observation returns the tcp position, the tcp orientation, the gripper opening width, the seven arm joint states and the gripper action (upstream_code: calvin_env/robot/robot.py:181-212)
 - Robot.apply_action accepts the dict types joint_rel, joint_abs, cartesian_rel and cartesian_abs, plus a raw relative action array (upstream_code: calvin_env/robot/robot.py:245-291)
+- A sequence of length 7 is a relative cartesian action passed to relative_to_absolute (upstream_code: calvin_env/robot/robot.py:281-283)
 - The relative action scales default to max_rel_pos 0.02 and max_rel_orn 0.05 (upstream_code: calvin_env/robot/robot.py:33-34)
 - relative_to_absolute multiplies the relative position by max_rel_pos and the relative orientation by max_rel_orn (upstream_code: calvin_env/robot/robot.py:228-237)
 - The gripper action must be -1 or 1 (upstream_code: calvin_env/robot/robot.py:293-295)
@@ -122,4 +135,4 @@ Outputs:
 
 Tags: calvin, simulation, pybullet, gym, manipulation, reinforcement-learning, world.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:4728b4a9a272852305b37cd16aff4ae2624f69546b671745f0d7f5b08bf40f3b`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:f9cbce99a9d0d3140e8410c2a37f2342b587edcf6de163465cdebd7363a3cb15`.

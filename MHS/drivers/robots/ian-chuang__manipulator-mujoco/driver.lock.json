@@ -14,10 +14,11 @@
     "system_deps": [],
     "gpu": false,
     "platform": "any",
-    "notes": "setup.py declares no python_requires; requirements.txt lists mujoco, dm-control, numpy<2.0.0 and gymnasium. The gate and the fake backend need none of them: fake.py is pure Python. Install the upstream package only to serve the sim backend, which was not run."
+    "notes": "setup.py declares no python_requires; requirements.txt lists mujoco, dm-control, numpy<2.0.0 and gymnasium. The gate and the fake backend need none of them: fake.py is pure Python. Install the upstream package only to serve the sim backend (.host:make_env), which was not run in this workspace."
   },
   "backends": {
-    "fake": ".fake:FakeAuboI5Env"
+    "fake": ".fake:FakeAuboI5Env",
+    "sim": ".host:make_env"
   },
   "sdk_version": "0.9.0.dev0",
   "authored_by": {

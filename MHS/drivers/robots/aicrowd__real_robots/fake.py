@@ -14,8 +14,11 @@ kinematic integration of the commanded positions with the upstream per-step
 change clamp; there is no rigid-body dynamics, no contact, no object physics
 and no rendered camera.  The image, depth and mask arrays are a 24 x 32
 stand-in for the environment's 240 x 320 arrays (``Kuka.eye_width`` and
-``Kuka.eye_height``, robot.py:30-31), so receipts stay small.  The differences
-are listed in the driver's fidelity ``gaps`` and in RESULT.json notes.
+``Kuka.eye_height``, robot.py:30-31), so receipts stay small.  Depth, mask
+and goal_mask stay scalar samples of that rank. Byte packing of the real
+camera arrays lives in the sim adapter (``sim.py``), not here.  The
+differences are listed in the driver's fidelity ``gaps`` and in
+RESULT.json notes.
 
 Every constant below is either transcribed from a cited upstream line (the
 action-space bounds and the per-step joint clamp) or is test data marked
@@ -142,6 +145,7 @@ class FakeREALRobotEnv:
         })
 
         eye_3d = (FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH, 3)
+        # robot.py:88-95: depth is a rank-2 float image; mask and goal_mask are rank-2 int32.
         eye_2d = (FAKE_EYE_HEIGHT, FAKE_EYE_WIDTH)
         self.observation_space = Dict({
             "joint_positions": Box([-math.inf] * 9, [math.inf] * 9, shape=(9,)),

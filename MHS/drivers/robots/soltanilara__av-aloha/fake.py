@@ -10,18 +10,18 @@ What is modelled (every constant below is test data, marked ``# placeholder`` wh
 
 * the 21-value action layout: six left joints, left gripper, six right joints, right gripper, seven middle joints;
 * the observation layout: a per-camera ``pixels`` mapping and a 21-value ``agent_pos`` vector;
-* the action space ``Box(-inf, inf, (num_joints,), float32)`` and the observation space
-  ``Dict(pixels=<camera: Box(480, 640, 3)>, agent_pos=Box(21))`` copied from the upstream lines named in the
-  driver's ``action_space_ref`` and ``facts``;
+* the action space ``Box(-inf, inf, (num_joints,), float32)`` declared at ``env.py:87`` and the observation
+  space ``Dict(pixels=<camera: Box(480, 640, 3)>, agent_pos=Box(21))`` declared at ``env.py:66-85``; this
+  stand-in does not clip, matching the upstream ``step`` (``env.py:203-215``);
 * ``reset(seed, options)`` returning ``(observation, info)`` and ``step(action)`` returning the Gymnasium
   five-tuple, with the upstream's constant ``terminated=False`` and ``truncated=False`` (``env.py:222-224``).
 
 What is not modelled: MuJoCo physics, contacts, gravity, constraints, actuator dynamics, the peg and hole task
 objects, and the contact-based reward of ``InsertPegEnv.get_reward`` (``env.py:425-472``).  The fake therefore
 returns reward 0 and ``is_success`` False, and its joints follow the commanded targets immediately.  The upstream
-renders six cameras at 480x640x3 (``env.py:66-85``); the fake returns a 2x2x3 placeholder image per camera to keep
-receipts small, as disclosed in the driver's fidelity ``gaps`` and in RESULT.json.  Every numeric literal here is
-test data, not a Fact, a Limit or a reference.
+renders six cameras at 480x640x3 (``env.py:66-85``); the fake returns a zero uint8 array of that shape per camera.
+The bridge publishes each array as a frame descriptor.  Every numeric literal here is test data, not a Fact, a
+Limit or a reference.
 """
 
 import numpy
@@ -47,6 +47,31 @@ OPEN_GRIPPER = 1.0
 MAX_REWARD = 4
 
 
+class _Frame:
+    """Compact uint8 image.  ``tolist`` is the nested ints the bridge encoder publishes."""
+
+    def __init__(self, shape):
+        self.shape = tuple(int(item) for item in shape)
+        self.dtype = "uint8"
+        count = 1
+        for item in self.shape:
+            count *= item
+        self._data = numpy.zeros(count, dtype=numpy.uint8)          # placeholder pixel value
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
+
+    def tobytes(self, order="C"):
+        if order != "C":
+            raise ValueError("only C order is available")
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
+
+
 class Box:
     """Duck-typed ``gymnasium.spaces.Box`` as the bridge reads it (``__name__ == "Box"``, ``low``/``high``)."""
 
@@ -62,31 +87,6 @@ class Dict:
 
     def __init__(self, spaces):
         self.spaces = dict(spaces)
-
-
-class _Frame:
-    """Compact uint8 image.  ``tolist`` is the nested ints the bridge encoder publishes."""
-
-    def __init__(self, shape):
-        self.shape = tuple(int(item) for item in shape)
-        self.dtype = "uint8"
-        count = 1
-        for item in self.shape:
-            count *= item
-        self._data = numpy.zeros(count, dtype=numpy.uint8)
-
-    def array(self):
-        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
-        return self._data.reshape(self.shape)
-
-    def tobytes(self, order="C"):
-        if order != "C":
-            raise ValueError("only C order is available")
-        return self._data.tobytes()
-
-    def tolist(self):
-        """Nested ints in C order, the list the bridge encoder publishes for this box."""
-        return self.array().tolist()
 
 
 class FakeInsertPegEnv:

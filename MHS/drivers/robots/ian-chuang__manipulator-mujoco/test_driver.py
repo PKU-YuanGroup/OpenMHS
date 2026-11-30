@@ -117,7 +117,11 @@ class AuboI5Cases(unittest.TestCase):
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()
         self.assertEqual(self.step(client)["status"], "completed")
-        client.estop("test", **self.ids)
+        receipt = client.estop("test", **self.ids)
+        self.assertEqual(receipt["status"], "completed")
+        # The fake is not hosted. The e-stop is the runtime software latch (native null).
+        self.assertEqual(receipt["output"]["estop"], "software_only")
+        self.assertIs(receipt["output"]["safe_state_achieved"], True)
         for refused in (self.step(client), self.reset(client, seed=1)):
             self.assertEqual(refused["status"], "rejected")
             self.assertEqual(refused["error"]["mhs_code"], ESTOP)
