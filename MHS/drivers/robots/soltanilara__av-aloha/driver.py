@@ -3,40 +3,36 @@
 The card classifies the repository as a simulated Gymnasium environment (``family: gymnasium``), so this is a
 configuration-only :class:`mhs.driver.GymnasiumDriver`: ``env_id`` names the registered environment
 ``gym_guided_vision/InsertPeg-3Arms-v0`` and the bridge derives ``cap.world.step.v1``, ``cap.world.reset.v1`` and
-``cap.world.seed.v1`` from the environment's spaces and reset signature.  The action space is the unbounded
-``Box(-inf, inf, (21,), float32)`` of ``env.py:87``, so the bridge derives no finite bound from it.  The sim
-binding of ``cap.world.step.v1`` declares one limit per element.  Each joint target cites the position
-``ctrlrange`` of the actuator class ``step`` writes it to.  Each gripper action cites the ``0`` to ``1`` range
-written next to that element.  The Python ``step`` does not clip.  The sim endpoint refuses a value outside
-those cited bounds before the native call.  The fake binding declares no element limits, so it keeps the
-unbounded Box.
+``cap.world.seed.v1`` from the environment's spaces and reset signature.  The upstream action space is the
+unbounded ``Box(-inf, inf, (21,), float32)`` of ``env.py:87``.  The sim factory (``make_sim_env``) returns
+``_SimEnv``, which installs a finite 21-element Box on its own ``action_space`` in the order ``step`` writes
+(``env.py:203-215``).  Each joint target uses the position ``ctrlrange`` of the actuator class that element is
+written to.  Gripper elements 6 and 13 use the ``0`` to ``1`` range written next to them (``env.py:205``,
+``env.py:207``).  The bridge derives one ``action.values`` list limit from that space.  The Python ``step`` does
+not clip.  The sim endpoint refuses a value outside that list before the native call.  The fake keeps the
+unbounded Box, so the bridge derives no finite bound and the fake binding publishes no element limits.
+``action_space_ref`` is unset: ``env.py:87`` does not state the finite numbers, and those numbers are not all on
+one line.
 
 ``backends["fake"]`` is the package's ``FakeInsertPegEnv`` (``fake.py``), an analytic stand-in with the upstream
 action layout and observation keys, not the upstream simulator and not a recording; the class-level ``fidelity``
 describes that fake.  ``backends["sim"]`` imports ``gym_guided_vision`` (whose module body runs the registration),
 builds the registered environment with ``gymnasium.make(env_id)``, and wraps it only to expose the upstream
-``_physics`` under the public name ``physics`` and to release dm_control render contexts on ``close``.  ``reset``
-and ``step`` return the upstream observation, reward, flags and info unchanged, so each uint8 camera array reaches
-the bridge and a frame of at least 16384 elements is published as a frame descriptor.  ``fidelity_by_backend["sim"]``
-carries the real MuJoCo model's contract so the sim endpoint does not publish the fake's.  ``timing_by_backend["sim"]``
-states the model's 2 ms physics timestep and the environment's 20-step control period (``constants.py:20-23``,
-``env.py:217-218``): the SDK then accepts ``ticks`` in physics units and runs one native ``env.step`` per whole
-20-tick control period, which is the same 40 ms transition the environment performs, and rejects a tick count
-that is not a multiple of 20 before calling it.
+``_physics`` under the public name ``physics``, to install the finite action space, and to release dm_control
+render contexts on ``close``.  ``reset`` and ``step`` return the upstream observation, reward, flags and info
+unchanged, so each uint8 camera array reaches the bridge and a frame of at least 16384 elements is published as
+a frame descriptor.  ``fidelity_by_backend["sim"]`` carries the real MuJoCo model's contract so the sim endpoint
+does not publish the fake's.  ``timing_by_backend["sim"]`` states the model's 2 ms physics timestep and the
+environment's 20-step control period (``constants.py:20-23``, ``env.py:217-218``): the SDK then accepts ``ticks``
+in physics units and runs one native ``env.step`` per whole 20-tick control period, which is the same 40 ms
+transition the environment performs, and rejects a tick count that is not a multiple of 20 before calling it.
 
 Every Fact cites a line of the clone at the pinned commit 65da5200dda9200ced58bc3dadb5345f4703d017.  This package is
 model-authored and unreviewed; the fake backend is checked here and the orchestrator's ``--backend sim`` run is the
 check of the real environment.
 """
 
-import contextvars
-from collections.abc import Mapping
-
-from mhs.driver import Action, Fact, GymnasiumDriver, Limit
-
-#: The backend name of the instance whose model is being built.  The family reads ``cls.actions``
-#: while it builds that model, and it reads the class attribute.  The default is the fake envelope.
-_SERVED_BACKEND: contextvars.ContextVar[str] = contextvars.ContextVar("av_aloha_served_backend", default="fake")
+from mhs.driver import Fact, GymnasiumDriver
 
 ENV = "gym_guided_vision/gym_guided_vision/env.py"
 CONSTANTS = "gym_guided_vision/gym_guided_vision/constants.py"
@@ -67,59 +63,42 @@ _MIDDLE_TAIL = (
 )
 
 
-def _step_limits() -> dict[str, Limit]:
-    """One cited bound per action element, in the order ``GuidedVisionEnv.step`` writes (``env.py:203-215``)."""
-    # left 6 joints, left gripper, right 6 joints, right gripper, middle 4 joints, 3 middle wrists.
-    specs = (*_ARM, _LEFT_GRIPPER, *_ARM, _RIGHT_GRIPPER, *_ARM[:4], *_MIDDLE_TAIL)
-    return {
-        f"action.values[{index}]": Limit(min=low, max=high, source="upstream_code", ref=ref)
-        for index, (low, high, ref) in enumerate(specs)
-    }
+class _ActionBox:
+    """Duck-typed ``Box`` (``low``/``high``) carrying the sim envelope the bridge derives."""
+
+    def __init__(self, low, high, shape, dtype="float32"):
+        self.low = list(low)
+        self.high = list(high)
+        self.shape = tuple(shape)
+        self.dtype = dtype
 
 
-class _SelectBackend(type):
-    """Remember ``backend=`` while the instance model is built.
+def _sim_action_space() -> _ActionBox:
+    """The 21-element sim envelope, in the order ``GuidedVisionEnv.step`` writes (``env.py:203-215``).
 
-    This is not a method of the Gymnasium family subclass.  ``Driver.__init__`` builds the model after
-    ``self.backend`` is set, and the family still copies ``cls.actions``.
+    Left 6 joints, left gripper, right 6 joints, right gripper, then the seven middle joints.  The third field
+    of each spec is the upstream line that states that number; the stock family attaches one provenance to the
+    derived list, so those lines stay in the facts rather than on ``action_space_ref``.
     """
-
-    def __call__(cls, *args, **kwargs):
-        token = _SERVED_BACKEND.set(str(kwargs.get("backend") or "fake"))
-        try:
-            return super().__call__(*args, **kwargs)
-        finally:
-            _SERVED_BACKEND.reset(token)
-
-
-class _BackendActions(Mapping):
-    """The cited step limits while a sim instance is built, and an empty mapping for the fake."""
-
-    def __getitem__(self, key):
-        if _SERVED_BACKEND.get() != "sim" or key != "cap.world.step.v1":
-            raise KeyError(key)
-        return Action(name="step", limits=_step_limits())
-
-    def __iter__(self):
-        if _SERVED_BACKEND.get() == "sim":
-            yield "cap.world.step.v1"
-
-    def __len__(self):
-        return 1 if _SERVED_BACKEND.get() == "sim" else 0
+    specs = (*_ARM, _LEFT_GRIPPER, *_ARM, _RIGHT_GRIPPER, *_ARM[:4], *_MIDDLE_TAIL)
+    return _ActionBox([low for low, _high, _ref in specs], [high for _low, high, _ref in specs],
+                      shape=(len(specs),))
 
 
 class _SimEnv:
     """The registered environment, with a public physics accessor and deterministic render-context cleanup.
 
-    ``reset`` and ``step`` return the upstream observation, reward, flags and info unchanged.  The action and
-    observation spaces are the upstream objects, so the bridge derives the same contract.  A uint8 camera array
-    therefore stays an array and the bridge publishes a large frame as a descriptor.  ``__getattr__`` forwards
-    every other attribute (``unwrapped``, ``spec``, ``metadata``) to the upstream environment.
+    ``reset`` and ``step`` return the upstream observation, reward, flags and info unchanged.  The observation
+    space is the upstream object.  ``action_space`` is the finite 21-element Box this factory installs, and the
+    bridge derives one ``action.values`` list from it.  The upstream environment's own action space stays the
+    unbounded Box, and ``step`` still does not clip.  A uint8 camera array therefore stays an array and the
+    bridge publishes a large frame as a descriptor.  ``__getattr__`` forwards every other attribute
+    (``unwrapped``, ``spec``, ``metadata``) to the upstream environment.
     """
 
     def __init__(self, env):
         self._env = env
-        self.action_space = env.action_space
+        self.action_space = _sim_action_space()
         self.observation_space = env.observation_space
 
     @property
@@ -180,7 +159,7 @@ def make_sim_env():
     return _SimEnv(gymnasium.make(AVAlohaInsertPeg.env_id))
 
 
-class AVAlohaInsertPeg(GymnasiumDriver, metaclass=_SelectBackend):
+class AVAlohaInsertPeg(GymnasiumDriver):
     """The registered 3-arm InsertPeg environment of ``gym_guided_vision``."""
 
     device_id = "av-aloha-insert-peg"
@@ -189,10 +168,9 @@ class AVAlohaInsertPeg(GymnasiumDriver, metaclass=_SelectBackend):
     env_module = "gym_guided_vision"
     native = "gym_guided_vision.env:InsertPegEnv"
     backends = {"fake": ".fake:FakeInsertPegEnv", "sim": make_sim_env}
-    action_space_ref = f"{ENV}:87"
-    #: The space is unbounded (``env.py:87``).  The sim binding keeps the cited element limits.
-    #: The fake binding is empty, so the fake keeps that Box.
-    actions = _BackendActions()
+    #: ``env.py:87`` is the unbounded Box.  The finite sim envelope lives on ``_SimEnv.action_space``, which
+    #: ``make_sim_env`` returns.  One ``action_space_ref`` cannot cite every ctrlrange line and the gripper
+    #: comments, so the attribute stays unset and the facts keep those lines.
     #: One native ``env.step`` integrates SIM_PHYSICS_ENV_STEP_RATIO physics steps of SIM_PHYSICS_DT
     #: (``constants.py:20-23``, ``env.py:217-218``); reset restores the model without integrating
     #: (``env.py:228-249``).  The physics timestep and clock are the dm_control model's own (``env.py:54-56``);

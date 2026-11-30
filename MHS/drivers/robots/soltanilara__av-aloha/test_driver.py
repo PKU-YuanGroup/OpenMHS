@@ -14,8 +14,6 @@ from mhs.testing import check_driver, client_for
 HERE = Path(__file__).resolve().parent
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
-XML = "gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml"
-ENV = "gym_guided_vision/gym_guided_vision/env.py"
 CAMERAS = {
     "zed_cam_left",
     "zed_cam_right",
@@ -263,28 +261,39 @@ class InsertPegCases(unittest.TestCase):
         self.assertEqual(step_info["action"], [0.0] * 21)
         self.assertFalse(hasattr(driver, "_lossless"))
 
-    def test_the_step_action_declares_a_cited_limit_on_every_element(self) -> None:
+    def test_the_sim_factory_installs_the_action_envelope(self) -> None:
         driver = _load_driver_module()
         fake_mod = _load_fake_module()
-        # The class mapping is the fake envelope until a sim instance is built.
+        # The family declares no action table. The fake Box stays unbounded, so it publishes no limits.
         self.assertEqual(len(driver.AVAlohaInsertPeg.actions), 0)
+        self.assertIsNone(driver.AVAlohaInsertPeg.action_space_ref)
         fake = driver.AVAlohaInsertPeg(backend="fake", native=fake_mod.FakeInsertPegEnv())
         self.addCleanup(fake.close)
         fake_step = next(item for item in fake._model.bindings if item.capability_id == "cap.world.step.v1")
         self.assertFalse(fake_step.limits)
-        env = fake_mod.FakeInsertPegEnv()
-        env.physics = _Clock()
-        sim = driver.AVAlohaInsertPeg(backend="sim", native=env)
+        # The factory wrapper, not a class action table, carries the 21-element envelope.
+        native = fake_mod.FakeInsertPegEnv()
+        native._physics = _Clock()
+        native.unwrapped = native
+        wrapped = driver._SimEnv(native)
+        self.assertEqual(native.action_space.low[0], float("-inf"))  # the upstream object is unchanged
+        space = wrapped.action_space
+        self.assertEqual(len(space.low), 21)
+        self.assertEqual((space.low[0], space.high[0]), (-3.14158, 3.14158))
+        self.assertEqual((space.low[6], space.high[6]), (0.0, 1.0))
+        self.assertEqual((space.low[13], space.high[13]), (0.0, 1.0))
+        self.assertEqual((space.low[20], space.high[20]), (-3.14158, 3.14158))
+        sim = driver.AVAlohaInsertPeg(backend="sim", native=wrapped)
         self.addCleanup(sim.close)
         limits = next(item for item in sim._model.bindings if item.capability_id == "cap.world.step.v1").limits
-        self.assertEqual(set(limits), {f"action.values[{index}]" for index in range(21)})
-        waist = limits["action.values[0]"]
-        self.assertEqual((waist["min"], waist["max"], waist["ref"]), (-3.14158, 3.14158, f"{XML}:37"))
-        left_gripper = limits["action.values[6]"]
-        right_gripper = limits["action.values[13]"]
-        self.assertEqual((left_gripper["min"], left_gripper["max"], left_gripper["ref"]), (0.0, 1.0, f"{ENV}:205"))
-        self.assertEqual((right_gripper["min"], right_gripper["max"], right_gripper["ref"]), (0.0, 1.0, f"{ENV}:207"))
-        self.assertEqual(limits["action.values[20]"]["ref"], f"{XML}:69")
+        self.assertEqual(set(limits), {"action.values"})
+        rule = limits["action.values"]
+        self.assertEqual(len(rule["min"]), 21)
+        self.assertEqual((rule["min"][0], rule["max"][0]), (-3.14158, 3.14158))
+        self.assertEqual((rule["min"][6], rule["max"][6]), (0.0, 1.0))
+        self.assertEqual((rule["min"][13], rule["max"][13]), (0.0, 1.0))
+        self.assertEqual((rule["min"][20], rule["max"][20]), (-3.14158, 3.14158))
+        self.assertNotIn("source", rule)                               # one ref cannot cite every bound line
 
     def test_a_gripper_command_outside_0_to_1_is_accepted_on_the_fake(self) -> None:
         client = self.serve()

@@ -37,18 +37,7 @@ Inputs:
 |---|---|---|---|---|---|
 | `ticks` | integer |  |  |  | Transitions to advance; the action is applied at every tick |
 | `action` | object |  |  |  | The action applied at each tick, shaped by the environment's action space |
-| `action.ctrl` | array |  |  |  |  |
-| `action.ctrl[0]` | number |  |  | operator required (not set) |  |
-| `action.ctrl[10]` | number |  |  | 0.0 .. 255.0; (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:actuator_ctrlrange) |  |
-| `action.ctrl[1]` | number |  |  | operator required (not set) |  |
-| `action.ctrl[2]` | number |  |  | operator required (not set) |  |
-| `action.ctrl[3]` | number |  |  | -200.0 .. 200.0; (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:actuator_ctrlrange) |  |
-| `action.ctrl[4]` | number |  |  | -200.0 .. 200.0; (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:actuator_ctrlrange) |  |
-| `action.ctrl[5]` | number |  |  | -200.0 .. 200.0; (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:actuator_ctrlrange) |  |
-| `action.ctrl[6]` | number |  |  | -200.0 .. 200.0; (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:actuator_ctrlrange) |  |
-| `action.ctrl[7]` | number |  |  | -100.0 .. 100.0; (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:actuator_ctrlrange) |  |
-| `action.ctrl[8]` | number |  |  | -100.0 .. 100.0; (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:actuator_ctrlrange) |  |
-| `action.ctrl[9]` | number |  |  | -100.0 .. 100.0; (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:actuator_ctrlrange) |  |
+| `action.ctrl` | array |  |  | [-3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0, -3000000.0] .. [3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0, 3000000.0]; (upstream_code: src/kinder/envs/dynamic3d/models/rby1a/rby1a_model_v1.2.xml:actuator_ctrlrange) |  |
 
 Outputs:
 
@@ -85,7 +74,6 @@ Outputs:
 
 - E-stop: software, latching, no native stop (software latch only).
 - Safe state: the simulation stops advancing: no step or reset is accepted after an e-stop until mhs.safety.reset clears the latch; the integration state is kept and stays readable (achieved by nothing declared).
-- Operator-required limits not yet set: `step.action.ctrl[0]`, `step.action.ctrl[1]`, `step.action.ctrl[2]`. Hardware use is refused (MHS.SAFETY.LIMITS_UNSET) until site-limits.json supplies them.
 - OpenMHS is not a safety certification and not a safety-rated channel; the physical e-stop stays authoritative.
 
 ## Facts
@@ -97,7 +85,7 @@ Outputs:
 - TidyBotRobotEnv.reset inserts tidybot.xml into the task scene XML (upstream_code: src/kinder/envs/dynamic3d/robots/tidybot_robot_env.py:257-262)
 - The card's base_motion scene includes tidybot.xml (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/base_motion.xml:1-2)
 - The TidyBot model is the MJCF model tidybot, compiled in radians with meshdir ../assets (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:1-2)
-- The model sets no option timestep: its two <option> elements name only the implicitfast integrator and the elliptic cone (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:4-5)
+- The model sets no option timestep: its two <option> elements set integrator implicitfast, cone elliptic and impratio 10 (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:4-5)
 - The model has three base joints: two slides (joint_x, joint_y) and a hinge (joint_th) (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:99-103)
 - The model has seven arm joints, joint_1 through joint_7 (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:118-154)
 - The 2F85 gripper has eight joints (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:168-229)
@@ -106,13 +94,15 @@ Outputs:
 - The three base position actuators state no ctrlrange (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:286-288)
 - The seven arm motors state ctrlrange -200..200 for joints 1-4 and -100..100 for joints 5-7 (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:290-296)
 - The gripper general actuator states ctrlrange 0..255 (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:298-299)
-- The TidyBot model defines base, gen3 and gripper collision geom classes (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:7-20)
+- The TidyBot model defines the base collision geom class base/collision (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:12)
+- The TidyBot model defines the gen3 collision geom class gen3/collision (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:21)
+- The TidyBot model defines the gripper collision geom class 2f85/collision (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:54)
 - The TidyBot model excludes named body pairs from contact (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/tidybot.xml:261-268)
 - The example base_motion scene adds a floor plane and a free cube that tidybot.xml does not contain (upstream_code: src/kinder/envs/dynamic3d/models/stanford_tidybot/base_motion.xml:19-25)
 - TidyBot3DConfig defaults control_frequency to 10 (upstream_code: src/kinder/envs/dynamic3d/envs.py:60)
 - The environment constructor forwards control_frequency to the robot (upstream_code: src/kinder/envs/dynamic3d/envs.py:190-192)
 - The base MuJoCo environment defines SIMULATION_TIMESTEP as 0.0005 s (upstream_code: src/kinder/envs/dynamic3d/mujoco_utils.py:27)
-- A task step holds one action across the physics substeps of one control period (upstream_code: src/kinder/envs/dynamic3d/mujoco_utils.py:152-180)
+- A one-dimensional task action is held across the physics substeps of one control period (upstream_code: src/kinder/envs/dynamic3d/mujoco_utils.py:152-180)
 - The base MuJoCo environment writes its SIMULATION_TIMESTEP into the XML option element before loading the model (upstream_code: src/kinder/envs/dynamic3d/mujoco_utils.py:774-781)
 - The RBY1A model defines its visual and collision geom default classes as rby1a/visual and rby1a/collision (upstream_code: src/kinder/envs/dynamic3d/models/rby1a/rby1a_model_v1.2.xml:13-17)
 - The RBY1A base geoms request the default classes visual and collision (upstream_code: src/kinder/envs/dynamic3d/models/rby1a/assets/base/geoms.xml:2-6)
@@ -122,4 +112,4 @@ Outputs:
 
 Tags: kinder, mujoco, mobile-manipulator, tidybot, simulation, world.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:05d88bb1dfe3a4333460fad075290573a2ac4253c468c3fddc1a1640f32df9d7`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:9cd8f2cbb90c53a2ae521f595162133b6e014f21049aa86e6be203150514bad5`.

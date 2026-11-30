@@ -5,7 +5,6 @@ fake check runs, so nothing here compares the fake with the upstream simulator; 
 ``backends["sim"]`` and is exercised only by the orchestrator's ``--backend sim`` run.
 """
 
-import importlib.util
 import unittest
 from pathlib import Path
 
@@ -15,8 +14,8 @@ from mhs.testing import check_driver, client_for
 HERE = Path(__file__).resolve().parent
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
-ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
-RELATIVE_STOP = {"values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]}
+FAULTED = "MHS.DEVICE.FAULTED"
+RELATIVE_STOP = {"type": "cartesian_rel", "action": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]}
 
 
 class DriverGate(unittest.TestCase):
@@ -47,7 +46,7 @@ class CalvinCases(unittest.TestCase):
     def test_a_relative_action_moves_the_tcp(self) -> None:
         client = self.serve()
         before = self.reset(client, seed=3)["output"]["observation"]["robot_obs"]["values"]
-        action = {"values": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]}
+        action = {"type": "cartesian_rel", "action": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]}
         receipt = self.step(client, action)
         self.assertEqual(receipt["status"], "completed")
         output = receipt["output"]
@@ -60,7 +59,7 @@ class CalvinCases(unittest.TestCase):
     def test_a_closing_gripper_is_recorded(self) -> None:
         client = self.serve()
         self.reset(client, seed=4)
-        action = {"values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0]}
+        action = {"type": "cartesian_rel", "action": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0]}
         after = self.step(client, action)["output"]["observation"]["robot_obs"]["values"]
         self.assertEqual(after[14], -1)                      # the gripper command (robot.py:295)
         self.assertEqual(after[6], 0.0)                      # closed: the configured limit 0 (panda.yaml:12)
@@ -69,30 +68,27 @@ class CalvinCases(unittest.TestCase):
         client = self.serve()
         before = self.reset(client, seed=9)["output"]["observation"]["robot_obs"]["values"]
         # The environment scales the first six components and does not clip them (robot.py:228-237).
-        action = {"values": [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]}
+        action = {"type": "cartesian_rel", "action": [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]}
         receipt = self.step(client, action)
         self.assertEqual(receipt["status"], "completed")
         after = receipt["output"]["observation"]["robot_obs"]["values"]
         self.assertAlmostEqual(after[0] - before[0], 2.0 * 0.02, places=9)
 
-    def test_a_joint_dict_still_matches_apply_action(self) -> None:
-        spec = importlib.util.spec_from_file_location("calvin_env_fake", HERE / "fake.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        env = module.FakePlayTableSimEnv()
-        before = env.reset()["robot_obs"]
-        env.step({"type": "joint_rel", "action": [0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1]})
-        after = env.get_obs()["robot_obs"]
+    def test_a_joint_action_moves_a_joint_and_the_gripper(self) -> None:
+        client = self.serve()
+        before = self.reset(client, seed=4)["output"]["observation"]["robot_obs"]["values"]
+        action = {"type": "joint_rel", "action": [0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0]}
+        after = self.step(client, action)["output"]["observation"]["robot_obs"]["values"]
         self.assertAlmostEqual(after[7] - before[7], 0.1, places=9)
-        self.assertEqual(after[14], -1)
+        self.assertEqual(after[14], -1)                      # the gripper command (robot.py:293-295)
+        self.assertEqual(after[6], 0.0)                      # closed: the configured limit 0 (panda.yaml:12)
 
     def test_the_gripper_command_is_validated(self) -> None:
         client = self.serve()
         self.reset(client, seed=5)
-        bad = {"values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}
+        bad = {"type": "cartesian_rel", "action": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}
         receipt = self.step(client, bad)
-        self.assertEqual((receipt["status"], receipt["error"]["mhs_code"]), ("rejected", ENVELOPE))
-        self.assertEqual(self.state(client)["tick"], 0)
+        self.assertEqual((receipt["status"], receipt["error"]["mhs_code"]), ("failed", FAULTED))
 
     def test_out_of_schema_ticks_are_refused(self) -> None:
         client = self.serve()

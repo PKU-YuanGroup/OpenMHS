@@ -8,11 +8,10 @@ claims a simulator or hardware run.
 import unittest
 from pathlib import Path
 
-from mhs.adapter import close_server, load
+from mhs.adapter import close_server, load, load_driver
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
-ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 ZERO_ACTION = {"values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}
@@ -26,8 +25,8 @@ class DriverGate(unittest.TestCase):
 
 class LiberoOffScreenCases(unittest.TestCase):
     def serve(self):
-        # The example overlay's -1..1 numbers are operator values. They keep the fake's previous input behaviour.
-        server = load(HERE, backend="fake", site_limits=str(HERE / "site-limits.example.json"))
+        # The in-memory fake declares no action Limit. A zero action and an element of 1.1 both complete.
+        server = load(HERE, backend="fake")
         self.addCleanup(close_server, server)
         client = client_for(server)
         device_id = client.hello()["devices"][0]["device_id"]
@@ -90,14 +89,30 @@ class LiberoOffScreenCases(unittest.TestCase):
         second = self.reset(client, seed=21)["output"]["observation"]
         self.assertEqual(first, second)
 
-    def test_an_action_outside_the_dataset_range_does_not_step(self) -> None:
+    def test_an_action_outside_the_dataset_range_still_steps(self) -> None:
         client = self.serve()
         self.assertEqual(self.reset(client, seed=5)["status"], "completed")
-        refused = self.step(client, [1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-        self.assertEqual(refused["status"], "rejected", refused)
-        # The example operator overlay refuses an element outside its -1..1 values before env.step.
-        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
-        self.assertEqual(self.state(client)["tick"], 0)
+        # scripts/get_dataset_info.py:151-153 checks recorded extrema. It is not a live bound of this fake.
+        receipt = self.step(client, [1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(receipt["status"], "completed", receipt)
+        self.assertEqual(self.state(client)["tick"], 1)
+
+    def test_only_the_sim_model_marks_the_action_operator_required(self) -> None:
+        fake = load_driver(HERE, "fake")
+        self.addCleanup(fake.close)
+        sim = load_driver(HERE, "sim", native=object())
+        self.addCleanup(sim.close)
+
+        def action_limit(driver):
+            binding = driver._model.binding("cap.world.step.v1")
+            return (binding.limits or {}).get("action.values")
+
+        self.assertIsNone(action_limit(fake))
+        self.assertEqual(action_limit(sim), "operator_required")
+        cached = type(sim).driver_model()
+        self.assertIs(fake._model, cached)
+        self.assertIsNone((cached.binding("cap.world.step.v1").limits or {}).get("action.values"))
+        self.assertIn("action.values", sim._model.binding("cap.world.step.v1").operator_reasons)
 
     def test_the_catalogue_schema_bounds_ticks_and_seed(self) -> None:
         client = self.serve()

@@ -55,13 +55,15 @@ and the gate mounts the pinned tree at `/src` for the upstream's own editable in
 
 ## Limits
 
-`cap.world.step.v1` `action.values` is `Limit.operator_required`. The pinned clone states no live OSC_POSE input
-bound: `env_wrapper.py:17` names the controller, `:47` loads it from robosuite, and `:87-88` forwards the action.
-`scripts/get_dataset_info.py:151-153` raises when a recorded demonstration action element is outside [-1, 1]; that
-check is not the live input bound. `site-limits.example.json` fills `mhs://localhost/libero`, `cap.world.step.v1`,
-`action.values` with example operator values -1 and 1 so the fake gate can step. Those numbers are operator values,
-not a device bound. The catalogue class still bounds `ticks` (1 to 10000) and `seed` (at least 0) as input-schema
-checks (`MHS.CAPABILITY.INPUT_INVALID`).
+The shared class field declares no live OSC_POSE bound, so the fake completes a zero action and an action element
+of 1.1. The sim backend's served model marks `cap.world.step.v1` `action.values` `Limit.operator_required`. The
+pinned clone states no live OSC_POSE input bound: `env_wrapper.py:17` names the controller, `:47` loads it from
+robosuite, and `:87-88` forwards the action. `scripts/get_dataset_info.py:151-153` raises when a recorded
+demonstration action element is outside [-1, 1]; that check is not the live input bound.
+`site-limits.example.json` fills `mhs://localhost/libero`, `cap.world.step.v1`, `action.values` with example
+operator values -1 and 1 so a sim gate can fill the operator-required path. Those numbers are operator values,
+not a device bound. The in-memory fake tests do not load that file. The catalogue class still bounds `ticks`
+(1 to 10000) and `seed` (at least 0) as input-schema checks (`MHS.CAPABILITY.INPUT_INVALID`).
 
 ## Fidelity contract
 
@@ -92,16 +94,26 @@ recorded upstream trajectory was compared. `driver.fidelity_for(backend)` select
 actually opened; the gate's `sim` manifest therefore does not publish the fake's F0 contract.
 
 On 2026-10-30 the documented fake-only gate passed. `driver.lock.json` records `authored_by`
-deepseek-v4.1-flash:1017 on that date, and the model review of that date accepted the package with no sim backend.
-On 2026-11-30 Claude Fable 5.2 wrote `fidelity_by_backend["sim"]` and the real simulator was recorded. The same day
-grok-4.7's limit attempt cited `scripts/get_dataset_info.py:151-153` as a live [-1, 1] bound; the fix1 log's first
-line names that model. The saved joint report of 2026-11-30 shows the device served and the nine compact
-observations and hashes agreed. The Codex review of 2026-11-30 rejected that cited limit: it found 3 values
-unsupported and 2 weak. grok-4.7 applied those corrections. The open question that applies is `timestep_ms` when a
-tick is a control call (FID-015; OpenMHS issue 30). `timestep_ms` stays 50, the control period, and the 2 ms
-physics step is in the sim gaps, so FID-015's sentence that `timestep_ms` names the physics timestep is unmet.
-The question of a level for a model without contact resolution does not apply. `sim.lock.json` is the record of
-the gate on the real simulator.
+deepseek-v4.1-flash:1017 on that date, and the model review of that date (claude-opus-5-5) accepted the package
+with no sim backend. On 2026-11-28 the DeepSeek run deepseek-v4.1-flash:1017 wrote `fidelity_by_backend["sim"]`
+and the sim factory. On 2026-11-30 the first real simulator run was recorded: the saved joint report shows the
+device served and the nine compact observations and hashes agreed. The same day grok-4.7's limit attempt cited
+`scripts/get_dataset_info.py:151-153` as a live [-1, 1] bound; the fix1 log's first line names that model. The
+Codex review of 2026-11-30 rejected that cited limit: it found 3 values unsupported and 2 weak. grok-4.7 applied
+that first correction round. A second round the same day put `Limit.operator_required` on the shared
+`action.values` field and described the contact parameters as robosuite defaults. The confirmation review of
+2026-11-30 then held the package for defects of the package itself: the shared field makes the fake reject a
+zero action with `LIMITS_UNSET` and, with the example overlay, reject 1.1, while the original in-memory fake
+completed both; the history credited Claude Fable 5.2 with the sim declaration and kept a private archive path;
+the served gap called the contact parameters robosuite defaults, while the selected kitchen arena sets its own
+collision friction (`kitchen_arena.py:31` and `:86`). `sim.lock.json` is the record of the simulator run made
+after the corrections. grok-4.7 applied this third round: `operator_required` is scoped to the sim backend, the
+fake again declares no action Limit, and the gap names the parameters of the configured LIBERO task. The open
+question that applies is `timestep_ms` when a tick is a control call (FID-015; OpenMHS issue 30). `timestep_ms`
+stays 50, the control period, and the 2 ms physics step is in the sim gaps, so FID-015's sentence that
+`timestep_ms` names the physics timestep is unmet. The question of a level for a model without contact resolution
+does not apply: the sim contract stays F1, and actuator, contact and sensor parameters are those of the
+configured LIBERO task and are not identified against a physical arm.
 
 ## Safety
 
@@ -113,7 +125,8 @@ No hardware was attached, no hardware backend is declared, and this package is m
 ## Coverage of the upstream interface
 
 Served: `cap.world.reset.v1` (optional seed; calls `env.seed(seed)` and `env.reset()`), `cap.world.step.v1` (one
-control step per tick, seven OSC_POSE action values whose live bound is operator-required, output observation,
+control step per tick; seven OSC_POSE action values, with no live bound on the fake and `action.values`
+operator-required on the sim backend; output observation,
 reward, terminal flags, tick and state hash) and the world resource (`observation`, `reward`, `terminated`,
 `truncated`, `tick`, `episode`, `seed`). The fake does not model the BDDL task predicate or the success reward: it
 always returns reward 0.0 and done false. The sim backend returns the task reward and success.
@@ -129,6 +142,6 @@ state, rendering and snapshot/restore. The `sim` backend is `driver._make_sim_en
 tree mounted at `/src` (`editable.txt`) to the import path, the operation the upstream's own `pip install -e .`
 (`README.md:59-61`) performs, and constructs the clone's `OffScreenRenderEnv` (`env_wrapper.py:152-161`) on the
 kitchen BDDL task with the constructor's `hard_reset` option (`env_wrapper.py:30`, forwarded at `:72` and
-`bddl_base_domain.py:152`). `sim.lock.json` is the record of the gate on the real simulator.
+`bddl_base_domain.py:152`). `sim.lock.json` is the record of the simulator run made after the corrections.
 
 Tags: libero, robosuite, mujoco, simulation, manipulation, reinforcement-learning

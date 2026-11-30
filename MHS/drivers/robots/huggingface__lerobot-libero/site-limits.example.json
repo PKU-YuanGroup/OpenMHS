@@ -1,7 +1,7 @@
 {
   "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
   "openmhs": "0.9",
-  "site": "Illustrative OSC_POSE step envelope for the served libero-coffee-table device",
+  "site": "Illustrative OSC_POSE step envelope for the sim backend on mhs://localhost/libero-coffee-table",
   "issued_by": {"id": "operator:example"},
   "devices": {
     "mhs://localhost/libero-coffee-table": {
@@ -11,7 +11,7 @@
           "max": 1,
           "unit": "1",
           "source": "operator",
-          "reason": "example only: illustrative range so conformance can step; the pinned clone does not state the OSC_POSE env.step envelope (env_wrapper.py:17 names the controller; bddl_base_domain.py:800-809 forwards the action). scripts/get_dataset_info.py:151-154 checks recorded dataset actions and is not this device bound"
+          "reason": "example only: illustrative range for the sim backend on the shared class URI; the fake serves libero-coffee-table-fake, so this entry does not bind it. The pinned clone does not state the OSC_POSE env.step envelope (env_wrapper.py:17 names the controller; bddl_base_domain.py:800-809 forwards the action). scripts/get_dataset_info.py:151-154 checks recorded dataset actions and is not this device bound"
         }
       }
     }

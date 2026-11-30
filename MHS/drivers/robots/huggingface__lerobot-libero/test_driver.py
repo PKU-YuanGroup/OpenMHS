@@ -17,6 +17,7 @@ LIMITS_UNSET = "MHS.SAFETY.LIMITS_UNSET"
 #: Test data, not a fact: the README example uses a seven-element zero action (README.md:131).
 ACTION = {"values": [0.0] * 7}
 CLASS_DEVICE = "mhs://localhost/libero-coffee-table"
+FAKE_DEVICE = "mhs://localhost/libero-coffee-table-fake"
 
 
 class _SimStandIn:
@@ -109,7 +110,7 @@ class LiberoCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual(self.ids["device_id"], CLASS_DEVICE)
+        self.assertEqual(self.ids["device_id"], FAKE_DEVICE)
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
                          ("libero:coffee_table_manipulation", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
@@ -124,6 +125,12 @@ class LiberoCases(unittest.TestCase):
         wide = self.step(client, ticks=1, action={"values": [1.1, -1.1]})
         self.assertEqual(wide["status"], "completed", wide)
         self.assertEqual(self.state(client)["tick"], 2)
+
+    def test_the_example_overlay_does_not_bind_the_fake(self) -> None:
+        client = self.serve(with_limits=True)
+        self.assertEqual(self.ids["device_id"], FAKE_DEVICE)
+        short = self.step(client, ticks=1, action={"values": [1.1]})
+        self.assertEqual(short["status"], "completed", short)
 
     def test_the_sim_bound_is_filled_by_an_overlay_on_the_class_device_id(self) -> None:
         bare = load(HERE, backend="sim", native=_SimStandIn())

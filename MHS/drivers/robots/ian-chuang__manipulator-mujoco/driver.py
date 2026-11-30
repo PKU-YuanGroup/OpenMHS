@@ -93,8 +93,10 @@ class AuboI5(GymnasiumDriver):
         "sim": {**_HOST, "start_timeout_s": 600.0, "step_timeout_s": 60.0, "reset_timeout_s": 120.0,
                 "close_timeout_s": 60.0, "stop_timeout_s": 5.0, "settle_timeout_s": 60.0},
     }
-    #: The fake copies the upstream Box (low=-0.1, high=0.1, shape=(6,), float64).
-    action_space_ref = f"{ENV}:27-29"
+    #: No ``action_space_ref``.  The stock family applies one ref to every backend.  The served fake
+    #: limit stays main's projection: no source, the fake backend's action space, bounds ±0.1.  The
+    #: upstream Box (low=-0.1, high=0.1, shape=(6,), float64) is cited as upstream_code by the Fact
+    #: at ENV:27-29 and by the sim gap below.
     risk = "R1"
     display_name = "manipulator-mujoco Aubo i5 + AG95 (Gymnasium)"
     vendor, model = "ian-chuang", "Aubo i5 with AG95 gripper in MuJoCo"
@@ -168,10 +170,8 @@ class AuboI5(GymnasiumDriver):
         Fact("render returns physics.render() when render_mode is rgb_array, and close closes the viewer if one was "
              "launched", source="upstream_code", ref=f"{ENV}:135-178"),
     ]
-    safe_state = ("On the sim backend the SDK simulation host refuses to advance the simulation (built-in halt, "
-                  "not an upstream function); no step or reset reaches the environment until mhs.safety.reset, and "
-                  "the simulated state stays readable. The fake backend is not hosted, so its e-stop is the runtime "
-                  "software latch.")
+    safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
+                  "mhs.safety.reset clears the latch; the environment state is kept and stays readable")
     #: The fidelity contract of the fake backend as deployed (spec 05-fidelity section 2).  The real MuJoCo
     #: environment the sim backend opens is F1 with rigid-body dynamics; its contract is published separately in
     #: ``fidelity_by_backend["sim"]`` below.
@@ -243,7 +243,11 @@ class AuboI5(GymnasiumDriver):
                 "noise model is declared",
                 "step does not read its action argument: it runs the OSC toward the current mocap target and steps "
                 "the physics once (manipulator_mujoco/envs/aubo_i5_env.py:111-121), so the published action space "
-                "changes no modelled state in this environment",
+                "changes no modelled state in this environment. The source-backed citation of the upstream action "
+                "Box stays with this sim contract: low=-0.1, high=0.1, shape (6,), float64 "
+                "(manipulator_mujoco/envs/aubo_i5_env.py:27-29). The stock family publishes one action_space_ref "
+                "for every backend, so the attribute is unset and the served sim limit names the sim backend's "
+                "action space with no source",
                 "the observation is the constant zeros(6) of _get_obs and _get_info is empty "
                 "(manipulator_mujoco/envs/aubo_i5_env.py:88-94), so the unbounded observation space carries no "
                 "joint, contact or mocap state; the reward is always 0 and terminated/truncated are always False "
@@ -268,8 +272,9 @@ class AuboI5(GymnasiumDriver):
                 "render_mode is None by default (manipulator_mujoco/envs/aubo_i5_env.py:20), so the sim endpoint "
                 "creates no viewer and serves no camera or rgb_array rendering",
                 "the sim backend runs in the SDK isolated simulator host; the e-stop is that host refusing to "
-                "advance the simulation (built-in halt), not an upstream stop. AuboI5Env has no pause; close only "
-                "closes the viewer (manipulator_mujoco/envs/aubo_i5_env.py:173-178)",
+                "advance the simulation (built-in halt), not an upstream stop. No step or reset reaches the "
+                "environment until mhs.safety.reset, and the simulated state stays readable. AuboI5Env has no "
+                "pause; close only closes the viewer (manipulator_mujoco/envs/aubo_i5_env.py:173-178)",
             ],
         },
     }

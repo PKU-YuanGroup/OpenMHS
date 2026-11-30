@@ -10,10 +10,11 @@ state is carried through ``scene_obs``.  There are no contacts, no inverse kinem
 Every number below is test data, not a device fact: each one is marked ``# placeholder`` and none is used in a Fact, a
 Limit or a reference.  The real camera sizes are named in the driver's fidelity ``gaps`` and in facts.md.
 
-``action_space`` is the length-7 relative sequence ``Robot.apply_action`` already accepts when the action is not a
-dict (calvin_env/robot/robot.py:281-283).  It has no finite low or high: the first six components are scaled and not
-clipped (robot.py:228-237).  The gripper element is exactly -1 or 1 (robot.py:295); that membership is a driver
-limit, not a continuous interval of this space.
+The fake publishes no ``action_space``.  The public step action is therefore the open object, and the four dictionaries
+``Robot.apply_action`` accepts (``joint_rel``, ``joint_abs``, ``cartesian_rel``, ``cartesian_abs``,
+calvin_env/robot/robot.py:245-291) pass through unchanged.  A length-7 sequence is still accepted, the same
+non-dictionary branch (robot.py:281-283).  An invalid gripper command raises, which the bridge reports as a device
+fault; the fake does not publish the sim binding's ``-1`` or ``1`` membership limit.
 
 What this is not, all listed in the fidelity ``gaps`` of the driver:
 
@@ -24,7 +25,6 @@ What this is not, all listed in the fidelity ``gaps`` of the driver:
 * the fake was never compared with a pybullet run.
 """
 
-import math
 import random
 
 # Test data (placeholders), not facts: the real camera sizes are in conf/cameras/cameras/*.yaml.
@@ -61,24 +61,6 @@ PIXEL_STEP = 0.01                                          # placeholder
 DEPTH_STEP = 0.001                                         # placeholder
 
 
-def relative_action_space():
-    """The length-7 relative action, with no finite box bounds.
-
-    A sequence of length 7 is the relative cartesian command (robot.py:281-283): position xyz, orientation xyz,
-    then the gripper.  ``relative_to_absolute`` multiplies those deltas and does not clip them (robot.py:228-237),
-    so a finite ``[-1, 1]`` box would refuse a pose command the environment accepts and would accept a gripper
-    value of 0, which ``assert self.gripper_action in (-1, 1)`` rejects (robot.py:295).  The infinities here are
-    the absence of a bound, not a device rating.
-    """
-
-    class _RelativeAction:
-        shape = (7,)
-        low = (-math.inf,) * 7
-        high = (math.inf,) * 7
-
-    return _RelativeAction()
-
-
 def _byte(value):
     """A deterministic 0..255 pixel byte from a pose value (test data, not a device fact)."""
     return max(0, min(BYTE_MAX, int(round(BYTE_CENTRE + value * BYTE_SCALE))))
@@ -108,7 +90,6 @@ class FakePlayTableSimEnv:
         self.action_repeat = int(bullet_time_step // control_freq)  # mirrors play_table_env.py:53
         self.cameras = list(cameras) if cameras else ["static", "gripper"]  # placeholder names
         self.cid = -1                                 # placeholder
-        self.action_space = relative_action_space()
         self.np_random = None
         self._closed = False
         self._episode = 0

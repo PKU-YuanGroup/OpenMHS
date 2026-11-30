@@ -7,8 +7,8 @@ The upstream is a robosuite/MuJoCo manipulation benchmark, not a hardware SDK.  
 20 means 50 ms of control time).  ``cap.world.reset.v1`` takes an optional ``seed``, calls ``env.seed(seed)`` and then
 ``env.reset()``.  The world resource publishes the low-dimensional observation the clone uses in
 ``get_robot_state_vector`` plus the reward, terminal flags, tick, episode and seed.  The device is simulated (R0): there
-is no hardware backend and no e-stop path to a machine.  The seven action elements have no live bound in the clone;
-the operator overlay supplies the example envelope.
+is no hardware backend and no e-stop path to a machine.  The seven action elements have no live bound in the clone.
+The fake declares no action Limit, so a zero action and an element of 1.1 both complete; only the sim backend marks ``action.values`` operator-required.
 
 DEVIATION FROM THE CARD: the card names the ``MujocoDriver`` helper, but this upstream interface is the environment
 object, not a bare MJCF file.  A ``MujocoDriver`` would load a model path and its fake would have to expose the
@@ -35,7 +35,7 @@ and the orchestrator's ``--backend sim`` run is the check of the real environmen
 import os
 import site
 from collections.abc import Mapping
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 
 from mhs import canonical
@@ -271,7 +271,7 @@ class LiberoOffScreen(Driver):
             "snapshot_restore": False,
             "gaps": [
                 "F1: MuJoCo rigid-body dynamics with contacts through robosuite's SingleArmEnv "
-                "(bddl_base_domain.py:37); actuator, contact and sensor parameters are robosuite's defaults, not "
+                "(bddl_base_domain.py:37); actuator, contact and sensor parameters are those of the configured LIBERO kitchen task (KitchenTableArena table_friction (1, 0.005, 0.0001) at kitchen_arena.py:31, written onto the table collision geom at :86; built at bddl_base_domain.py:321-326), not "
                 "identified or validated against a physical Panda arm",
                 "the constructor enables camera observations and the offscreen renderer with agentview and "
                 "robot0_eye_in_hand 128x128 cameras (env_wrapper.py:20,31-36,152-161); the driver publishes only the "
@@ -423,7 +423,6 @@ class LiberoOffScreen(Driver):
                 "action": Field("object", description="The OSC_POSE action applied at every step",
                                 properties={"values": Field(
                                     "array", items=Field("number", unit="1"), length=ACTION_LENGTH,
-                                    limit=ACTION_LIMIT,
                                     description="Seven OSC_POSE numbers: end-effector delta x, y, z, rotation "
                                                 "x, y, z and the gripper command")}),
             })
@@ -452,3 +451,28 @@ class LiberoOffScreen(Driver):
             "tick": int(self._tick),
             "state_hash": self._state_hash(),
         }
+
+    def _driver_model(self):
+        """The class model, with ``action.values`` operator-required only on the sim backend.
+
+        The shared field declares no bound, so the fake completes a zero action and an action element of 1.1.
+        The sim backend still has no live OSC_POSE bound in the clone, so its served model marks that path
+        operator-required.  The cached class model is not mutated.
+        """
+        model = type(self).driver_model()
+        if self.backend != "sim":
+            return model
+        copied = copy(model)
+        bindings = []
+        for binding in model.bindings:
+            if binding.capability_id != "cap.world.step.v1":
+                bindings.append(binding)
+                continue
+            step = copy(binding)
+            step.limits = dict(binding.limits)
+            step.limits["action.values"] = "operator_required"
+            step.operator_reasons = dict(binding.operator_reasons)
+            step.operator_reasons["action.values"] = ACTION_LIMIT.reason
+            bindings.append(step)
+        copied.bindings = bindings
+        return copied

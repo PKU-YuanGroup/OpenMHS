@@ -1,4 +1,4 @@
-"""Acceptance run of the kindergarden TidyBot package: the gate, plus cases specific to this model.
+"""Acceptance run of the kindergarden package: the gate, plus cases specific to the fake's RBY1A model.
 
 Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): MuJoCo is not installed
 where the gate runs, so nothing here compares the stand-in with the engine or with a robot.  The sim contract is
@@ -12,12 +12,12 @@ from mhs.adapter import close_server, load
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
-UNSET = "MHS.SAFETY.LIMITS_UNSET"
+ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
-#: derived from the clone's model: 11 actuators, 18 one-coordinate joints and 18 velocities
-CTRL = 11
-QPOS = 18
-QVEL = 18
+#: derived from the clone's RBY1A model: 24 motors, one free joint plus 28 one-coordinate joints
+CTRL = 24
+QPOS = 35
+QVEL = 34
 
 
 class DriverGate(unittest.TestCase):
@@ -62,14 +62,20 @@ class TidyBotCases(unittest.TestCase):
         self.assertEqual((state["time_ms"], state["tick"]), (2, 1))
         self.assertTrue(all(value == 0.0 for value in state["qpos"]))
 
-    def test_the_base_controls_are_operator_required(self) -> None:
+    def test_the_control_range_is_the_model_default(self) -> None:
         client = self.serve()
-        receipt = self.step(client, {"action": {"ctrl": [0.0] * CTRL}})
-        self.assertEqual(receipt["status"], "rejected", receipt)
-        self.assertEqual(receipt["error"]["mhs_code"], UNSET)
-        self.assertEqual(self.state(client)["tick"], 0)
+        valid = self.step(client, {"action": {"ctrl": [1.0] + [0.0] * (CTRL - 1)}})
+        self.assertEqual(valid["status"], "completed", valid)
+        state = self.state(client)
+        self.assertEqual((state["time_ms"], state["tick"]), (2, 1))
+        self.assertEqual(state["ctrl"][0], 1.0)
+        for value in (3000001.0, -3000001.0):
+            refused = self.step(client, {"action": {"ctrl": [value] + [0.0] * (CTRL - 1)}})
+            self.assertEqual(refused["status"], "rejected", value)
+            self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, value)
+        self.assertEqual(self.state(client)["tick"], 1)
 
-    def test_the_example_overlay_admits_a_base_command_inside_it(self) -> None:
+    def test_the_example_overlay_narrows_the_first_three_controls(self) -> None:
         server = load(HERE, backend="fake", site_limits=str(HERE / "site-limits.example.json"))
         self.addCleanup(close_server, server)
         client = client_for(server)
@@ -81,10 +87,10 @@ class TidyBotCases(unittest.TestCase):
         self.assertEqual(self.state(client)["tick"], 1)
         wide = self.step(client, {"action": {"ctrl": [2.0] + [0.0] * (CTRL - 1)}})
         self.assertEqual(wide["status"], "rejected", wide)
-        self.assertEqual(wide["error"]["mhs_code"], "MHS.SAFETY.ENVELOPE_VIOLATION")
-        arm = self.step(client, {"action": {"ctrl": [0.0] * 3 + [201.0] + [0.0] * (CTRL - 4)}})
-        self.assertEqual(arm["status"], "rejected", arm)
-        self.assertEqual(arm["error"]["mhs_code"], "MHS.SAFETY.ENVELOPE_VIOLATION")
+        self.assertEqual(wide["error"]["mhs_code"], ENVELOPE)
+        motor = self.step(client, {"action": {"ctrl": [0.0] * 3 + [3000001.0] + [0.0] * (CTRL - 4)}})
+        self.assertEqual(motor["status"], "rejected", motor)
+        self.assertEqual(motor["error"]["mhs_code"], ENVELOPE)
         self.assertEqual(self.state(client)["tick"], 1)
 
     def test_reset_restores_the_model_defaults(self) -> None:

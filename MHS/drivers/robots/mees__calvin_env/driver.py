@@ -2,13 +2,15 @@
 
 ``PlayTableSimEnv`` is a legacy Gym environment: ``reset(robot_obs, scene_obs)`` returns one observation and
 ``step(action)`` returns the four-value ``(obs, reward, done, info)`` tuple, with ``reward`` always 0 and ``done``
-always False (play_table_env.py:170-174 and :222-243).  The class defines no ``action_space``.  A sequence of length
-7 is the relative cartesian command ``Robot.apply_action`` already runs through ``relative_to_absolute``
-(robot.py:281-283): three position deltas, three orientation deltas, then the gripper.  Those six deltas are scaled
-and not clipped (robot.py:228-237), so the served space has no finite low or high.  The gripper must be exactly -1
-or 1 (robot.py:295); that membership is the step limit.  The same space is what the dataset replay script steps
-(``data["rel_actions"]``, reset_env_rendered_episode.py:58).  A GymnasiumDriver is configuration only, so this
-package narrows the reset contract to the seed the legacy ``seed()`` method supports and does not add methods.
+always False (play_table_env.py:170-174 and :222-243).  The class defines no ``action_space``.
+``Robot.apply_action`` accepts the four public dictionaries and, when the action is not a dictionary, a length-7
+relative sequence (robot.py:245-291 and :281-283).  The fake publishes no action space, so those dictionaries pass
+through unchanged and an invalid gripper command is a device fault.  The sim factory assigns a NumPy ``float64``
+Box of shape ``(7,)`` with infinite bounds for that sequence, and only the sim binding limits the gripper element
+to exactly -1 or 1 (robot.py:295).  The first six components are scaled and not clipped (robot.py:228-237).  The
+dataset replay script steps the same sequence (``data["rel_actions"]``, reset_env_rendered_episode.py:58).  A
+GymnasiumDriver is configuration only, so this package narrows the reset contract to the seed the legacy ``seed()``
+method supports and does not add methods.
 
 The device is a simulator (R0): there is no hardware backend and no physical stop.  The
 ``fake`` backend is the package's own pure Python kinematic stand-in for the class named by ``native`` (F0); the
@@ -35,10 +37,16 @@ the clone at the pinned commit 797142c588c21e76717268b7b430958dbd13bf48.  This p
 unreviewed (``reviewed_by`` stays null).  ``sim.lock.json`` is the record of the gate on the real simulator.
 """
 
+import contextvars
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 from mhs.driver import Action, Fact, GymnasiumDriver, Limit
+
+#: The backend name of the instance whose model is being built.  The family reads ``cls.actions``
+#: while it builds that model, and it reads the class attribute.  The default is the fake envelope.
+_SERVED_BACKEND: contextvars.ContextVar[str] = contextvars.ContextVar("calvin_env_served_backend", default="fake")
 
 ENV = "calvin_env/envs/play_table_env.py"
 ROBOT = "calvin_env/robot/robot.py"
@@ -125,8 +133,8 @@ def _sim_action_space():
     (``calvin_env/robot/robot.py:228-233``).  A Python list of JSON numbers becomes an integer array, and that
     multiply fails.  A float64 Box makes the bridge convert the vector to floats
     (``MHS/sdk/src/mhs/bridge/gymnasium.py:2854-2860``).  Infinite bounds publish no finite box limits.  The gripper
-    membership stays the declared limit (``robot.py:295``).  The class defines no action space (``robot.py:281-283``).
-    The fake keeps its own tuple-backed space.
+    membership stays the declared limit (``robot.py:295``).  The class defines no action space.  The non-dictionary
+    sequence begins at ``robot.py:281``.  The fake publishes no action space of its own.
     """
     import numpy as np
 
@@ -189,8 +197,45 @@ def make_sim_env(**_options):
     return env
 
 
+class _SelectBackend(type):
+    """Remember ``backend=`` while the instance model is built.
 
-class CalvinPlayTable(GymnasiumDriver):
+    This is not a method of the Gymnasium family subclass.  ``Driver.__init__`` builds the model after
+    ``self.backend`` is set, and the family still copies ``cls.actions``.
+    """
+
+    def __call__(cls, *args, **kwargs):
+        token = _SERVED_BACKEND.set(str(kwargs.get("backend") or "fake"))
+        try:
+            return super().__call__(*args, **kwargs)
+        finally:
+            _SERVED_BACKEND.reset(token)
+
+
+class _SimStepActions(Mapping):
+    """The gripper membership while a sim instance is built, and an empty mapping for the fake.
+
+    The fake publishes no action space, so a limit on ``action.values[6]`` would not resolve there and would
+    reject the public dictionaries.  The sim Box is the length-7 sequence (robot.py:281-283); its gripper
+    element is exactly -1 or 1 (robot.py:295).
+    """
+
+    def __getitem__(self, key):
+        if _SERVED_BACKEND.get() != "sim" or key != "cap.world.step.v1":
+            raise KeyError(key)
+        return Action(name="step", limits={
+            "action.values[6]": Limit(allowed=(-1, 1), source="upstream_code", ref=f"{ROBOT}:295"),
+        })
+
+    def __iter__(self):
+        if _SERVED_BACKEND.get() == "sim":
+            yield "cap.world.step.v1"
+
+    def __len__(self):
+        return 1 if _SERVED_BACKEND.get() == "sim" else 0
+
+
+class CalvinPlayTable(GymnasiumDriver, metaclass=_SelectBackend):
     device_id = "calvin_env"
     device_kind = "world.sim"
     mode = "simulated"
@@ -200,17 +245,12 @@ class CalvinPlayTable(GymnasiumDriver):
     #: only an all-string mapping, and driver.lock.json is not this round's to change).
     backends = {"fake": ".fake:FakePlayTableSimEnv", "sim": make_sim_env}
     env_id = None  # no gym/gymnasium id is registered in the clone (calvin_env/__init__.py:1-10)
-    #: The class defines no action space.  The bridge therefore publishes whatever space the backend instance
-    #: carries.  Both backends publish the length-7 relative sequence (robot.py:281-283) with no finite box bounds,
-    #: because the first six components are scaled and not clipped (robot.py:228-237).  The sim instance carries a
-    #: NumPy float64 Box so the bridge converts the vector to floats; the fake keeps its tuple-backed space.  The
-    #: gripper element is exactly -1 or 1 (robot.py:295).  A continuous interval would accept 0, which that
-    #: assertion rejects, and would reject a pose delta the environment accepts.  name stays "step".
-    actions = {
-        "cap.world.step.v1": Action(name="step", limits={
-            "action.values[6]": Limit(allowed=(-1, 1), source="upstream_code", ref=f"{ROBOT}:295"),
-        }),
-    }
+    #: The class defines no action space.  The fake publishes none, so the step action stays the open object and
+    #: the four public dictionaries pass through (robot.py:245-291).  The sim instance carries a NumPy float64 Box
+    #: of shape (7,) for the non-dictionary sequence (robot.py:281-283).  Only that sim binding limits
+    #: action.values[6] to -1 or 1 (robot.py:295).  The first six components are scaled and not clipped
+    #: (robot.py:228-237).  A continuous interval would accept 0, which that assertion rejects.  name stays "step".
+    actions = _SimStepActions()
     display_name = "CALVIN PlayTableSimEnv (PyBullet table-top environment)"
     vendor, model = "Mees", "CALVIN PlayTableSimEnv"
     tags = ["calvin", "simulation", "pybullet", "gym", "manipulation", "reinforcement-learning", "world"]

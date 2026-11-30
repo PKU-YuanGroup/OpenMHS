@@ -47,7 +47,8 @@ timestep 5 ms (`env.py:202-204` states 0.005 s), `realtime_factor` 0, clock `loc
 and restore. The gaps say that the fake is a kinematic stand-in, and that the retina, depth, mask and goal arrays
 are 24x32 (three channels for the images) instead of the device's 240x320x3 and 240x320 (`robot.py:30-31,86-95`).
 Depth, mask and goal_mask are scalar samples of that rank, not four bytes per sample. The values are synthetic
-test data. Only the fake honours a reset seed (the upstream `reset()` at `env.py:206` takes none). `goal_mask`
+test data. The wrapper can call legacy `env.seed()` before the unseeded native reset. Seed control of the
+physics transition is unverified (`sim.py:126-141`, `env.py:206-219,326-342`). `goal_mask`
 and `goal_positions` are zero arrays where the upstream extended observation has None until a goal is set
 (`env.py:97-98,307-309`). The simulation is lockstep with `realtime_factor` 0, snapshots are absent, and nothing
 was validated against a device.
@@ -91,25 +92,46 @@ No hardware was attached and the sim backend was not run. `driver.lock.json` rec
 deepseek-v4.1-flash:1017, run wC-040, and `reviewed_by` null. The same notes record the claude-opus-5-5 review
 of 2026-10-30 and the gpt-6 metadata reviews of 2026-11-02 and 2026-11-04.
 
-2026-11-30, the simulator record. Claude Fable 5.2 authored the sim fidelity values. The package lock still names
-deepseek-v4.1-flash:1017 for the original driver, and `reviewed_by` stays null. `sim.lock.json` is the record of
-the gate on the real simulator (`checked_at` 2026-11-30). The saved joint report of that day served the simulated
-device. A first run completed reset and steps and agreed at all nine observations and state hashes, and the
-OpenAI4S stage failed because the MCP response exceeded the frame limit.
+2026-11-28, the initial sim fidelity values. deepseek-v4.1-flash:1017 authored them in the s8-20261128
+simulator-fix loop: engine `pybullet:REALRobot2020`, level F1, determinism `none` / `none`, `timestep_ms` 5.0,
+`realtime_factor` 0, clock `lockstep`, `snapshot_restore` false, and reset `partial`, with a gap that a later
+reset was not state-identical. The package lock still names deepseek-v4.1-flash:1017 for the original driver,
+and `reviewed_by` stays null.
 
-2026-11-30, the grok-4.7 frame fix. `open_sim` publishes depth and the segmentation masks as uint8 frames of
-their little-endian float32 and int32 sample bytes, and refuses a sample it cannot represent. The fake keeps
-the original scalar 24x32 arrays.
+2026-11-28, the later reset change, still deepseek-v4.1-flash:1017 in that same run. Reset was changed from
+`partial` to `full` because the reset calls `resetSimulation` and reloads the URDFs (`env.py:206-219`,
+`robot.py:120-123,165-179`).
+
+2026-11-28, the first simulator run. The package was served on the real simulator. Reset and steps completed
+and the run agreed at all nine observations and state hashes. On 2026-11-30 the OpenAI4S stage failed because
+the MCP response exceeded the frame limit.
+
+2026-11-30, the first correction round, the grok-4.7 frame change. `open_sim` publishes depth and the
+segmentation masks as uint8 frames of their little-endian float32 and int32 sample bytes, and refuses a sample
+it cannot represent. That edit also changed the fake arrays; the second round restored the scalar 24x32 depth,
+mask and goal_mask arrays.
 
 2026-11-30, the post-fix run. The saved joint report shows the simulated device served, conformance at CL3 with
 the optional SAFE-028 software-latch failure, and reset plus steps completed. The two fresh endpoints agreed at
 all nine observations and state hashes. Determinism stays `none`.
 
-2026-11-30, this Codex model review. It found 5 items unsupported or wrong: the engine release, the determinism
-notes and the reset gap, the camera and touch gap, the fake depth and mask arrays, and the history. grok-4.7
-applied the corrections. `reviewed_by` stays null. Neither open question of OpenMHS issue 30 applies. The model
+2026-11-30, the first fidelity review and the second correction round. The Codex review found 5 items
+unsupported or wrong: the engine release, the determinism notes and the reset gap, the camera and touch gap,
+the fake depth and mask arrays, and the history. grok-4.7 applied those corrections. The history written in
+that round credited Claude Fable 5.2 with the sim fidelity values. `reviewed_by` stays null.
+
+2026-11-30, the confirmation review after the second correction round. It did not object to the fidelity level
+or to the tick interval. It held the package for defects of the package itself: the dated history credited
+Claude Fable 5.2, while the edit log records the original declaration by deepseek-v4.1-flash:1017, and the
+facts said only the fake honours a reset seed. Neither open question of OpenMHS issue 30 applies. The model
 integrates rigid-body dynamics with contacts, so the question of a level without contact resolution does not
-apply. One protocol tick is one environment step of frame_skip 1 at 0.005 s (`env.py:202-204`), so `timestep_ms`
-names that physics step.
+apply. One protocol tick is one environment step of frame_skip 1 at 0.005 s (`env.py:202-204`), so the question
+of `timestep_ms` when a tick is a control call of several physics steps does not apply.
+
+2026-11-30, grok-4.7 applied this third round (`reviewed_by` stays null). The initial sim fidelity values are
+credited to deepseek-v4.1-flash:1017. The later reset change and the frame change are recorded separately. The
+facts use the served sim gap: the wrapper can call legacy `env.seed()` before the unseeded native reset, and
+seed control of the physics transition is unverified. The present `sim.lock.json` is the record of the
+simulator run made after the corrections (`checked_at` 2026-11-30).
 
 Tags: kuka, iiwa, manipulation, pybullet, reinforcement-learning, simulation, gym

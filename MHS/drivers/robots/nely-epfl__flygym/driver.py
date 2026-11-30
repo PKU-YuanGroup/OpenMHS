@@ -131,6 +131,15 @@ class Fruitfly(MujocoDriver):
              "sensors on the tarsi and six touch sensors on the claws", source="upstream_code",
              ref=f"{MODEL}:1023-1038"),
     ]
+    def _model_name(self) -> str:
+        """The pinned MJCF as the clone names it, for the derived ``actuator_ctrlrange`` citation.
+
+        The stock method reads ``model_path``. This package leaves that unset so the stock bridge loads
+        ``model_xml`` (the string whose ``meshdir`` is absolute). Without this name the citation would be
+        ``model:actuator_ctrlrange``.
+        """
+        return MODEL
+
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch, and the integration state stays readable")
     #: The fidelity contract of the fake backend (spec 05-fidelity FID-002): a stand-in mujoco module that does not
@@ -182,8 +191,8 @@ class Fruitfly(MujocoDriver):
                 "seed_control": "none",
                 "notes": "The standalone MJCF executes without a seed: its actuators and sensors "
                          "(fruitfly.xml:943-1039) declare no random source, reset is mj_resetData then mj_forward, "
-                         "and each tick is one mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:522-529,546-569). The "
-                         "optional reset seed is recorded and does not initialize the compiled model. A saved "
+                         "and each tick is one mj_step (MHS/sdk/src/mhs/bridge/mujoco.py:522-529,546-569). Reset "
+                         "returns the configured seed and does not initialize the compiled model. A saved "
                          "repeat agreed at all nine points.",
             },
             "timestep_ms": 0.1,

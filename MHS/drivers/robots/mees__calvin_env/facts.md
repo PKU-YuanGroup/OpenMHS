@@ -43,12 +43,13 @@ Every fact cites its source at commit `797142c588c21e76717268b7b430958dbd13bf48`
 | PlayTableScene.get_obs concatenates door, button, switch, light and movable-object states | upstream_code | calvin_env/scene/play_table_scene.py:152-160 |
 | get_env loads the dataset's merged Hydra configuration and instantiates the environment | upstream_code | calvin_env/envs/play_table_env.py:267-286 |
 
-Limits: `cap.world.step.v1` serves `action.values`, a length-7 relative sequence (position xyz, orientation xyz,
-gripper). The class defines no action space. Both backends carry that sequence with no finite box bounds, because
-`relative_to_absolute` scales the first six components and does not clip them (`calvin_env/robot/robot.py:228-237`).
-The gripper element `action.values[6]` is limited to -1 or 1 (`calvin_env/robot/robot.py:295`). The sim instance
-carries a NumPy-backed float64 Box of shape `(7,)` with infinite bounds, so the bridge converts the vector to
-floats. The fake keeps its tuple-backed space. A continuous interval would accept 0, which that assertion
+Limits: on the fake, `cap.world.step.v1` publishes the open action object. The class defines no action space and the
+fake sets none, so a public dictionary (`type` and `action`, `calvin_env/robot/robot.py:245-291`) passes through
+unchanged. An invalid gripper command is a device fault, the same membership `robot.py:295` asserts. The sim
+binding limits `action.values[6]` to -1 or 1 (`calvin_env/robot/robot.py:295`). The sim instance carries a
+NumPy-backed float64 Box of shape `(7,)` with infinite bounds for the non-dictionary sequence
+(`calvin_env/robot/robot.py:281-283`), so the bridge converts the vector to floats. The first six components have
+no finite limit (`calvin_env/robot/robot.py:228-237`). A continuous interval would accept 0, which that assertion
 rejects, and would reject a pose delta the environment accepts.
 `ticks` stays the bridge range 1 to 10000. `cap.world.seed.v1` derives a non-negative seed. The device is simulated
 (R0), so no limit is `operator_required` and there is no `site-limits.example.json`.
@@ -80,7 +81,8 @@ matched for one reset and eight steps across two fresh endpoints. That measureme
 seed reached object sampling. `timestep_ms` is `1000.0 / 30.0`. One protocol tick is one control call of
 approximately 33.333 ms, comprising eight physics steps of approximately 4.167 ms each
 (`conf/env/play_table_env.yaml:5-12`, `play_table_env.py:53,126,235-243`). The physics steps inside a tick are not
-counted and the step output counts control calls. `realtime_factor` 0, clock `lockstep`. Commands advance physics
+counted and the step output counts control calls. The stock family publishes no operating notes for an untimed
+backend. `realtime_factor` 0, clock `lockstep`. Commands advance physics
 during both reset and step (`play_table_env.py:170-174`, `play_table_scene.py:131-144`, `play_table_env.py:235-239`).
 The served DIRECT, non-VR path bypasses the paced VR branch (`play_table_env.py:82-113,222-243`). Reset is
 `partial`. `snapshot_restore` is false: the driver configures no protocol checkpoint, and upstream offers dictionary
@@ -113,28 +115,45 @@ reset is accepted until `mhs.safety.reset` clears the latch, and the state stays
 ## History
 
 `driver.lock.json` records `authored_by` deepseek-v4.1-flash:1017 (run wC-043, 2026-10-30). `reviewed_by` stays
-null. grok-4.7 authored the 2026-11-30 action fix. grok-4.7 applied the corrections from this review.
+null. The same notes record the claude-opus-5-5 review of 2026-10-30 and the gpt-6 metadata reviews of 2026-11-02
+and 2026-11-04.
 
 2026-10-30, the original fake-only gate. It passed on the fake backend (`python3 -m mhs.driver check
 MHS/drivers/robots/mees__calvin_env --backend fake`, evidence `contract_checked`, never an MHS-Device level). No
-hardware was attached and the sim backend was not run.
+hardware was attached and the sim backend was not run. The step action was the open object of `cap.world.step.v1`.
+`origin/main:test_driver.py:45-72` exercises the public action dictionaries and a device fault for an invalid
+gripper command. No actuating limit was declared, so SAFE-014 had nothing to probe and the suite awarded CL2.
 
-2026-11-29, the earlier simulator gate and incomplete joint run. The simulator gate passed. The joint run did not
-finish successfully: conformance, drive, MCP and the OpenAI4S stage failed, and the step did not complete.
+2026-11-29, the first simulator run. The simulator gate passed. The joint run did not finish successfully:
+conformance, drive, MCP and the OpenAI4S stage failed, and the step did not complete.
 
-2026-11-30, the grok-4.7 action fix. The served step action is the length-7 relative sequence
-`Robot.apply_action` already accepts, and the gripper element is limited to -1 or 1. The fix changes action
-decoding. It does not change the control budget or the number of native physics iterations.
+2026-11-30, the first review and correction round, the grok-4.7 action fix. The vector and membership evidence
+dates to this day: the sim step serves the length-7 float64 relative sequence `Robot.apply_action` already accepts
+(`calvin_env/robot/robot.py:281-283`), and `action.values[6]` is limited to -1 or 1 (`robot.py:295`), so SAFE-014
+probes that allowed set. The fix changes action decoding. It does not change the control budget or the number of
+native physics iterations. That round also required `action.values` on the fake and enforced the shared gripper
+limit there.
 
 2026-11-30, the post-fix fake gate and simulator record. The fake gate passed. The joint run completed all seven
-stages (environment, hello, conformance, drive, evidence, MCP and OpenAI4S). `sim.lock.json` is the record of the
-gate on the real simulator (`checked_at` 2026-11-30). Two fresh endpoints matched at one reset and eight steps.
-That measurement does not show that the requested seed reached object sampling.
+stages (environment, hello, conformance, drive, evidence, MCP and OpenAI4S). The present `sim.lock.json` is the
+record of the simulator run made after the corrections (`checked_at` 2026-11-30). Two fresh endpoints matched at
+one reset and eight steps. That measurement does not show that the requested seed reached object sampling.
 
-2026-11-30, this model review. An independent review checked 19 sim fidelity values and gaps and found 11 values
-unsupported. grok-4.7 applied the corrections. `reviewed_by` stays null. OpenMHS issue 30's control-period
-question applies: `timestep_ms` is the nominal period of one control call, 1000/30 ms, comprising eight physics
-steps of 1/240 s. The contact-level question does not apply, because PyBullet resolves contacts. The sim level
-stays F1. Physical validation is absent.
+2026-11-30, the second correction round. An independent review checked 19 sim fidelity values and gaps and found
+11 values unsupported. grok-4.7 applied the corrections. `reviewed_by` stays null. OpenMHS issue 30's
+control-period question applies: `timestep_ms` is the nominal period of one control call, 1000/30 ms, comprising
+eight physics steps of 1/240 s. The contact-level question does not apply, because PyBullet resolves contacts. The
+sim level stays F1. Physical validation is absent.
+
+2026-11-30, the confirmation review after the second correction round. It did not object to the fidelity level or
+to the tick interval. It held the package for defects of the package itself: the October 30 paragraph described
+the later seven-value schema and the SAFE-014 gripper-membership check, and the fake required `action.values` and
+enforced the shared gripper limit while the replacement joint-action test called only the fake object. The hold is
+not an open question of OpenMHS issue 30.
+
+2026-11-30, grok-4.7 applied this third round (`reviewed_by` stays null). The fake again publishes the open action
+object and the public dictionary routes, and an invalid gripper command is a device fault. The sim backend keeps
+the float64 vector and the -1 or 1 gripper limit. `sim.lock.json` is the record of the simulator run made after
+the corrections.
 
 Tags: calvin, simulation, pybullet, gym, manipulation, reinforcement-learning, world
