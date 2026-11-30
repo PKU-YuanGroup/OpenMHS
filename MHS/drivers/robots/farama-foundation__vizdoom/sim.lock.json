@@ -46,16 +46,17 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:b05043da8c0b8ae26e5a8ebd99983f2fead679f71884fb1afcedcdfa22ebe287",
+  "digest": "sha256:ab6e2e8f70e608973dfbd88a8d0572743090b88db0bec616fe8253e85c2444a3",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
+   "G6.NOT_EXERCISED",
    "G6.NOT_RECORDED",
    "G7.UPSTREAM_BACKEND",
    "G8.NO_UNIT"
   ]
  },
  "fake_gate_digest": "sha256:890f3ad95e8d69c16bb46e54c726c899e38eba644f4e21e3b1bab4e5ef5886f0",
- "checked_at": "2026-11-29",
+ "checked_at": "2026-11-30",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): src/lib_python/pybind11"
 }
