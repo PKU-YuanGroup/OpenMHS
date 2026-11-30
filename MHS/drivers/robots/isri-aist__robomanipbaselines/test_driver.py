@@ -1,8 +1,9 @@
 """Acceptance run of the RoboManipBaselines package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): the upstream package
-needs mujoco, numpy and the training stack, is not installed where the gate runs, and package code never imports the
-clone.  The numbers the cases use are the model's actuator ctrlrange values or test data, never a new bound.
+Add cases, never remove the check_driver call.  The acceptance cases run on the fake backend (fake.py) and the
+envelope case uses an in-memory fixture: the upstream package needs mujoco, numpy and the training stack and is not
+installed where the gate runs.  Only the sim factory imports the pinned clone.  The numbers the cases use are the
+model's actuator ctrlrange values or test data, never a new bound.
 """
 
 import math

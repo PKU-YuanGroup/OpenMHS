@@ -91,12 +91,27 @@ def _json_info(value):
     return value
 
 
+def _close_upstream(env) -> None:
+    """Close the upstream environment.
+
+    ``setup_camera`` stores ``None`` under ``"dummy"`` in Gymnasium's table of viewers (MujocoEnvBase.py:67-69), and
+    the upstream ``close`` (MujocoEnvBase.py:167-170) ends in Gymnasium's ``MujocoEnv.close``, whose renderer closes
+    every entry of that table and fails on the ``None``.  The placeholder is removed first; nothing else changes.
+    """
+    renderer = getattr(getattr(env, "unwrapped", env), "mujoco_renderer", None)
+    viewers = getattr(renderer, "_viewers", None)
+    if isinstance(viewers, dict) and "dummy" in viewers and viewers["dummy"] is None:
+        del viewers["dummy"]
+    env.close()
+
+
 class _InfoEnvelopeEnv:
     """The upstream cable environment with its camera ``info`` arrays carried losslessly.
 
     Every member the bridge reads (``action_space``, ``observation_space``, ``dt``, the spaces and the native
-    object) is the upstream object's own; ``reset``, ``step`` and ``close`` call the upstream methods and only the
-    ``info`` arrays of a reset/step result are re-encoded by :func:`_json_info` (zlib then base64, losslessly).
+    object) is the upstream object's own; ``reset`` and ``step`` call the upstream methods and only the ``info``
+    arrays of a reset/step result are re-encoded by :func:`_json_info` (zlib then base64, losslessly).  ``close``
+    is the upstream ``close`` after :func:`_close_upstream` has removed the renderer's ``None`` placeholder.
     """
 
     def __init__(self, env):
@@ -132,7 +147,7 @@ class _InfoEnvelopeEnv:
         return result
 
     def close(self):
-        return self._env.close()
+        return _close_upstream(self._env)
 
     def __getattr__(self, name):
         return getattr(self._env, name)
@@ -142,7 +157,7 @@ def _build_sim_env(**_options):
     """Construct the registered cable environment (envs/__init__.py:5-8) for the sim backend.
 
     The one ``reset`` is a warm-up outside the bridge's timed commands: it renders the four cameras through the
-    upstream ``reset_model``/``_get_reset_info`` path (MujocoEnvBase.py:163-165, :103-126) and leaves the
+    upstream ``reset_model``/``_get_reset_info`` path (MujocoEnvBase.py:163-165, :157-158, :103-126) and leaves the
     environment at the fixed start pose the bridge's first reset restores, so no physics, observation, reward or
     action value changes.  It moves the OSMesa context and shader warm-up out of the first ``cap.world.step.v1``
     (5000 ms class bound), which otherwise also performs the implicit reset and renders the four cameras twice.
@@ -153,7 +168,10 @@ def _build_sim_env(**_options):
     try:
         env.reset()
     except BaseException:
-        env.close()
+        try:
+            _close_upstream(env)
+        except Exception:  # noqa: BLE001 - the failed reset is the error to report, not a failed cleanup
+            pass
         raise
     return _InfoEnvelopeEnv(env)
 
@@ -211,11 +229,12 @@ class RoboManipMujocoUR5eCable(GymnasiumDriver):
              "a fixed start pose and does not draw a random one",
              source="upstream_code", ref=f"{BASE_FILE}:163-165"),
         Fact("MujocoEnvBase sets world_random_scale to None", source="upstream_code", ref=f"{BASE_FILE}:42"),
-        Fact("modify_world adds np.random uniform noise only when world_random_scale is set, and reset does not "
-             "call it", source="upstream_code", ref=f"{CLASS_FILE}:107-118"),
-        Fact("The cable reward is 1 only when the cable stays below the pole tops, its end is past the second pole "
-             "and the cable crosses the two poles; otherwise it is 0",
-             source="upstream_code", ref=f"{CLASS_FILE}:48-105"),
+        Fact("modify_world adds np.random uniform noise only when world_random_scale is set",
+             source="upstream_code", ref=f"{CLASS_FILE}:107-118"),
+        Fact("The cable reward is 1 when every cable body position is at or below the first pole's geom centre "
+             "plus 1 cm, the cable end meets both the x and the y threshold, and a cable segment crosses the line "
+             "between the two poles with the required orientation; otherwise it is 0",
+             source="upstream_code", ref=f"{CLASS_FILE}:64-105"),
         Fact("The UR5e model defines six arm joint actuators and one gripper tendon actuator",
              source="upstream_code", ref=f"{SPECIFIC_CONFIG}:4-14"),
         Fact("The arm actuator ctrlrange is -6.2831 to 6.2831 and the limited elbow ctrlrange is -3.1415 to "
@@ -255,8 +274,9 @@ class RoboManipMujocoUR5eCable(GymnasiumDriver):
             "the reward is a placeholder 0.0 and the episode never terminates; the upstream reward is 0 or 1 from "
             "the cable geometry in MujocoUR5eCableEnv._get_reward",
             "NOT COVERED: the camera RGB and depth images of the four 640x480 cameras (front, left, right and "
-            "hand) and any tactile intensity maps that the upstream info dictionary carries; the fake returns an "
-            "empty info and implements no rendering",
+            "hand) that the upstream info dictionary carries; the served cable scene has no tactile plugin sensor "
+            "and emits no tactile intensity map (ur5e_integrated_specific_config.xml:17-20, "
+            "MujocoEnvBase.py:73-80,128-155); the fake returns an empty info and implements no rendering",
             "the fake returns Python lists of floats; upstream returns numpy float64 arrays",
             "the fake was not compared with the real environment; the real simulator's contract is "
             "fidelity_by_backend['sim']",
@@ -264,21 +284,29 @@ class RoboManipMujocoUR5eCable(GymnasiumDriver):
         ],
     }
     #: The contract of the real MuJoCo environment the sim backend opens (spec 05-fidelity section 2).
-    #: F1: rigid-body dynamics with contacts, not validated against a physical arm or cable.  The fixed reset is
-    #: MujocoEnvBase.py:163-165, the default world_random_scale None is MujocoEnvBase.py:42, the timestep is
-    #: MujocoEnvBase.py:12-13 with env_ur5e_common.xml:3, and the camera images are MujocoEnvBase.py:103-126.
+    #: F1: rigid-body dynamics with contacts, not validated against a physical arm or cable: the simulation call is
+    #: MujocoEnvBase.py:82-88, the integrator is implicitfast (env_ur5e_common.xml:3), and the cable, the poles, the
+    #: weld and the contact exclusions are env_ur5e_cable.xml:37-64.  The reset is Gymnasium 1.0.0's MujocoEnv.reset
+    #: (mj_resetData) followed by reset_model, which restores init_qpos and init_qvel (MujocoEnvBase.py:163-165); the
+    #: default world_random_scale None is MujocoEnvBase.py:42; the timestep is MujocoEnvBase.py:12-13 with
+    #: env_ur5e_common.xml:3; the camera images are MujocoEnvBase.py:103-126.
     fidelity_by_backend = {
         "sim": {
-            "engine": "mujoco",
+            "engine": "mujoco:3.1.6 (pyproject.toml:33-34; MujocoEnvBase.py:3-6,29-38)",
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "seeded",
                 "seed_control": "parameter",
-                "notes": "gymnasium's reset seeds the environment's generator, and reset_model then restores the "
-                         "fixed init_qpos and init_qvel (MujocoEnvBase.py:163-165), so neither the start state nor "
-                         "the trajectory depends on the seed; modify_world would draw np.random noise only when "
-                         "world_random_scale is set (MujocoUR5eCableEnv.py:107-118), its default is None "
-                         "(MujocoEnvBase.py:42) and reset does not call it",
+                "notes": "the bridge forwards the explicit or queued seed "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:3215-3224,3581-3596) and the wrapper's reset passes "
+                         "it on to Gymnasium 1.0.0's Env.reset(seed=seed), which initialises the generator before "
+                         "the MuJoCo data is reset; reset_model then restores the fixed init_qpos and init_qvel "
+                         "(MujocoEnvBase.py:163-165). The served reset, step, observation, reward and render paths "
+                         "draw no random number (MujocoEnvBase.py:82-97,103-158; MujocoUR5eCableEnv.py:48-118; "
+                         "MujocoUR5eEnvBase.py:84-125), and the force and torque sensors have no configured noise "
+                         "(ur5e_integrated_specific_config.xml:17-20). modify_world would draw np.random noise "
+                         "only when world_random_scale is set (MujocoUR5eCableEnv.py:107-118); its default is None "
+                         "(MujocoEnvBase.py:42)",
             },
             "timestep_ms": 32.0,
             "realtime_factor": 0,
@@ -286,16 +314,22 @@ class RoboManipMujocoUR5eCable(GymnasiumDriver):
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "rigid-body dynamics, contacts, friction, tendon/actuator parameters and the cable model are "
-                "MuJoCo's; they are not validated against a physical UR5e or cable",
+                "MuJoCo models contact and friction, six arm actuators, a tendon-driven gripper, and a cable made "
+                "of damped jointed links; the observation reports simulated force and torque. No physical "
+                "validation is claimed (env_ur5e_cable.xml:37-64; cable_body.xml:2-16; "
+                "ur5e_integrated_shared_config.xml:6-15,51-59; ur5e_integrated_specific_config.xml:4-20,32-37; "
+                "MujocoUR5eEnvBase.py:106-125)",
                 "the rgb and depth images of the front, left, right and hand cameras are rendered offscreen at "
-                "640x480 on every step (MujocoEnvBase.py:103-126) and are carried in info as lossless "
-                "zlib-compressed base64 envelopes with dtype, shape and raw C-order bytes: the pixel values are "
-                "unchanged, but each array is a JSON object instead of a nested number list, and the state hash "
-                "covers the compressed envelope rather than the raw samples",
-                "no snapshot or restore: gymnasium's set_state exists but the environment exposes no get_state, so "
-                "only a full reset is offered",
-                "no wall-clock pacing: realtime_factor 0, one tick advances simulated time by timestep_ms only",
+                "640x480 on every step (MujocoEnvBase.py:52-65,82-88,103-126; env_ur5e_cable.xml:17-19; "
+                "ur5e_integrated_body.xml:162) and are carried in info as lossless zlib-compressed base64 "
+                "envelopes with dtype, shape and raw C-order bytes (this driver's _json_info): the pixel values "
+                "are unchanged, but each array is a JSON object instead of a nested number list. The receipt's "
+                "state_hash_after covers those envelopes; the state_hash of the step output does not cover info",
+                "no protocol snapshot or restore: this backend configures no checkpoint profile. A full "
+                "environment reset is available",
+                "no wall-clock pacing. One protocol tick is one environment control call, nominally 32 ms of "
+                "simulated time, composed of eight 4 ms MuJoCo physics steps (MujocoEnvBase.py:12-13,29-33,82-83; "
+                "env_ur5e_common.xml:3)",
             ],
         },
     }
