@@ -503,13 +503,23 @@ class RosImageArtifactTests(unittest.TestCase):
             self.assertEqual(receipt["status"], "completed", receipt)
             self.assertIn("result", self.request(projection, "resources/read", {"uri": receipt["output"]["image_ref"]}))
             return 0
+        def run_stdio(server, *, auth_token=None, stdout=None):
+            # Bound like MHSServer.run_stdio. A real call would read stdin.
+            self.assertIs(server._artifact_store, stores[-1])
+            self.assertFalse(server._artifact_store._closed)
+            self.assertIsNotNone(stdout)
+            return None
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()):
-            with patch("mhs.adapter.load", side_effect=load_fixture), patch("mhs.mcp.serve_stdio", side_effect=serve):
+            with patch("mhs.adapter.load", side_effect=load_fixture), \
+                 patch("mhs.mcp.serve_stdio", side_effect=serve), \
+                 patch("mhs.server.MHSServer.run_stdio", run_stdio):
                 self.assertEqual(cli.main(["serve", directory, "--mcp", "--artifacts"]), 0)
-            self.assertEqual(cli.main(["serve", directory, "--stdio", "--artifacts"]), cli.EXIT_USAGE)
-        self.assertEqual(len(stores), 1)
-        self.assertTrue(stores[0]._closed)
-        self.assertFalse(stores[0]._root.exists())
+                self.assertEqual(cli.main(["serve", directory, "--stdio", "--artifacts"]), 0)
+        self.assertEqual(len(stores), 2)
+        self.assertIsNot(stores[0], stores[1])
+        for store in stores:
+            self.assertTrue(store._closed)
+            self.assertFalse(store._root.exists())
 
     def test_remote_transport_has_no_arbitrary_uri_fallback(self):
         class Remote:

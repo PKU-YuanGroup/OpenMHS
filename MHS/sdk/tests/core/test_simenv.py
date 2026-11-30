@@ -10,6 +10,7 @@ import copy
 import io
 import json
 import os
+import shlex
 import stat
 import subprocess
 import tarfile
@@ -29,6 +30,7 @@ from mhs.simenv import (
     execute,
     export_source,
     fetch_command,
+    format_plan,
     install_script,
     list_environments,
     plan,
@@ -371,6 +373,51 @@ class PlannerTests(_Case):
         self.assertIn(mounted, _mounts(planned["serve"]["argv"]))
         self.assertIn("--site-limits", command)
         self.assertIn(str(limits.resolve()), command)
+
+    def test_artifacts_appends_to_the_serve_command_and_the_default_plan_is_unchanged(self) -> None:
+        for mode in ("stdio", "mcp"):
+            with self.subTest(mode=mode, artifacts=False):
+                omitted = plan(self.pkg, home=self.home, mode=mode)
+                same = plan(self.pkg, home=self.home, mode=mode, artifacts=False)
+                self.assertEqual(omitted, same)
+                self.assertEqual(format_plan(omitted), format_plan(same))
+                self.assertNotIn("--artifacts", omitted["serve"]["argv"])
+                self.assertNotIn("--artifacts", format_plan(omitted))
+        limits = self.root / "site-limits.json"
+        limits.write_text("{}\n", encoding="utf-8")
+        cases: list[tuple[str, Path | None, dict[str, Any]]] = [
+            ("stdio", None, {}),
+            ("mcp", None, {}),
+            ("stdio", limits, {}),
+            ("mcp", limits, {}),
+            ("stdio", None, {"display": "xvfb"}),
+            ("mcp", limits, {"display": "xvfb"}),
+        ]
+        for mode, site, environment in cases:
+            with self.subTest(mode=mode, site=site is not None, environment=sorted(environment)):
+                lock = self._lock(**environment)
+                baseline = plan(self.pkg, lock, home=self.home, mode=mode, site_limits=site)
+                given = plan(self.pkg, lock, home=self.home, mode=mode, site_limits=site, artifacts=True)
+                self.assertEqual(given["serve"]["argv"], [*baseline["serve"]["argv"], "--artifacts"])
+                self.assertEqual(given["gate"]["argv"], baseline["gate"]["argv"])
+                self.assertEqual(given["install"]["argv"], baseline["install"]["argv"])
+                self.assertEqual(given["record_digest"], baseline["record_digest"])
+                command = _command(given["serve"]["argv"])
+                self.assertEqual(command[-1], "--artifacts")
+                self.assertEqual(command.count("--artifacts"), 1)
+                if site is not None:
+                    self.assertLess(command.index("--site-limits"), command.index("--artifacts"))
+                else:
+                    self.assertNotIn("--site-limits", command)
+                self.assertNotIn("--artifacts", format_plan(baseline))
+                self.assertEqual(
+                    format_plan(given),
+                    format_plan(baseline).replace(
+                        shlex.join(baseline["serve"]["argv"]),
+                        shlex.join(given["serve"]["argv"]),
+                        1,
+                    ),
+                )
 
     def test_a_symlink_clone_is_mounted_at_the_path_the_gate_resolves(self) -> None:
         outside = Path(self.tmp.name) / "outside"
@@ -1171,6 +1218,36 @@ class CliTests(_Case):
         self.assertIn("uv pip install --python /env/bin/python -c /constraints.txt .", out)
         self.assertIn("--network none", out)
         self.assertNotIn("--allow-hardware", out)
+
+    def test_sim_serve_passes_artifacts_only_when_the_flag_is_given(self) -> None:
+        seen: list[dict[str, Any]] = []
+
+        def fake_serve(*_args: Any, **kwargs: Any) -> int:
+            seen.append(kwargs)
+            return 0
+
+        with patch("mhs.simenv.serve", fake_serve):
+            code, _out, err = self._cli("sim", "serve", str(self.pkg), "--home", str(self.home), "--artifacts")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen[-1]["mode"], "stdio")
+        self.assertIs(seen[-1]["artifacts"], True)
+        with patch("mhs.simenv.serve", fake_serve):
+            code, _out, err = self._cli(
+                "sim", "serve", str(self.pkg), "--mcp", "--artifacts", "--home", str(self.home))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen[-1]["mode"], "mcp")
+        self.assertIs(seen[-1]["artifacts"], True)
+        with patch("mhs.simenv.serve", fake_serve):
+            code, _out, err = self._cli("sim", "serve", str(self.pkg), "--home", str(self.home))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen[-1]["mode"], "stdio")
+        self.assertIs(seen[-1]["artifacts"], False)
+        code, out, err = self._cli("sim", "plan", str(self.pkg), "--home", str(self.home))
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("--artifacts", out)
+        code, _out, err = self._cli("sim", "plan", str(self.pkg), "--artifacts", "--home", str(self.home))
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments", err)
 
 
 if __name__ == "__main__":

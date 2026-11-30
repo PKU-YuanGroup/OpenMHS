@@ -717,7 +717,7 @@ def _mounted_at(mounts: Sequence[str], container: str) -> bool:
 
 
 def _ros_exec(package_dir: Path, root: Path, port: int, *, mode: str, site: Path | None,
-              serve: bool, companions_root: Path | None = None) -> list[str]:
+              serve: bool, companions_root: Path | None = None, artifacts: bool = False) -> list[str]:
     endpoint = f"ws://127.0.0.1:{int(port)}"
     if serve:
         return [
@@ -726,6 +726,7 @@ def _ros_exec(package_dir: Path, root: Path, port: int, *, mode: str, site: Path
             "--state-dir", "/state",
             "--simulation-endpoint", endpoint,
             *(["--site-limits", str(site)] if site is not None else []),
+            *(["--artifacts"] if artifacts else []),
         ]
     return [
         "/env/venv/bin/python", "-m", "mhs.driver", "check", str(package_dir),
@@ -1566,12 +1567,13 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
          state_dir: str | Path | None = None, site_limits: str | Path | None = None,
          cpus: str = "2", memory: str = "2500m", source: str | Path | None = None,
          deployment_digest: str | None = None,
-         companions_root: str | Path | None = None) -> dict[str, Any]:
+         companions_root: str | Path | None = None, artifacts: bool = False) -> dict[str, Any]:
     """The image, install script and container arguments. No process is started and nothing is written.
 
     ``mode`` is ``stdio`` (the default) or ``mcp``. ``source`` is recorded for :func:`build`; the export is the
     only thing it changes. ``companions_root`` is the gate's ``--companions-root`` for this plan. The default
-    leaves the gate command unchanged. A ROS plan names ``build/inputs/<sha256>.json`` and
+    leaves the gate command unchanged. ``artifacts`` appends ``--artifacts`` to the in-container ``mhs serve``
+    command. The default leaves that command unchanged. A ROS plan names ``build/inputs/<sha256>.json`` and
     ``build/inputs/<sha256>.sh`` and does not create them.
     """
     if mode not in ("stdio", "mcp"):
@@ -1719,6 +1721,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         "/env/bin/python", "-m", "mhs", "serve", str(package_dir),
         "--backend", "sim", "--mcp" if mode == "mcp" else "--stdio", "--state-dir", "/state",
         *(["--site-limits", str(site)] if site is not None else []),
+        *(["--artifacts"] if artifacts else []),
     ])
     serve_argv = _run_argv(
         runtime_name, str(platform), tag, serve_command,
@@ -1750,7 +1753,8 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         )
         serve_script = ros_entry_script(
             distro_name, processes, port=port, topics=topic_names, timeout_s=timeout_s,
-            command=_ros_exec(package_dir, root, port, mode=mode, site=site, serve=True),
+            command=_ros_exec(package_dir, root, port, mode=mode, site=site, serve=True,
+                              artifacts=artifacts),
         )
         # The names are the digests. plan does not create the files. build and serve publish them.
         deployment_hex = _deployment_hex(deployment_digest, document, package_dir)
@@ -2851,13 +2855,14 @@ def _built_for_serve(planned: Mapping[str, Any], lock: Mapping[str, Any] | None 
 
 def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: str | None = None,
           mode: str = "stdio", state_dir: str | Path | None = None, site_limits: str | Path | None = None,
-          cpus: str = "2", memory: str = "2500m") -> int:
+          cpus: str = "2", memory: str = "2500m", artifacts: bool = False) -> int:
     """Start the serve container. Refuses a stale record or a build that is not current.
 
     This process is replaced by the container, for a ROS record and for every other record. stdin, stdout
     and signals pass straight through. A ROS record reads ``sim.deployment.json`` once before planning,
     checks a completed lock's ``deployment_digest``, and publishes those bytes and the entry script as
     immutable ``build/inputs/<sha256>`` files. An edit after that read is not what the endpoint opens.
+    ``artifacts`` passes ``--artifacts`` through to the in-container ``mhs serve``. The default does not.
     """
     package_dir = Path(package_dir).resolve()
     if site_limits is not None and not Path(site_limits).expanduser().is_file():
@@ -2872,7 +2877,8 @@ def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
     if isinstance(environment, Mapping) and "ros" in environment:
         deployment_bytes, deployment_digest = _deployment_binding(package_dir, document)
     planned = plan(package_dir, document, home=home, runtime=runtime, mode=mode, state_dir=state_dir,
-                   site_limits=site_limits, cpus=cpus, memory=memory, deployment_digest=deployment_digest)
+                   site_limits=site_limits, cpus=cpus, memory=memory, deployment_digest=deployment_digest,
+                   artifacts=artifacts)
     _built_for_serve(planned, document)
     env_dir = Path(planned["paths"]["env"])
     if planned.get("ros"):
@@ -3393,4 +3399,5 @@ def execute(args: Any) -> int:
         raise SimUsage("choose one of --stdio and --mcp")
     return serve(package, home=home, runtime=runtime, mode="mcp" if mcp else "stdio",
                  state_dir=getattr(args, "state_dir", None), site_limits=getattr(args, "site_limits", None),
-                 cpus=str(getattr(args, "cpus", None) or "2"), memory=str(getattr(args, "memory", None) or "2500m"))
+                 cpus=str(getattr(args, "cpus", None) or "2"), memory=str(getattr(args, "memory", None) or "2500m"),
+                 artifacts=bool(getattr(args, "artifacts", False)))

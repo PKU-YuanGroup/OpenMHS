@@ -14,6 +14,7 @@ python3 -m mhs sim plan  robots/huggingface__gym-pusht          # what build and
 python3 -m mhs sim build robots/huggingface__gym-pusht          # build the environment and run the gate
 python3 -m mhs sim serve robots/huggingface__gym-pusht --stdio  # the endpoint, on the real simulator
 python3 -m mhs sim serve robots/huggingface__gym-pusht --mcp    # the same endpoint as an MCP server
+python3 -m mhs sim serve robots/klintan__ros2_video_streamer --stdio --artifacts
 python3 -m mhs sim list                                         # built environments
 python3 -m mhs sim rm    robots/huggingface__gym-pusht          # drop src, env and the build record
 python3 -m mhs sim plan  <package> --lock <draft>               # plan a draft that is not yet sim.lock.json
@@ -27,6 +28,8 @@ The package is what `mhs serve` accepts for a market package: an id such as `rob
 `record <package> --draft FILE` builds from a draft exactly as `build` does. When the gate passes it writes `<package>/sim.lock.json` with the freeze list, the gate's stable digest, `RESULT.json`'s `gate.digest` as `fake_gate_digest`, and the UTC date. A failed gate leaves no record. An existing `sim.lock.json` is refused. The command is the first record of any simulator package, including one whose environment is only pip.
 
 `build` exports the pinned commit, installs it, and runs the gate. `serve` replaces this process with the serve container, for a ROS record and for every other record, so stdin, stdout and signals pass straight through. `--stdio` is the default. `--mcp` serves the MCP projection. Choose one.
+
+`mhs sim serve --artifacts` appends `--artifacts` to the in-container `mhs serve` command, for `--stdio` and for `--mcp`, on a Python environment and on a ROS environment. Without the option the planned command is unchanged. `mhs sim plan` does not take serve options, so it does not take `--artifacts`. The serve container is `--read-only` with `HOME=/tmp` and a writable tmpfs on `/tmp` (`--tmpfs /tmp:rw,size=2g`). The store is a `tempfile.TemporaryDirectory` with no parent directory. That directory is the process temporary directory, `/tmp` when `TMPDIR`, `TEMP` and `TMP` are unset, and the container does not set them, so the store is created on that tmpfs and removed when the process exits. Image bytes stay unreadable over the stdio pipe. See [image-artifacts.md](image-artifacts.md).
 
 Exit codes are the CLI table. 2 is usage: a bad flag, an unknown package, or a record that does not validate. 1 is a command that ran and failed: the runtime is missing, the clone is missing, the install or the gate fails, the record is stale, or `serve` has no successful build for this record's digest.
 

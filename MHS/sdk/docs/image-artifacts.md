@@ -9,21 +9,34 @@ resources. CameraInfo, header fields and startup dimensions are not images.
 
 ```sh
 python3 -m mhs serve path/to/camera-driver --backend fake --mcp --artifacts
+python3 -m mhs serve path/to/camera-driver --backend fake --stdio --artifacts
 ```
 
 This explicit option creates a private temporary store owned by that endpoint.
-It is limited to the in-process MCP launcher. A Gymnasium `cap.world.render.v1`
-call uses the same store. At call time the bridge reads the observation it
-holds and publishes a lossless PNG. The call does not call `env.render()`, and
-it keeps no copy of the pixels. The endpoint reads state around every invocation
-as for any other capability. The store is required before any pixels are encoded,
-and the PNG bound is checked again before encoding. A frame descriptor is a size
-reduction for a well-formed frame; a malformed value stays the JSON the main
-branch published. A well-formed frame in a receipt, the world resource or
-evidence is that descriptor. Programmatic applications can
-pass `artifact_store=LocalArtifactStore(...)` to `build_server`, `MHSServer` or
-`mhs.adapter.load`; `MHSClient(InProcessTransport(server))` then supports
+It works with `--mcp` and with `--stdio`, for a driver directory or an adapter
+file. `--port` and a reference endpoint are usage errors. A Gymnasium
+`cap.world.render.v1` call uses the same store. At call time the bridge reads
+the observation it holds and publishes a lossless PNG. The call does not call
+`env.render()`, and it keeps no copy of the pixels. The endpoint reads state
+around every invocation as for any other capability. The store is required
+before any pixels are encoded, and the PNG bound is checked again before
+encoding. A frame descriptor is a size reduction for a well-formed frame; a
+malformed value stays the JSON the main branch published. A well-formed frame
+in a receipt, the world resource or evidence is that descriptor. Programmatic
+applications can pass `artifact_store=LocalArtifactStore(...)` to
+`build_server`, `MHSServer` or `mhs.adapter.load`;
+`MHSClient(InProcessTransport(server))` then supports
 `read_artifact(uri, session_id=original_session_id)`.
+
+A `--stdio` endpoint with this store completes a capture. The receipt carries
+the `mhs+artifact://` reference, the artifact size and the media type. The
+capture is bounded by the same limits, and a grant expires the same way. The
+bytes are not retrievable over stdio or HTTP. No JSON-RPC method, resource or
+other reader returns them. `MHSServer.read_artifact` stays a local API that is
+deliberately absent from JSON-RPC dispatch. MCP resources and the in-process
+client remain the only readers. `mhs sim serve --artifacts` passes this flag
+into the simulator container
+([sim-environments.md](sim-environments.md)).
 
 The store retains at most 32 MiB of blob bytes and 128 grants by default. One
 artifact defaults to at most 2 MiB; an explicit programmatic
@@ -42,7 +55,7 @@ ceiling. Only an authenticated, registered local artifact resource response can
 use a larger response budget derived from the store's explicit per-artifact bound
 (absolute response ceiling 24 MiB, including base64 and JSON). This does not
 raise tool, notification, arbitrary-resource or incoming-request limits.
-HTTP and remote stdio MHS transports have no artifact-fetch method in this
+HTTP and stdio MHS transports have no artifact-fetch method in this
 implementation; they do not open file or network URLs as a fallback.
 
 The public reference is `mhs+artifact://<endpoint-authority>/<artifact-ULID>`.

@@ -114,6 +114,18 @@ def _octal(word: str) -> str:
     return "".join(f"\\{byte:03o}" for byte in word.encode("utf-8"))
 
 
+def _endpoint_argv(script: str) -> list[str]:
+    """Decode the ``argv-endpoint`` file the ROS entry script writes."""
+    words: list[str] = []
+    for line in script.splitlines():
+        if "argv-endpoint" not in line or not line.startswith("printf "):
+            continue
+        body = line.split("'")[3]
+        raw = bytes(int(body[index + 1:index + 4], 8) for index in range(0, len(body), 4))
+        words.append(raw.decode("utf-8"))
+    return words
+
+
 def _shell() -> str:
     """The container's shell is dash. Use it when this host has it; otherwise ``sh``."""
     return shutil.which("dash") or "sh"
@@ -522,6 +534,58 @@ class RosPlanTests(_Case):
         self.assertNotEqual(limited["ros"]["serve_script_path"], first["ros"]["serve_script_path"])
         self.assertEqual(limited["ros"]["deployment_input"], left)
         self.assertFalse((self.home / "build").exists())
+
+    def _ros_plan(self, **kwargs: Any) -> dict[str, Any]:
+        lock = self._lock(
+            base_image="ros:humble-ros-base",
+            system_packages=["ros-humble-nav-msgs"],
+            install=["pip install websocket-client"],
+            constraints=[],
+            ros=copy.deepcopy(_ROS),
+        )
+        lock["deployment_digest"] = "sha256:" + "d" * 64
+        return plan(self.pkg, lock, home=self.home, **kwargs)
+
+    def test_artifacts_is_in_the_serve_script_only_when_requested(self) -> None:
+        omitted = self._planned()
+        same = self._ros_plan(artifacts=False)
+        self.assertEqual(omitted, same)
+        self.assertEqual(format_plan(omitted), format_plan(same))
+        self.assertEqual(omitted["ros"]["serve_script_path"], same["ros"]["serve_script_path"])
+        self.assertNotIn("--artifacts", format_plan(omitted))
+        self.assertNotIn(_octal("--artifacts"), omitted["ros"]["serve_script"])
+        self.assertNotIn("--artifacts", _endpoint_argv(omitted["ros"]["serve_script"]))
+        limits = self.home / "site-limits.json"
+        for mode in ("stdio", "mcp"):
+            for site in (None, limits):
+                with self.subTest(mode=mode, site=site is not None):
+                    baseline = self._ros_plan(mode=mode, site_limits=site)
+                    given = self._ros_plan(mode=mode, site_limits=site, artifacts=True)
+                    flag = "--mcp" if mode == "mcp" else "--stdio"
+                    endpoint = _endpoint_argv(given["ros"]["serve_script"])
+                    self.assertEqual(endpoint, [*_endpoint_argv(baseline["ros"]["serve_script"]), "--artifacts"])
+                    self.assertEqual(endpoint.count("--artifacts"), 1)
+                    self.assertEqual(given["ros"]["serve_script"].count(_octal("--artifacts")), 1)
+                    self.assertNotIn("--artifacts", given["ros"]["serve_script"])
+                    self.assertNotIn(_octal("--artifacts"), given["ros"]["gate_script"])
+                    self.assertNotIn("--artifacts", _endpoint_argv(given["ros"]["gate_script"]))
+                    self.assertLess(endpoint.index(flag), endpoint.index("--artifacts"))
+                    if site is not None:
+                        self.assertLess(endpoint.index("--site-limits"), endpoint.index("--artifacts"))
+                    else:
+                        self.assertNotIn("--site-limits", endpoint)
+                    self.assertNotEqual(given["ros"]["serve_script_path"], baseline["ros"]["serve_script_path"])
+                    self.assertEqual(given["ros"]["gate_script"], baseline["ros"]["gate_script"])
+                    self.assertEqual(given["ros"]["gate_script_path"], baseline["ros"]["gate_script_path"])
+                    self.assertEqual(given["ros"]["deployment_input"], baseline["ros"]["deployment_input"])
+                    self.assertEqual(given["gate"]["argv"], baseline["gate"]["argv"])
+                    self.assertEqual(given["install"]["argv"], baseline["install"]["argv"])
+                    self.assertEqual(given["workspace"]["argv"], baseline["workspace"]["argv"])
+                    self.assertEqual(given["record_digest"], baseline["record_digest"])
+                    self.assertEqual(_command(given["serve"]["argv"]), ["sh", "/mhs-ros-serve.sh"])
+                    self.assertNotIn("--artifacts", given["serve"]["argv"])
+                    self.assertNotIn("--artifacts", format_plan(given))
+                    self.assertIn(_octal("--artifacts"), format_plan(given))
 
     def test_a_companions_root_is_passed_to_the_gate_only(self) -> None:
         plain = self._planned()

@@ -1191,8 +1191,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         raise UsageError("--token-file and --operator-token-file authenticate HTTP clients: use them with --port")
     mcp_only = [flag for flag, value in (("--mcp-config", args.mcp_config), ("--operator-tools", args.operator_tools),
                                          ("--allow-external-sessions", args.allow_external_sessions)) if value]
-    if getattr(args, "artifacts", False) and (not args.mcp or args.target in _REFERENCE_NAMES):
-        raise UsageError("--artifacts requires a driver directory or adapter with --mcp")
+    if getattr(args, "artifacts", False) and (not (args.mcp or args.stdio) or args.target in _REFERENCE_NAMES):
+        raise UsageError("--artifacts requires a driver directory or adapter with --stdio or --mcp")
     if mcp_only and not args.mcp:
         raise UsageError(f"{', '.join(mcp_only)} apply to --mcp only")
     previous = _install_sigterm()
@@ -1364,7 +1364,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=None, help="serve HTTP on this port (0: a free port; default 7400)")
     p.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
     p.add_argument("--artifacts", action="store_true",
-                   help="--mcp: enable bounded temporary image artifacts for this endpoint")
+                   help="--stdio or --mcp: enable bounded temporary image artifacts for this endpoint")
     p.add_argument("--host", default="127.0.0.1",
                    help="HTTP bind address (a non-loopback address needs --token-file)")
     p.add_argument("--token-file", default=None, metavar="FILE",
@@ -1621,6 +1621,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--stdio", action="store_true",
                     help="newline-delimited JSON-RPC on stdin/stdout (the default)")
     sp.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
+    sp.add_argument("--artifacts", action="store_true",
+                    help="append --artifacts to the in-container mhs serve command")
     sp.add_argument("--state-dir", default=None, metavar="DIR",
                     help="e-stop latch and evidence (default: <home>/state/<slug>)")
     sp.add_argument("--site-limits", default=None, metavar="FILE",
