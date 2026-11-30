@@ -2,8 +2,10 @@
 
 A GymnasiumDriver is configuration only: ``env_id`` names the environment and the bridge derives the contract from the
 environment's spaces.  ``cap.world.step.v1`` takes ``{ticks, action}`` with the action ``{index}`` bounded by
-``Discrete(5)`` (0 to 4), ``cap.world.reset.v1`` takes ``{seed, options}`` and ``cap.world.seed.v1`` ``{seed}``.  The
-device is simulated (R0): no hardware backend, no e-stop path to a machine and no operator-required limit.
+``Discrete(5)`` (0 to 4).  On the fake, ``cap.world.reset.v1`` takes ``{seed, options}`` and ``cap.world.seed.v1``
+``{seed}``.  On sim the reset accepts a protocol seed that is not used, returns the seed 0 and calls the native
+``reset()`` without arguments, and ``cap.world.seed.v1`` is not bound.  The device is simulated (R0): no hardware
+backend, no e-stop path to a machine and no operator-required limit.
 
 The upstream clone is a legacy ``gym`` environment; the fake path never imports it and the fake gate may run
 without ``gym``/``gymnasium``.  The ``fake`` backend is the package's own pure Python re-implementation (fake.py) of
