@@ -128,7 +128,7 @@
  },
  "gate": {
   "sdk_version": "0.9.0.dev0",
-  "digest": "sha256:ab7a1fdabc68c29e640e2555ecf3a8faad92d4f0b0515653f2e580141081ac66",
+  "digest": "sha256:5e071baa7efb03c2a77d5b33c1bfea21ac9af9d7b0dc7a0d4fa8754290937c6c",
   "evidence_state": "contract_checked",
   "warnings": [
    "G5.BACKEND_SURFACE",
@@ -138,6 +138,6 @@
   ]
  },
  "fake_gate_digest": "sha256:76dd0dc311532313623e286d82fb73a4e54d83f5176f5cd0466ec99d448e93d1",
- "checked_at": "2026-11-29",
+ "checked_at": "2026-11-30",
  "notes": "the version 0.0.0+ge307f335a was given to the build (SETUPTOOLS_SCM_PRETEND_VERSION) because the tree is exported without git metadata (`git describe` of the pinned commit: no tag)"
 }
