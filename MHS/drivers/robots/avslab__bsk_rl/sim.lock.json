@@ -1,0 +1,143 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install ."
+  ],
+  "constraints": [
+   "bsk==2.12.2"
+  ],
+  "resolved": [
+   "bokeh==3.9.0",
+   "bsk==2.12.2",
+   "certifi==2026.11.20",
+   "charset-normalizer==3.5.3",
+   "cloudpickle==3.1.3",
+   "colorama==0.4.6",
+   "contourpy==1.3.2",
+   "coverage==7.16.2",
+   "cycler==0.12.1",
+   "deprecated==1.3.1",
+   "exceptiongroup==1.3.2",
+   "farama-notifications==0.0.6",
+   "fonttools==4.65.0",
+   "gymnasium==1.4.0",
+   "idna==3.20",
+   "iniconfig==2.3.1",
+   "jinja2==3.1.6",
+   "kiwisolver==1.5.1",
+   "markupsafe==3.0.4",
+   "matplotlib==3.10.9",
+   "narwhals==2.29.0",
+   "numpy==2.2.6",
+   "packaging==26.4",
+   "pandas==2.3.3",
+   "pettingzoo==1.27.0",
+   "pillow==12.2.0",
+   "platformdirs==4.12.4",
+   "pluggy==1.7.0",
+   "pooch==1.9.0",
+   "protobuf==7.35.0",
+   "pyparsing==3.3.3",
+   "pytest==7.3.1",
+   "pytest-cov==7.1.0",
+   "pytest-repeat==0.9.4",
+   "pytest-retry==1.7.0",
+   "python-dateutil==3.0.0",
+   "pytz==2026.6",
+   "pyyaml==6.0.4",
+   "requests==2.34.2",
+   "ruff==0.17.6",
+   "scipy==1.15.3",
+   "sgp4==2.25",
+   "six==1.17.0",
+   "tomli==2.5.0",
+   "tornado==6.5.10",
+   "tqdm==4.67.3",
+   "typing-extensions==4.16.0",
+   "tzdata==2026.6",
+   "urllib3==2.8.0",
+   "wrapt==2.5.2",
+   "xyzservices==2026.9.1"
+  ],
+  "build_env": {
+   "SETUPTOOLS_SCM_PRETEND_VERSION": "0.0.0+ge307f335a"
+  },
+  "assets": [
+   {
+    "url": "https://raw.githubusercontent.com/AVSLab/basilisk/v2.12.2/supportData/LocalGravData/GGM03S.txt",
+    "sha256": "71f8736f98c5d8c972d0f6d56a2389302f72b8ac7517c605d312162ca446a3a1",
+    "bytes": 1350695,
+    "path": "bsk_support_data/supportData/LocalGravData/GGM03S.txt"
+   },
+   {
+    "url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp",
+    "sha256": "6e1b277c5f07135a84950604b83e56b736be696a7f3560bcddb1d4aeb944fca1",
+    "bytes": 119741440,
+    "path": "bsk_support_data/supportData/EphemerisData/de430.bsp"
+   },
+   {
+    "url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/lsk/naif0012.tls",
+    "sha256": "678e32bdb5a744117a467cd9601cd6b373f0e9bc9bbde1371d5eee39600a039b",
+    "bytes": 5257,
+    "path": "bsk_support_data/supportData/EphemerisData/naif0012.tls"
+   },
+   {
+    "url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00010.tpc",
+    "sha256": "59468328349aa730d18bf1f8d7e86efe6e40b75dfb921908f99321b3a7a701d2",
+    "bytes": 126143,
+    "path": "bsk_support_data/supportData/EphemerisData/pck00010.tpc"
+   },
+   {
+    "url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/de-403-masses.tpc",
+    "sha256": "5cd68fcd3f59ddc21ed8bbad3a341126b8e092a29ac8f0ae585db718af8e7468",
+    "bytes": 1992,
+    "path": "bsk_support_data/supportData/EphemerisData/de-403-masses.tpc"
+   }
+  ],
+  "run_env": {
+   "BSK_SUPPORT_DATA_CACHE": "/assets/bsk_support_data"
+  }
+ },
+ "upstream": {
+  "commit": "e307f335a3f133ef6dc528a9bb3b2ceb06329605"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:ab7a1fdabc68c29e640e2555ecf3a8faad92d4f0b0515653f2e580141081ac66",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NOT_RECORDED",
+   "G7.UPSTREAM_BACKEND",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:76dd0dc311532313623e286d82fb73a4e54d83f5176f5cd0466ec99d448e93d1",
+ "checked_at": "2026-11-29",
+ "notes": "the version 0.0.0+ge307f335a was given to the build (SETUPTOOLS_SCM_PRETEND_VERSION) because the tree is exported without git metadata (`git describe` of the pinned commit: no tag)"
+}
