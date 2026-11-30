@@ -4,14 +4,15 @@ Add cases, never remove the ``check_driver`` call.  The cases run on the fake ba
 and numpy are not installed where the gate runs, so nothing here compares the fake with the upstream environment.
 """
 
+import importlib.util
 import unittest
 from pathlib import Path
 
 from mhs.adapter import close_server, load
+from mhs.signals import DriverFailed
 from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
-ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 PRECONDITION = "MHS.DEVICE.PRECONDITION_UNMET"
@@ -102,6 +103,22 @@ class VABCases(unittest.TestCase):
         self.assertEqual(refused["error"]["mhs_code"], INPUT_INVALID)
         self.assertEqual(self.state(client)["tick"], 0)
 
+    def test_a_short_action_is_padded_and_advances(self) -> None:
+        client = self.serve()
+        self.reset(client)
+        receipt = self.step(client, values=[0.0])
+        self.assertEqual(receipt["status"], "completed")
+        self.assertEqual(receipt["output"]["tick"], 1)
+        self.assertEqual(self.state(client)["tick"], 1)
+
+    def test_an_action_outside_unit_range_is_accepted_by_the_fake(self) -> None:
+        client = self.serve()
+        self.reset(client)
+        receipt = self.step(client, values=[2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(receipt["status"], "completed")
+        self.assertEqual(receipt["output"]["tick"], 1)
+        self.assertEqual(self.state(client)["tick"], 1)
+
     def test_the_reset_seed_is_required(self) -> None:
         client = self.serve()
         refused = client.invoke("cap.world.reset.v1", {}, **self.ids)
@@ -121,10 +138,32 @@ class VABCases(unittest.TestCase):
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["safety"]["risk_class"], "R0")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("robosuite:libero.vab.env/VABEnv", "F1"))
+                         ("analytic:libero.vab.env/VABEnv fake (no physics)", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual(fidelity["timestep_ms"], 50.0)
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+
+    def test_the_sim_fidelity_contract_is_declared(self) -> None:
+        from mhs.adapter import load_driver
+        driver = load_driver(HERE, "fake")
+        self.addCleanup(driver.close)
+        sim = driver.fidelity_for("sim")
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("mujoco:libero.vab.env/VABEnv", "F1"))
+        self.assertEqual((sim["determinism"]["kind"], sim["determinism"]["seed_control"]), ("none", "none"))
+        self.assertIn("failed reset", sim["determinism"]["notes"])
+        self.assertIn("2026-11-29", sim["determinism"]["notes"])
+        self.assertIn("valid index", sim["determinism"]["notes"])
+        self.assertNotIn("seeded runs", sim["determinism"]["notes"])
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (2.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertGreaterEqual(len(sim["gaps"]), 6)
+        self.assertIn("Franka Panda", sim["gaps"][7])
+        self.assertEqual(type(driver).timing_by_backend["sim"]["control_decimation"], 25)
+        self.assertEqual(type(driver).timing_by_backend["sim"]["physics_timestep_attr"], "sim.model.opt.timestep")
+        refs = type(driver).timing_by_backend["sim"]["source_refs"]
+        self.assertIn("robosuite/utils/binding_utils.py:244-260", refs)
+        self.assertIn("robosuite/utils/binding_utils.py:555-571", refs)
+        self.assertIn("robosuite/utils/binding_utils.py:1058-1084", refs)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()
@@ -134,6 +173,105 @@ class VABCases(unittest.TestCase):
         for refused in (self.step(client, values=ZERO), self.reset(client)):
             self.assertEqual(refused["error"]["mhs_code"], ESTOP)
         self.assertEqual(self.state(client)["tick"], 1)
+
+
+def _package_driver():
+    spec = importlib.util.spec_from_file_location("vab_package_driver", HERE / "driver.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _StubVAB:
+    """In-memory stand-in with a readable physics clock.  Not the fake backend."""
+
+    def __init__(self, timestep, n_inits=3):
+        self.sim = type("Sim", (), {})()
+        self.sim.model = type("Model", (), {})()
+        self.sim.model.opt = type("Opt", (), {"timestep": timestep})()
+        self.sim.data = type("Data", (), {"time": 0.0})()
+        self.task = type("Task", (), {"inits": [{} for _ in range(n_inits)]})()
+        self.action_dim = 7
+        self.language_instruction = "pick"
+        self.resets = 0
+        self.steps = 0
+        self.reward = 0.0
+        self.fail_reset = False
+        self._advance = timestep * 25
+
+    def reset(self, init_index=None):
+        self.resets += 1
+        self.sim.data.time = 0.0
+        if self.fail_reset:
+            raise RuntimeError("reset exploded")
+        return {"images": {}, "proprio": {"joint_pos": [float(init_index or 0)]}}
+
+    def step(self, action):
+        self.steps += 1
+        self.sim.data.time += self._advance
+        info = {"success": False, "language": self.language_instruction, "completion_rate": 0.0}
+        return {"images": {}, "proprio": {"joint_pos": [float(self.steps)]}}, self.reward, False, info
+
+
+class SimFaultCases(unittest.TestCase):
+    """The sim timing latch, exercised on a stub.  The fake's one- and two-tick cases stay above."""
+
+    def driver(self, env):
+        module = _package_driver()
+        driver = module.VABEnvDriver(backend="sim", native=env)
+        self.addCleanup(driver.close)
+        return driver
+
+    def test_a_malformed_reward_latches_verified_progress(self) -> None:
+        module = _package_driver()
+        env = _StubVAB(module.PHYSICS_TIMESTEP_MS / 1000.0)
+        driver = self.driver(env)
+        self.assertEqual(driver.reset_world(0)["seed"], 0)
+        self.assertEqual(driver._step_physics(25, {"values": [0.0] * 7})["tick"], 25)
+        env.reward = "not-a-reward"
+        with self.assertRaises(DriverFailed) as caught:
+            driver._step_physics(25, {"values": [0.0] * 7})
+        self.assertEqual(caught.exception.code, "MHS.DEVICE.FAULTED")
+        self.assertEqual(driver._tick_value(), 50)
+        self.assertIsNotNone(driver._timing_fault)
+        env.reward = 0.0
+        with self.assertRaises(DriverFailed) as refused:
+            driver._step_physics(25, {"values": [0.0] * 7})
+        self.assertEqual(refused.exception.code, "MHS.DEVICE.PRECONDITION_UNMET")
+        self.assertEqual(driver._tick_value(), 50)
+        self.assertEqual(env.steps, 2)
+
+    def test_an_invalid_scenario_is_rejected_before_native_reset(self) -> None:
+        module = _package_driver()
+        env = _StubVAB(module.PHYSICS_TIMESTEP_MS / 1000.0)
+        driver = self.driver(env)
+        with self.assertRaises(DriverFailed) as caught:
+            driver.reset_world(50)
+        self.assertEqual(caught.exception.code, "MHS.DEVICE.PRECONDITION_UNMET")
+        self.assertEqual(getattr(caught.exception, "native_code", None), "IndexError")
+        self.assertEqual(env.resets, 0)
+        self.assertIsNone(driver._timing_fault)
+
+    def test_a_failure_after_native_reset_starts_latches_stepping(self) -> None:
+        module = _package_driver()
+        env = _StubVAB(module.PHYSICS_TIMESTEP_MS / 1000.0)
+        driver = self.driver(env)
+        self.assertEqual(driver.reset_world(0)["seed"], 0)
+        self.assertEqual(env.sim.data.time, 0.0)
+        env.fail_reset = True
+        with self.assertRaises(DriverFailed) as caught:
+            driver.reset_world(1)
+        self.assertEqual(caught.exception.code, "MHS.DEVICE.FAULTED")
+        self.assertIsNotNone(driver._timing_fault)
+        env.fail_reset = False
+        with self.assertRaises(DriverFailed) as refused:
+            driver._step_physics(25, {"values": [0.0] * 7})
+        self.assertEqual(refused.exception.code, "MHS.DEVICE.PRECONDITION_UNMET")
+        self.assertEqual(env.steps, 0)
+        cleared = driver.reset_world(1)
+        self.assertEqual(cleared["seed"], 1)
+        self.assertIsNone(driver._timing_fault)
+        self.assertEqual(driver._step_physics(25, {"values": [0.0] * 7})["tick"], 25)
 
 
 if __name__ == "__main__":
