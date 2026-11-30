@@ -231,10 +231,10 @@ class RoboManipMujocoUR5eCable(GymnasiumDriver):
         Fact("MujocoEnvBase sets world_random_scale to None", source="upstream_code", ref=f"{BASE_FILE}:42"),
         Fact("modify_world adds np.random uniform noise only when world_random_scale is set",
              source="upstream_code", ref=f"{CLASS_FILE}:107-118"),
-        Fact("The cable reward is 1 when every cable body position is at or below the first pole's geom centre "
-             "plus 1 cm, the cable end meets both the x and the y threshold, and a cable segment crosses the line "
-             "between the two poles with the required orientation; otherwise it is 0",
-             source="upstream_code", ref=f"{CLASS_FILE}:64-105"),
+        Fact("The cable reward is 1 when the position of every cable_B* body is at or below the first pole's geom "
+             "centre plus 1 cm, the cable_end body meets both the x and the y threshold, and a cable segment "
+             "crosses the line between the two poles with the required orientation; otherwise it is 0",
+             source="upstream_code", ref=f"{CLASS_FILE}:48-105"),
         Fact("The UR5e model defines six arm joint actuators and one gripper tendon actuator",
              source="upstream_code", ref=f"{SPECIFIC_CONFIG}:4-14"),
         Fact("The arm actuator ctrlrange is -6.2831 to 6.2831 and the limited elbow ctrlrange is -3.1415 to "
@@ -289,10 +289,11 @@ class RoboManipMujocoUR5eCable(GymnasiumDriver):
     #: weld and the contact exclusions are env_ur5e_cable.xml:37-64.  The reset is Gymnasium 1.0.0's MujocoEnv.reset
     #: (mj_resetData) followed by reset_model, which restores init_qpos and init_qvel (MujocoEnvBase.py:163-165); the
     #: default world_random_scale None is MujocoEnvBase.py:42; the timestep is MujocoEnvBase.py:12-13 with
-    #: env_ur5e_common.xml:3; the camera images are MujocoEnvBase.py:103-126.
+    #: env_ur5e_common.xml:3; the camera images are MujocoEnvBase.py:103-126.  The engine is MuJoCo
+    #: (MujocoEnvBase.py:3-6,29-38) at the pinned release 3.1.6 (pyproject.toml:33-34).
     fidelity_by_backend = {
         "sim": {
-            "engine": "mujoco:3.1.6 (pyproject.toml:33-34; MujocoEnvBase.py:3-6,29-38)",
+            "engine": "mujoco:3.1.6",
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "seeded",
