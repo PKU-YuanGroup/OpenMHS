@@ -101,7 +101,12 @@ incomplete can opt out explicitly ([gym-checkpoints.md](gym-checkpoints.md)).
 
 The device profile's `operating_notes` and the step binding's
 `x-vendor.openmhs_simulation_timing.notes` name the physics timestep and control
-period. `fidelity.timestep_ms` must be the physics timestep. A conflicting backend
+period. `fidelity.timestep_ms` must be the physics timestep, because `ticks` are
+physics steps here. A backend without a `timing_by_backend` declaration keeps the
+older contract, one native environment call per tick: when that call integrates
+several physics steps, its `fidelity.timestep_ms` names the control period, its notes
+name the physics timestep and the steps per call, and its `gaps` say that the steps
+inside a tick are not counted (FID-015). A conflicting backend
 fidelity override or a claim of pacing is rejected. Timed fake/sim manifests must
 come from their own constructed instances, not a projection of another backend.
 

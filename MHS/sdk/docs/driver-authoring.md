@@ -239,7 +239,11 @@ and the real simulator have different fidelity. Entries override the derived def
 mapping for that backend; an omitted entry retains existing behavior. Keep engine, timing, determinism and gaps accurate
 for the backend actually opened. The fake backend's `fidelity_level` is F0 unless that fake integrates the upstream's
 own dynamics, the same step the simulator takes. A placeholder or stand-in is F0 even when the class-level `fidelity`
-describes the real engine. The gate does not infer this by matching words in `gaps` or `engine`; say it with
+describes the real engine. A backend that integrates equations of motion is F1 whether or not it resolves contacts; a
+model without contact resolution says so in `gaps` (MHS-005 §2.3). `timestep_ms` is what one tick advances: the control
+period when a tick is one environment call of several physics steps that the adapter does not count, and the physics
+timestep only with a [`timing_by_backend`](simulation-timing.md) declaration or when the two are the same (FID-015).
+The gate does not infer this by matching words in `gaps` or `engine`; say it with
 `fidelity_by_backend`. On `--backend sim`, when `fake` and `sim` are different implementations and publish the same
 contract, gate G5 warns `G5.FIDELITY_SHARED`. A `native` class name documents provenance; it does not create a simulator factory.
 Use a real `backends["sim"]` factory, a supported environment registration, or an explicitly supplied environment.

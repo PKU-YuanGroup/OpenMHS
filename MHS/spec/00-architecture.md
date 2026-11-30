@@ -652,8 +652,8 @@ Required for `simulated` and `hybrid` devices:
 }
 ```
 
-- **F0**: kinematic/analytic (no dynamics). **F1**: rigid-body dynamics with
-  contacts. **F2**: actuator, sensor and noise dynamics modeled. **F3**: validated
+- **F0**: kinematic/analytic (no dynamics). **F1**: integrated dynamics, with or
+  without contact resolution. **F2**: actuator, sensor and noise dynamics modeled. **F3**: validated
   against the referenced physical device with reported metrics.
 - `determinism.kind = exact` is needed for CL4 replay claims on simulated
   devices; `seeded` records the seed in the receipt and echoes it through

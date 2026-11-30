@@ -3945,7 +3945,7 @@
     "FID-006": {
       "id": "FID-006",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 119,
+      "line": 125,
       "text": "**FID-006.** An F3 claim without a `validation` record that names the physical",
       "area": "FID",
       "profiles": [
@@ -3966,7 +3966,7 @@
     "FID-007": {
       "id": "FID-007",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 124,
+      "line": 130,
       "text": "**FID-007.** Fidelity levels are ordinal but not linear: an F1 model can be more",
       "area": "FID",
       "profiles": [
@@ -3987,7 +3987,7 @@
     "FID-008": {
       "id": "FID-008",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 142,
+      "line": 148,
       "text": "**FID-008.** `seed_control` MUST be declared for `seeded`:",
       "area": "FID",
       "profiles": [
@@ -4008,7 +4008,7 @@
     "FID-009": {
       "id": "FID-009",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 148,
+      "line": 154,
       "text": "**FID-009.** `determinism.kind = exact` MUST NOT be claimed by a device that runs",
       "area": "FID",
       "profiles": [
@@ -4029,7 +4029,7 @@
     "FID-010": {
       "id": "FID-010",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 153,
+      "line": 159,
       "text": "**FID-010.** A `simulated` or `hybrid` manifest with no `fidelity.determinism.kind`",
       "area": "FID",
       "profiles": [
@@ -4050,7 +4050,7 @@
     "FID-011": {
       "id": "FID-011",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 159,
+      "line": 165,
       "text": "**FID-011.** When a receipt's outcome depends on a seed, the receipt MUST carry",
       "area": "FID",
       "profiles": [
@@ -4071,7 +4071,7 @@
     "FID-012": {
       "id": "FID-012",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 163,
+      "line": 169,
       "text": "**FID-012.** The seed MUST be echoed by `cap.world.seed.v1` / `cap.world.reset.v1`",
       "area": "FID",
       "profiles": [
@@ -4092,7 +4092,7 @@
     "FID-013": {
       "id": "FID-013",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 169,
+      "line": 175,
       "text": "**FID-013.** `realtime_factor` MUST be reported and hosts MUST NOT assume that one",
       "area": "FID",
       "profiles": [
@@ -4113,7 +4113,7 @@
     "FID-014": {
       "id": "FID-014",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 173,
+      "line": 179,
       "text": "**FID-014.** A simulated device MUST NOT be used to reason about wall-clock timing",
       "area": "FID",
       "profiles": [
@@ -4134,7 +4134,7 @@
     "FID-015": {
       "id": "FID-015",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 178,
+      "line": 184,
       "text": "**FID-015.** `timestep_ms` defines the unit of `cap.world.step.v1`'s `ticks` input;",
       "area": "FID",
       "profiles": [
@@ -4155,7 +4155,7 @@
     "FID-016": {
       "id": "FID-016",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 204,
+      "line": 226,
       "text": "**FID-016.** A determinism test MUST: (a) obtain a fresh or reset world,",
       "area": "FID",
       "profiles": [
@@ -4178,7 +4178,7 @@
     "FID-017": {
       "id": "FID-017",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 209,
+      "line": 231,
       "text": "**FID-017.** The test MUST run the sequence at least twice and MUST report the",
       "area": "FID",
       "profiles": [
@@ -4199,7 +4199,7 @@
     "FID-018": {
       "id": "FID-018",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 214,
+      "line": 236,
       "text": "**FID-018.** The test MUST also verify that nondeterminism is *not* introduced by",
       "area": "FID",
       "profiles": [
@@ -4220,7 +4220,7 @@
     "FID-019": {
       "id": "FID-019",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 218,
+      "line": 240,
       "text": "**FID-019.** For `statistical` determinism the suite MUST run the sequence N \u2265 5",
       "area": "FID",
       "profiles": [
@@ -4241,7 +4241,7 @@
     "FID-020": {
       "id": "FID-020",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 222,
+      "line": 244,
       "text": "**FID-020.** The suite MUST record the determinism test transcript as an artifact",
       "area": "FID",
       "profiles": [
@@ -4262,7 +4262,7 @@
     "FID-021": {
       "id": "FID-021",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 239,
+      "line": 261,
       "text": "**FID-021.** A recording is an evidence bundle ([MHS-004](04-safety.md) \u00a78) plus",
       "area": "FID",
       "profiles": [
@@ -4283,7 +4283,7 @@
     "FID-022": {
       "id": "FID-022",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 245,
+      "line": 267,
       "text": "**FID-022.** A replay endpoint's device manifest MUST have `mode: \"replay\"`, a",
       "area": "FID",
       "profiles": [
@@ -4304,7 +4304,7 @@
     "FID-023": {
       "id": "FID-023",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 249,
+      "line": 271,
       "text": "**FID-023.** A replay device MAY declare `fidelity` inherited from the recording;",
       "area": "FID",
       "profiles": [
@@ -4325,7 +4325,7 @@
     "FID-024": {
       "id": "FID-024",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 256,
+      "line": 278,
       "text": "**FID-024.** The replay endpoint MUST support, at minimum:",
       "area": "FID",
       "profiles": [
@@ -4346,7 +4346,7 @@
     "FID-025": {
       "id": "FID-025",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 269,
+      "line": 291,
       "text": "**FID-025.** A replay verification test MUST execute the recorded command sequence",
       "area": "FID",
       "profiles": [
@@ -4369,7 +4369,7 @@
     "FID-026": {
       "id": "FID-026",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 276,
+      "line": 298,
       "text": "**FID-026.** Replay MUST NOT execute physical effects. A replay endpoint MUST NOT",
       "area": "FID",
       "profiles": [
@@ -4390,7 +4390,7 @@
     "FID-027": {
       "id": "FID-027",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 280,
+      "line": 302,
       "text": "**FID-027.** A replay record MUST declare its provenance and MUST be immutable;",
       "area": "FID",
       "profiles": [
@@ -4411,7 +4411,7 @@
     "FID-028": {
       "id": "FID-028",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 285,
+      "line": 307,
       "text": "**FID-028.** The replay endpoint's evidence chain is a copy of the recording's",
       "area": "FID",
       "profiles": [
@@ -4432,7 +4432,7 @@
     "FID-029": {
       "id": "FID-029",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 295,
+      "line": 317,
       "text": "**FID-029.** A host in replay mode MUST NOT display replay actions as live",
       "area": "FID",
       "profiles": [
@@ -4453,7 +4453,7 @@
     "FID-030": {
       "id": "FID-030",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 303,
+      "line": 325,
       "text": "**FID-030.** A hybrid device (digital twin following hardware, or hardware",
       "area": "FID",
       "profiles": [
@@ -4474,7 +4474,7 @@
     "FID-031": {
       "id": "FID-031",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 310,
+      "line": 332,
       "text": "**FID-031.** For a resource whose authority is `hardware`, the model MUST",
       "area": "FID",
       "profiles": [
@@ -4495,7 +4495,7 @@
     "FID-032": {
       "id": "FID-032",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 317,
+      "line": 339,
       "text": "**FID-032.** Divergence between the two sides MUST be measured and reported in",
       "area": "FID",
       "profiles": [
@@ -4516,7 +4516,7 @@
     "FID-033": {
       "id": "FID-033",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 324,
+      "line": 346,
       "text": "**FID-033.** A hybrid device MUST report `mode: \"hybrid\"` even when one side is",
       "area": "FID",
       "profiles": [
@@ -4537,7 +4537,7 @@
     "FID-034": {
       "id": "FID-034",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 329,
+      "line": 351,
       "text": "**FID-034.** Hybrid safety follows the stricter side: the hardware envelope and",
       "area": "FID",
       "profiles": [
@@ -4558,7 +4558,7 @@
     "FID-035": {
       "id": "FID-035",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 337,
+      "line": 359,
       "text": "**FID-035.** An F3 validation record MUST name the physical device (by",
       "area": "FID",
       "profiles": [
@@ -4579,7 +4579,7 @@
     "FID-036": {
       "id": "FID-036",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 342,
+      "line": 364,
       "text": "**FID-036.** Metrics MUST be quantitative and task-relevant. Examples: pose RMSE",
       "area": "FID",
       "profiles": [
@@ -4600,7 +4600,7 @@
     "FID-037": {
       "id": "FID-037",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 347,
+      "line": 369,
       "text": "**FID-037.** Validation MUST state the operating envelope it covers (speeds,",
       "area": "FID",
       "profiles": [
@@ -4621,7 +4621,7 @@
     "FID-038": {
       "id": "FID-038",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 351,
+      "line": 373,
       "text": "**FID-038.** Re-validation is REQUIRED when: the model changes, the physics",
       "area": "FID",
       "profiles": [
@@ -4642,7 +4642,7 @@
     "FID-039": {
       "id": "FID-039",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 357,
+      "line": 379,
       "text": "**FID-039.** A vendor MUST publish the validation methodology description",
       "area": "FID",
       "profiles": [
@@ -4663,7 +4663,7 @@
     "FID-040": {
       "id": "FID-040",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 365,
+      "line": 387,
       "text": "**FID-040.** `fidelity.gaps` MUST list known omissions that could affect an",
       "area": "FID",
       "profiles": [
@@ -4684,7 +4684,7 @@
     "FID-041": {
       "id": "FID-041",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 370,
+      "line": 392,
       "text": "**FID-041.** `gaps` MUST be non-empty for F0/F1/F2 devices (there is always",
       "area": "FID",
       "profiles": [
@@ -4705,7 +4705,7 @@
     "FID-042": {
       "id": "FID-042",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 375,
+      "line": 397,
       "text": "**FID-042.** Hiding a known fidelity gap is a conformance failure and, where it",
       "area": "FID",
       "profiles": [
@@ -4726,7 +4726,7 @@
     "FID-043": {
       "id": "FID-043",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 379,
+      "line": 401,
       "text": "**FID-043.** Hosts MUST show the gaps to the model before the first actuation in a",
       "area": "FID",
       "profiles": [
@@ -4747,7 +4747,7 @@
     "FID-044": {
       "id": "FID-044",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 385,
+      "line": 407,
       "text": "**FID-044.** Gap text SHOULD be phrased as a capability statement, not a disclaimer",
       "area": "FID",
       "profiles": [
@@ -4768,7 +4768,7 @@
     "FID-045": {
       "id": "FID-045",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 393,
+      "line": 415,
       "text": "**FID-045.** A simulator MUST NOT claim the identity of the hardware it models.",
       "area": "FID",
       "profiles": [
@@ -4789,7 +4789,7 @@
     "FID-046": {
       "id": "FID-046",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 399,
+      "line": 421,
       "text": "**FID-046.** A physical device's manifest MUST NOT declare `models`. The relation",
       "area": "FID",
       "profiles": [
@@ -4810,7 +4810,7 @@
     "FID-047": {
       "id": "FID-047",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 402,
+      "line": 424,
       "text": "**FID-047.** `provenance` MUST record the adapter, source repo, source commit and",
       "area": "FID",
       "profiles": [
@@ -4831,7 +4831,7 @@
     "FID-048": {
       "id": "FID-048",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 407,
+      "line": 429,
       "text": "**FID-048.** A host MUST NOT transfer trust between a simulator and its modelled",
       "area": "FID",
       "profiles": [
@@ -4852,7 +4852,7 @@
     "FID-049": {
       "id": "FID-049",
       "doc": "MHS/spec/05-fidelity.md",
-      "line": 411,
+      "line": 433,
       "text": "**FID-049.** Capability calls MUST NOT silently cross the sim/hardware boundary.",
       "area": "FID",
       "profiles": [
