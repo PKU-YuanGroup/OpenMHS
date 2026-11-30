@@ -22,8 +22,10 @@ The class-level ``fidelity`` is the contract of the analytic fake (F0, no physic
 is the contract of the real Basilisk environment; the gate publishes the selected backend's contract.  The sim
 model integrates Basilisk rigid-body spacecraft dynamics and resolves no contacts, so its level is F1 and a gap
 states that omission.  ``timestep_ms`` is 10000, the nominal control period of one ``env.step``: ten task steps
-of 1 s (``sim_rate`` 1.0, ``max_step_duration`` 10.0).  A call can end earlier at the episode time limit or at a
-terminal event, and the integration steps inside the call are not counted.  Every Fact cites a line of the clone
+of 1 s (``sim_rate`` 1.0, ``max_step_duration`` 10.0).  The integration steps inside the call are not counted.
+Earlier stops are general simulator behavior: the served ``Drift`` event is at the current time plus 1e9 s and
+the 100 s episode cap aligns with the 10 s period.  Termination or truncation can end a multi-tick request
+between control calls.  Every Fact cites a line of the clone
 at the pinned commit (e307f335a3f133ef6dc528a9bb3b2ceb06329605); the fake's configuration numbers are test data
 and are not facts or limits.  The served sim configuration's action space is ``Discrete(1)`` (action index 0
 only).  This package is model-authored and unreviewed: the fake gate was run where it was written, and the
@@ -225,9 +227,12 @@ class BskSatelliteTasking(GymnasiumDriver):
     #: describes the fake; FID-002 says the contract must describe the model as deployed, so the sim backend
     #: publishes this one instead.  The level is F1: the model integrates rigid-body dynamics, and a gap states
     #: that no contacts are resolved.  ``timestep_ms`` is the nominal 10000 ms control period of one env.step
-    #: (ten 1 s task steps).  There is no ``timing_by_backend`` entry: a call can end before that period, and the
-    #: untimed bridge does not read a Basilisk physics clock.  The served gaps name the 1 s task step and the
-    #: nominal 10000 ms period.  Each remaining value is cited to the line that supports it.
+    #: (ten 1 s task steps).  There is no ``timing_by_backend`` entry: the untimed bridge does not read a
+    #: Basilisk physics clock and does not count the integration steps inside a call.  Earlier stops are
+    #: general simulator behavior; the served Drift event is at the current time plus 1e9 s and the 100 s
+    #: episode cap aligns with the 10 s period.  Termination or truncation can end a multi-tick request
+    #: between control calls.  The served gaps name the 1 s task step and the nominal 10000 ms period.
+    #: Each remaining value is cited to the line that supports it.
     fidelity_by_backend = {
         "sim": {
             "engine": (
@@ -266,11 +271,13 @@ class BskSatelliteTasking(GymnasiumDriver):
                 "subsystems. The served Time/Drift task exercises no imaging or downlink, and the model has no "
                 "contact, friction or collision response (src/bsk_rl/sim/dyn/base.py:526-552; "
                 "src/bsk_rl/sim/dyn/ground_imaging.py:25-54; tests/integration/test_int_gym_env.py:12-31)",
-                "The selected Drift call ordinarily advances to the 10 s cap. Basilisk can end propagation at "
-                "the episode limit or an earlier terminal event. The environment measures the duration after "
-                "the call (src/bsk_rl/act/discrete_actions.py:127-159, :181-189; "
-                "src/bsk_rl/sim/simulator.py:167-189; src/bsk_rl/gym.py:525-527; "
-                "tests/integration/test_int_gym_env.py:12-31)",
+                "Earlier stops are general simulator behavior: Simulator.run propagates for at most "
+                "max_step_duration and can stop at the environment time limit or an event "
+                "(src/bsk_rl/sim/simulator.py:167-189). The served Drift() schedules its timed terminal "
+                "event at the current sim_time plus the default duration 1e9 s, later than the 10 s cap, "
+                "and the served 100 s episode cap aligns with that 10 s control period "
+                "(src/bsk_rl/act/discrete_actions.py:142-159, :181-189; "
+                "tests/integration/test_int_gym_env.py:26-28, :49-54)",
                 "no wall-clock pacing: realtime_factor is 0 and steps run as fast as the CPU executes them "
                 "(src/bsk_rl/sim/simulator.py:167-189)",
                 "no protocol snapshot or restore: the environment class exposes reset, step and close but no "
@@ -300,14 +307,9 @@ class BskSatelliteTasking(GymnasiumDriver):
                 "tests/integration/test_int_gym_env.py:26-28), and the steps inside a call are not counted and "
                 "the step output counts control ticks, because an untimed call loops native env.step once per "
                 "tick and does not read the Basilisk clock (MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3296, "
-                ":3467-3468; src/bsk_rl/gym.py:525-527). A call advances less than 10000 ms when "
-                "ConfigureStopTime reaches the episode time limit with less than 10 s remaining, or when a "
-                "terminal event fires sooner; the served Drift() arms its timed terminal event at sim_time "
-                "plus the default duration 1e9 s, which is later than the 10 s cap, and the environment "
-                "records the elapsed time as latest_step_duration (src/bsk_rl/sim/simulator.py:167-189; "
-                "src/bsk_rl/act/discrete_actions.py:129-131, :142-144, :158-159; "
-                "src/bsk_rl/sats/satellite.py:157-159, :427-433; src/bsk_rl/gym.py:525-527; "
-                "tests/integration/test_int_gym_env.py:45-54)",
+                ":3467-3468; src/bsk_rl/gym.py:525-527). Termination or truncation can end a multi-tick "
+                "request between control calls: the untimed loop breaks when the episode is already "
+                "terminated or truncated (MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282)",
             ],
         },
     }

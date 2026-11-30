@@ -89,6 +89,8 @@ satellite-component draws (`src/bsk_rl/gym.py:341-346`; `src/bsk_rl/utils/orbita
 (`tests/integration/test_int_gym_env.py:24`; the draws at `src/bsk_rl/scene/targets.py:87,148` do not run). The repeatability test compares generated arguments (`tests/integration/test_int_gym_env.py:56-70`).
 The bridge state hash includes the episode count and `cap.world.seed.v1` defers the seed until reset
 (`MHS/sdk/src/mhs/bridge/gymnasium.py:1752-1761`, `:1791-1800`, `:2225-2228`).
+A saved probe on 2026-11-30, two reset-seeded runs, found matching endpoint state hashes and observations at
+nine points. That bounded result leaves `determinism.kind` at `none`.
 `timestep_ms` is 10000, the nominal control period of one `env.step`. Basilisk dynamics and world tasks are
 scheduled at 1 s (`src/bsk_rl/sim/dyn/base.py:83-86`, `src/bsk_rl/sim/world.py:101-104`,
 `src/bsk_rl/sim/simulator.py:61-64`). The served factory sets `max_step_duration` to 10.0, so one call propagates
@@ -98,22 +100,26 @@ returns a Time observation of 0.1, which is 10 s of the 100 s limit (`src/bsk_rl
 publishes no operating notes for a backend without a timing declaration. The steps inside a call are not counted
 and the step output counts control ticks: the untimed bridge loops `env.step` once per tick and does not read
 the Basilisk clock
-(`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3296`, `:3467-3468`). A call advances less than 10000 ms when
-`ConfigureStopTime` reaches the episode time limit with less than 10 s remaining, or when a terminal event fires
-sooner. The served `Drift()` arms its timed terminal event at `sim_time` plus the default duration 1e9 s, which
-is later than the 10 s cap, and the environment records the elapsed time as `latest_step_duration`
-(`src/bsk_rl/sim/simulator.py:167-189`; `src/bsk_rl/act/discrete_actions.py:142-144`, `:158-159`;
-`src/bsk_rl/sats/satellite.py:157-159`, `:427-433`; `src/bsk_rl/gym.py:525-527`).
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3296`, `:3467-3468`). Earlier stops are general simulator behavior:
+`Simulator.run` propagates for at most `max_step_duration` and can stop at the environment time limit or an
+event (`src/bsk_rl/sim/simulator.py:167-189`). The served `Drift()` schedules its timed terminal event at the
+current `sim_time` plus the default duration 1e9 s, later than the 10 s cap, and the served 100 s episode cap
+aligns with that 10 s control period (`src/bsk_rl/act/discrete_actions.py:142-159`, `:181-189`;
+`tests/integration/test_int_gym_env.py:26-28`, `:49-54`). Termination or truncation can end a multi-tick
+request between control calls (`MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282`). The environment records the
+elapsed time as `latest_step_duration` (`src/bsk_rl/gym.py:525-527`).
 `reset` is full (`src/bsk_rl/gym.py:338-386`) and snapshot/restore is false because the class exposes
 reset/step/close but no `get_state`/`set_state` (`src/bsk_rl/gym.py:315-411`, `:576-579`). Its gaps state the
 missing contact response, the selected spacecraft model (orbit, attitude and subsystems; the served `Time`/`Drift`
-task exercises no imaging or downlink), the nominal 10 s `Drift` step and the events that can end it early,
+task exercises no imaging or downlink), the nominal 10 s `Drift` step, that earlier stops are general
+simulator behavior, and that termination or truncation can end a multi-tick request between control calls,
 no wall-clock pacing, no snapshots, the integration test's DoNothingSatellite configuration
 (`tests/integration/test_int_gym_env.py:12-31`) whose action space is Discrete(1), the support-data resolution
 (the locked deployment supplies five files in the mounted cache; reset needs them resolvable; Basilisk can also
 use a local cache or fetch them; `src/bsk_rl/sim/world.py:178-191`; `.github/actions/build/action.yml:24-26`;
-`Basilisk/utilities/supportDataTools/dataFetcher.py:82-85`, `:243-262`), and the missing state-hash determinism
-evidence.
+`Basilisk/utilities/supportDataTools/dataFetcher.py:82-85`, `:243-262`), and that the pinned source has no
+state-hash equality test. The saved probe's nine matching endpoint hashes and observations do not change
+`determinism.kind`, which stays `none`.
 
 ## History
 
@@ -132,7 +138,8 @@ reviewer changed no file. After the registry rebuild refreshed `task.json`, the 
 only. `task.json` was copied after a rank-only change (77 to 76). No source entry, contract, safety decision,
 attribution or human signature changed.
 
-2026-11-28, the first simulator run.
+2026-11-28, the first simulator run. deepseek-v4.1-flash:1017 authored the original sim values (`reviewed_by`
+stays null).
 
 2026-11-29, the first review and correction round (`reviewed_by` stays null). An independent review found 6 sim
 fidelity values unsupported, and grok-4.7 applied the corrections. deepseek-v4.1-flash:1017 re-checked all 20 sim
@@ -147,13 +154,19 @@ main declare.
 
 2026-11-29, the second round, applied by grok-4.7 (`reviewed_by` stays null): F1, with the gap that no contacts
 are resolved, and `timestep_ms` 10000 as the nominal control period of ten 1 s task steps. That declaration leaves
-FID-015's sentence "timestep_ms MUST name the physics timestep" unmet. `sim.lock.json` is the record of the
-simulator run made after the corrections.
+FID-015's sentence "timestep_ms MUST name the physics timestep" unmet.
 
-2026-11-29, this third round, applied by grok-4.7 (`reviewed_by` stays null). The `BskSatelliteTasking._fill_model`
-override was removed. The 1 s Basilisk task step and the nominal 10000 ms control period are in the served `gaps`
-of `fidelity_by_backend["sim"]`. The stock Gymnasium family publishes no operating notes for a backend without a
-timing declaration. The fake gate was re-run after these edits.
+2026-11-30, the public launcher (`mhs sim serve`) served the real simulator at default limits, achieved CL3, and
+reported one optional `SAFE-028` failure. `sim.lock.json` is the record of the simulator run made after the
+corrections.
+
+2026-11-30, this third round, applied by grok-4.7 (`reviewed_by` stays null). Earlier stops are qualified as
+general simulator behavior: the served `Drift()` event is at the current time plus 1e9 s and the 100 s episode
+cap aligns with the 10 s control period, and termination or truncation can end a multi-tick request between
+control calls. The saved probe's nine matching endpoint hashes and observations are recorded, and
+`determinism.kind` stays `none`. No family-method override is present. The stock Gymnasium family publishes no
+operating notes for an untimed backend. The 1 s Basilisk task step and the nominal 10000 ms control period stay
+in the served `gaps` of `fidelity_by_backend["sim"]`. The fake gate was re-run after these edits.
 
 ## Safety
 
