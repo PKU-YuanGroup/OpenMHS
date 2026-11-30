@@ -13,7 +13,7 @@ without ``gym``/``gymnasium``.  The ``fake`` backend is the package's own pure P
 and is not served by this package.  The ``sim`` backend is the upstream's own class, built by ``host.py`` inside
 the SDK's isolated simulator host (``process_by_backend``): the factory imports ``gym_muller_brown``, which registers
 ``MullerBrownDiscrete-v0`` in the legacy ``gym`` registry (``gym_muller_brown/__init__.py:1-7``), and makes it.  On
-sim the reset takes neither a seed nor options, because the native ``reset()`` has no parameters
+sim the native ``reset()`` is called without arguments, because it has no parameters
 (``gym_muller_brown/envs/muller_brown_discrete.py:117-120``), and the e-stop is the host's built-in halt.
 
 ``fidelity`` is the contract of the fake and ``fidelity_by_backend["sim"]`` the contract of the real class (spec
