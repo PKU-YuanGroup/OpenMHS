@@ -1262,8 +1262,9 @@ def _serve_driver(args: argparse.Namespace, state: "_StopState | None" = None) -
     # before ``serving`` is set returns 130; an interrupt after it returns 0.
     # The finally closes the server either way. ``state.closing`` is set where a
     # serving mode ends and again where the close of an acquired server or store
-    # begins, and cleared when the close is over: in between SIGTERM is counted
-    # only, so it cannot cut the close short.
+    # begins, and cleared when that close is over, before the channel is
+    # released: in between SIGTERM is counted only, so it cannot cut the close
+    # of the driver short.
     try:
         if getattr(args, "artifacts", False):
             from .artifacts import LocalArtifactStore
@@ -1327,18 +1328,18 @@ def _serve_driver(args: argparse.Namespace, state: "_StopState | None" = None) -
             return EXIT_OK
     finally:
         try:
-            try:
-                # Only the close of something this command acquired is shielded from SIGTERM.
-                if server is not None or artifact_store is not None:
-                    state.closing = True
-                if server is not None:
-                    close_server(server)
-                elif artifact_store is not None:
-                    artifact_store.close()
-            finally:
-                _release_protocol(channel)
+            # Only the close of something this command acquired is shielded from SIGTERM.
+            if server is not None or artifact_store is not None:
+                state.closing = True
+            if server is not None:
+                close_server(server)
+            elif artifact_store is not None:
+                artifact_store.close()
         finally:
-            state.closing = False   # the close is over: SIGTERM unwinds again
+            # The shield ends before the channel is released: that flush can wait on a full
+            # pipe, and SIGTERM has to be able to end it.
+            state.closing = False
+            _release_protocol(channel)
 
 
 # ---------------------------------------------------------------------------
