@@ -219,10 +219,9 @@ def _apply_sim_contract(model) -> None:
         minimum=CONTROL_DECIMATION,
         maximum=(10000 // CONTROL_DECIMATION) * CONTROL_DECIMATION,
         multipleOf=CONTROL_DECIMATION,
-        description="Physics ticks to advance, in whole multiples of 25. Physics timestep 2 ms; one VABEnv.step "
-                    "per 25 ticks (control period 50 ms). A request of several control calls stops on cancellation "
-                    "or failure and does not dispatch the rest. Receipt timing notes report completed physics ticks "
-                    "and duration.",
+        description="Physics ticks to advance, in multiples of 25. Physics timestep 2 ms; one VABEnv.step "
+                    "per 25 ticks (control period 50 ms). Several control calls stop on cancellation or failure "
+                    "without dispatching the rest. Receipt timing notes give completed ticks and duration.",
     )
     properties["ticks"] = ticks
     action_field = dict(properties.get("action") or {})
