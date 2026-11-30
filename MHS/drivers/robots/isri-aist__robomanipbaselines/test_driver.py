@@ -27,6 +27,36 @@ class DriverGate(unittest.TestCase):
         self.assertEqual(report["failed"], [], report)
 
 
+class EnvelopeCases(unittest.TestCase):
+    """The camera ``info`` arrays are carried losslessly and compressed (driver._json_info)."""
+
+    def test_a_camera_array_round_trips_through_zlib_base64(self) -> None:
+        import base64
+        import importlib.util
+        import zlib
+
+        spec = importlib.util.spec_from_file_location("rmb_driver_under_test", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        raw = bytes(range(256)) * 8
+
+        class Dtype:
+            kind, str = "u", "|u1"
+
+        class Array:
+            size, dtype, shape = len(raw), Dtype(), (8, 256)
+
+            def tobytes(self):
+                return raw
+
+        encoded = module._json_info({"rgb_images": {"front": Array()}})["rgb_images"]["front"]
+        self.assertEqual(encoded["encoding"], "zlib+base64")
+        self.assertEqual((encoded["dtype"], encoded["shape"]), ("|u1", [8, 256]))
+        self.assertEqual(zlib.decompress(base64.b64decode(encoded["data"])), raw)
+        self.assertLess(len(encoded["data"]), len(base64.b64encode(raw)))
+
+
 class CableTaskCases(unittest.TestCase):
     def serve(self):
         server = load(HERE, backend="fake")
