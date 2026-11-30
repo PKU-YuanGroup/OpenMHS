@@ -25,10 +25,10 @@ orientation components, then the gripper command.  ``VABEnv.action_dim`` returns
 controller through ``suite.load_controller_config`` (``env.py:74-75``) and does not state the numeric limits.  The
 -1 and 1 bounds are robosuite 1.4.0's OSC_POSE ``input_max`` and ``input_min`` at
 ``controllers/config/osc_pose.json:3-4`` and the single-arm gripper bounds, which ``requirements.txt:1`` names and
-the pinned tree does not vendor, so they are not source citations (the sim fidelity gap says what the clone does
-and does not show).  The served Limit keeps the envelope and does not cite ``env.py:74-75`` as ``upstream_code``.
-The sim binding still fixes the array at seven values bounded by -1 and 1 and refuses a wrong length or an
-out-of-range value before ``VABEnv.step``.  The fake binding does not publish that length or envelope.
+the pinned tree does not vendor, so they are not source citations.  DRV-021 therefore marks the sim ``action.values``
+limit ``operator_required``.  ``site-limits.example.json`` supplies -1..1 for the conformance run.  The sim binding
+still fixes the array at seven values and refuses a wrong length before ``VABEnv.step``.  The fake binding does not
+publish that length or envelope.
 
 On the real simulator the first ``VABEnv.step`` of a fresh endpoint runs the task's OSC_POSE controller for the
 first time.  robosuite 1.4.0, the clone's pinned dependency (``requirements.txt:1``), decorates its controller and
@@ -86,6 +86,13 @@ ACTION_DIM = 7
 #: (env.py:266-274); a key is present only when the raw observation has it.
 OBSERVATION_KEYS = frozenset({"images", "proprio"})
 PROPRIO_KEYS = frozenset({"joint_pos", "joint_vel", "eef_pos", "eef_quat", "gripper_qpos"})
+#: Latch texts.  They do not include the rejected value or ``str(exception)`` (``str(RuntimeError())`` is empty).
+RESET_FAULT = "native reset failed"
+RESULT_FAULT = "invalid native result; observation may be stale"
+#: Numpy dtype kinds an observation leaf may hold.  ``b`` is boolean; ``i`` ``u`` ``f`` are real numbers.
+_OBSERVATION_DTYPES = frozenset("biuf")
+_REAL_DTYPES = frozenset("iuf")
+_INFO_KEYS = ("success", "language", "completion_rate")
 #: Physics tick of the pinned robosuite 1.4.0 dependency (macros.py:11 ``SIMULATION_TIMESTEP = 0.002``), written
 #: into the model option (models/world.py:13) and stored as ``model_timestep`` (environments/base.py:178).
 PHYSICS_TIMESTEP_MS = 2.0
@@ -126,40 +133,260 @@ SIM_TIMING = {
 }
 
 
-def _plain(value):
-    """Return ``value`` as a JSON value (numpy arrays to lists), preserving every element in order."""
+class NativeContractError(ValueError):
+    """A native result is not what the pinned ``VABEnv`` returns.  The message names the field, not the value."""
 
-    if hasattr(value, "tolist"):
+
+def _numpy_kind(value):
+    """``array``, ``scalar``, or ``None``.  Numpy is recognised by its type, not by importing it or by ``tolist``."""
+
+    module = getattr(type(value), "__module__", "")
+    if not isinstance(module, str) or not (module == "numpy" or module.startswith("numpy.")):
+        return None
+    names = {item.__name__ for item in type(value).__mro__}
+    if "ndarray" in names and "generic" not in names:
+        return "array"
+    if "generic" in names:
+        return "scalar"
+    return None
+
+
+def _dtype_kind(value):
+    dtype = getattr(value, "dtype", None)
+    kind = getattr(dtype, "kind", None)
+    return kind if isinstance(kind, str) else None
+
+
+def _plain(value):
+    """JSON for a value the native-result check has already accepted.  An unsupported leaf raises.
+
+    A numpy array or scalar is converted with its own ``tolist``.  Any other object that merely has
+    ``tolist`` is refused here as well, so a missed check cannot stringify it.
+    """
+
+    kind = _numpy_kind(value)
+    if kind is not None:
         return _plain(value.tolist())
     if isinstance(value, Mapping):
-        return {str(key): _plain(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
+        converted = {}
+        for key, item in value.items():
+            if isinstance(key, bool) or not isinstance(key, str):
+                raise NativeContractError("a mapping key must be a string")
+            converted[key] = _plain(item)
+        return converted
+    if isinstance(value, list):
         return [_plain(item) for item in value]
-    if isinstance(value, (bool, int, float, str)) or value is None:
+    if isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, int):
         return value
-    return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise NativeContractError("a number must be finite")
+        return value
+    raise NativeContractError("a value is not a number, boolean, list, mapping or numpy array")
 
 
-def _require_finite_json(value, what: str) -> None:
-    """Refuse NaN, infinities and non-JSON nodes anywhere in ``value``.  Does not store it."""
+def _mapping_items(value, what: str):
+    """``value`` as a mapping.  A list, a string and an object that only has ``tolist`` are refused."""
 
-    if value is None or isinstance(value, (str, bool)):
+    if not isinstance(value, Mapping):
+        raise NativeContractError(f"{what} must be a mapping")
+    try:
+        keys = set(value)
+    except TypeError as exc:
+        raise NativeContractError(f"{what} must be a mapping") from exc
+    return keys
+
+
+def _array_is_finite(value) -> bool:
+    """Every element of a float array is finite.  Integer and boolean arrays have no non-finite values."""
+
+    flat = getattr(value, "flat", None)
+    if flat is None:
+        return False
+    for item in flat:
+        try:
+            number = float(item)
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(number):
+            return False
+    return True
+
+
+def _accept_observation_leaf(value) -> None:
+    """One leaf of ``_filter_obs`` (env.py:255-275).
+
+    Allowed: a numpy array or numpy scalar whose dtype kind is boolean or numeric, a Python ``int``,
+    ``float`` or ``bool``, and a list or mapping of those.  A string, ``None``, a tuple and an arbitrary
+    object are refused.  Every float is finite.
+    """
+
+    kind = _numpy_kind(value)
+    if kind == "array":
+        if _dtype_kind(value) not in _OBSERVATION_DTYPES:
+            raise NativeContractError("an observation array dtype is not numeric or boolean")
+        if _dtype_kind(value) == "f" and not _array_is_finite(value):
+            raise NativeContractError("an observation contains a non-finite number")
+        return
+    if kind == "scalar":
+        dtype_kind = _dtype_kind(value)
+        if dtype_kind not in _OBSERVATION_DTYPES:
+            raise NativeContractError("an observation scalar dtype is not numeric or boolean")
+        if dtype_kind == "f" and not math.isfinite(float(value)):
+            raise NativeContractError("an observation contains a non-finite number")
+        return
+    if isinstance(value, bool):
         return
     if isinstance(value, int):
         return
     if isinstance(value, float):
         if not math.isfinite(value):
-            raise ValueError(f"{what} contains a non-finite number")
+            raise NativeContractError("an observation contains a non-finite number")
+        return
+    if isinstance(value, list):
+        for item in value:
+            _accept_observation_leaf(item)
         return
     if isinstance(value, Mapping):
-        for item in value.values():
-            _require_finite_json(item, what)
+        _mapping_items(value, "an observation mapping")
+        for key, item in value.items():
+            if isinstance(key, bool) or not isinstance(key, str):
+                raise NativeContractError("an observation mapping key must be a string")
+            _accept_observation_leaf(item)
         return
-    if isinstance(value, (list, tuple)):
-        for item in value:
-            _require_finite_json(item, what)
-        return
-    raise ValueError(f"{what} contains a non-JSON value")
+    raise NativeContractError("an observation leaf is not an allowed number, boolean, array, list or mapping")
+
+
+def _accept_observation(observation) -> dict:
+    """The filtered observation, checked before it is converted.
+
+    ``VABEnv.reset`` (env.py:212) and ``VABEnv.step`` (env.py:228) both return ``_filter_obs``.  That
+    mapping has exactly ``images`` and ``proprio`` (env.py:275).  ``images`` is a mapping of camera name
+    to the raw array (env.py:256-264).  ``proprio`` copies only the five names that are present
+    (env.py:266-274).  The numeric lengths in README.md:54-63 are not checked by ``env.py``.
+    """
+
+    keys = _mapping_items(observation, "observation")
+    if keys != set(OBSERVATION_KEYS):
+        raise NativeContractError("observation must contain exactly images and proprio")
+    images = observation["images"]
+    proprio = observation["proprio"]
+    image_keys = _mapping_items(images, "images")
+    proprio_keys = _mapping_items(proprio, "proprio")
+    if any(isinstance(key, bool) or not isinstance(key, str) for key in image_keys):
+        raise NativeContractError("an image camera name must be a string")
+    if not set(proprio_keys).issubset(PROPRIO_KEYS) or any(not isinstance(key, str) for key in proprio_keys):
+        raise NativeContractError("proprio must contain only the upstream joint, eef and gripper names")
+    for item in images.values():
+        _accept_observation_leaf(item)
+    for item in proprio.values():
+        _accept_observation_leaf(item)
+    candidate = _plain(observation)
+    canonical.digest(candidate)
+    return {"images": candidate["images"], "proprio": candidate["proprio"]}
+
+
+def _real_number(value, what: str) -> float:
+    """A finite real.  A boolean is not a number.  A string is not parsed.  ``None`` is refused."""
+
+    if isinstance(value, bool) or value is None:
+        raise NativeContractError(f"{what} must be a finite real number")
+    kind = _numpy_kind(value)
+    if kind == "scalar" and _dtype_kind(value) in _REAL_DTYPES:
+        number = float(value)
+    elif kind is None and isinstance(value, int):
+        number = float(value)
+    elif kind is None and isinstance(value, float):
+        number = value
+    else:
+        raise NativeContractError(f"{what} must be a finite real number")
+    if not math.isfinite(number):
+        raise NativeContractError(f"{what} must be a finite real number")
+    return number
+
+
+def _accept_reward(reward) -> float:
+    """The reward ``VABEnv.step`` returns unchanged from ``super().step`` (env.py:215, env.py:228).
+
+    ``VABEnv.reward`` itself returns ``1.0`` or ``0.0`` (env.py:252-253).  The parent method is not in
+    this clone, so a numpy real scalar is accepted as well as a Python ``int`` or ``float``.
+    """
+
+    return _real_number(reward, "reward")
+
+
+def _accept_flag(value, what: str) -> bool:
+    """Exactly a Python ``bool`` or a numpy boolean scalar.
+
+    ``info['success']`` is ``bool(self._check_success())`` (env.py:218).  The README calls it one boolean
+    (README.md:70) and ``predicates.evaluate`` is annotated ``-> bool`` (predicates.py:186).  ``done`` is the
+    third element of ``super().step``, returned unchanged (env.py:215, env.py:228).  ``ignore_done``
+    (env.py:58) is a constructor flag, not a 0/1 encoding.  The clone does not document 0 or 1 for either
+    flag, so an int, a float, ``None`` and NaN are refused.  ``bool`` of a float is never used: ``bool`` of
+    NaN is ``True``.
+    """
+
+    if isinstance(value, bool):
+        return value
+    if _numpy_kind(value) == "scalar" and _dtype_kind(value) == "b":
+        return bool(value)
+    raise NativeContractError(f"{what} must be a boolean")
+
+
+def _accept_completion(value) -> float:
+    """``info['completion_rate']`` is a float in ``0..1`` (README.md:72, env.py:221-227).
+
+    The branch is ``float(delivered) / float(total)``, or ``1.0`` when the binary success flag is set and
+    ``0.0`` otherwise.  A boolean is not that ratio.
+    """
+
+    number = _real_number(value, "completion_rate")
+    if number < 0.0 or number > 1.0:
+        raise NativeContractError("completion_rate must be a finite number in 0..1")
+    return number
+
+
+def _accept_text(value, what: str) -> str:
+    """A string, not the result of ``str(value)``.  ``language`` is ``str`` (schema.py:35, env.py:219)."""
+
+    if isinstance(value, str):
+        return value
+    raise NativeContractError(f"{what} must be a string")
+
+
+def _accept_info(info) -> dict:
+    """``step`` returns a mapping and always sets the three keys this driver reads (env.py:217-227).
+
+    Other robosuite keys are ignored and are not published.  A missing key is refused rather than filled
+    with a default.
+    """
+
+    keys = _mapping_items(info, "info")
+    if any(key not in keys for key in _INFO_KEYS):
+        raise NativeContractError("info is missing success, language or completion_rate")
+    return {
+        "success": _accept_flag(info["success"], "success"),
+        "language": _accept_text(info["language"], "language"),
+        "completion_rate": _accept_completion(info["completion_rate"]),
+    }
+
+
+def _accept_step(observation, reward, done, info) -> tuple:
+    """One native ``step`` result, checked before any of it is stored."""
+
+    observation_value = _accept_observation(observation)
+    accepted = _accept_info(info)
+    telemetry = {
+        "reward": _accept_reward(reward),
+        "terminated": _accept_flag(done, "done"),
+        "success": accepted["success"],
+        "completion_rate": accepted["completion_rate"],
+        "language": accepted["language"],
+    }
+    canonical.digest(telemetry)
+    return observation_value, telemetry
 
 
 def _pinned_source_root() -> Path:
@@ -234,9 +461,9 @@ def _apply_sim_contract(model) -> None:
     values["minItems"] = ACTION_DIM
     values["maxItems"] = ACTION_DIM
     values["description"] = ("Seven normalized values: OSC_POSE delta x, y and z, three axis-angle orientation "
-                             "components, then the gripper command. Each value is in [-1, 1]. The pinned clone "
-                             "delegates the width at env.py:282-283 and selects the controller at env.py:74-75; "
-                             "it does not state these numbers.")
+                             "components, then the gripper command. The pinned clone delegates the width at "
+                             "env.py:282-283 and selects the controller at env.py:74-75; it does not state "
+                             "these numbers.")
     action_properties["values"] = values
     action_field["properties"] = action_properties
     action_field["description"] = ("Action held for each control call of 25 physics ticks, repeated ticks/25 times "
@@ -244,17 +471,16 @@ def _apply_sim_contract(model) -> None:
     properties["action"] = action_field
     step.input_schema = schema
     limits = dict(step.limits)
-    # DRV-021: a Limit cites a clone line that states the bound, or it is operator_required.  env.py:74-75 only
-    # selects the controller.  Both numeric bounds are the unvendored dependency at osc_pose.json:3-4, which is
-    # not a clone citation, so this rule keeps the envelope and does not claim upstream_code.
-    limits["action.values"] = Limit(
-        min=-1.0, max=1.0, unit="1",
-        reason="Envelope stays -1 to 1. DRV-021 does not allow env.py:74-75 as upstream_code: that line only "
-               "selects the controller, and env.py:282-283 only returns action_dim. Both bounds are robosuite "
-               "1.4.0 controllers/config/osc_pose.json:3-4 (input_max 1, input_min -1), outside this clone, so "
-               "they are not a clone citation.",
-    ).to_json()
+    # DRV-021: a Limit cites a clone line that states the bound, or it is operator_required.  No line of this
+    # clone states -1 and 1.  The numbers stay in site-limits.example.json, not in this rule.
+    required = Limit.operator_required(
+        "The pinned clone does not state -1 or 1. env.py:74-75 only selects the controller and "
+        "env.py:282-283 only returns action_dim. Both bounds are robosuite 1.4.0 "
+        "controllers/config/osc_pose.json input_max 1 and input_min -1, which this clone does not vendor."
+    )
+    limits["action.values"] = required.to_json()
     step.limits = limits
+    step.operator_reasons = {**step.operator_reasons, "action.values": required.reason}
     tick = model.param("tick")
     if tick is not None:
         tick.field = Field("integer", unit="1",
@@ -483,8 +709,8 @@ class VABEnvDriver(Driver):
                 "Its OSC_POSE configuration sets input_max 1 and input_min -1 (controllers/config/osc_pose.json:3-4), "
                 "and SingleArm.action_limits (robots/single_arm.py:339) uses gripper bounds -1 and 1 at "
                 "single_arm.py:350 concatenated with the controller limits. Those paths are outside the pinned tree "
-                "and are not source citations. The served Limit keeps min -1 and max 1 and does not cite "
-                "env.py:74-75 as upstream_code, because DRV-021 requires the cited line to state the bound.",
+                "and are not source citations. DRV-021 marks the sim action.values limit operator_required. "
+                "site-limits.example.json supplies -1..1. The sim binding still fixes the array at seven values.",
             ],
         },
     }
@@ -526,18 +752,32 @@ class VABEnvDriver(Driver):
         self._timing = None
         self._timing_last_clock = None
         self._timing_fault = None
+        self._startup_fault = None
         if self.backend == "sim":
             # Build on the loading thread that later closes the endpoint: the OSMesa context is created here, and
             # the factory's hard_reset=False keeps every worker-thread reset on that same context.
             self.open()
 
     def setup(self) -> None:
-        """Start a defined sim episode; the fake keeps its published lazy-start behaviour."""
+        """Start a defined sim episode; the fake keeps its published lazy-start behaviour.
+
+        The opening ``VABEnv.reset`` is checked with the same native-result path as ``reset_world`` and
+        ``step``.  A result that fails that check does not raise out of ``open``: the endpoint comes up
+        faulted, reads answer with that fault, and the initial observation is left unpublished.
+        """
 
         if self.backend != "sim":
             return
-        self._store_observation(self.native.reset())
-        self._language = str(self.native.language_instruction)
+        observation = self.native.reset()
+        try:
+            candidate = _accept_observation(observation)
+            language = _accept_text(getattr(self.native, "language_instruction", None), "language_instruction")
+        except NativeContractError:
+            self._startup_fault = RESET_FAULT
+            self._remember_reset_fault()
+            return
+        self._observation = candidate
+        self._language = language
         self._tick = 0
         self._reward = 0.0
         self._success = False
@@ -556,6 +796,12 @@ class VABEnvDriver(Driver):
     def _store_observation(self, observation) -> None:
         value = _plain(observation)
         self._observation = value if isinstance(value, dict) else {"value": value}
+
+    def _refuse_faulted_start(self) -> None:
+        """Reads after a failed opening reset answer with the declared fault, not with stored state."""
+
+        if self._startup_fault is not None:
+            raise DriverFailed("MHS.DEVICE.FAULTED", self._startup_fault)
 
     def _observation_value(self) -> dict:
         return getattr(self, "_observation", {"images": {}, "proprio": {}})
@@ -590,38 +836,47 @@ class VABEnvDriver(Driver):
                                                      "and gripper_qpos"),
           })
     def observation(self) -> dict:
+        self._refuse_faulted_start()
         return self._observation_value()
 
     @read("reward", unit="1", description="Reward of the last step, as VABEnv.step returned it")
     def reward(self) -> float:
+        self._refuse_faulted_start()
         return self._reward_value()
 
     @read("success", type="boolean", description="Success verdict of the last step, as info['success'] carried it")
     def success(self) -> bool:
+        self._refuse_faulted_start()
         return self._success_value()
 
     @read("completion_rate", unit="1", description="Partial-credit completion rate of the last step, as info carried it")
     def completion_rate(self) -> float:
+        self._refuse_faulted_start()
         return self._completion_value()
 
     @read("language", type="string", description="Language instruction of the configured task")
     def language(self) -> str:
+        self._refuse_faulted_start()
         return self._language_value()
 
     @read("tick", type="integer", unit="1", description="Control steps applied since the last reset")
     def tick(self) -> int:
+        self._refuse_faulted_start()
         return self._tick_value()
 
     @read("episode", type="integer", unit="1", description="Resets performed since the backend opened")
     def episode(self) -> int:
+        self._refuse_faulted_start()
         return self._episode_value()
 
     @read("init_index", type="integer", unit="1", description="Initial-state index selected by the last reset")
     def init_index(self) -> int:
+        self._refuse_faulted_start()
         return self._init_index_value()
 
     @read("action_dim", type="integer", unit="1", description="Control width of the configured robot")
     def action_dim(self) -> int:
+        self._refuse_faulted_start()
         return int(self.native.action_dim)
 
     # ---------------------------------------------------------------- timing
@@ -755,90 +1010,14 @@ class VABEnvDriver(Driver):
         self._language = str(info.get("language", self.native.language_instruction))
         self._completion_rate = float(info.get("completion_rate", 0.0))
 
-    def _finite_reward(self, reward) -> float:
-        """A reward the receipt can store.  ``None`` is 0; a non-numeric or non-finite value is refused."""
-
-        if reward is None:
-            return 0.0
-        if isinstance(reward, bool):
-            raise ValueError("reward must be a finite number")
-        try:
-            value = float(reward)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("reward must be a finite number") from exc
-        if not math.isfinite(value):
-            raise ValueError("reward must be a finite number")
-        return value
-
-    def _observation_mapping(self, observation) -> dict:
-        """The filtered observation (``env.py:275``): exactly ``images`` and ``proprio``, both mappings.
-
-        Proprio may contain only the names ``env.py:266-274`` copies.  Nested values must be finite JSON.
-        This does not publish the result: a caller stores it only after the output digest succeeds.
-        """
-
-        value = _plain(observation)
-        if not isinstance(value, dict) or set(value) != OBSERVATION_KEYS:
-            raise ValueError("observation must be a mapping with exactly the images and proprio keys")
-        images, proprio = value["images"], value["proprio"]
-        if not isinstance(images, dict) or not isinstance(proprio, dict):
-            raise ValueError("observation images and proprio must be mappings")
-        if not set(proprio).issubset(PROPRIO_KEYS):
-            raise ValueError("proprio must contain only the upstream joint, eef and gripper names")
-        candidate = {"images": images, "proprio": proprio}
-        _require_finite_json(candidate, "observation")
-        canonical.digest(candidate)
-        return candidate
-
-    def _candidate_telemetry(self, reward, done, info) -> dict:
-        """Reward, success, completion, language and termination, checked before they are stored."""
-
-        reward_value = self._finite_reward(reward)
-        if info is not None and not isinstance(info, Mapping):
-            raise ValueError("step info must be a mapping")
-        info_map = dict(info) if info else {}
-        success = bool(info_map.get("success", False))
-        if "completion_rate" not in info_map:
-            completion = 0.0
-        else:
-            completion = self._finite_named(info_map.get("completion_rate"), "completion_rate")
-        if info_map.get("language") is not None:
-            language_value = info_map.get("language")
-        else:
-            language_value = self.native.language_instruction
-        language = language_value if isinstance(language_value, str) else str(language_value)
-        telemetry = {
-            "reward": reward_value,
-            "success": success,
-            "completion_rate": completion,
-            "language": language,
-            "terminated": bool(done),
-        }
-        canonical.digest(telemetry)
-        return telemetry
-
-    def _finite_named(self, value, name: str) -> float:
-        """A finite number.  ``None``, a boolean and a non-numeric value are refused."""
-
-        if isinstance(value, bool):
-            raise ValueError(f"{name} must be a finite number")
-        try:
-            number = float(value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"{name} must be a finite number") from exc
-        if not math.isfinite(number):
-            raise ValueError(f"{name} must be a finite number")
-        return number
-
     def _commit_control_result(self, observation, reward, done, info) -> dict:
-        """Publish one transition only after the observation, telemetry and output digest validate.
+        """Publish one transition only after ``_accept_step`` accepts the native result.
 
         The caller has already counted the physics ticks of this call.  A refusal here leaves those
-        ticks in place and leaves the previous observation stored.
+        ticks in place and leaves the previous observation and telemetry stored.
         """
 
-        observation_value = self._observation_mapping(observation)
-        telemetry = self._candidate_telemetry(reward, done, info)
+        observation_value, telemetry = _accept_step(observation, reward, done, info)
         state_hash = canonical.digest({"observation": observation_value, "tick": self._tick_value(),
                                        "success": telemetry["success"]})
         output = {
@@ -880,7 +1059,7 @@ class VABEnvDriver(Driver):
         """
 
         if not self._timing_fault:
-            self._timing_fault = "native reset failed"
+            self._timing_fault = RESET_FAULT
 
     def _reject_invalid_scenario(self, index: int) -> None:
         """Refuse an index ``VABEnv.reset`` would reject only after the base reset (``env.py:200-205``)."""
@@ -925,12 +1104,14 @@ class VABEnvDriver(Driver):
             raise DriverFailed("MHS.CAPABILITY.INPUT_INVALID",
                                "ticks must be a positive multiple of 25 physics ticks (2 ms), at most 10000")
         vector = self._sim_vector(action)
-        if self._timing is None:
-            raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET", "physics timing is not bound; reset the endpoint")
+        # The latch is checked before the unbound-clock message.  An opening reset that failed validation
+        # leaves timing unbound, and the next step is the latched fault, not "physics timing is not bound".
         # An empty string is a latched fault: str(RuntimeError()) is "" and must not read as clear.
         if self._timing_fault is not None:
             raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET",
                                "timing fault requires an explicit verified reset or reopen")
+        if self._timing is None:
+            raise DriverFailed("MHS.DEVICE.PRECONDITION_UNMET", "physics timing is not bound; reset the endpoint")
         timing = self._timing
         report = self._claim_step_report(ticks)
         reason = "failed"
@@ -981,14 +1162,13 @@ class VABEnvDriver(Driver):
                     raise DriverFailed("MHS.DEVICE.FAULTED",
                                        f"VABEnv.step failed ({type(native_error).__name__})") from native_error
                 try:
-                    # Validate this result before another control call can overwrite it.  The clock
-                    # progress above stays: a bad reward does not erase verified physics ticks.
+                    # The same check as setup and reset_world, before another control call.  The clock
+                    # progress above stays: a rejected result does not erase verified physics ticks.
                     output = self._commit_control_result(observation, reward, done, info)
                 except Exception as exc:
-                    self._timing_fault = "invalid native result; observation may be stale"
+                    self._timing_fault = RESULT_FAULT
                     reason = "invalid_result"
-                    raise DriverFailed("MHS.DEVICE.FAULTED",
-                                       "invalid native result; observation may be stale") from exc
+                    raise DriverFailed("MHS.DEVICE.FAULTED", RESULT_FAULT) from exc
             reason = "terminated" if done else "requested_ticks"
             return output
         finally:
@@ -1013,13 +1193,15 @@ class VABEnvDriver(Driver):
                 self._remember_reset_fault()
             observation = self.native.reset(init_index=index)
             if self.backend == "sim":
-                # Validate before any publish and before the latch is cleared.  A bad observation or a
-                # response that cannot be digested leaves the previous state in place and stepping blocked.
-                candidate = self._observation_mapping(observation)
-                language = self.native.language_instruction
-                language = language if isinstance(language, str) else str(language)
-                response = {"observation": candidate, "seed": index}
-                canonical.digest(response)
+                # The same check as setup and step, before any publish and before the latch is cleared.
+                try:
+                    candidate = _accept_observation(observation)
+                    language = _accept_text(getattr(self.native, "language_instruction", None),
+                                            "language_instruction")
+                    response = {"observation": candidate, "seed": index}
+                    canonical.digest(response)
+                except NativeContractError as exc:
+                    raise DriverFailed("MHS.DEVICE.FAULTED", RESET_FAULT) from exc
                 self._verify_reset_clock()
                 self._observation = candidate
                 self._tick = 0
@@ -1031,6 +1213,7 @@ class VABEnvDriver(Driver):
                 self._done = False
                 self._language = language
                 self._timing_fault = None
+                self._startup_fault = None
                 return response
             self._store_observation(observation)
             self._tick = 0

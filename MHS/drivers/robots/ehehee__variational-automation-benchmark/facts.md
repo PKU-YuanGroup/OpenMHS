@@ -61,6 +61,20 @@ takes the integer `seed`, which is the
 environment's initial-state index (`reset(init_index=seed)`), and returns the selected index as its required `seed`
 output. `cap.world.seed.v1` is not bound: the environment exposes no RNG seed, only the initial-state selector.
 
+On the sim backend one check runs before any native result is converted, at the opening reset in `setup`, at
+`reset_world`, and at every `VABEnv.step` inside a request. The observation is the mapping `env.py:275` returns:
+exactly `images` and `proprio`. `images` maps each camera name to an array (`env.py:256-264`). `proprio` copies only
+the five names that are present (`env.py:266-274`). A leaf is a numeric or boolean numpy array or scalar, or a Python
+`int`, `float` or `bool`, nested in lists or mappings. Every float is finite. An arbitrary object, a string where a
+number belongs, and an object that only has `tolist` are refused and are not stringified. Reward is a finite real
+(`env.py:215`, `env.py:228`; `VABEnv.reward` returns `1.0` or `0.0` at `env.py:252-253`). A bool is not a reward.
+`done` and `success` are booleans (`env.py:218`, `README.md:70`, `predicates.py:186`). The clone does not document
+`0` or `1` for either flag (`ignore_done` at `env.py:58` is a constructor flag). `completion_rate` is a finite float
+in `0..1` (`README.md:72`, `env.py:221-227`). `info` is a mapping that carries those keys (`env.py:217-227`). A
+failure publishes nothing and keeps the verified physics ticks. The fault is a fixed latch, so the next step is
+refused until a reset whose result validates, and no further native call of that request is dispatched. At the
+opening reset, where there is no previous state, the device comes up faulted and reads answer `MHS.DEVICE.FAULTED`.
+
 ### Step execution bound
 
 The catalogue's `cap.world.step.v1` class default is 5000 ms, but the first step of a fresh real endpoint is slower
@@ -89,12 +103,11 @@ and does not state 7; `README.md:46` sizes every action with `env.action_dim`. T
 (`TASK_YAML:4`). The pinned clone does not state -1 or 1. Those numbers are in robosuite 1.4.0, which
 `requirements.txt:1` pins and the clone does not vendor: `controllers/config/osc_pose.json:3-4` sets `input_max` 1
 and `input_min` -1, and `SingleArm.action_limits` (`robots/single_arm.py:339`) uses gripper bounds -1 and 1 at
-`single_arm.py:350` concatenated with the controller limits. Those robosuite paths are not source citations. The
-served Limit keeps min -1 and max 1 and does not cite `env.py:74-75` as `upstream_code`, because DRV-021 requires
-the cited line to state the bound. A wrong-length array is an invalid input and an out-of-envelope value is
-`MHS.SAFETY.ENVELOPE_VIOLATION`, both before `VABEnv.step`. The fake binding publishes neither the length nor the
-envelope: a short vector is padded with zeros and an out-of-range value is passed through, which is the contract
-`fake.py` implements.
+`single_arm.py:350` concatenated with the controller limits. Those robosuite paths are not source citations. DRV-021 therefore marks the sim `action.values` limit
+`operator_required`. `site-limits.example.json` supplies -1..1 for the conformance run. A wrong-length array is an
+invalid input, and a value outside [-1, 1] is `MHS.SAFETY.ENVELOPE_VIOLATION`, both before `VABEnv.step`. The fake
+binding publishes neither the length nor the envelope: a short vector is padded with zeros and an out-of-range value
+is passed through, which is the contract `fake.py` implements.
 
 The number of initial states is per-task: `README.md:13-19` shows 50 seeds for the single-arm suites and `README.md:20`
 shows 5 for the crate task; the fake has 50 placeholder indices, and the real environment raises `IndexError` outside
@@ -148,31 +161,32 @@ clone does not state the width 7 or the range [-1, 1]: `env.py:282-283` only ret
 `env.py:74-75` only selects the controller. Robosuite 1.4.0 (`requirements.txt:1`) is not vendored. Its OSC_POSE
 configuration sets `input_max` 1 and `input_min` -1 (`controllers/config/osc_pose.json:3-4`), and
 `SingleArm.action_limits` (`robots/single_arm.py:339`) uses gripper bounds -1 and 1 at `single_arm.py:350`
-concatenated with the controller limits. Those paths are outside the pinned tree and are not source citations. The
-served Limit keeps that envelope and does not cite `env.py:74-75` as `upstream_code`. The fake schema does not
-publish the length or the envelope. The real observation's numpy arrays are converted to JSON lists without
-changing their values.
+concatenated with the controller limits. Those paths are outside the pinned tree and are not source citations. DRV-021 marks the sim `action.values` limit
+`operator_required`, and `site-limits.example.json` supplies -1..1. The fake schema does not publish the length or
+the envelope. A sim observation is checked, then its numpy arrays are converted to JSON lists without changing
+their values.
 
 The original gate on 2026-10-30 was fake-only. The notes through 2026-11-28 still described the simulator as unrun.
 The first simulator run was the orchestrator measurement on 2026-11-28 (linux/arm64, loaded machine): reset 1.4-1.6 s,
-the first step 5.2 s, later steps 1.4-1.7 s. An independent review on 2026-11-29 found 10 fidelity values unsupported,
-and grok-4.7 applied that first correction round. The confirmation review of 2026-11-29 then held the package for the
-earlier section's package defects: a malformed native result was still followed by another control call, a failed
-reset left stepping enabled, and the conformance fixture's tick counts were not multiples of 25. It did not hold the
-package for OpenMHS issue 30. grok-4.7 applied that second correction round. The present `sim.lock.json` is the
-build-gate record of the simulator run made after those corrections. The live launcher checks are the 2026-11-29
-21:49-21:51 PST rerun: reset and stepping completed, optional SAFE-028 failed, and the software latch worked. A
-confirmation of that round then held the package because a rejected sim step can publish invalid state and a failed
-sim reset can still permit stepping. Q1 of OpenMHS issue 30, the level of a model without contact resolution, is
-inapplicable to this served contact-resolving model (`cream_cheese.xml:10` collision box,
-`libero_floor_base_style.xml:29` floor plane), so the sim level stays F1 with the contact and actuator validation
-gap. Q2, `timestep_ms` when a tick is a control call, is inapplicable to the served physics-tick accounting, so
-`timestep_ms` stays the 2 ms physics timestep and the 50 ms control period stays in the gaps. grok-4.7 applied
-this third round on 2026-11-29.
+the first step 5.2 s, later steps 1.4-1.7 s. Three confirmation rounds on 2026-11-29, each applied by grok-4.7,
+then found the next unvalidated native value. Round 1 found 10 fidelity values unsupported. Round 2 found that a
+malformed native result was still followed by another control call, that a failed reset left stepping enabled, and
+that the conformance fixture's tick counts were not multiples of 25. It did not hold the package for OpenMHS issue
+30. Round 3 found that a rejected sim step can publish invalid state and a failed sim reset can still permit
+stepping: a list instead of a mapping, an extra top-level key, a nested NaN, and a reset that returns NaN. Over the
+launcher the optional SAFE-028 check fails because the stop is software only, while the latch works. This round,
+grok-4.7 on 2026-11-29, replaces those case-by-case checks with one validation path for every native value the sim
+backend publishes. The present `sim.lock.json` is the record of the gate on the real simulator made after this
+round. This edit did not re-run robosuite or MuJoCo.
+
+Q1 of OpenMHS issue 30, the level of a model without contact resolution, does not apply. This model resolves
+contacts (`cream_cheese.xml:10` collision box, `libero_floor_base_style.xml:29` floor plane), so the sim level
+stays F1 with the contact and actuator validation gap. Q2, `timestep_ms` when a tick is a control call, does not
+apply. Ticks are physics ticks, so `timestep_ms` stays the 2 ms physics timestep and the 50 ms control period stays
+in the gaps.
 
 The package is model-authored and unreviewed (`driver.lock.json` `reviewed_by` is null). No hardware was attached.
-The fake backend is what this worktree checks. `sim.lock.json` is the build gate; the 21:49-21:51 PST rerun is the
-live launcher record. This third-round edit did not re-run robosuite or MuJoCo. The first-step numba compile and
-the 30000 ms budget are described above.
+The fake backend is what this worktree checks. The first-step numba compile and the 30000 ms budget are described
+above.
 
 Tags: simulation, robosuite, mujoco, manipulation, robot, benchmark, reinforcement-learning
