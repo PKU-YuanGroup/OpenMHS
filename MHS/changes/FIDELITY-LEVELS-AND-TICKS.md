@@ -110,11 +110,12 @@ FID-041.
 
 - **Event-driven models that are not analytic.** The `timestep_ms` entry still allows
   `0` "only for event-driven analytic models". A model that integrates dynamics up to an
-  event of varying length (one of the held packages, an orbital propagator) has no valid
-  declaration: `cap.world.step.v1` is catalogued as advancing "a bounded number of fixed
+  event of varying length has no valid declaration (no recorded package is one today; the
+  orbital propagator first counted as one turned out to be a control call of a nominal
+  period): `cap.world.step.v1` is catalogued as advancing "a bounded number of fixed
   timesteps", the catalogue has precedence over this chapter (GOV-005), and its text is
   part of the catalogue digest that every package's `reference.json` records. That needs
-  its own proposal with a catalogue revision; the package stays held.
+  its own proposal with a catalogue revision.
 - **Receipts of a backend without a timing declaration.** FID-015 also asks a step
   receipt for `ticks` and the simulated duration. The reference SDK reports a
   command-local count and a duration only with `physics_ticks_v1`. A stock Gymnasium
