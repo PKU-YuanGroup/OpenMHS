@@ -157,8 +157,8 @@ are resolved, and `timestep_ms` 10000 as the nominal control period of ten 1 s t
 FID-015's sentence "timestep_ms MUST name the physics timestep" unmet.
 
 2026-11-30, the public launcher (`mhs sim serve`) served the real simulator at default limits, achieved CL3, and
-reported one optional `SAFE-028` failure. `sim.lock.json` is the record of the simulator run made after the
-corrections.
+reported one optional `SAFE-028` failure. `sim.lock.json` is the record of the gate on the real simulator, written after the
+second round; the launcher runs since then matched its gate digest.
 
 2026-11-30, this third round, applied by grok-4.7 (`reviewed_by` stays null). Earlier stops are qualified as
 general simulator behavior: the served `Drift()` event is at the current time plus 1e9 s and the 100 s episode
