@@ -20,13 +20,14 @@ object (``src/bsk_rl/gym.py:582-595``), which the JSON ``env_kwargs`` of a Gymna
 
 The class-level ``fidelity`` is the contract of the analytic fake (F0, no physics).  ``fidelity_by_backend["sim"]``
 is the contract of the real Basilisk environment; the gate publishes the selected backend's contract.  The sim
-contract withholds ``fidelity_level`` and ``timestep_ms`` (FID-004): the deployed model is rigid-body dynamics
-without contact, which MHS-005 does not classify, and one endpoint tick is an event-bounded propagation rather
-than a fixed interval.  Every Fact cites a line of the clone at the pinned commit
-(e307f335a3f133ef6dc528a9bb3b2ceb06329605); the fake's configuration numbers are test data and are not facts or
-limits.  The served sim configuration's action space is ``Discrete(1)`` (action index 0 only).  This package is
-model-authored and unreviewed: the fake gate was run where it was written, and the orchestrator's ``--backend sim``
-run is the check of the real environment.
+model integrates Basilisk rigid-body spacecraft dynamics and resolves no contacts, so its level is F1 and a gap
+states that omission.  ``timestep_ms`` is 10000, the nominal control period of one ``env.step``: ten task steps
+of 1 s (``sim_rate`` 1.0, ``max_step_duration`` 10.0).  A call can end earlier at the episode time limit or at a
+terminal event, and the integration steps inside the call are not counted.  Every Fact cites a line of the clone
+at the pinned commit (e307f335a3f133ef6dc528a9bb3b2ceb06329605); the fake's configuration numbers are test data
+and are not facts or limits.  The served sim configuration's action space is ``Discrete(1)`` (action index 0
+only).  This package is model-authored and unreviewed: the fake gate was run where it was written, and the
+orchestrator's ``--backend sim`` run is the check of the real environment.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -222,10 +223,11 @@ class BskSatelliteTasking(GymnasiumDriver):
     }
     #: The real environment's contract, selected when the gate runs --backend sim.  The class-level contract above
     #: describes the fake; FID-002 says the contract must describe the model as deployed, so the sim backend
-    #: publishes this one instead.  ``fidelity_level`` and ``timestep_ms`` are null, not omitted: an omitted key
-    #: would inherit the fake's F0 and its event-driven 0, and neither describes this model (FID-004).  A strict
-    #: sim serve therefore refuses ``MHS.FIDELITY.CONTRACT_REQUIRED`` rather than publishing a level or a fixed
-    #: tick the pinned source does not establish.  Each remaining value is cited to the line that supports it.
+    #: publishes this one instead.  The level is F1: the model integrates rigid-body dynamics, and a gap states
+    #: that no contacts are resolved.  ``timestep_ms`` is the nominal 10000 ms control period of one env.step
+    #: (ten 1 s task steps).  There is no ``timing_by_backend`` entry: a call can end before that period, and the
+    #: untimed bridge does not read a Basilisk physics clock.  The served gaps name the 1 s task step and the
+    #: nominal 10000 ms period.  Each remaining value is cited to the line that supports it.
     fidelity_by_backend = {
         "sim": {
             "engine": (
@@ -233,8 +235,7 @@ class BskSatelliteTasking(GymnasiumDriver):
                 "SimulationBaseClass.SimBaseClass at src/bsk_rl/sim/simulator.py:21; constructed at "
                 "src/bsk_rl/gym.py:377-386)"
             ),
-            # Withheld. MHS-005 F1 requires contacts; F0 denies dynamics. See the gaps.
-            "fidelity_level": None,
+            "fidelity_level": "F1",
             "determinism": {
                 "kind": "none",
                 "seed_control": "parameter",
@@ -254,8 +255,8 @@ class BskSatelliteTasking(GymnasiumDriver):
                     "claim is made. cap.world.seed.v1 still selects the seed of the next reset."
                 ),
             },
-            # Withheld. The 1 s task rate is not the served tick; 0 is reserved for analytic event models.
-            "timestep_ms": None,
+            # Nominal control period of one env.step: ten 1 s task steps (sim_rate 1.0, max_step_duration 10.0).
+            "timestep_ms": 10000.0,
             "realtime_factor": 0,
             "clock": "lockstep",  # env.step calls simulator.run synchronously (src/bsk_rl/gym.py:525-527)
             "reset": "full",  # deletes and rebuilds the simulator (src/bsk_rl/gym.py:338-386)
@@ -287,14 +288,26 @@ class BskSatelliteTasking(GymnasiumDriver):
                 "seeds numpy's global generator (src/bsk_rl/gym.py:341-346) and its test for this environment "
                 "compares generated arguments (tests/integration/test_int_gym_env.py:56-70), but the source has "
                 "no replay or state-hash equality test; determinism is therefore none",
-                "Rigid-body orbital and attitude dynamics without contact, friction or collision response. The "
-                "current MHS-005 levels have no classification for this deployed model "
-                "(src/bsk_rl/sim/dyn/base.py:526-552; src/bsk_rl/sim/dyn/ground_imaging.py:25-54)",
-                "Basilisk dynamics and world tasks are scheduled at 1 s. One endpoint tick invokes an "
-                "event-bounded propagation of up to 10 s, so it has no declared fixed duration "
-                "(src/bsk_rl/sim/dyn/base.py:83-86; src/bsk_rl/sim/world.py:101-104; "
-                "src/bsk_rl/sim/simulator.py:63, :167-189; src/bsk_rl/gym.py:525-527; "
-                "tests/integration/test_int_gym_env.py:12-31)",
+                "No contacts are resolved: the served model is a free-flying Basilisk spacecraft hub with gravity, "
+                "aerodynamic drag, reaction wheels and thrusters, and the imaging dynamics add an instrument, "
+                "storage and a transmitter, with no collision geometry or contact response "
+                "(src/bsk_rl/sim/dyn/base.py:325-343, :519, :526-552, :578-581; "
+                "src/bsk_rl/sim/dyn/ground_imaging.py:25-54)",
+                "One tick is one control call, one env.step; the Basilisk task step is 1 s (sim_rate 1.0 is "
+                "dyn_rate and the world task step; src/bsk_rl/sim/dyn/base.py:83-86; "
+                "src/bsk_rl/sim/world.py:101-104; src/bsk_rl/sim/simulator.py:61-64), a call propagates "
+                "nominally ten of them, 10000 ms, which is what timestep_ms names (max_step_duration 10.0; "
+                "tests/integration/test_int_gym_env.py:26-28), and the steps inside a call are not counted and "
+                "the step output counts control ticks, because an untimed call loops native env.step once per "
+                "tick and does not read the Basilisk clock (MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3296, "
+                ":3467-3468; src/bsk_rl/gym.py:525-527). A call advances less than 10000 ms when "
+                "ConfigureStopTime reaches the episode time limit with less than 10 s remaining, or when a "
+                "terminal event fires sooner; the served Drift() arms its timed terminal event at sim_time "
+                "plus the default duration 1e9 s, which is later than the 10 s cap, and the environment "
+                "records the elapsed time as latest_step_duration (src/bsk_rl/sim/simulator.py:167-189; "
+                "src/bsk_rl/act/discrete_actions.py:129-131, :142-144, :158-159; "
+                "src/bsk_rl/sats/satellite.py:157-159, :427-433; src/bsk_rl/gym.py:525-527; "
+                "tests/integration/test_int_gym_env.py:45-54)",
             ],
         },
     }
