@@ -100,6 +100,8 @@ Outputs:
 
 - VizdoomScenarioEnv is defined as a subclass of VizdoomEnv (upstream_code: gymnasium_wrapper/gymnasium_env_defns.py:32)
 - VizdoomBasic-v1 is registered with scenario_config_file basic.cfg and max_buttons_pressed 1 (upstream_code: gymnasium_wrapper/__init__.py:30-33)
+- The registration runs at module import, so gymnasium.make finds VizdoomBasic-v1 only after vizdoom.gymnasium_wrapper is imported (upstream_code: gymnasium_wrapper/__init__.py:30-34)
+- The wrapper hides the Doom window by default with set_window_visible(False) unless window_visible is passed (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:150-153)
 - The basic scenario declares three binary buttons: MOVE_LEFT, MOVE_RIGHT and ATTACK (upstream_code: scenarios/basic.cfg:30-35)
 - With max_buttons_pressed above zero the binary action space is Discrete(len(button_map)), where button_map holds the button combinations whose pressed count is at most max_buttons_pressed (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:448-454)
 - The wrapper forces the screen format to RGB24 when the config selects neither RGB24 nor GRAY8, and records the channel count: 3 unless the format is GRAY8 (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:173-193)
@@ -114,6 +116,9 @@ Outputs:
 - The basic scenario finishes an episode after an episode_timeout of 300 tics (upstream_code: scenarios/basic.cfg:26-27)
 - The basic scenario starts an episode after episode_start_time 14 tics (upstream_code: scenarios/basic.cfg:23-24)
 - A reset seeds DoomGame with an unsigned 32-bit integer drawn from Gymnasium's generator (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:280-284)
+- The upstream seed test passes seed 1993 to a helper that compares up to ten identically sampled actions and can exit early (upstream_code: tests/test_gymnasium_wrapper.py:331-418)
+- The basic scenario selects PLAYER mode (scenarios/basic.cfg:40), init leaves that mode synchronous (src/lib/ViZDoomGame.cpp:88-89), and the engine blocks in the tic-message loop until a tic request arrives (upstream_code: src/vizdoom/src/viz_message_queue.cpp:93-129)
+- The native binding provides file save/load and read-only state getters. This endpoint has no configured protocol snapshot/restore: checkpoint_by_backend defaults to empty and this class does not set it (MHS/sdk/src/mhs/driver/families.py:1923-1925); make_bridge passes that backend's checkpoint config into the bridge (MHS/sdk/src/mhs/driver/families.py:2186-2190); snapshot_supported is true only when a checkpoint profile is configured (MHS/sdk/src/mhs/bridge/gymnasium.py:2206-2214) (upstream_code: src/lib_python/ViZDoomPythonModule.cpp:661-665)
 - The default ViZDoom tic rate is 35 tics per second and the default frame time is 1/35 s (upstream_code: include/ViZDoomConsts.h:34-37)
 - The default frame_skip is 1, so one step advances one frame (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:67)
 
