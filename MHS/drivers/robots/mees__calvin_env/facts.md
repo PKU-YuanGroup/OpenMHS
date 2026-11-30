@@ -112,48 +112,9 @@ it, so that lookup raises after the world, robot and cameras are built. The fact
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.
 
-## History
-
-`driver.lock.json` records `authored_by` deepseek-v4.1-flash:1017 (run wC-043, 2026-10-30). `reviewed_by` stays
-null. The same notes record the claude-opus-5-5 review of 2026-10-30 and the gpt-6 metadata reviews of 2026-11-02
-and 2026-11-04.
-
-2026-10-30, the original fake-only gate. It passed on the fake backend (`python3 -m mhs.driver check
-MHS/drivers/robots/mees__calvin_env --backend fake`, evidence `contract_checked`, never an MHS-Device level). No
-hardware was attached and the sim backend was not run. The step action was the open object of `cap.world.step.v1`.
-`origin/main:test_driver.py:45-72` exercises the public action dictionaries and a device fault for an invalid
-gripper command. No actuating limit was declared, so SAFE-014 had nothing to probe and the suite awarded CL2.
-
-2026-11-29, the first simulator run. The simulator gate passed. The joint run did not finish successfully:
-conformance, drive, MCP and the OpenAI4S stage failed, and the step did not complete.
-
-2026-11-30, the first review and correction round, the grok-4.7 action fix. The vector and membership evidence
-dates to this day: the sim step serves the length-7 float64 relative sequence `Robot.apply_action` already accepts
-(`calvin_env/robot/robot.py:281-283`), and `action.values[6]` is limited to -1 or 1 (`robot.py:295`), so SAFE-014
-probes that allowed set. The fix changes action decoding. It does not change the control budget or the number of
-native physics iterations. That round also required `action.values` on the fake and enforced the shared gripper
-limit there.
-
-2026-11-30, the post-fix fake gate and simulator record. The fake gate passed. The joint run completed all seven
-stages (environment, hello, conformance, drive, evidence, MCP and OpenAI4S). The present `sim.lock.json` is the
-record of the simulator run made after the corrections (`checked_at` 2026-11-30). Two fresh endpoints matched at
-one reset and eight steps. That measurement does not show that the requested seed reached object sampling.
-
-2026-11-30, the second correction round. An independent review checked 19 sim fidelity values and gaps and found
-11 values unsupported. grok-4.7 applied the corrections. `reviewed_by` stays null. OpenMHS issue 30's
-control-period question applies: `timestep_ms` is the nominal period of one control call, 1000/30 ms, comprising
-eight physics steps of 1/240 s. The contact-level question does not apply, because PyBullet resolves contacts. The
-sim level stays F1. Physical validation is absent.
-
-2026-11-30, the confirmation review after the second correction round. It did not object to the fidelity level or
-to the tick interval. It held the package for defects of the package itself: the October 30 paragraph described
-the later seven-value schema and the SAFE-014 gripper-membership check, and the fake required `action.values` and
-enforced the shared gripper limit while the replacement joint-action test called only the fake object. The hold is
-not an open question of OpenMHS issue 30.
-
-2026-11-30, grok-4.7 applied this third round (`reviewed_by` stays null). The fake again publishes the open action
-object and the public dictionary routes, and an invalid gripper command is a device fault. The sim backend keeps
-the float64 vector and the -1 or 1 gripper limit. `sim.lock.json` is the record of the simulator run made after
-the corrections.
+`reviewed_by` stays null. The open question of OpenMHS issue 30 that applies is the one about the control period:
+`timestep_ms` is the nominal period of one control call, 1000/30 ms, comprising eight physics steps of 1/240 s. The
+question of a level for a model without contact resolution does not apply, because PyBullet resolves contacts. The
+dated history of the package is in `RESULT.json`.
 
 Tags: calvin, simulation, pybullet, gym, manipulation, reinforcement-learning, world

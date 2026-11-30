@@ -6,8 +6,9 @@ always False (play_table_env.py:170-174 and :222-243).  The class defines no ``a
 ``Robot.apply_action`` accepts the four public dictionaries and, when the action is not a dictionary, a length-7
 relative sequence (robot.py:245-291 and :281-283).  The fake publishes no action space, so those dictionaries pass
 through unchanged and an invalid gripper command is a device fault.  The sim factory assigns a NumPy ``float64``
-Box of shape ``(7,)`` with infinite bounds for that sequence, and only the sim binding limits the gripper element
-to exactly -1 or 1 (robot.py:295).  The first six components are scaled and not clipped (robot.py:228-237).  The
+Box of shape ``(7,)`` with infinite bounds for that sequence.  The class action table stays empty.  ``make_bridge``
+constructs, on sim, a bridge that supplies the membership limiting the gripper element to exactly -1 or 1
+(robot.py:295).  The first six components are scaled and not clipped (robot.py:228-237).  The
 dataset replay script steps the same sequence (``data["rel_actions"]``, reset_env_rendered_episode.py:58).  A
 GymnasiumDriver is configuration only, so this package narrows the reset contract to the seed the legacy ``seed()``
 method supports and does not add methods.
@@ -37,16 +38,11 @@ the clone at the pinned commit 797142c588c21e76717268b7b430958dbd13bf48.  This p
 unreviewed (``reviewed_by`` stays null).  ``sim.lock.json`` is the record of the gate on the real simulator.
 """
 
-import contextvars
 import os
-from collections.abc import Mapping
 from pathlib import Path
 
-from mhs.driver import Action, Fact, GymnasiumDriver, Limit
-
-#: The backend name of the instance whose model is being built.  The family reads ``cls.actions``
-#: while it builds that model, and it reads the class attribute.  The default is the fake envelope.
-_SERVED_BACKEND: contextvars.ContextVar[str] = contextvars.ContextVar("calvin_env_served_backend", default="fake")
+from mhs.bridge.gymnasium import GymnasiumBridge
+from mhs.driver import Fact, GymnasiumDriver
 
 ENV = "calvin_env/envs/play_table_env.py"
 ROBOT = "calvin_env/robot/robot.py"
@@ -197,45 +193,34 @@ def make_sim_env(**_options):
     return env
 
 
-class _SelectBackend(type):
-    """Remember ``backend=`` while the instance model is built.
+class _SimMembershipBridge(GymnasiumBridge):
+    """The stock bridge, plus the gripper membership on the sim sequence only.
 
-    This is not a method of the Gymnasium family subclass.  ``Driver.__init__`` builds the model after
-    ``self.backend`` is set, and the family still copies ``cls.actions``.
+    The class action table is empty.  A backend with no length-7 ``float64`` box, including the fake, keeps
+    the open action object.  The sim factory assigns that box for the non-dictionary sequence
+    (``calvin_env/robot/robot.py:281-283``).  Its bounds are infinite, so the stock bridge derives no finite
+    limit.  ``apply_action`` asserts the gripper is ``-1`` or ``1`` (``robot.py:295``); this method adds only
+    that membership.
     """
 
-    def __call__(cls, *args, **kwargs):
-        token = _SERVED_BACKEND.set(str(kwargs.get("backend") or "fake"))
-        try:
-            return super().__call__(*args, **kwargs)
-        finally:
-            _SERVED_BACKEND.reset(token)
+    def action_limits(self):
+        limits = super().action_limits()
+        space = getattr(self._env, "action_space", None)
+        shape = tuple(getattr(space, "shape", ()) or ())
+        dtype = getattr(space, "dtype", None)
+        dtype_name = getattr(dtype, "name", None) or getattr(dtype, "__name__", None)
+        if shape != (7,) or dtype_name != "float64" or not hasattr(space, "low") or not hasattr(space, "high"):
+            return limits
+        limits = dict(limits)
+        limits["action.values[6]"] = {
+            "allowed": [-1, 1],
+            "source": "upstream_code",
+            "ref": f"{ROBOT}:295",
+        }
+        return limits
 
 
-class _SimStepActions(Mapping):
-    """The gripper membership while a sim instance is built, and an empty mapping for the fake.
-
-    The fake publishes no action space, so a limit on ``action.values[6]`` would not resolve there and would
-    reject the public dictionaries.  The sim Box is the length-7 sequence (robot.py:281-283); its gripper
-    element is exactly -1 or 1 (robot.py:295).
-    """
-
-    def __getitem__(self, key):
-        if _SERVED_BACKEND.get() != "sim" or key != "cap.world.step.v1":
-            raise KeyError(key)
-        return Action(name="step", limits={
-            "action.values[6]": Limit(allowed=(-1, 1), source="upstream_code", ref=f"{ROBOT}:295"),
-        })
-
-    def __iter__(self):
-        if _SERVED_BACKEND.get() == "sim":
-            yield "cap.world.step.v1"
-
-    def __len__(self):
-        return 1 if _SERVED_BACKEND.get() == "sim" else 0
-
-
-class CalvinPlayTable(GymnasiumDriver, metaclass=_SelectBackend):
+class CalvinPlayTable(GymnasiumDriver):
     device_id = "calvin_env"
     device_kind = "world.sim"
     mode = "simulated"
@@ -245,12 +230,8 @@ class CalvinPlayTable(GymnasiumDriver, metaclass=_SelectBackend):
     #: only an all-string mapping, and driver.lock.json is not this round's to change).
     backends = {"fake": ".fake:FakePlayTableSimEnv", "sim": make_sim_env}
     env_id = None  # no gym/gymnasium id is registered in the clone (calvin_env/__init__.py:1-10)
-    #: The class defines no action space.  The fake publishes none, so the step action stays the open object and
-    #: the four public dictionaries pass through (robot.py:245-291).  The sim instance carries a NumPy float64 Box
-    #: of shape (7,) for the non-dictionary sequence (robot.py:281-283).  Only that sim binding limits
-    #: action.values[6] to -1 or 1 (robot.py:295).  The first six components are scaled and not clipped
-    #: (robot.py:228-237).  A continuous interval would accept 0, which that assertion rejects.  name stays "step".
-    actions = _SimStepActions()
+    #: No class action table.  The fake publishes no action space, so the step action stays the open object and the
+    #: four public dictionaries pass through (robot.py:245-291).  The sim bridge supplies the gripper membership.
     display_name = "CALVIN PlayTableSimEnv (PyBullet table-top environment)"
     vendor, model = "Mees", "CALVIN PlayTableSimEnv"
     tags = ["calvin", "simulation", "pybullet", "gym", "manipulation", "reinforcement-learning", "world"]
@@ -445,3 +426,22 @@ class CalvinPlayTable(GymnasiumDriver, metaclass=_SelectBackend):
             ],
         },
     }
+
+    def make_bridge(self, native):
+        """Construct the bridge. On sim, that bridge supplies the gripper membership.
+
+        The stock hook builds every other backend.  On sim this method only constructs
+        ``_SimMembershipBridge``.  It does not vary the class action table and it publishes
+        no operating notes.
+        """
+        if self.backend != "sim":
+            return super().make_bridge(native)
+        cls = type(self)
+        target = dict(cls.backends or {}).get(self.backend)
+        name = target if isinstance(target, str) else getattr(target, "__qualname__", type(target).__name__)
+        origin = None if native is None else f"the {self.backend} backend {name}"
+        ref = cls.action_space_ref if isinstance(cls.action_space_ref, str) else None
+        return _SimMembershipBridge(
+            env=native, env_id=cls.env_id, seed=cls.seed, device_id=self.device_id,
+            autoreset=cls.autoreset, max_ticks=cls.max_ticks, env_origin=origin, action_space_ref=ref,
+            frame_min_samples=cls.frame_min_samples)
