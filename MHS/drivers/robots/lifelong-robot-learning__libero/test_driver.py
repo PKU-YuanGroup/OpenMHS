@@ -1,8 +1,8 @@
 """Acceptance run of the LIBERO package: the gate, plus cases for what is specific to this driver.
 
-The cases run on the fake backend (fake.py).  The upstream simulator (robosuite 1.4.0 and MuJoCo) is not installed
-where the gate runs and package code never imports the clone, so nothing here compares the fake with the upstream
-environment or claims a hardware run.
+The cases run on the fake backend (fake.py).  This module never imports the upstream simulator (robosuite 1.4.0 and
+MuJoCo) and package code never imports the clone here, so nothing compares the fake with the upstream environment or
+claims a simulator or hardware run.
 """
 
 import unittest
@@ -105,7 +105,8 @@ class LiberoOffScreenCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual(device["resources"][0]["kind"], "world.sim")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:libero", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("custom:libero offscreen pure-Python fake (no physics)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (50.0, 0, "lockstep"))

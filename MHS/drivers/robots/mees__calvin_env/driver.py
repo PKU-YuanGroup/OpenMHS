@@ -1,6 +1,6 @@
 """OpenMHS driver for gh.mees/calvin_env: the CALVIN PyBullet table-top environment (a Gymnasium family driver).
 
-``PlayTableSimEnv`` is a legacy Gym environment: ``reset(scene_obs, robot_obs)`` returns one observation and
+``PlayTableSimEnv`` is a legacy Gym environment: ``reset(robot_obs, scene_obs)`` returns one observation and
 ``step(action)`` returns the four-value ``(obs, reward, done, info)`` tuple, with ``reward`` always 0 and ``done``
 always False (play_table_env.py:170-174 and :222-243).  The environment defines no ``action_space`` or
 ``observation_space``; an action is a dict such as ``{"type": "cartesian_rel", "action": [x, y, z, rx, ry, rz, gripper]}``
@@ -9,12 +9,32 @@ only, so this package narrows the reset contract to the seed the legacy ``seed()
 ``action`` as the open object of ``cap.world.step.v1`` and passes the action through unchanged.
 
 The device is a simulator (R0): there is no hardware backend, no physical stop and no operator-required bound.  The
-``fake`` backend is the package's own pure Python kinematic stand-in for the class named by ``native``; the gate never
-imports the clone and pybullet/EGL are not available where it runs.  The ``fidelity`` attribute is the contract of the
-model as deployed, including the differences listed in its ``gaps``.  Every fact cites a line of the clone at the pinned
-commit 797142c588c21e76717268b7b430958dbd13bf48.  This package is model-authored and unreviewed: it is checked on the
-fake backend only, and no hardware or upstream run is claimed.
+``fake`` backend is the package's own pure Python kinematic stand-in for the class named by ``native`` (F0); the
+``sim`` backend builds the real upstream environment.  calvin_env registers no gym/gymnasium id: its package
+``__init__`` holds metadata only (``calvin_env/__init__.py:1-10``), so ``env_id`` is None and the class declares a
+``backends["sim"]`` factory.  ``pip install .`` installs the packages ``find_packages()`` returns and no
+``package_data`` (``setup.py:40-42``), so the factory takes the upstream configuration and assets from the pinned
+checkout the gate mounts (the checkout the README clones and installs, ``README.md:5-12``) and builds the installed
+``PlayTableSimEnv`` from the upstream ``config_data_collection`` configuration with the headless data-collection
+script's three arguments (``calvin_env/scripts/reset_env_rendered_episode.py:35-37``); ``use_egl`` keeps the
+configuration's ``true`` (``conf/env/play_table_env.yaml:11``).  The constructor's last statement logs
+``get_git_commit_hash(Path(calvin_env.__file__))`` (``calvin_env/envs/play_table_env.py:72``), which opens
+``git.Repo(search_parent_directories=True)`` on the installed package and reads its index and HEAD
+(``calvin_env/utils/utils.py:113-119``); a wheel or editable tree installed from a ``git archive`` has no
+repository above it, so that lookup raises after the world, robot and cameras are built.  The factory calls the
+upstream constructor on the object and catches only that missing-repository exception; it creates no repository,
+changes no ``sys.path`` or ``sys.modules``, copies nothing and patches nothing.  The simulation itself is the real
+pybullet model.
+
+``fidelity`` describes the fake (kinematic, F0).  ``fidelity_by_backend["sim"]`` describes the real PyBullet model
+(F1), so the sim endpoint does not publish the fake's contract (spec 05-fidelity FID-002).  Every fact cites a line of
+the clone at the pinned commit 797142c588c21e76717268b7b430958dbd13bf48.  This package is model-authored and
+unreviewed: the fake is checked here and the orchestrator's ``--backend sim`` run is the only evidence for the real
+environment; no hardware or upstream run is claimed by this session.
 """
+
+import os
+from pathlib import Path
 
 from mhs.driver import Fact, GymnasiumDriver
 
@@ -26,6 +46,118 @@ PANDA_CONF = "conf/robot/panda.yaml"
 STATIC_CAMERA_CONF = "conf/cameras/cameras/static.yaml"
 GRIPPER_CAMERA_CONF = "conf/cameras/cameras/gripper.yaml"
 TACTILE_CAMERA_CONF = "conf/cameras/cameras/tactile.yaml"
+DATA_COLLECTION_CONF = "conf/config_data_collection.yaml"
+HEADLESS_SCRIPT = "calvin_env/scripts/reset_env_rendered_episode.py"
+UTILS = "calvin_env/utils/utils.py"
+#: The pinned clone, relative to the OpenMHS tree root (the gate mounts it read-only beside the export).
+CLONE = Path("robots/mees/calvin_env")
+CONFIG_NAME = "config_data_collection"
+SETUP = "setup.py"
+DATA = Path("data")
+DATA_MARKER = DATA / "franka_panda" / "panda_longer_finger.urdf"
+
+
+def _clone_root() -> Path:
+    """The pinned checkout that holds ``conf/`` and ``data/``.
+
+    ``setup.py:40-42`` installs only the packages ``find_packages()`` returns and no ``package_data``, so the
+    installed distribution has neither the Hydra configuration nor the URDF/mesh assets.  The gate mounts the
+    checkout read-only at the card's ``local_path``; the export at ``/src`` is the same tree when an editable
+    install mounts it.  The driver's own parents lead to the tree root, so this search is the same in the gate and
+    in a checkout.
+    """
+    roots: list[Path] = [Path("/src"), Path.cwd()]
+    for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+        if entry:
+            roots.append(Path(entry))
+    here = Path(__file__).resolve()
+    roots.extend(parent / CLONE for parent in here.parents)
+    seen: set[str] = set()
+    for root in roots:
+        # Absolute but not symlink-resolved: the mounted path is the path the gate reads, and a host-side alias
+        # (a firmlink or a bind-mount synonym) may not exist inside the gate container.
+        root = Path(os.path.abspath(root))
+        key = os.path.normcase(str(root))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if ((root / DATA_COLLECTION_CONF).is_file()
+                    and (root / ENV_CONF).is_file()
+                    and (root / DATA_MARKER).is_file()):
+                return root
+        except OSError:
+            continue
+    raise FileNotFoundError(
+        f"the pinned checkout ({CLONE.as_posix()}) with {DATA_COLLECTION_CONF}, {ENV_CONF} and "
+        f"{DATA_MARKER.as_posix()} is not under /src, PYTHONPATH, the working directory or the driver's tree; "
+        "the real environment needs its configuration and assets")
+
+
+def _compose_config(root: Path):
+    """Compose the upstream data-collection configuration with an absolute ``data_path``.
+
+    ``PlayTableScene`` keeps an absolute ``data_path`` as given and otherwise joins a relative one to
+    ``Path(__file__).parents[2]`` (``calvin_env/scene/play_table_scene.py:32-35``), which for the installed
+    distribution is site-packages; ``setup.py:40-42`` installs no ``data/``, so the checkout's absolute path is the
+    one the scene and the robot URDF search use.
+
+    The composed nodes are read-only (Hydra 1.3 composes in struct mode), so callers must copy them rather than
+    mutate them.
+    """
+    import hydra
+    from hydra.core.global_hydra import GlobalHydra
+
+    global_hydra = GlobalHydra.instance()
+    if global_hydra.is_initialized():
+        global_hydra.clear()
+    hydra.initialize_config_dir(config_dir=str((root / "conf").resolve()), version_base=None)
+    return hydra.compose(config_name=CONFIG_NAME,
+                         overrides=[f"data_path={(root / DATA).resolve().as_posix()}"])
+
+
+def make_sim_env(**_options):
+    """Build the installed real ``PlayTableSimEnv`` from the pinned configuration and assets.
+
+    The upstream registers no gym id, so this is the package's sim factory.  It composes the same Hydra
+    configuration the headless data-collection script uses (``reset_env_rendered_episode.py:35-37``) and calls the
+    upstream constructor with that script's three arguments: ``show_gui=False`` (no window), ``use_vr=False`` (no
+    shared-memory server) and ``use_scene_info=True``.  ``use_egl`` stays as configured
+    (``conf/env/play_table_env.yaml:11``).  The composed node is in struct mode, which refuses ``pop`` (the last
+    run failed with "DictConfig in struct mode does not support pop full_key: env._target_"); ``OmegaConf.to_container``
+    copies and resolves the node into a plain mapping, from which the Hydra ``_target_``/``_recursive_`` keys are then
+    removed without changing the loaded configuration.  The constructor's last statement logs
+    ``get_git_commit_hash(Path(calvin_env.__file__))`` (``play_table_env.py:72``), which opens
+    ``git.Repo(search_parent_directories=True)`` (``utils.py:113-119``); the installed tree is built from a
+    ``git archive`` and has no repository above it, so that provenance lookup raises after the world, robot and
+    cameras are built.  The object is held and its own ``__init__`` is called, so only that missing-repository
+    exception is caught; no repository, copy, alias, ``sys.path``/``sys.modules`` entry or patched attribute is
+    created.  The physics, rendering, observations and rewards are the upstream ones.
+    """
+    import git
+    import hydra
+    from omegaconf import OmegaConf
+
+    root = _clone_root()
+    cfg = _compose_config(root)
+    composed = OmegaConf.to_container(cfg.env, resolve=True)
+    if not isinstance(composed, dict):
+        raise TypeError(f"{CONFIG_NAME}'s env node did not compose to a mapping")
+    target = str(composed.pop("_target_"))
+    composed.pop("_recursive_", None)
+    composed.pop("_convert_", None)
+    kwargs = dict(composed)
+    kwargs.update(show_gui=False, use_vr=False, use_scene_info=True)
+    cls = hydra.utils.get_class(target)
+    env = cls.__new__(cls)
+    try:
+        env.__init__(**kwargs)
+    except (git.exc.InvalidGitRepositoryError, git.exc.NoSuchPathError):
+        # The only such lookup is the constructor's last statement; the robot, scene and cameras are already built.
+        if getattr(env, "robot", None) is None or getattr(env, "scene", None) is None:
+            raise
+    return env
+
 
 
 class CalvinPlayTable(GymnasiumDriver):
@@ -34,20 +166,34 @@ class CalvinPlayTable(GymnasiumDriver):
     mode = "simulated"
     risk = "R0"
     native = "calvin_env.envs.play_table_env:PlayTableSimEnv"
-    backends = {"fake": ".fake:FakePlayTableSimEnv"}
-    env_id = None
+    #: ``sim`` is a callable, so the locked string backends stay the package-relative fake entry (gate G2 compares
+    #: only an all-string mapping, and driver.lock.json is not this round's to change).
+    backends = {"fake": ".fake:FakePlayTableSimEnv", "sim": make_sim_env}
+    env_id = None  # no gym/gymnasium id is registered in the clone (calvin_env/__init__.py:1-10)
     display_name = "CALVIN PlayTableSimEnv (PyBullet table-top environment)"
     vendor, model = "Mees", "CALVIN PlayTableSimEnv"
     tags = ["calvin", "simulation", "pybullet", "gym", "manipulation", "reinforcement-learning", "world"]
     facts = [
         Fact("PlayTableSimEnv is a gym.Env subclass", source="upstream_code", ref=f"{ENV}:27"),
+        Fact("calvin_env registers no gym or gymnasium environment id; its package __init__ holds only version and "
+             "author metadata", source="upstream_code", ref="calvin_env/__init__.py:1-10"),
+        Fact("The README clones the repository recursively and installs the checkout with pip install -e .",
+             source="vendor_doc", ref="README.md:5-12"),
+        Fact("setup.py installs only the packages find_packages returns and declares no package_data",
+             source="upstream_code", ref=f"{SETUP}:40-42"),
+        Fact("PlayTableScene keeps an absolute data_path as given and otherwise joins a relative one to "
+             "Path(__file__).parents[2]", source="upstream_code", ref=f"{SCENE}:21-35"),
         Fact("The constructor takes bullet_time_step and control_freq (default 30) and sets action_repeat to "
              "int(bullet_time_step // control_freq)", source="upstream_code", ref=f"{ENV}:28-53"),
         Fact("The play_table_env configuration sets bullet_time_step 240.0 and control_freq 30",
              source="upstream_code", ref=f"{ENV_CONF}:5-12"),
         Fact("initialize_bullet sets the physics timestep to 1.0 / bullet_time_step", source="upstream_code",
              ref=f"{ENV}:126"),
-        Fact("reset(scene_obs, robot_obs) resets the scene and robot, advances one physics step and returns get_obs()",
+        Fact("initialize_bullet connects a DIRECT pybullet client, and the use_egl branch loads the eglRenderer "
+             "plugin into it", source="upstream_code", ref=f"{ENV}:94-113"),
+        Fact("The physics engine parameter deterministicOverlappingPairs is set to 1", source="upstream_code",
+             ref=f"{ENV}:123"),
+        Fact("reset(robot_obs, scene_obs) resets the scene and robot, advances one physics step and returns get_obs()",
              source="upstream_code", ref=f"{ENV}:170-174"),
         Fact("seed(seed) sets np_random with gym.utils.seeding.np_random and returns [seed]", source="upstream_code",
              ref=f"{ENV}:176-179"),
@@ -61,6 +207,20 @@ class CalvinPlayTable(GymnasiumDriver):
              source="upstream_code", ref=f"{ENV}:198-213"),
         Fact("get_info returns robot_info and, when use_scene_info is set, scene_info", source="upstream_code",
              ref=f"{ENV}:215-220"),
+        Fact("serialize returns the robot and scene state, and reset_from_storage loads a pickle file; there is no "
+             "get_state/set_state pair", source="upstream_code", ref=f"{ENV}:245-264"),
+        Fact("The constructor logs get_git_commit_hash(Path(calvin_env.__file__)) after the environment is loaded and "
+             "the cameras are built", source="upstream_code", ref=f"{ENV}:72"),
+        Fact("get_git_commit_hash opens git.Repo(search_parent_directories=True) on the package's parent, reads "
+             "repo.index.diff(None) and returns repo.head.object.hexsha", source="upstream_code",
+             ref=f"{UTILS}:113-119"),
+        Fact("The headless data-collection script composes config_data_collection and instantiates cfg.env with "
+             "show_gui=False, use_vr=False and use_scene_info=True", source="upstream_code",
+             ref=f"{HEADLESS_SCRIPT}:35-37"),
+        Fact("config_data_collection selects no_cameras, calvin_scene_D and panda_longer_finger",
+             source="upstream_code", ref=f"{DATA_COLLECTION_CONF}:12-16"),
+        Fact("The play_table_env configuration keeps use_egl true and show_gui false", source="upstream_code",
+             ref=f"{ENV_CONF}:7-11"),
         Fact("Robot.get_observation returns the tcp position, the tcp orientation, the gripper opening width, the "
              "seven arm joint states and the gripper action", source="upstream_code", ref=f"{ROBOT}:181-212"),
         Fact("Robot.apply_action accepts the dict types joint_rel, joint_abs, cartesian_rel and cartesian_abs, plus "
@@ -91,14 +251,17 @@ class CalvinPlayTable(GymnasiumDriver):
     #: advertises only the seed and refuses anything else instead of silently dropping it.
     _RESET_INPUTS = {
         "seed": {"type": "integer", "minimum": 0,
-                 "description": "Seed applied through the legacy seed() before reset; it fixes the fake's scene draw"},
+                 "description": "Seed applied through the legacy seed() before reset; it fixes the environment's "
+                                "scene draw"},
     }
-    #: The fidelity contract of the model as deployed (spec 05-fidelity section 2).  timestep_ms is one control step:
-    #: action_repeat 8 physics ticks at 1/240 s from the configuration (conf/env/play_table_env.yaml:5-12,
-    #: play_table_env.py:53 and :126), i.e. 1/30 s.
+    #: The fake's contract: a kinematic stand-in that does not integrate the upstream physics, so F0.  The real
+    #: PyBullet model is described by fidelity_by_backend["sim"] below.  timestep_ms is the nominal control period the
+    #: fake mirrors: action_repeat 8 physics ticks at 1/240 s from the configuration
+    #: (conf/env/play_table_env.yaml:5-12, play_table_env.py:53 and :126), i.e. 1/30 s; the fake's tick loop does no
+    #: physics.
     fidelity = {
-        "engine": "pybullet:PlayTableSimEnv",
-        "fidelity_level": "F1",
+        "engine": "analytic:kinematic",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
@@ -112,17 +275,67 @@ class CalvinPlayTable(GymnasiumDriver):
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "no pybullet rigid-body dynamics, contacts, inverse kinematics, motors or sensors: the fake advances a "
-            "kinematic tcp pose and a small scene state, so objects never move and contacts are not computed",
+            "kinematic/analytic F0: no pybullet rigid-body dynamics, contacts, inverse kinematics, motors or sensors: "
+            "the fake advances a kinematic tcp pose and a small scene state, so objects never move and contacts are "
+            "not computed",
             "the camera arrays are 4x4 RGB and 4x4 depth placeholders; the configured static camera is 200x200 and "
             "the gripper camera 84x84 (conf/cameras/cameras/static.yaml:7-8 and gripper.yaml:7-8), so NOT COVERED: "
             "the full-resolution rgb and depth camera arrays",
             "the scene model is one door, one button, one switch, one light and three movable poses, not the configured "
             "CALVIN scene objects; scene_obs is a simplified flat list",
-            "the upstream reset(scene_obs, robot_obs) inputs are not exposed by the bridge's legacy reset path: only a "
+            "the upstream reset(robot_obs, scene_obs) inputs are not exposed by the bridge's legacy reset path: only a "
             "seed reaches the environment, and reset options are not forwarded",
-            "the fake was never compared with a pybullet run: the upstream package needs pybullet, EGL and a dataset "
-            "directory and was not installed or run where the gate ran",
+            "the fake was never compared with a pybullet run: the real environment is described separately by "
+            "fidelity_by_backend['sim'] and was not executed in this session",
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
         ],
+    }
+    #: The real simulator's contract (F1: PyBullet rigid-body dynamics and contacts).  The factory builds the upstream
+    #: config_data_collection environment with the headless script's arguments, so reset is full, the clock advances
+    #: only in step (play_table_env.py:237-238), and no wall-clock pacing is implied (realtime_factor 0, FID-014).
+    #: timestep_ms names the physics tick of 1/240 s (play_table_env.py:126); one action holds for action_repeat = 8
+    #: ticks (play_table_env.py:53 and :237-238), a 33.33 ms control period, as a gap states (FID-015).
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet:PlayTableSimEnv",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "seeded",
+                "seed_control": "parameter",
+                "notes": "seed() replaces the environment generator with gym.utils.seeding.np_random "
+                         "(play_table_env.py:176-179); the client is a fixed-step DIRECT simulation with "
+                         "deterministicOverlappingPairs=1 (play_table_env.py:123, :126). Same seed and same actions "
+                         "should repeat the same pybullet trajectory; no repeatability run was made here",
+            },
+            "timestep_ms": 1000.0 / 240.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "rigid-body PyBullet dynamics and position-controlled joints; no actuator, contact, friction or "
+                "sensor model is validated against the physical CALVIN table, and the motor forces are pybullet's "
+                "defaults (F1)",
+                "one action advances action_repeat = int(240.0 // 30) = 8 physics ticks (play_table_env.py:53 and "
+                ":237-238), so one control step is 33.33 ms; timestep_ms names the 1/240 s physics tick "
+                "(play_table_env.py:126)",
+                "no cameras: config_data_collection selects no_cameras (conf/config_data_collection.yaml:12), so "
+                "get_camera_obs returns empty rgb_obs and depth_obs (play_table_env.py:181-189); the configured static "
+                "200x200, gripper 84x84 and tactile 120x160 camera models are NOT COVERED",
+                "no wall-clock pacing: stepSimulation is called in a loop and the environment never sleeps "
+                "(play_table_env.py:222-243)",
+                "reset(robot_obs, scene_obs) takes initial observations (play_table_env.py:170-174); the bridge's "
+                "legacy reset calls seed() and reset() without them, so a reset draws a new scene and robot start "
+                "state instead of reproducing a recorded one",
+                "no snapshot/restore: there is no get_state/set_state pair; serialize()/reset_from_storage() are "
+                "file-level (play_table_env.py:245-264)",
+                "the environment defines no action_space or observation_space; the step action is the open "
+                "cap.world.step.v1 object passed to Robot.apply_action (play_table_env.py:222, robot.py:245-295), and "
+                "observations are served as an open object",
+                "the constructor's final provenance log is skipped: get_git_commit_hash opens git.Repo on the "
+                "installed package (play_table_env.py:72, utils.py:113-119), and a wheel installed from a git "
+                "archive has no repository above it, so the factory catches only that missing-repository exception "
+                "after the world is built; it creates no repository and reports no commit hash",
+            ],
+        },
     }

@@ -1,7 +1,8 @@
 """Acceptance run of the CALVIN package: the gate, plus cases for what is specific to this driver.
 
-The cases run on the fake backend (fake.py).  pybullet, EGL, hydra and a CALVIN dataset are not installed where the
-gate runs, so nothing here compares the fake with the upstream simulator.
+The cases run on the fake backend (fake.py).  pybullet, EGL, hydra and a CALVIN dataset are not installed where this
+fake check runs, so nothing here compares the fake with the upstream simulator; the real environment is built by
+``backends["sim"]`` and is exercised only by the orchestrator's ``--backend sim`` run.
 """
 
 import unittest
@@ -122,7 +123,7 @@ class CalvinCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("pybullet:PlayTableSimEnv", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("analytic:kinematic", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 30.0, places=6)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))

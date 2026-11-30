@@ -1,4 +1,4 @@
-"""Acceptance run of the LIBERO coffee-table package: the gate plus cases for its world contract.
+"""Acceptance run of the LIBERO living-room tabletop package: the gate plus cases for its world contract.
 
 Add cases, never remove ``check_driver``.  The cases run on the fake backend (fake.py); MuJoCo, robosuite and the
 upstream package are not installed or imported here.
@@ -91,7 +91,7 @@ class LiberoCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("libero:coffee_table_manipulation", "F0"))
+                         ("libero:living_room_tabletop_manipulation", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))

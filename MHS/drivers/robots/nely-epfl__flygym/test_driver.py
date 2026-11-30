@@ -1,7 +1,9 @@
 """Acceptance run of the FlyGym fruitfly package: the gate, plus cases for what is specific to this driver.
 
 Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): MuJoCo itself is not
-installed where the gate runs, so nothing here compares the stand-in with the real engine.
+installed where the gate runs, so nothing here compares the stand-in with the real engine.  The fake's contract is
+F0 (a stand-in module, no physics); the real MuJoCo model's F1 contract is the driver's ``fidelity_by_backend["sim"]``
+and is exercised only by the orchestrator's ``--backend sim`` run.
 """
 
 import unittest
@@ -85,12 +87,14 @@ class FruitflyCases(unittest.TestCase):
         self.assertEqual(output["observation"]["time"], 0.0)
         self.assertEqual(output["seed"], 0)
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:fruitfly", "F1"))
+        # The fake is the stand-in mujoco module, not MuJoCo: F0, no physics (the sim override is F1).
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:stand-in mujoco module (no physics)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "exact")
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", True))

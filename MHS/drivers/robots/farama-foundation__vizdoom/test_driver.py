@@ -1,8 +1,8 @@
 """Acceptance run of the ViZDoom package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the ``check_driver`` call.  The cases run on the fake backend (fake.py): the upstream
-ViZDoom extension and gymnasium are not installed where the gate runs, so nothing here compares the fake with the
-real game.
+Add cases, never remove the ``check_driver`` call.  The cases run on the fake backend (fake.py), so nothing here
+compares the fake with the real game; the real environment is exercised only by the orchestrator's
+``--backend sim`` run.
 """
 
 import unittest

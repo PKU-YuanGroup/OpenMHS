@@ -9,6 +9,11 @@ Every fact cites its source at commit `6dd5b70bad14426483e2d3ee29b3d8708d34e1ba`
 | The REALRobot environment is a standard gym environment with a 7DoF Kuka arm, a 2DoF gripper and a table with 3 objects | vendor_doc | README.md:104-105 |
 | The action is a vector of 9 joint positions in radians; the two gripper joints range from 0 to +pi/2 and are coupled so the second is at most twice the first | vendor_doc | environment.md:8-10 |
 | The environment registers 18 REALRobot2020 ids and creates them through real_robots.envs:REALRobotEnv with additional_obs, objects and action_type keyword arguments | upstream_code | real_robots/__init__.py:16-28 |
+| The module the bridge imports for env_id is real_robots itself: its import runs the gym.envs.registration.register loop before gym.make is called | upstream_code | real_robots/__init__.py:11-28 |
+| Importing real_robots also copies real_robots/data/kuka_gripper_description into pybullet_data when that directory is absent, writing into the installed pybullet_data package | upstream_code | real_robots/__init__.py:48-67 |
+| The environment imports pybullet_envs.scene_abstract and pybullet_envs.env_bases, and robot.py imports the top-level robot_bases module and pybullet_data | upstream_code | real_robots/envs/robot.py:1-3 |
+| EyeCamera.renderTarget calls pybullet.getCameraImage with renderer=pybullet.COV_ENABLE_TINY_RENDERER and reshapes the 240x320 RGBA image and depth map | upstream_code | real_robots/envs/env.py:553-567 |
+| Importing real_robots reaches videomaker.py, which imports cv2 and interval at module scope; OpenCV is not declared in setup.py | upstream_code | real_robots/videomaker.py:4-6 |
 | REALRobotEnv defaults to render=False, objects=3, action_type='joints' and additional_obs=True | upstream_code | real_robots/envs/env.py:36-37 |
 | With action_type='joints' the action space is a Dict with 'joint_command' (the 9-joint Box) and 'render' (MultiBinary(1)) | upstream_code | real_robots/envs/env.py:57-61 |
 | Kuka builds a 9-element Box action space from min_joints and max_joints; the two gripper joints are limited to 0 and pi/2 | upstream_code | real_robots/envs/robot.py:58-71 |
@@ -36,14 +41,22 @@ bridge from the environment's own action space: `action.joint_command` is the 9-
 
 ## Fidelity contract
 
-`driver.py` `fidelity = {...}`: engine `pybullet:REALRobot2020`, level F0 (the fake is kinematic: it has no
-rigid-body dynamics or contacts), determinism `seeded` with `seed_control` `parameter`, timestep 5 ms
-(`env.py:202-204` states 0.005 s), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore.
-The gaps say that the fake is not the PyBullet simulation, that the arrays are a 24x32 stand-in for the device's
-240x320x3 / 240x320 arrays (`robot.py:30-31,86-95`), that only the fake honours a reset seed (the upstream
-`reset()` at `env.py:206` takes none), that `goal_mask`/`goal_positions` are zero arrays where the upstream extended
-observation has None until a goal is set (`env.py:97-98,307-309`), that the simulation is not wall-clock paced, that
-snapshots are absent, and that nothing was validated against a device.
+`driver.py` `fidelity = {...}` describes the **fake**: engine `pybullet:REALRobot2020`, level F0 (the fake is
+kinematic: it has no rigid-body dynamics or contacts), determinism `seeded` with `seed_control` `parameter`,
+timestep 5 ms (`env.py:202-204` states 0.005 s), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
+and restore. The gaps say that the fake is not the PyBullet simulation, that the arrays are a 24x32 stand-in for
+the device's 240x320x3 / 240x320 arrays (`robot.py:30-31,86-95`), that only the fake honours a reset seed (the
+upstream `reset()` at `env.py:206` takes none), that `goal_mask`/`goal_positions` are zero arrays where the
+upstream extended observation has None until a goal is set (`env.py:97-98,307-309`), that the simulation is not
+wall-clock paced, that snapshots are absent, and that nothing was validated against a device.
+
+`fidelity_by_backend["sim"]` describes the **real registered environment** that `gym.make` builds: engine
+`pybullet:REALRobot2020`, level F1 (rigid-body dynamics and contacts), determinism `none` (the upstream reset has
+no seed at `env.py:206` and the bridge seed only reaches inherited bookkeeping), timestep 5 ms and frame_skip 1
+(`env.py:202-204`), `realtime_factor` 0, clock `lockstep`, reset `full` (the reset calls `resetSimulation` and
+reloads the URDFs, `env.py:206-219`, `robot.py:120-123,165-179`), no snapshot/restore, and gaps for unvalidated
+contacts/actuators, the synthetic camera (`env.py:553-567`), the None goal mask and positions, and the absence of
+any comparison with a device or the fake.
 
 ## Safety
 
@@ -53,9 +66,10 @@ and no hardware was attached.
 
 ## Mock path
 
-The card's preferred mock is `upstream-sim`, but gym and pybullet are not installed where the gate runs and package
-code never imports or installs the clone, so `backends = {"fake": ".fake:FakeREALRobotEnv"}` is used. The fake
-implements only `reset` and `step`, the two public methods of `REALRobotEnv` (gate G7), plus private helpers. The
-upstream `gym.make(env_id)` path of `GymnasiumDriver` was not run.
+The card's preferred mock is `upstream-sim`; the fake path stays `backends = {"fake": ".fake:FakeREALRobotEnv"}`.
+The fake implements only `reset` and `step`, the two public methods of `REALRobotEnv` (gate G7), plus private
+helpers. The sim backend is the `GymnasiumDriver` path: `env_module = "real_robots"` imports the registration
+(`__init__.py:11-28`) and the bridge then calls `gym.make('REALRobot2020-R1J3-v0')` with the registration kwargs;
+the work/ pins install gym 0.23.1, PyBullet 3.2.7 and OpenCV. This package does not claim that path was run here.
 
 Tags: kuka, iiwa, manipulation, pybullet, reinforcement-learning, simulation, gym

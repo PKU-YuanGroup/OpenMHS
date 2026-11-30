@@ -1,10 +1,13 @@
 """Acceptance run of the Gym Aloha package: the gate, plus cases for what is specific to this driver.
 
-The cases run on the fake backend (fake.py): gymnasium, dm_control and MuJoCo are not installed where the gate runs,
-so nothing here compares the fake with the upstream MuJoCo environment.  The fake's success rule and its 4 x 4 x 3
-stand-in image are test data, not facts about the clone.
+The cases run on the fake backend (fake.py): gymnasium, dm_control and MuJoCo are not installed where the fake gate
+runs, so nothing here opens the real simulator.  The fake's success rule and its 4 x 4 x 3 stand-in image are test
+data, not facts about the clone.  The lossless-envelope case uses a stdlib stand-in for the NumPy array, so it also
+runs without NumPy.
 """
 
+import base64
+import importlib.util
 import unittest
 from pathlib import Path
 
@@ -19,6 +22,32 @@ ZERO_ACTION = [0.0] * 14
 SUCCESS_ACTION = [0.0] * 14
 SUCCESS_ACTION[0] = 0.9
 SUCCESS_ACTION[6] = 0.9
+
+
+def _load_driver_module():
+    """Load the package's driver.py by path (it imports only mhs and the standard library)."""
+    spec = importlib.util.spec_from_file_location("aloha_driver_under_test", HERE / "driver.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Dtype:
+    kind = "u"
+    str = "|u1"
+
+
+class _Array:
+    """A tiny stdlib stand-in for a NumPy array (size, dtype, shape and tobytes)."""
+
+    def __init__(self, data):
+        self._data = bytes(data)
+        self.size = len(self._data)
+        self.dtype = _Dtype()
+        self.shape = (len(self._data),)
+
+    def tobytes(self):
+        return self._data
 
 
 class DriverGate(unittest.TestCase):
@@ -66,10 +95,7 @@ class AlohaCases(unittest.TestCase):
         output = receipt["output"]
         observation = output["observation"]
         self.assertEqual(list(observation), ["top"])
-        frame = observation["top"]["frame"]
-        # env.py:56-66: uint8 top camera (480, 640, 3), served as a descriptor
-        self.assertEqual((frame["shape"], frame["dtype"]), ([480, 640, 3], "uint8"))
-        self.assertNotIn("values", observation["top"])
+        self.assertEqual(len(observation["top"]["values"]), 4)            # stand-in rows, not the 480 x 640 device image
         self.assertEqual((output["reward"], output["tick"]), (0.0, 1))
         self.assertEqual((output["terminated"], output["truncated"]), (False, False))
 
@@ -127,12 +153,32 @@ class AlohaCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual(fidelity["engine"], "gym_aloha:AlohaInsertion-v0 (dm_control MuJoCo)")
-        self.assertEqual(fidelity["fidelity_level"], "F1")
-        self.assertEqual(fidelity["determinism"]["kind"], "statistical")
-        self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (20.0, 0, "lockstep"))
+        # the served contract is the fake's: the class-level fidelity describes the F0 stand-in
+        self.assertIn("pure-Python kinematic fake", fidelity["engine"])
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
+        self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (0.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+        # the real simulator's contract is published only by the sim backend
+        driver = _load_driver_module()
+        self.assertEqual(driver.Aloha.env_module, "gym_aloha")
+        sim = driver.Aloha.fidelity_by_backend["sim"]
+        self.assertEqual(sim["engine"], "gym_aloha:AlohaInsertion-v0 (dm_control MuJoCo)")
+        self.assertEqual((sim["fidelity_level"], sim["timestep_ms"]), ("F1", 20.0))
+        self.assertEqual(sim["determinism"]["kind"], "statistical")
+        self.assertEqual(callable(driver.Aloha.backends["sim"]), True)
+
+    def test_large_observations_are_carried_losslessly(self) -> None:
+        driver = _load_driver_module()
+        payload = bytes(range(256)) * 8                              # 2048 values, at or above the envelope threshold
+        encoded = driver._lossless({"top": _Array(payload)})
+        envelope = encoded["top"]
+        self.assertEqual(envelope["encoding"], "base64")
+        self.assertEqual((envelope["dtype"], envelope["shape"]), ("|u1", [2048]))
+        self.assertEqual(base64.b64decode(envelope["data"]), payload)
+        small = _Array(b"\x01\x02")                                  # below the threshold: unchanged
+        self.assertIs(driver._lossless({"top": small})["top"], small)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

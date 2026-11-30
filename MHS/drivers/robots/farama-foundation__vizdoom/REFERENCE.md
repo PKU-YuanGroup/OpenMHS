@@ -100,6 +100,8 @@ Outputs:
 
 - VizdoomScenarioEnv is defined as a subclass of VizdoomEnv (upstream_code: gymnasium_wrapper/gymnasium_env_defns.py:32)
 - VizdoomBasic-v1 is registered with scenario_config_file basic.cfg and max_buttons_pressed 1 (upstream_code: gymnasium_wrapper/__init__.py:30-33)
+- The registration runs at module import, so gymnasium.make finds VizdoomBasic-v1 only after vizdoom.gymnasium_wrapper is imported (upstream_code: gymnasium_wrapper/__init__.py:30-34)
+- The wrapper hides the Doom window by default with set_window_visible(False) unless window_visible is passed (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:150-153)
 - The basic scenario declares three binary buttons: MOVE_LEFT, MOVE_RIGHT and ATTACK (upstream_code: scenarios/basic.cfg:30-35)
 - With max_buttons_pressed above zero the binary action space is Discrete(len(button_map)), where button_map holds the button combinations whose pressed count is at most max_buttons_pressed (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:448-454)
 - The wrapper forces the screen format to RGB24 when the config selects neither RGB24 nor GRAY8, and records the channel count: 3 unless the format is GRAY8 (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:173-193)
@@ -114,6 +116,9 @@ Outputs:
 - The basic scenario finishes an episode after an episode_timeout of 300 tics (upstream_code: scenarios/basic.cfg:26-27)
 - The basic scenario starts an episode after episode_start_time 14 tics (upstream_code: scenarios/basic.cfg:23-24)
 - A reset seeds DoomGame with an unsigned 32-bit integer drawn from Gymnasium's generator (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:280-284)
+- The upstream seed test resets two environments with seed 1993 and compares their observations and rewards over ten sampled actions (upstream_code: tests/test_gymnasium_wrapper.py:405-418)
+- The Doom loop is not asynchronous (runDoomAsync defaults to false), so time advances only when a command steps the game (upstream_code: src/lib/ViZDoomController.cpp:138)
+- The binding exposes Doom state only as file-level save/load, not as a JSON snapshot pair (upstream_code: src/lib_python/ViZDoomPythonModule.cpp:661-662)
 - The default ViZDoom tic rate is 35 tics per second and the default frame time is 1/35 s (upstream_code: include/ViZDoomConsts.h:34-37)
 - The default frame_skip is 1, so one step advances one frame (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:67)
 

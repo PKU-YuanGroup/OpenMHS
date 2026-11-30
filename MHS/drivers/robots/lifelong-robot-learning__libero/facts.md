@@ -8,6 +8,12 @@ The package is a direct `Driver` over `libero.libero.envs.env_wrapper:OffScreenR
 because that upstream object is a BDDL-driven robosuite environment, not a bare MJCF model. This is a DEVIATION from
 the card's `MujocoDriver` helper; the card's `decision` is already `direct-driver`.
 
+The package publishes two backends: `fake` (the pure Python stand-in in `fake.py`) and `sim` (the clone's own
+`OffScreenRenderEnv`). The sim factory is `driver._make_sim_env`; it builds the real class on the kitchen BDDL task,
+and the gate mounts the pinned tree at `/src` for the upstream's own editable install (`README.md:59-61`), because
+`setup.py:16` calls `find_packages()` and that walk finds no package for this tree (the package initializer is
+`libero/libero/__init__.py:1` under a top-level directory with no `__init__.py`).
+
 | fact | source | ref |
 |---|---|---|
 | ControlEnv reads the BDDL problem information and builds the robosuite task class TASK_MAPPING[problem_name] from the BDDL file | upstream_code | libero/libero/envs/env_wrapper.py:49-56 |
@@ -33,6 +39,18 @@ the card's `MujocoDriver` helper; the card's `decision` is already `direct-drive
 | The Libero_Kitchen_Tabletop_Manipulation problem class is registered with register_problem and extends BDDLBaseDomain | upstream_code | libero/libero/envs/problems/libero_kitchen_tabletop_manipulation.py:11-12 |
 | The kitchen BDDL file defines the problem LIBERO_Kitchen_Tabletop_Manipulation and its language instruction | upstream_code | libero/libero/bddl_files/libero_10/KITCHEN_SCENE3_turn_on_the_stove_and_put_the_moka_pot_on_it.bddl:1-3 |
 | The clone pins robosuite 1.4.0 and bddl 1.0.1 as its simulation and BDDL dependencies | upstream_code | requirements.txt:10-11 |
+| setup.py installs only the find_packages() packages and declares install_requires=[] | upstream_code | setup.py:16-17 |
+| The README installs the checkout with pip install -e . | vendor_doc | README.md:59-61 |
+| Importing libero.libero reads LIBERO_CONFIG_PATH or ~/.libero | upstream_code | libero/libero/__init__.py:5-8 |
+| Importing libero.libero prompts for and writes a config file when config.yaml is missing | upstream_code | libero/libero/__init__.py:62-94 |
+| The clone ships its own config.yaml under libero/configs | upstream_code | libero/configs/config.yaml:1 |
+| ControlEnv defaults hard_reset to True | upstream_code | libero/libero/envs/env_wrapper.py:30 |
+| ControlEnv forwards hard_reset to the robosuite task constructor | upstream_code | libero/libero/envs/env_wrapper.py:72 |
+| BDDLBaseDomain defaults hard_reset to True | upstream_code | libero/libero/envs/bddl_base_domain.py:66 |
+| BDDLBaseDomain forwards hard_reset to SingleArmEnv | upstream_code | libero/libero/envs/bddl_base_domain.py:152 |
+| BDDLBaseDomain._reset_internal samples the object placements and calls mujoco.mj_step1 | upstream_code | libero/libero/envs/bddl_base_domain.py:731-777 |
+| DIR_PATH is the directory of the imported module | upstream_code | libero/libero/envs/bddl_base_domain.py:24 |
+| BDDLBaseDomain resolves its custom asset directory as DIR_PATH/../assets | upstream_code | libero/libero/envs/bddl_base_domain.py:122 |
 
 ## Limits
 
@@ -47,12 +65,22 @@ actions auditable. No limit came from the exemplar.
 
 ## Fidelity contract
 
-`driver.py` publishes engine `mujoco:libero`, level `F1` (rigid-body dynamics with contacts), determinism `seeded`
-with `seed_control` `parameter`, `timestep_ms` 50.0 (the clone's default `control_freq` 20, `env_wrapper.py:27`),
-`realtime_factor` 0, clock `lockstep`, reset `full`, `snapshot_restore` false, and eight `gaps`. The gaps disclose that
-the fake is not MuJoCo/robosuite, that the task reward and success predicate are not modelled, that the camera images
-(128 x 128 x 3 per camera) are **NOT COVERED** and only the low-dimensional observation members are returned, that the
-fake's nine-number state is not the MuJoCo qpos layout, and that snapshot/restore and rendering are not bound.
+The class-level `fidelity` describes the **fake**: engine `custom:libero offscreen pure-Python fake (no physics)`,
+level `F0` (a placeholder that does not integrate the upstream physics), determinism `seeded` with `seed_control`
+`parameter`, `timestep_ms` 50.0 (one driver tick is one control step, the clone's default `control_freq` 20 at
+`env_wrapper.py:27`), `realtime_factor` 0, clock `lockstep`, reset `full`, `snapshot_restore` false, and eight
+`gaps`. The gaps disclose that the fake is not MuJoCo/robosuite, that the task reward and success predicate are not
+modelled, that the camera images (128 x 128 x 3 per camera) are **NOT COVERED** and only the low-dimensional
+observation members are returned, that the fake's nine-number state is not the MuJoCo qpos layout, and that
+snapshot/restore and rendering are not bound.
+
+`fidelity_by_backend["sim"]` is the real environment's F1 contract: MuJoCo through robosuite's `SingleArmEnv`
+(`bddl_base_domain.py:37`), seeded through `np.random.seed` (`bddl_base_domain.py:162-163`) and the placement
+samplers (`bddl_base_domain.py:731-777`), one tick of 50 ms (`env_wrapper.py:27`), full reset, no snapshot/restore.
+Its gaps disclose the camera and object observables this driver does not publish, the `hard_reset=False` reset
+lifecycle (`env_wrapper.py:30,72`; `bddl_base_domain.py:66,152`), Mesa OSMesa software rendering, and that no
+recorded upstream trajectory was compared. `driver.fidelity_for(backend)` selects the contract of the backend
+actually opened; the gate's `sim` manifest therefore does not publish the fake's F0 contract.
 
 ## Safety
 
@@ -67,6 +95,10 @@ Served: `cap.world.reset.v1` (optional seed; calls `env.seed(seed)` and `env.res
 control step per tick, seven action values, output observation, reward, terminal flags, tick and state hash) and the
 world resource (`observation`, `reward`, `terminated`, `truncated`, `tick`, `episode`, `seed`). NOT COVERED: the camera
 arrays, the full MuJoCo state, rendering, snapshot/restore, the BDDL task predicate and the task success reward. The
-upstream simulator itself was not opened; the only exercised backend is `fake`.
+`sim` backend is `driver._make_sim_env`: on the gate it adds the pinned tree mounted at `/src` (`editable.txt`) to
+the import path, the operation the upstream's own `pip install -e .` (`README.md:59-61`) performs, and constructs the
+clone's `OffScreenRenderEnv` (`env_wrapper.py:152-161`) on the kitchen BDDL task with the constructor's `hard_reset`
+option (`env_wrapper.py:30`, forwarded at `:72` and `bddl_base_domain.py:152`). The upstream simulator was not
+installed, imported or run where this file was written; the orchestrator's container run is the sim evidence.
 
 Tags: libero, robosuite, mujoco, simulation, manipulation, reinforcement-learning
