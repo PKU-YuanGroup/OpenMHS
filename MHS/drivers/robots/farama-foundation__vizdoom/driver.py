@@ -14,17 +14,24 @@ and the spaces, while the registered entry point ``VizdoomScenarioEnv`` only res
 inherits that class.
 
 The ``fake`` backend is the package's own analytic stand-in (fake.py).  A backend name that ``backends`` does not
-list (``sim``) is served by ``gymnasium.make(env_id)`` (``GymnasiumDriver.open_native``); ``env_module`` names the
-module whose import performs the registration, because the id exists only after ``vizdoom.gymnasium_wrapper`` is
-imported.  The installed extension hides the Doom window by default, so the sim backend needs no X display.  This
-session did not run the sim path; the build dependency of the real extension is declared in
-``work/sim-fix/robots__farama-foundation__vizdoom/apt.txt``.
+list (``sim``) is not built by ``GymnasiumDriver.open_native``, which returns ``None``
+(``MHS/sdk/src/mhs/driver/families.py:2153-2157``).  ``GymnasiumBridge`` imports ``env_module`` and calls
+``gym.make`` (``MHS/sdk/src/mhs/bridge/gymnasium.py:2135-2152``).  That call serves upstream ``VizdoomScenarioEnv``
+directly, with ``basic.cfg`` and ``max_buttons_pressed=1`` from the registration and the constructor defaults
+``frame_skip=1`` and ``render_mode=None`` (``gymnasium_wrapper/__init__.py:26-34``,
+``gymnasium_wrapper/gymnasium_env_defns.py:32-62``).  The subclass defines ``__init__`` only and does not override
+``reset``, ``step``, or observation collection.  The Gymnasium wrapper calls ``set_window_visible(False)`` unless
+``window_visible`` is passed (``gymnasium_wrapper/base_gymnasium_env.py:150-153``); the binding then sets the
+hidden-window and no-X flags (``src/lib/ViZDoomGame.cpp:802-805``).  The controller initializes window hiding off
+(``src/lib/ViZDoomController.cpp:132-133``).  The recorded build and the simulator gate are ``sim.lock.json`` lines
+8-33 and 44-60 (checked on 2026-11-30).  The saved public-launcher report of 2026-11-30 is the seven-stage run of
+that simulator.
 
 The class-level ``fidelity`` attribute describes the fake (F0).  ``fidelity_by_backend["sim"]`` is the contract of
 the real ViZDoom environment (F1), so the sim endpoint does not publish the fake's contract (spec 05-fidelity
 FID-002).  Every fact cites a line of the clone at the pinned commit
-26a9958970a3b1069325cf9e00c4119a69664128.  This package is model-authored and unreviewed: the sim backend is
-configured here but the orchestrator's ``--backend sim`` run is the only evidence for it.
+26a9958970a3b1069325cf9e00c4119a69664128.  ``sim.lock.json`` is the record of the gate on the real simulator, and
+the 2026-11-30 launcher report is the served-device evidence.  ``reviewed_by`` stays null.
 """
 
 from mhs.driver import Fact, GymnasiumDriver
@@ -87,13 +94,15 @@ class VizdoomBasic(GymnasiumDriver):
              ref=f"{SCENARIO}:23-24"),
         Fact("A reset seeds DoomGame with an unsigned 32-bit integer drawn from Gymnasium's generator",
              source="upstream_code", ref=f"{BASE}:280-284"),
-        Fact("The upstream seed test resets two environments with seed 1993 and compares their observations and "
-             "rewards over ten sampled actions", source="upstream_code",
-             ref="tests/test_gymnasium_wrapper.py:405-418"),
-        Fact("The Doom loop is not asynchronous (runDoomAsync defaults to false), so time advances only when a "
-             "command steps the game", source="upstream_code", ref="src/lib/ViZDoomController.cpp:138"),
-        Fact("The binding exposes Doom state only as file-level save/load, not as a JSON snapshot pair",
-             source="upstream_code", ref="src/lib_python/ViZDoomPythonModule.cpp:661-662"),
+        Fact("The upstream seed test passes seed 1993 to a helper that compares up to ten identically sampled "
+             "actions and can exit early", source="upstream_code",
+             ref="tests/test_gymnasium_wrapper.py:331-418"),
+        Fact("The basic scenario selects PLAYER mode (scenarios/basic.cfg:40), init leaves that mode synchronous "
+             "(src/lib/ViZDoomGame.cpp:88-89), and the engine blocks in the tic-message loop until a tic request "
+             "arrives", source="upstream_code", ref="src/vizdoom/src/viz_message_queue.cpp:93-129"),
+        Fact("The native binding provides file save/load and read-only state getters. This endpoint has no "
+             "configured protocol snapshot/restore", source="upstream_code",
+             ref="src/lib_python/ViZDoomPythonModule.cpp:661-665"),
         Fact("The default ViZDoom tic rate is 35 tics per second and the default frame time is 1/35 s",
              source="upstream_code", ref=f"{CONSTS}:34-37"),
         Fact("The default frame_skip is 1, so one step advances one frame", source="upstream_code",
@@ -135,42 +144,71 @@ class VizdoomBasic(GymnasiumDriver):
         ],
     }
     #: The real simulator's contract, selected only when the bridge opens ``VizdoomBasic-v1`` itself.  The class
-    #: ``fidelity`` above stays the fake's contract; this entry overrides it for ``--backend sim``.  ViZDoom runs
-    #: the actual Doom game, so it is F1 (rigid-body/contact game simulation, no validated actuator model), it
-    #: advances one 1/35 s tic per default step, and a reset seeds the engine from Gymnasium's generator.
+    #: ``fidelity`` above stays the fake's contract; this entry overrides it for ``--backend sim``.  Player side
+    #: thrust changes velocity and movement advances position, including blocked moves and wall sliding, so the
+    #: level is F1.  One default step is one 1/35 s engine tic.  Reset starts a new episode and clears episode
+    #: accounting (gymnasium_wrapper/base_gymnasium_env.py:273-292; src/lib/ViZDoomGame.cpp:143-149,194-202).  The
+    #: configured start is 14 engine tics (scenarios/basic.cfg:23-24; src/lib/ViZDoomController.cpp:1238-1242).
     fidelity_by_backend = {
         "sim": {
-            "engine": "vizdoom 1.3.1 Doom engine through VizdoomBasic-v1 (CMakeLists.txt:6; "
-                      "gymnasium_wrapper/__init__.py:30-34)",
+            "engine": "vizdoom 1.3.1 ZDoom-based Doom engine through VizdoomBasic-v1 "
+                      "(CMakeLists.txt:6; README.md:10; gymnasium_wrapper/__init__.py:26-34). "
+                      "Player side thrust changes velocity (src/vizdoom/src/p_user.cpp:1661-1667) and movement "
+                      "copies that velocity and advances position, including a blocked move and wall sliding "
+                      "(src/vizdoom/src/p_mobj.cpp:1785-1788; src/vizdoom/src/p_mobj.cpp:1902-1927)",
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "seeded",
                 "seed_control": "parameter",
-                "notes": "reset draws an unsigned 32-bit seed from Gymnasium's generator and calls DoomGame.set_seed "
-                         "before init/new_episode (gymnasium_wrapper/base_gymnasium_env.py:279-292); the upstream "
-                         "seed test resets two environments with seed 1993 and compares their observations and "
-                         "rewards over ten sampled actions (tests/test_gymnasium_wrapper.py:405-418).  Doom's game "
-                         "simulation then repeats for that seed, but its internal RNG and floating-point contact "
-                         "responses are not bit-validated across machines",
+                "notes": "reset draws an unsigned 32-bit value from Gymnasium's generator and calls DoomGame.set_seed "
+                         "before init or new_episode (gymnasium_wrapper/base_gymnasium_env.py:279-292). set_seed seeds "
+                         "the controller generator (src/lib/ViZDoomGame.cpp:606; src/lib/ViZDoomController.cpp:572-575). "
+                         "Draws from that generator feed startup and restart (src/lib/ViZDoomController.cpp:1177-1187; "
+                         "src/lib/ViZDoomController.cpp:1390-1395; src/lib/ViZDoomController.cpp:397-399). The engine "
+                         "installs the seed (src/vizdoom/src/d_main.cpp:2196-2209; src/vizdoom/src/viz_main.cpp:125-130) "
+                         "and reseeds every registered game stream (src/vizdoom/src/g_level.cpp:466-475; "
+                         "src/vizdoom/src/m_random.cpp:241-247), including the map ACS stream "
+                         "(src/vizdoom/src/p_acs.cpp:86; src/vizdoom/src/p_acs.cpp:3224-3231) and the firing stream "
+                         "(src/vizdoom/src/p_pspr.cpp:82; src/vizdoom/src/p_pspr.cpp:927-940). The upstream seed test "
+                         "passes seed 1993 to a helper that executes up to ten identically sampled actions and can exit "
+                         "early (tests/test_gymnasium_wrapper.py:405-418; tests/test_gymnasium_wrapper.py:331-345; "
+                         "tests/test_gymnasium_wrapper.py:351-381). Movement uses fixed-point positions "
+                         "(src/vizdoom/src/p_mobj.cpp:1734-1736; src/vizdoom/src/p_mobj.cpp:1902-1912). A saved "
+                         "eight-step run on two fresh endpoints agreed on observations and state hashes. world.seed "
+                         "queues the seed for the next reset, and world.reset(seed=...) supplies it directly "
+                         "(MHS/sdk/src/mhs/bridge/gymnasium.py:3215-3224; MHS/sdk/src/mhs/bridge/gymnasium.py:3581-3596).",
             },
             "timestep_ms": TIMESTEP_MS,
             "realtime_factor": 0,
             "clock": "lockstep",
+            # full reset: a new episode and cleared counters (base_gymnasium_env.py:273-292;
+            # ViZDoomGame.cpp:143-149 and :194-202). The configured start is 14 engine tics
+            # (scenarios/basic.cfg:23-24; ViZDoomController.cpp:1238-1242).
             "reset": "full",
             "snapshot_restore": False,
             "gaps": [
-                "the engine is Doom's own game simulation (CMakeLists.txt:6), not a robot physics engine: contacts, "
-                "hitscan damage, monster AI and weapon effects are the game's approximations, and the engine's "
-                "dynamic objects have no actuator or sensor noise model validated against a physical device "
-                "(F1, not F2/F3)",
-                "one step advances frame_skip tics (gymnasium_wrapper/base_gymnasium_env.py:232) of the 35 tics/s "
-                "clock (include/ViZDoomConsts.h:34-37); the wrapper's frame_skip default is 1 "
-                "(gymnasium_wrapper/base_gymnasium_env.py:67), so timestep_ms is one tic",
-                "the engine is not wall-clock paced: the Doom loop runs in lockstep (runDoomAsync defaults to "
-                "false, src/lib/ViZDoomController.cpp:138) and each step returns after make_action "
-                "(gymnasium_wrapper/base_gymnasium_env.py:232), so realtime_factor is 0",
-                "no snapshot/restore: the Gymnasium wrapper exposes no get_state/set_state pair, and the engine's "
-                "file-level save/load (src/lib_python/ViZDoomPythonModule.cpp:661-662) is not used by the driver",
+                "Basic uses game-rule wall collisions and hitscan damage against a randomly placed stationary "
+                "target (src/vizdoom/src/p_mobj.cpp:1912-1927; src/vizdoom/src/p_pspr.cpp:927-940; "
+                "scenarios/basic.wad SCRIPTS lump lines 44-55). Observations are the rendered screen and AMMO2 "
+                "(scenarios/basic.cfg:14; scenarios/basic.cfg:38; gymnasium_wrapper/base_gymnasium_env.py:294-315). "
+                "Physical actuator dynamics, sensor noise, and physical-device validation are gaps.",
+                "one protocol tick advances one engine tic: the registered constructor forwards frame_skip, whose "
+                "default is 1, into make_action (gymnasium_wrapper/gymnasium_env_defns.py:38; "
+                "gymnasium_wrapper/gymnasium_env_defns.py:55-61; gymnasium_wrapper/base_gymnasium_env.py:67; "
+                "gymnasium_wrapper/base_gymnasium_env.py:232), and the native call advances that many tics "
+                "(src/lib/ViZDoomController.cpp:284-317). The default rate is 35 tics per second, so timestep_ms "
+                "is 1000/35 (include/ViZDoomConsts.h:34-37).",
+                "No wall-clock pacing in the default PLAYER endpoint. A tic request advances the controlled clock, "
+                "and human-render pacing is disabled by the default render_mode=None "
+                "(scenarios/basic.cfg:40; src/lib/ViZDoomGame.cpp:88-89; "
+                "src/vizdoom/src/viz_message_queue.cpp:93-129; src/vizdoom/src/viz_main.cpp:149-159; "
+                "src/vizdoom/src/viz_main.cpp:184-191; src/vizdoom/src/viz_main.cpp:259-263; "
+                "gymnasium_wrapper/gymnasium_env_defns.py:38-41; gymnasium_wrapper/base_gymnasium_env.py:240-242; "
+                "gymnasium_wrapper/base_gymnasium_env.py:381-399).",
+                "This endpoint has no configured protocol snapshot/restore. The native binding provides file "
+                "save/load and read-only state getters (src/lib_python/ViZDoomPythonModule.cpp:661-665). No "
+                "checkpoint profile is declared, so protocol snapshots stay unsupported "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:2206-2214).",
                 "on a terminal step the game has no state and the wrapper publishes zero arrays instead of the last "
                 "frame (gymnasium_wrapper/base_gymnasium_env.py:316-324)",
             ],

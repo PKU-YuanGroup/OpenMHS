@@ -29,9 +29,9 @@ the config enables them.
 | The basic scenario finishes an episode after an episode_timeout of 300 tics | upstream_code | scenarios/basic.cfg:26-27 |
 | The basic scenario starts an episode after episode_start_time 14 tics | upstream_code | scenarios/basic.cfg:23-24 |
 | A reset seeds DoomGame with an unsigned 32-bit integer drawn from Gymnasium's generator | upstream_code | gymnasium_wrapper/base_gymnasium_env.py:280-284 |
-| The upstream seed test resets two environments with seed 1993 and compares their observations and rewards over ten sampled actions | upstream_code | tests/test_gymnasium_wrapper.py:405-418 |
-| The Doom loop is not asynchronous (runDoomAsync defaults to false), so time advances only when a command steps the game | upstream_code | src/lib/ViZDoomController.cpp:138 |
-| The binding exposes Doom state only as file-level save/load, not as a JSON snapshot pair | upstream_code | src/lib_python/ViZDoomPythonModule.cpp:661-662 |
+| The upstream seed test passes seed 1993 to a helper that compares up to ten identically sampled actions and can exit early | upstream_code | tests/test_gymnasium_wrapper.py:331-418 |
+| The basic scenario selects PLAYER mode (scenarios/basic.cfg:40), init leaves that mode synchronous (src/lib/ViZDoomGame.cpp:88-89), and the engine blocks in the tic-message loop until a tic request arrives | upstream_code | src/vizdoom/src/viz_message_queue.cpp:93-129 |
+| The native binding provides file save/load and read-only state getters. This endpoint has no configured protocol snapshot/restore | upstream_code | src/lib_python/ViZDoomPythonModule.cpp:661-665 |
 | The default ViZDoom tic rate is 35 tics per second and the default frame time is 1/35 s | upstream_code | include/ViZDoomConsts.h:34-37 |
 | The default frame_skip is 1, so one step advances one frame | upstream_code | gymnasium_wrapper/base_gymnasium_env.py:67 |
 
@@ -48,19 +48,65 @@ what is not modelled, that the fake returns an 8 x 8 x 3 screen where the real o
 not compared with upstream.
 
 `fidelity_by_backend = {"sim": {...}}` is the real environment's contract, so the sim endpoint does not publish the
-fake's F0 contract: engine `vizdoom 1.3.1 Doom engine through VizdoomBasic-v1` (`CMakeLists.txt:6`,
-`gymnasium_wrapper/__init__.py:30-34`), level F1 (the game's own contact/weapon simulation, with no actuator or sensor
-model validated against a physical device), determinism `seeded` with `seed_control` `parameter` (a reset draws a
-uint32 seed from Gymnasium's generator and calls `DoomGame.set_seed` before init/new_episode,
-`gymnasium_wrapper/base_gymnasium_env.py:279-292`; the upstream seed test compares two environments reset with seed
-1993 over ten actions, `tests/test_gymnasium_wrapper.py:405-418`), timestep 28.57 ms
-(`include/ViZDoomConsts.h:34-37`, one default `frame_skip=1` step at `gymnasium_wrapper/base_gymnasium_env.py:67`
-and `:232`), `realtime_factor` 0 and clock `lockstep` (`runDoomAsync` is false,
-`src/lib/ViZDoomController.cpp:138`), reset `full` (`gymnasium_wrapper/base_gymnasium_env.py:286-290`), no
-snapshot/restore (the wrapper exposes no get_state/set_state pair; the binding only has file-level save/load,
-`src/lib_python/ViZDoomPythonModule.cpp:661-662`). Its gaps name the game-engine contact/actuator approximations, the
-fixed one-tic step, the absence of wall-clock pacing, the absence of a snapshot pair, and the zero observation the
-wrapper returns on a terminal step (`gymnasium_wrapper/base_gymnasium_env.py:316-324`).
+fake's F0 contract. The engine is vizdoom 1.3.1, a ZDoom-based Doom engine, through `VizdoomBasic-v1`
+(`CMakeLists.txt:6`, `README.md:10`, `gymnasium_wrapper/__init__.py:26-34`). The level is F1: player side thrust
+changes velocity (`src/vizdoom/src/p_user.cpp:1661-1667`) and movement copies that velocity and advances position,
+including a blocked move and wall sliding (`src/vizdoom/src/p_mobj.cpp:1785-1788`, `:1902-1927`). Determinism is
+`seeded` with `seed_control` `parameter`. `world.seed` queues the seed for the next reset, and `world.reset(seed=...)`
+supplies it directly (`MHS/sdk/src/mhs/bridge/gymnasium.py:3215-3224`, `:3581-3596`). The wrapper then draws an
+unsigned 32-bit value and calls `DoomGame.set_seed` before init or new_episode
+(`gymnasium_wrapper/base_gymnasium_env.py:279-292`). `set_seed` seeds the controller generator
+(`src/lib/ViZDoomGame.cpp:606`, `src/lib/ViZDoomController.cpp:572-575`). Draws from that generator feed startup and
+restart (`src/lib/ViZDoomController.cpp:1177-1187`, `:1390-1395`, `:397-399`). The engine installs the seed
+(`src/vizdoom/src/d_main.cpp:2196-2209`, `src/vizdoom/src/viz_main.cpp:125-130`) and reseeds every registered game
+stream (`src/vizdoom/src/g_level.cpp:466-475`, `src/vizdoom/src/m_random.cpp:241-247`), including the map ACS stream
+(`src/vizdoom/src/p_acs.cpp:86`, `:3224-3231`) and the firing stream (`src/vizdoom/src/p_pspr.cpp:82`, `:927-940`).
+The upstream seed test passes seed 1993 to a helper that executes up to ten identically sampled actions and can exit
+early (`tests/test_gymnasium_wrapper.py:405-418`, `:331-345`, `:351-381`). Movement uses fixed-point positions
+(`src/vizdoom/src/p_mobj.cpp:1734-1736`, `:1902-1912`). A saved eight-step run on two fresh endpoints agreed on
+observations and state hashes. The timestep is 28.57 ms (`1000/35`): the registered constructor forwards
+`frame_skip`, default 1, into `make_action` (`gymnasium_wrapper/gymnasium_env_defns.py:38`, `:55-61`,
+`gymnasium_wrapper/base_gymnasium_env.py:67`, `:232`), and the native call advances that many tics
+(`src/lib/ViZDoomController.cpp:284-317`, `include/ViZDoomConsts.h:34-37`). One protocol tick advances one engine
+tic. `realtime_factor` is 0 and the clock is `lockstep`. The scenario selects `PLAYER`
+(`scenarios/basic.cfg:40`); init leaves that mode synchronous (`src/lib/ViZDoomGame.cpp:88-89`); the engine blocks
+in the tic-message loop until a tic request arrives (`src/vizdoom/src/viz_message_queue.cpp:93-129`). Command-driven
+time replaces the wall clock in that mode (`src/vizdoom/src/viz_main.cpp:149-159`, `:184-191`, `:259-263`).
+Human-render pacing is disabled by the default `render_mode=None` (`gymnasium_wrapper/gymnasium_env_defns.py:38-41`,
+`gymnasium_wrapper/base_gymnasium_env.py:240-242`, `:381-399`). Reset is `full`: it starts a new episode and clears
+episode accounting (`gymnasium_wrapper/base_gymnasium_env.py:273-292`, `src/lib/ViZDoomGame.cpp:143-149`,
+`:194-202`). The configured start advances 14 engine tics (`scenarios/basic.cfg:23-24`,
+`src/lib/ViZDoomController.cpp:1238-1242`). There is no protocol snapshot/restore. The native binding provides file
+save/load and read-only state getters (`src/lib_python/ViZDoomPythonModule.cpp:661-665`), and no checkpoint profile
+is declared (`MHS/sdk/src/mhs/bridge/gymnasium.py:2206-2214`). The gaps name the scenario's game-rule wall collisions
+and hitscan damage against a randomly placed stationary target (`scenarios/basic.wad` SCRIPTS lump lines 44-55 set
+speed 0 and health 1), the one-tic step, the absence of wall-clock pacing, the absence of a protocol snapshot, and
+the zero observation on a terminal step (`gymnasium_wrapper/base_gymnasium_env.py:316-324`). `GymnasiumBridge`
+imports the registration module and calls `gym.make` (`MHS/sdk/src/mhs/bridge/gymnasium.py:2135-2152`);
+`GymnasiumDriver.open_native` returns `None` for this backend (`MHS/sdk/src/mhs/driver/families.py:2153-2157`).
+The factory serves `VizdoomScenarioEnv` directly. The subclass defines `__init__` only and does not override
+`reset`, `step`, or observation collection (`gymnasium_wrapper/gymnasium_env_defns.py:32-62`). The wrapper hides
+the window (`gymnasium_wrapper/base_gymnasium_env.py:150-153`); the binding then sets the hidden-window and no-X
+flags (`src/lib/ViZDoomGame.cpp:802-805`). The controller initializes window hiding off
+(`src/lib/ViZDoomController.cpp:132-133`).
+
+## History
+
+2026-10-30, the original fake-only gate, recorded in `RESULT.json:9`. It passed on the fake backend
+(`python3 -m mhs.driver check MHS/drivers/robots/farama-foundation__vizdoom --backend fake`, evidence
+`contract_checked`, never an MHS-Device level). No hardware was attached and the sim backend was not run. The
+package lock records `authored_by` deepseek-v4.1-flash:1017, run wC-014, and `reviewed_by` null. The same notes
+record the claude-opus-5-5 review of 2026-10-30 and the gpt-6 metadata reviews of 2026-11-02 and 2026-11-04.
+
+2026-11-30, Claude Fable 5.2 authored the sim fidelity values. The sim commit's Co-Authored-By trailer names that
+model. `reviewed_by` stays null. `sim.lock.json:60` records that gate on the real simulator (`checked_at`
+2026-11-30). The saved public-launcher report of 2026-11-30 (`mhs sim serve`) is a seven-stage run that passed
+overall and recorded a `SAFE-028` conformance finding.
+
+2026-11-30, a read-only review by GPT-6 (Codex) checked 15 sim fidelity values and found 9 unsupported as cited
+(`reviewed_by` stays null). grok-4.7 applied the corrections. Neither open question of OpenMHS issue 30 applies:
+the model resolves game contacts, and one protocol tick advances one engine tic. `sim.lock.json` is the record of
+the gate on the real simulator.
 
 Safety: simulated R0 game. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the last observation stays readable.

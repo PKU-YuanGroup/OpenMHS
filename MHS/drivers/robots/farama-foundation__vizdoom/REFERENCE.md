@@ -116,9 +116,9 @@ Outputs:
 - The basic scenario finishes an episode after an episode_timeout of 300 tics (upstream_code: scenarios/basic.cfg:26-27)
 - The basic scenario starts an episode after episode_start_time 14 tics (upstream_code: scenarios/basic.cfg:23-24)
 - A reset seeds DoomGame with an unsigned 32-bit integer drawn from Gymnasium's generator (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:280-284)
-- The upstream seed test resets two environments with seed 1993 and compares their observations and rewards over ten sampled actions (upstream_code: tests/test_gymnasium_wrapper.py:405-418)
-- The Doom loop is not asynchronous (runDoomAsync defaults to false), so time advances only when a command steps the game (upstream_code: src/lib/ViZDoomController.cpp:138)
-- The binding exposes Doom state only as file-level save/load, not as a JSON snapshot pair (upstream_code: src/lib_python/ViZDoomPythonModule.cpp:661-662)
+- The upstream seed test passes seed 1993 to a helper that compares up to ten identically sampled actions and can exit early (upstream_code: tests/test_gymnasium_wrapper.py:331-418)
+- The basic scenario selects PLAYER mode (scenarios/basic.cfg:40), init leaves that mode synchronous (src/lib/ViZDoomGame.cpp:88-89), and the engine blocks in the tic-message loop until a tic request arrives (upstream_code: src/vizdoom/src/viz_message_queue.cpp:93-129)
+- The native binding provides file save/load and read-only state getters. This endpoint has no configured protocol snapshot/restore (upstream_code: src/lib_python/ViZDoomPythonModule.cpp:661-665)
 - The default ViZDoom tic rate is 35 tics per second and the default frame time is 1/35 s (upstream_code: include/ViZDoomConsts.h:34-37)
 - The default frame_skip is 1, so one step advances one frame (upstream_code: gymnasium_wrapper/base_gymnasium_env.py:67)
 
