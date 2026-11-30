@@ -1175,6 +1175,43 @@ def _restore_sigterm(previous: Any) -> None:
         pass
 
 
+def _hold_stop_signals() -> dict[int, Any]:
+    """While the server closes, SIGTERM and Ctrl-C are noted and nothing else happens.
+
+    A stdio client closes the pipe and then terminates the process.  The first makes the
+    serving mode return and the close begin.  The second used to raise ``KeyboardInterrupt``
+    inside that close, which skipped the rest of it and could interrupt the release of a
+    native resource between two of its steps: an OSMesa context was destroyed while its
+    Python owner still referenced it, was destroyed again when the interpreter exited, and
+    that call never returned, so the process stayed.  Returns the handlers that were
+    installed, for :func:`_release_stop_signals`.
+    """
+    held: dict[int, Any] = {}
+    if threading.current_thread() is not threading.main_thread():
+        return held
+
+    def _note(_signum: int, _frame: Any) -> None:
+        return None
+
+    for name in ("SIGTERM", "SIGINT"):
+        number = getattr(signal, name, None)
+        if number is None:  # pragma: no cover - a platform without the signal
+            continue
+        try:
+            held[int(number)] = signal.signal(number, _note)
+        except (ValueError, OSError):  # pragma: no cover
+            pass
+    return held
+
+
+def _release_stop_signals(held: dict[int, Any]) -> None:
+    for number, previous in held.items():
+        try:
+            signal.signal(number, signal.SIG_DFL if previous is None else previous)
+        except (ValueError, OSError, TypeError):  # pragma: no cover
+            pass
+
+
 def _load_error_exit(exc: BaseException) -> int:
     reason = getattr(exc, "reason", None)
     if reason in ("hardware_not_allowed", "review_required"):
@@ -1242,7 +1279,8 @@ def _serve_driver(args: argparse.Namespace) -> int:
     # a failing close cannot skip it. Until load() returns, the CLI owns the store.
     # Owning a server is not the same as having entered serving. An interrupt
     # before ``serving`` is set returns 130; an interrupt after it returns 0.
-    # The finally closes the server either way.
+    # The finally closes the server either way, and a stop signal that arrives
+    # while it closes does not interrupt the close.
     try:
         if getattr(args, "artifacts", False):
             from .artifacts import LocalArtifactStore
@@ -1300,13 +1338,18 @@ def _serve_driver(args: argparse.Namespace) -> int:
                 raise
             return EXIT_OK
     finally:
+        # The close runs to its end: a stop signal that arrives now is noted only.
+        held = _hold_stop_signals()
         try:
-            if server is not None:
-                close_server(server)
-            elif artifact_store is not None:
-                artifact_store.close()
+            try:
+                if server is not None:
+                    close_server(server)
+                elif artifact_store is not None:
+                    artifact_store.close()
+            finally:
+                _release_protocol(channel)
         finally:
-            _release_protocol(channel)
+            _release_stop_signals(held)
 
 
 # ---------------------------------------------------------------------------

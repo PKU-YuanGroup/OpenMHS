@@ -679,6 +679,10 @@ One section per file in `MHS/changes/`. The fragments are the detailed record of
 
 [`MHS/changes/SERVE-ARTIFACTS-STDIO.md`](MHS/changes/SERVE-ARTIFACTS-STDIO.md): `mhs serve --stdio --artifacts` creates the same private temporary image store as `--mcp --artifacts`, for a driver directory or an adapter file. A capture that answered `MHS.CAPABILITY.NOT_BOUND` (`image capture needs an endpoint artifact store`) can complete over stdio, including through `mhs sim serve --artifacts`. That is the launcher path the recorded camera `robots/klintan__ros2_video_streamer` needs.
 
+### SERVE-CLOSE-SIGNALS — a stop signal no longer interrupts `mhs serve` while it closes
+
+[`MHS/changes/SERVE-CLOSE-SIGNALS.md`](MHS/changes/SERVE-CLOSE-SIGNALS.md): `mhs serve` turns SIGTERM into the same unwinding as Ctrl-C, so that a stopped endpoint closes its drivers, its state directory and its artifact store. That handler stayed active while the close itself ran. A stdio client closes the pipe and then terminates the process: the pipe makes the serving mode return and the close begin, and the signal then raised `KeyboardInterrupt` inside the close. The rest of the close was skipped (the exit status became 130), and a native ...
+
 ### Finite SiLA2 controlled contract helper
 
 [`MHS/changes/SILA2-CONTROLLED-HELPER.md`](MHS/changes/SILA2-CONTROLLED-HELPER.md): A private generic candidate adds `Sila2Driver` and a finite typed controlled-peer bridge, with retained construction, execution UUID, stream, transfer and cleanup ownership. The SDK fixture preserves all eight Phenix command routes and all seven properties, including acquisition progress/final result and complete DisplayIcon artifact bytes. The icon is not an acquired camera image.

@@ -216,6 +216,56 @@ class StdioArtifactTests(unittest.TestCase):
                             if stdio_protocol_claimed():
                                 release_stdio_protocol()
 
+    @unittest.skipUnless(os.name == "posix", "the case delivers a signal to this process")
+    def test_a_stop_signal_during_the_close_does_not_interrupt_it(self) -> None:
+        # A stdio client closes the pipe and then terminates the process, so the stop signal
+        # arrives while the server closes.  The close runs to its end, and the handlers that
+        # were installed before are back afterwards.
+        import signal
+
+        from mhs._server.stdio_channel import release_stdio_protocol, stdio_protocol_claimed
+
+        for mode in ("--stdio", "--mcp"):
+            for name in ("SIGTERM", "SIGINT"):
+                with self.subTest(mode=mode, signal=name):
+                    steps: list[str] = []
+                    holder: dict = {}
+
+                    class _Server:
+                        def close(self) -> None:
+                            steps.append("close begins")
+                            os.kill(os.getpid(), getattr(signal, name))
+                            # An interrupt raised by the handler would skip everything below.
+                            holder["store"].close()
+                            steps.append("close ends")
+
+                        def run_stdio(self, stdout=None) -> int:
+                            return 0    # the client closed the pipe
+
+                    def fake_load(*_args, **kwargs):
+                        holder["store"] = kwargs["artifact_store"]
+                        return _Server()
+
+                    def mcp(*_args, **_kwargs) -> int:
+                        return 0
+
+                    before = {sig: signal.getsignal(getattr(signal, sig)) for sig in ("SIGTERM", "SIGINT")}
+                    with tempfile.TemporaryDirectory() as directory:
+                        try:
+                            with patch("mhs.adapter.load", side_effect=fake_load), \
+                                 patch("mhs.cli._serve_mcp", side_effect=mcp):
+                                code = main(["serve", directory, mode, "--artifacts"])
+                            self.assertEqual(code, 0)
+                            self.assertEqual(steps, ["close begins", "close ends"])
+                            self.assertTrue(holder["store"]._closed)
+                            self.assertFalse(holder["store"]._root.exists())
+                            self.assertFalse(stdio_protocol_claimed())
+                            after = {sig: signal.getsignal(getattr(signal, sig)) for sig in before}
+                            self.assertEqual(after, before)
+                        finally:
+                            if stdio_protocol_claimed():
+                                release_stdio_protocol()
+
     def test_a_store_close_that_raises_after_load_failure_releases_the_channel(self) -> None:
         from mhs.adapter import LoadError
         from mhs.artifacts import LocalArtifactStore
