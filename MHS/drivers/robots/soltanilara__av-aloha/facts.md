@@ -104,62 +104,6 @@ close (`env.py:400-408`, which only closes the passive viewer) and then releases
 that the upstream leaves to garbage collection; this is deterministic cleanup after the episode, not a change to
 any observation or physics value.
 
-On 2026-11-17 the documented fake-only gate was recorded. `driver.lock.json` `authored_by` is
-deepseek-v4.1-flash:1017 (run retriage-drivers-1-045). `reviewed_by` stays null. The same day a model review by
-gpt-6.1-sol (a model, not a human) checked the recon entry classes, selected InsertPeg, and recorded analytic F0
-with exact output for the fake. The fake action space is the unbounded Box of `env.py:87`, and the fake binding
-publishes no element limits.
-
-On 2026-11-28 deepseek-v4.1-flash:1017, in the s8-20261128 simulator-fix loop, authored the fidelity round:
-`env_module`, `backends["sim"]` as `make_sim_env`, and `fidelity_by_backend["sim"]`. The diagnosis was
-`NamespaceNotFound`, because `gym_guided_vision` is registered only by import (`__init__.py:88-101`) and was not
-installed by the card's root `pip install -r requirements.txt`. Six 480x640x3 cameras published as number lists
-miss the 5000 ms step bound, so that round carried them in a lossless base64 envelope.
-
-On 2026-11-29 the first simulator run started (`2026-11-29T00:11:32-0800`). Install completed. The gate result was
-a 900.4 s timeout (`rc` -9, `timed_out`, empty gate log), not an install failure.
-
-On 2026-11-29 the same model, still in that loop, authored the timing round: `timing_by_backend["sim"]` as
-`physics_ticks_v1` with decimation 20, a public `physics` accessor, and sim `timestep_ms` 2.0.
-
-The render diagnostics are separate from the November 17 gate. The custom zlib+base64 envelope made MCP responses
-oversized; returning the raw uint8 arrays lets the SDK publish frame descriptors. `G6.NOT_EXERCISED` for
-`cap.world.render.v1` is expected on the fake: the behaviour probe calls render before a reset, and the bridge
-rejects that with no observation yet. `G6.NO_NATIVE_CALL` for `cap.world.seed.v1` is expected: the seed only sets
-the seed of the next reset. `G8.SAFE014_NOT_APPLICABLE` is expected on the fake, which publishes no element limit.
-Four `G8.NO_UNIT` warnings (ticks, `action.values` and the two seed inputs) remain expected. There were no
-`G4.REF_VALUE` or `G4.REF_BINARY` warnings.
-
-On 2026-11-30 grok-4.7 applied the bounds and frame fix. It declared the 21 actuator bounds (joint targets from
-the position ctrlranges, grippers 0 to 1 at `env.py:205` and `env.py:207`), removed the zlib envelope so the
-cameras are frame descriptors, and made the fake return full-size synthetic uint8 frames. The local fake conform
-achieved CL3 (tests 42, pass 35, fail 0, skip 7, warn 0). That edit first attached the bounds on the class action
-table for both backends.
-
-On 2026-11-30 the first Codex review found 3 wrong values and 2 weak values: fake 2x2 frames against the declared
-480x640x3, class-wide limits that also narrowed the fake, the history, an engine named from dependency ranges
-rather than the recorded MuJoCo 3.17.0 and dm_control 1.0.50 releases, and snapshot and noise gaps.
-
-On 2026-11-30 grok-4.7 applied that second correction round: full-size fake uint8 frames, the fake left on the
-unbounded Box while the sim kept the 21 bounds, the engine naming those recorded releases (`sim.lock.json:75`,
-`sim.lock.json:46`) beside the ranges at `gym_guided_vision/pyproject.toml:10-11`, snapshot restore false because
-no SDK checkpoint profile is declared, and the noise gap citing the unvalidated synthetic camera
-(`env.py:180-190`) and the native contact reward (`env.py:425-472`). The history written in that round named
-Claude Fable 5.2 from an import-commit coauthor line. The fidelity and timing rounds are
-deepseek-v4.1-flash:1017. The bounds and frame fix is grok-4.7.
-
-The present `sim.lock.json` is the record of the simulator run made after those corrections (`checked_at`
-2026-11-30).
-
-On 2026-11-30 the launcher `mhs sim serve` (joint run started `2026-11-30T05:21:58-0800`) reached conform CL3
-(pass 32, fail 1, skip 9, warn 0). The one failure is the optional SAFE-028 software latch. Hello, drive,
-evidence, MCP and OpenAI4S completed. Determinism was measured as statistical with seed control none.
-
-On 2026-11-30 the confirmation review after the second correction round did not object to the fidelity level or
-to the tick interval. It held the package for defects of the package itself: an undocumented metaclass changed
-how the family builds the action table, and the history used import-commit coauthorship, dated the render
-diagnostics with the November 17 gate, and omitted the launcher outcome. `reviewed_by` stays null.
-
 `physics_ticks_v1` exposes 2 ms physics units, accepts whole groups of 20 and calls native `step` once per group
 (`constants.py:20-23`, `env.py:217-218`, `MHS/sdk/docs/simulation-timing.md:26-35`). Neither open question of
 OpenMHS issue 30 applies to this deployment's published tick. The model integrates rigid-body dynamics and
@@ -167,8 +111,7 @@ OpenMHS issue 30 applies to this deployment's published tick. The model integrat
 resolution does not apply. `timestep_ms` names the physics unit, so the question of a tick that is only a control
 call does not apply.
 
-On 2026-11-30 grok-4.7 applied this third round (`reviewed_by` stays null). The sim envelope is the finite Box
-the factory installs, the bridge derives one `action.values` list from it, and the fake keeps the unbounded Box.
+`reviewed_by` stays null. The dated history of the package is in `RESULT.json`.
 
 The card records NOASSERTION and publish_review: required. The simulation assets carry a separate Trossen
 Robotics three-clause redistribution notice; it does not establish a licence for all repository code. Publication

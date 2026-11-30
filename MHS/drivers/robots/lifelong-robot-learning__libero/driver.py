@@ -8,7 +8,7 @@ The upstream is a robosuite/MuJoCo manipulation benchmark, not a hardware SDK.  
 ``env.reset()``.  The world resource publishes the low-dimensional observation the clone uses in
 ``get_robot_state_vector`` plus the reward, terminal flags, tick, episode and seed.  The device is simulated (R0): there
 is no hardware backend and no e-stop path to a machine.  The seven action elements have no live bound in the clone.
-The fake declares no action Limit, so a zero action and an element of 1.1 both complete; only the sim backend marks ``action.values`` operator-required.
+The fake declares no action Limit, so without an operator overlay a zero action and an element of 1.1 both complete; with the example overlay explicitly loaded, 1.1 is rejected.  Only the sim backend marks ``action.values`` operator-required.
 
 DEVIATION FROM THE CARD: the card names the ``MujocoDriver`` helper, but this upstream interface is the environment
 object, not a bare MJCF file.  A ``MujocoDriver`` would load a model path and its fake would have to expose the
@@ -455,9 +455,10 @@ class LiberoOffScreen(Driver):
     def _driver_model(self):
         """The class model, with ``action.values`` operator-required only on the sim backend.
 
-        The shared field declares no bound, so the fake completes a zero action and an action element of 1.1.
-        The sim backend still has no live OSC_POSE bound in the clone, so its served model marks that path
-        operator-required.  The cached class model is not mutated.
+        The shared field declares no bound, so without an operator overlay the fake completes a zero action and
+        an action element of 1.1.  With the example overlay explicitly loaded, 1.1 is rejected, as it was when
+        that overlay was loaded on the previous revision.  The sim backend still has no live OSC_POSE bound in
+        the clone, so its served model marks that path operator-required.  The cached class model is not mutated.
         """
         model = type(self).driver_model()
         if self.backend != "sim":

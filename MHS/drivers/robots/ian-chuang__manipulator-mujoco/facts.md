@@ -155,47 +155,4 @@ rendering and the host stop.  The methods at `aubo_i5_env.py:88-178` include no 
 (`MHS/sdk/src/mhs/bridge/gymnasium.py:2187-2192,2206-2214`).  Only the sim backend runs in the SDK isolated
 simulator host.  Its e-stop is that host's built-in halt.  The fake e-stop is the runtime software latch.
 
-## History
-
-2026-10-30, the original fake-only gate, recorded in `RESULT.json`.  It passed on the fake backend (evidence
-`contract_checked`, never an MHS-Device level).  No hardware was attached and the sim backend was not run.  The
-package lock records `authored_by` deepseek-v4.1-flash:1017, run wB2-066, date 2026-10-29, and `reviewed_by` null.
-The same notes record the claude-opus-5-5 review of 2026-10-30 and the gpt-6 metadata reviews of 2026-11-02.
-
-2026-11-30, the first simulator run.  deepseek-v4.1-flash:1017 authored the sim fidelity values in the s8-20261128
-simulator-fix loop: that loop's authorisation names this model, and the package's sim-fix notes are the round that
-published `fidelity_by_backend`.  `reviewed_by` stays null.  The saved joint report of the same day served the device,
-completed reset and eight steps, and agreed at all nine measurement points.  The constant zeros(6) observation cannot
-distinguish the native arm trajectory.
-
-2026-11-30, the first correction round, the grok-4.7 halt fix.  The first line of the package's fix1 log names
-grok-4.7.  The sim backend keeps `isolated_process_v1` and `builtin:halt`.  The saved run after that fix confirms
-the e-stop with native `builtin:halt` and reports no SAFE-028 failure.  The fake backend keeps the earlier software
-latch (native null).
-
-2026-11-30, the second correction round.  An independent Codex review found 5 items unsupported.  grok-4.7 applied
-the corrections (`reviewed_by` stays null).  Neither open question of OpenMHS issue 30 applies.  The question of the
-level of a model without contact resolution does not apply, because the served model integrates rigid-body dynamics
-with contacts.  The question of `timestep_ms` when a tick is a control call of several physics steps does not apply,
-because one protocol tick is one physics step of 2 ms (`manipulator_mujoco/arenas/standard.py:10`,
-`manipulator_mujoco/envs/aubo_i5_env.py:84,121`).
-
-2026-11-30, the confirmation review after the second correction round.  It did not object to the fidelity level or
-to the tick interval.  It held the package for defects of the package itself: the shared safe-state description led
-with the sim host and dropped main's fake readback and reset details, the November 2 history kept a private
-archive path, and the shared `action_space_ref` changed the served fake limit's provenance.  Neither open question
-of OpenMHS issue 30 applies.  The question of the level of a model without contact resolution does not apply,
-because the served model integrates rigid-body dynamics with contacts.  The question of `timestep_ms` when a tick
-is a control call of several physics steps does not apply, because one protocol tick is one physics step of 2 ms
-(`manipulator_mujoco/arenas/standard.py:10`, `manipulator_mujoco/envs/aubo_i5_env.py:84,121`).
-
-2026-11-30, grok-4.7 applied this third round (`reviewed_by` stays null).  The shared `safe_state` is again main's
-fake description: the simulation stops advancing, no step or reset is accepted until `mhs.safety.reset` clears the
-latch, and the environment state is kept and stays readable.  The host halt details stay in the sim gap.  The
-November 2 metadata decision stays and the machine-local archive path is gone.  `action_space_ref` is unset, so
-the served fake limit is again main's projection (no source, the fake backend's action space, bounds -0.1 to 0.1).
-The source-backed citation of the upstream Box at `manipulator_mujoco/envs/aubo_i5_env.py:27-29` stays in the Fact
-and the sim gap.  The present `sim.lock.json` is the record of the simulator run made after the corrections
-(`checked_at` 2026-11-30).
-
 Tags: aubo-i5, ag95, manipulation, mujoco, gymnasium, simulation, reinforcement-learning

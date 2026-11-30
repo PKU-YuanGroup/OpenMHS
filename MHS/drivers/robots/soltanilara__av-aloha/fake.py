@@ -10,10 +10,9 @@ What is modelled (every constant below is test data, marked ``# placeholder`` wh
 
 * the 21-value action layout: six left joints, left gripper, six right joints, right gripper, seven middle joints;
 * the observation layout: a per-camera ``pixels`` mapping and a 21-value ``agent_pos`` vector;
-* the action space ``Box(-inf, inf, (num_joints,), float32)`` and the observation space
-  ``Dict(pixels=<camera: Box(480, 640, 3)>, agent_pos=Box(21))`` copied from the upstream lines named in the
-  driver's ``action_space_ref`` and ``facts``; this stand-in does not clip, matching the upstream ``step``
-  (``env.py:203-215``);
+* the action space ``Box(-inf, inf, (num_joints,), float32)`` declared at ``env.py:87`` and the observation
+  space ``Dict(pixels=<camera: Box(480, 640, 3)>, agent_pos=Box(21))`` declared at ``env.py:66-85``; this
+  stand-in does not clip, matching the upstream ``step`` (``env.py:203-215``);
 * ``reset(seed, options)`` returning ``(observation, info)`` and ``step(action)`` returning the Gymnasium
   five-tuple, with the upstream's constant ``terminated=False`` and ``truncated=False`` (``env.py:222-224``).
 

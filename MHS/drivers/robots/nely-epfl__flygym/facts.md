@@ -79,49 +79,4 @@ absolute (`sim.lock.json:86-94`), that camera images and the 15 sensor readings 
 endpoint serves the standalone anatomical MJCF: no live animal was involved and this deployment did not compare
 trajectories with an animal (`README.md:25-28`). The stock bridge loads `model_xml`. The file on disk is unchanged.
 
-## History
-
-2026-10-30, the original fake-only gate, recorded in `RESULT.json`. It passed on the fake backend (evidence
-`contract_checked`, never an MHS-Device level). No hardware was attached and the sim backend was not run.
-`driver.lock.json` records `authored_by` deepseek-v4.1-flash:1017, run wB2-208, date 2026-10-29, and `reviewed_by`
-null. The same notes record the claude-opus-5-5 review of 2026-10-30 and the gpt-6 metadata reviews of 2026-11-02.
-
-2026-11-30, the first simulator run. deepseek-v4.1-flash:1017 authored the sim fidelity values in round 1 of the
-s8-20261128 simulator-fix loop: that round-1 completion record is the round that published `fidelity_by_backend`.
-`reviewed_by` stays null. The same date, the grok-4.7 asset fix (the first line of the package's fix1 log names
-grok-4.7) removed the nested fruitfly.xml asset. `model_xml` is the pinned clone's fruitfly.xml with compiler
-`meshdir` set to the unpacked FlyBody assets directory. The XML file on disk is unchanged. The saved joint report
-shows the simulated device served, conformance achieved at CL3 with the optional SAFE-028 software-latch failure,
-and reset plus steps completed. The repeat agreed at all nine observations and state hashes.
-
-2026-11-30, the first review and correction round. An independent Codex review found 6 values unsupported (3 wrong,
-3 weak): the `make_bridge` override, the determinism notes, the engine version, the world-state gap, the
-physical-model gap, and the record reference and history.
-
-2026-11-30, the second correction round. grok-4.7 applied that review. The `make_bridge` override was removed and
-the stock `model_xml` configuration published, and the sim fidelity text was rewritten. `reviewed_by` stays null.
-Neither open question of OpenMHS issue 30 applies to raw MJCF stepping. The served model integrates rigid-body
-dynamics with contacts (`fruitfly.xml:17-18`), so the question of a level without contact resolution does not
-apply. One protocol tick is one `mj_step` of the 0.0001 s option (`fruitfly.xml:4`;
-`MHS/sdk/src/mhs/bridge/mujoco.py:564-568`), so the question of `timestep_ms` when a tick is a control call does
-not apply.
-
-2026-11-30, the confirmation review held the package. It did not object to the fidelity level or to the tick
-interval. The hold is the package's own defects: the determinism note said the optional reset seed is recorded,
-while reset returns the configured seed; the history assigned the sim fidelity declaration to round 2, while
-deepseek-v4.1-flash:1017 added it in round 1; and the stock string-load path published the limit source as
-`model:actuator_ctrlrange` instead of the pinned `fruitfly.xml` `actuator_ctrlrange`. The hold is not an open
-question of OpenMHS issue 30.
-
-2026-11-30, the third correction round. grok-4.7 applied it: the determinism note says reset returns the configured
-seed and keeps the source-backed seed-free execution claim; the history credits round 1 for `fidelity_by_backend`;
-and the derived `action.ctrl` citation again names the pinned fruitfly.xml. `reviewed_by` stays null.
-`sim.lock.json` is the record of the simulator run made after the corrections (`checked_at` 2026-11-30,
-`sim.lock.json:111`). It records one archive (`sim.lock.json:86-94`) and the deployed engine MuJoCo 3.9.0
-(`sim.lock.json:32,57`).
-
-Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
-reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the world
-state stays readable. The catalogue classes `cap.world.step.v1` and `cap.world.reset.v1` are R0.
-
 Tags: fruitfly, neuromechfly, drosophila, mujoco, simulation, fly, biomechanics

@@ -3,11 +3,13 @@
 Every fact cites the clone at commit `14fd6f022ff6647defc24e73563b95aa36670f43`; the same facts are written in
 `driver.py` (`facts = [...]`), and the reference file is generated from the driver, not from this page.
 
-The class contract and the sim backend share `libero-coffee-table` (`mhs://localhost/libero-coffee-table`). The
+The class device id is the sim endpoint `libero-living-room-tabletop`
+(`mhs://localhost/libero-living-room-tabletop`). The acceptance gate keys its overlay by that class id. The
 simulator model is the living-room BDDL task `Libero_Living_Room_Tabletop_Manipulation` (`libero_10` task 0,
 `LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket`,
 `libero_suite_task_map.py:38-39`), not `FakeLiberoCoffeeTableManipulation`. The fake serves
-`libero-coffee-table-fake`. `ControlEnv` requires a BDDL problem (`env_wrapper.py:49-59`), and the pinned BDDL
+`libero-coffee-table` (`mhs://localhost/libero-coffee-table`), main's original URI. `ControlEnv` requires a BDDL
+problem (`env_wrapper.py:49-59`), and the pinned BDDL
 tree has no coffee-table task to construct (`bddl_generation_utils.py:411`; `bddl_base_domain.py:191-195`), so the
 sim factory builds the README's default `libero_10` task 0 (`README.md:106-126`;
 `libero_suite_task_map.py:38-39`). The living-room rows below describe that task. The sim backend keeps the class device id.
@@ -57,14 +59,14 @@ sim factory builds the README's default `libero_10` task 0 (`README.md:106-126`;
 
 ## Limits
 
-The 7-value requirement and `Limit.operator_required` apply to the sim backend alone, on the class device id
-`mhs://localhost/libero-coffee-table`. The pinned clone names the default controller `OSC_POSE`
+The 7-value requirement and `Limit.operator_required` apply to the sim backend alone, on the sim endpoint
+`mhs://localhost/libero-living-room-tabletop`. The pinned clone names the default controller `OSC_POSE`
 (`env_wrapper.py:17`) and the README steps a seven-element zero action (`README.md:131`), and
 `BDDLBaseDomain.step` forwards that vector without clipping it (`bddl_base_domain.py:800-809`).
 `scripts/get_dataset_info.py:151-154` checks that recorded dataset actions lie in [-1, 1]. That check is not
 `env.step`, so the sim binding publishes `operator_required` and `site-limits.example.json` fills an illustrative
-symmetric range for `mhs://localhost/libero-coffee-table`. The acceptance gate addresses its test overlay to that
-same class id. The fake serves `libero-coffee-table-fake`, so that example, looked up by device id, does not bind
+symmetric range for `mhs://localhost/libero-living-room-tabletop`. The acceptance gate addresses its test overlay to that
+same class id. The fake serves `mhs://localhost/libero-coffee-table`, so that example, looked up by device id, does not bind
 the fake. The fake schema stays an unbounded nonempty numeric vector.
 
 Catalogue schema, refused as `MHS.CAPABILITY.INPUT_INVALID` rather than an envelope limit:
@@ -93,30 +95,10 @@ internal done and refuses the next call (`robosuite/environments/base.py:375-376
 (`env_wrapper.py:19,61` leaves `initialization_noise=None`; `bddl_base_domain.py:52` turns object observations on;
 `MHS/sdk/src/mhs/simenv.py:129-135` is the launcher's OSMesa default).
 
-On 2026-10-30 the documented fake gate passed (G1-G6 and G9 pass, G7.MAYBE_ABSENT x2 for reset and close,
-G8.SAFE014_NOT_APPLICABLE, exit 0). claude-opus-5-5 accepted that gate the same day, and gpt-6 synchronized the
-card rank on 2026-11-02. `driver.lock.json` names `deepseek-v4.1-flash:1017` (run `wB2-104`, 2026-10-29) as the
-package author. Commit `3fef5cbdc154c78501b591d7188d8a91df7f8721` (2026-11-30 01:11:44 -0800, author Gongbo Zhang)
-imported the sim backend and records Co-Authored-By Claude Fable 5.2 (`noreply@anthropic.com`). On 2026-11-30
-grok-4.7, named on the first line of the fix1 log, set the shared `operator_required` binding and
-`site-limits.example.json`. The saved fresh-endpoint pair diverged at reset (point 0) on the observation and the
-state hash. Codex reviewed the sim contract the same day and found 8 values unsupported (4 wrong, 4 weak).
-grok-4.7 applied that first correction on 2026-11-30 and put the 7-value requirement and `operator_required` on
-`libero-living-room-tabletop`. On 2026-11-30 at 05:18 the sim gate failed `G6.OPERATOR_REQUIRED_OVERLAY`
-(`MHS.SAFETY.LIMITS_UNSET` on an in-range seven-value step). grok-4.7 repaired it the same day in commit
-`b72430c7f51c8d136150df57ca6da689fe9f7a69` (05:43:05 -0800), keeping the seven-value schema and `operator_required`
-on `mhs://localhost/libero-coffee-table`. The recheck at 05:45:08 passed the sim gate; the public launcher built
-the package at 05:46:58 and the joint run was JOINT-OK CL3 at 05:49:03. Reset still diverged at point 0.
-`reviewed_by` stays null. The open question that applies is FID-015 (OpenMHS issue 30): `timestep_ms` when one
-protocol tick is one control call. `timestep_ms` stays 50, the nominal 50 ms period of one 20 Hz control call,
-nominally 25 physics steps of 2 ms with locked robosuite 1.4.0, and the adapter does not count those steps, so
-FID-015's sentence that `timestep_ms` names the physics timestep is unmet. The present `sim.lock.json` is the
-record of the simulator run made after those corrections and was not edited here. A confirmation review on
-2026-11-30 held the package after that second round for five package defects: the description assigned the
-coffee-table fake symbol to the sim, the example overlay bound the fake through the shared URI, the history omitted
-the Claude Fable 5.2 co-author credit and ended before the re-record, the F0 gap said the upstream environment was
-never run, and the F1 gap called actuator, contact and sensor settings dependency defaults. The review left the F1
-level and the 50 ms tick in place. On 2026-11-30 a model (grok-4.7) applied this third round.
+`reviewed_by` stays null. The open question of OpenMHS issue 30 that applies is the one about `timestep_ms` when
+one protocol tick is one control call (FID-015): `timestep_ms` is 50, the nominal 50 ms period of one 20 Hz
+control call, nominally 25 physics steps of 2 ms with the locked robosuite 1.4.0, and the adapter does not count
+those steps. The dated history of the package is in `RESULT.json`.
 
 ## Safety
 

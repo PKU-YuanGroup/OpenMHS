@@ -16,8 +16,8 @@ ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 LIMITS_UNSET = "MHS.SAFETY.LIMITS_UNSET"
 #: Test data, not a fact: the README example uses a seven-element zero action (README.md:131).
 ACTION = {"values": [0.0] * 7}
-CLASS_DEVICE = "mhs://localhost/libero-coffee-table"
-FAKE_DEVICE = "mhs://localhost/libero-coffee-table-fake"
+CLASS_DEVICE = "mhs://localhost/libero-living-room-tabletop"
+FAKE_DEVICE = "mhs://localhost/libero-coffee-table"
 
 
 class _SimStandIn:

@@ -4,8 +4,9 @@ DEVIATION FROM THE CARD: the card proposes the ``MujocoDriver`` family helper an
 classes as entry symbols; its first is ``Libero_Coffee_Table_Manipulation``.  The card has no ``models`` entry and
 none of the entry classes is a raw MJCF model: each parses a BDDL task file and builds a robosuite/MuJoCo scene in
 its constructor (``bddl_base_domain.py:42-160``, ``:297``), so a ``MujocoDriver`` cannot carry it.  This package is a
-direct ``Driver``.  The class contract and the ``sim`` backend share the URI ``mhs://localhost/libero-coffee-table``.
-The simulator model is the living-room BDDL task ``Libero_Living_Room_Tabletop_Manipulation`` (``libero_10`` task 0,
+direct ``Driver``.  The class device id is the sim endpoint ``mhs://localhost/libero-living-room-tabletop``.
+The acceptance gate keys its test overlay by that class id.  The simulator model is the living-room BDDL task
+``Libero_Living_Room_Tabletop_Manipulation`` (``libero_10`` task 0,
 ``LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket``,
 ``libero_suite_task_map.py:38-39``), not ``FakeLiberoCoffeeTableManipulation``.  ``ControlEnv`` requires a BDDL
 problem file (``env_wrapper.py:49-59``).  The pinned tree ships no coffee-table task (the class is reachable
@@ -20,10 +21,10 @@ the observation dictionary and the seed.  ``cap.world.step.v1`` calls ``step(act
 The fake schema accepts any nonempty numeric vector.  The sim model requires seven values and
 ``Limit.operator_required``: the clone does not state an OSC_POSE ``env.step`` envelope (``env_wrapper.py:17``;
 ``bddl_base_domain.py:800-809``; ``scripts/get_dataset_info.py:151-154`` checks recorded data).
-``site-limits.example.json`` addresses ``mhs://localhost/libero-coffee-table``, the shared URI the sim publishes,
-and keeps that sim limit.  The fake instance publishes ``libero-coffee-table-fake``.  The runtime looks an overlay
-up by device id, so the example binds the sim and does not bind the fake.  The acceptance gate builds its test
-overlay for the class id, and the sim binding keeps that id.
+``site-limits.example.json`` addresses ``mhs://localhost/libero-living-room-tabletop``, the sim endpoint,
+and keeps that sim limit.  The fake instance publishes ``libero-coffee-table``, main's original URI.  The runtime
+looks an overlay up by device id, so the example binds the sim and does not bind the fake.  The acceptance gate
+builds its test overlay for the class id, which is that sim endpoint, and the sim binding keeps that id.
 
 The device is simulated (R0): there is no hardware backend and no physical stop path.  The ``fake`` backend
 (``fake.py``) is a physics-free F0 stand-in with placeholder arrays.  The ``sim`` backend builds ``OffScreenRenderEnv``
@@ -184,12 +185,13 @@ def _state_hash(observation: Any, tick: int, reward: float, terminated: bool) ->
 class LiberoCoffeeTable(Driver):
     """The LIBERO coffee-table environment served through the world reset/step capabilities.
 
-    The class contract and the sim backend share ``libero-coffee-table``.  A sim instance describes the living-room
+    The class device id is the sim endpoint ``libero-living-room-tabletop``.  A sim instance describes the living-room
     BDDL task ``_make_sim_env`` constructs, and it adds that task's action length and operator-required bound on
-    that shared URI.  The fake instance publishes ``libero-coffee-table-fake``, so the example overlay does not bind it.
+    that id.  The fake instance publishes ``libero-coffee-table``, main's original URI, so the example overlay does
+    not bind it.
     """
 
-    device_id = "libero-coffee-table"
+    device_id = "libero-living-room-tabletop"
     device_kind = "world.sim"
     resource_id = "world"
     mode, risk = "simulated", "R0"
@@ -345,11 +347,13 @@ class LiberoCoffeeTable(Driver):
                 "(bddl_base_domain.py:13 imports mujoco, :37 subclasses SingleArmEnv). Actuator, contact and sensor "
                 "settings are the upstream living-room task and model settings. The task selects "
                 "scenes/libero_living_room_tabletop_base_style.xml "
-                "(libero_living_room_tabletop_manipulation.py:28-31), and that scene sets contact parameters "
-                "solimp, solref, density and friction on its geoms "
-                "(libero_living_room_tabletop_base_style.xml:43). The pinned scene file shows no actuator or sensor "
-                "elements; object sensors are registered in Python (bddl_base_domain.py:457-468 and :494-560). "
-                "Those settings were not validated against a physical arm",
+                "(libero_living_room_tabletop_manipulation.py:28-31). That scene sets contact parameters "
+                "solimp, solref and friction on its geoms, and density as a mass and inertia input "
+                "(libero_living_room_tabletop_base_style.xml:43; MuJoCo 3.1.6 geom density is the material "
+                "density used to compute geom mass and inertia, "
+                "https://mujoco.readthedocs.io/en/3.1.6/XMLreference.html#body-geom-density). The pinned scene "
+                "file shows no actuator or sensor elements. The loop at bddl_base_domain.py:478-490 registers "
+                "the Python observables. Those settings were not validated against a physical arm",
                 "reset forwards the seed through env_wrapper.py:133-134 to np.random.seed "
                 "(bddl_base_domain.py:162-163), and bddl_base_domain.py:731-777 runs the reset samplers. Those lines "
                 "do not control every dependency RNG. The saved fresh-endpoint run diverged at the reset (point 0) "
@@ -399,21 +403,21 @@ class LiberoCoffeeTable(Driver):
         return contract
 
     def _driver_model(self):
-        """Class contract, plus the per-backend ids the acceptance gate and the example overlay look up.
+        """Per-backend identity.  The class device id is the sim endpoint the gate overlay addresses.
 
-        The acceptance gate keys its test overlay by the class device id (``mhs://localhost/libero-coffee-table``).
-        ``build_server`` applies a site overlay to the id this model publishes, and the runtime selects that entry
-        with an exact device-id lookup.  The sim instance keeps the class id, so the seven-value schema and
-        ``operator_required`` stay filled.  Replacing that id used to serve the bound on
-        ``libero-living-room-tabletop`` and every in-range step was ``MHS.SAFETY.LIMITS_UNSET``.  The fake instance
-        publishes ``libero-coffee-table-fake``, so ``site-limits.example.json`` does not bind it.  The display name
-        still names the task the factory builds.
+        The acceptance gate keys its test overlay by the class device id
+        (``mhs://localhost/libero-living-room-tabletop``): the overlay device is that hardware id, and the runtime
+        then selects the entry with an exact device-id lookup.  The sim instance keeps the class id, so the
+        seven-value schema and ``operator_required`` stay filled.  Serving the bound on a different id than the
+        class used to leave every in-range step ``MHS.SAFETY.LIMITS_UNSET``.  The fake instance publishes
+        ``libero-coffee-table``, main's original URI, so ``site-limits.example.json`` does not bind it.  The
+        display name still names the task the factory builds.
         """
 
         model = super()._driver_model()
         if self.backend == "fake":
             model = deepcopy(model)
-            model.device_id = "libero-coffee-table-fake"
+            model.device_id = "libero-coffee-table"
             return model
         if self.backend != "sim":
             return model
