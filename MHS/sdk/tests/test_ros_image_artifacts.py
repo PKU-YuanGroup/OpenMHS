@@ -222,7 +222,7 @@ class RosImageArtifactTests(unittest.TestCase):
             staged.append(descriptor)
             if len(staged) == 1:
                 entered.set()
-                if not release.wait(3):
+                if not release.wait(seconds()):
                     raise AssertionError("controlled image publication was not released")
             return descriptor
         with patch.object(ArtifactPublisher, "publish", blocked):
@@ -238,7 +238,7 @@ class RosImageArtifactTests(unittest.TestCase):
             self.assertNotIn("artifacts", second)
             release.set()
             for receipt in (first, second):
-                self.assertTrue(server._operations[receipt["operation_id"]].done.wait(2))
+                self.assertTrue(server._operations[receipt["operation_id"]].done.wait(seconds()))
         finals = []
         for early in (first, second):
             response = self.request(projection, "tools/call", {"name": "mhs__operations", "arguments": {
@@ -262,7 +262,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 original = ros_images.convert_image
                 def blocked(*args, **kwargs):
                     entered.set()
-                    if not release.wait(3):
+                    if not release.wait(seconds()):
                         raise AssertionError("controlled converter was not released")
                     return original(*args, **kwargs)
                 with patch.object(ros_images, "convert_image", side_effect=blocked):
@@ -273,7 +273,7 @@ class RosImageArtifactTests(unittest.TestCase):
                     if cancel:
                         operation.cancel_event.set()
                     release.set()
-                    self.assertTrue(operation.done.wait(2))
+                    self.assertTrue(operation.done.wait(seconds()))
                 self.assertIn(operation.final_receipt["status"], ("failed", "cancelled"))
                 self.assertEqual(store._grants, {})
                 self.assertNotIn("artifacts", operation.final_receipt)
@@ -302,7 +302,7 @@ class RosImageArtifactTests(unittest.TestCase):
             descriptor = original(publisher, *args)
             staged.append(descriptor)
             entered.set()
-            if not release.wait(3):
+            if not release.wait(seconds()):
                 raise AssertionError("staged image was not released")
             return descriptor
         with patch.object(ArtifactPublisher, "publish", blocked):
@@ -315,7 +315,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 client.read_artifact(staged[0]["uri"], session_id=client.session_id)
             release.set()
             operation = server._operations[early["operation_id"]]
-            self.assertTrue(operation.done.wait(2))
+            self.assertTrue(operation.done.wait(seconds()))
         final = client.get_operation(early["operation_id"])
         self.assertEqual(final["status"], "completed", final)
         self.assertEqual(final["x-vendor"]["reconciles"]["receipt_id"], early["receipt_id"])
@@ -354,7 +354,7 @@ class RosImageArtifactTests(unittest.TestCase):
         def blocked(publisher, *args):
             descriptor = original(publisher, *args)
             staged.append(descriptor)
-            if not release.wait(3):
+            if not release.wait(seconds()):
                 raise AssertionError("controlled publisher was not released")
             return descriptor
         with patch.object(ArtifactPublisher, "publish", blocked):
@@ -367,7 +367,7 @@ class RosImageArtifactTests(unittest.TestCase):
             operation = server._operations[early["operation_id"]]
             self.assertFalse(operation.done.is_set())
             release.set()
-            self.assertTrue(operation.done.wait(2))
+            self.assertTrue(operation.done.wait(seconds()))
         self.assertEqual(operation.final_receipt["status"], "failed")
         self.assertNotIn("artifacts", operation.final_receipt)
 
@@ -503,13 +503,23 @@ class RosImageArtifactTests(unittest.TestCase):
             self.assertEqual(receipt["status"], "completed", receipt)
             self.assertIn("result", self.request(projection, "resources/read", {"uri": receipt["output"]["image_ref"]}))
             return 0
+        def run_stdio(server, *, auth_token=None, stdout=None):
+            # Bound like MHSServer.run_stdio. A real call would read stdin.
+            self.assertIs(server._artifact_store, stores[-1])
+            self.assertFalse(server._artifact_store._closed)
+            self.assertIsNotNone(stdout)
+            return None
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()):
-            with patch("mhs.adapter.load", side_effect=load_fixture), patch("mhs.mcp.serve_stdio", side_effect=serve):
+            with patch("mhs.adapter.load", side_effect=load_fixture), \
+                 patch("mhs.mcp.serve_stdio", side_effect=serve), \
+                 patch("mhs.server.MHSServer.run_stdio", run_stdio):
                 self.assertEqual(cli.main(["serve", directory, "--mcp", "--artifacts"]), 0)
-            self.assertEqual(cli.main(["serve", directory, "--stdio", "--artifacts"]), cli.EXIT_USAGE)
-        self.assertEqual(len(stores), 1)
-        self.assertTrue(stores[0]._closed)
-        self.assertFalse(stores[0]._root.exists())
+                self.assertEqual(cli.main(["serve", directory, "--stdio", "--artifacts"]), 0)
+        self.assertEqual(len(stores), 2)
+        self.assertIsNot(stores[0], stores[1])
+        for store in stores:
+            self.assertTrue(store._closed)
+            self.assertFalse(store._root.exists())
 
     def test_remote_transport_has_no_arbitrary_uri_fallback(self):
         class Remote:
@@ -545,7 +555,7 @@ class RosImageArtifactTests(unittest.TestCase):
             saved = server._receipts.get((device, key))
             if args[0] == "state" and saved and saved[1].get("artifacts"):
                 entered.set()
-                self.assertTrue(release.wait(2))
+                self.assertTrue(release.wait(seconds()))
                 raise OSError("notification failed after publication")
             return original(*args, **kwargs)
         def capture():
@@ -560,13 +570,13 @@ class RosImageArtifactTests(unittest.TestCase):
                 self.assertEqual(replay["status"], "completed")
                 uri = replay["output"]["image_ref"]
                 before = other.read_artifact(uri, session_id=sid)["data"]
-                release.set(); worker.join(2)
+                release.set(); worker.join(seconds())
             self.assertFalse(worker.is_alive())
             self.assertEqual(results[0]["status"], "completed")
             self.assertEqual(other.read_artifact(uri, session_id=sid)["data"], before)
             self.assertTrue(store._grants)
         finally:
-            release.set(); worker.join(2)
+            release.set(); worker.join(seconds())
 
     def test_failed_artifact_commit_has_no_completed_evidence_or_grant(self):
         _, _, store, server, client, device = self.make()
@@ -605,7 +615,7 @@ class RosImageArtifactTests(unittest.TestCase):
             result = original(receipt)
             if receipt.get("artifacts"):
                 recorded.set()
-                self.assertTrue(release.wait(3))
+                self.assertTrue(release.wait(seconds()))
             return result
         def capture():
             receipts.append(client.invoke(CAP, {}, device_id=device, session_id=sid,
@@ -621,7 +631,7 @@ class RosImageArtifactTests(unittest.TestCase):
         workers = [threading.Thread(target=capture), threading.Thread(target=export), threading.Thread(target=read)]
         try:
             with patch.object(server, "_record_receipt", side_effect=record):
-                workers[0].start(); self.assertTrue(recorded.wait(1))
+                workers[0].start(); self.assertTrue(recorded.wait(seconds()))
                 self.assertNotIn((device, key), server._receipts)
                 workers[1].start(); workers[2].start()
                 # Same-session replay sees only the existing in-flight operation.
@@ -636,7 +646,7 @@ class RosImageArtifactTests(unittest.TestCase):
                 self.assertTrue(server._latched[device])
                 self.assertFalse(release.is_set(), "e-stop cannot wait for artifact publication")
                 release.set()
-                for worker in workers: worker.join(2)
+                for worker in workers: worker.join(seconds())
             self.assertTrue(all(not worker.is_alive() for worker in workers))
             self.assertEqual(receipts[0]["status"], "completed")
             self.assertTrue(blobs[0]["data"])
@@ -644,7 +654,7 @@ class RosImageArtifactTests(unittest.TestCase):
         finally:
             release.set()
             for worker in workers:
-                if worker.ident is not None: worker.join(2)
+                if worker.ident is not None: worker.join(seconds())
 
     @unittest.skipIf(Image is None, "optional Pillow unavailable")
     def test_compressed_image_trailing_streams_are_not_publishable(self):
@@ -799,7 +809,7 @@ class RosImageArtifactTests(unittest.TestCase):
                     value = original(receipt)
                     if receipt.get("artifacts"):
                         entered.set()
-                        self.assertTrue(release.wait(3))
+                        self.assertTrue(release.wait(seconds()))
                     return value
                 def capture():
                     results["capture"] = client.invoke(CAP, {}, device_id=camera_device, session_id=sid,
@@ -815,17 +825,17 @@ class RosImageArtifactTests(unittest.TestCase):
                     with patch.object(server, "_record_receipt", side_effect=record):
                         workers[0].start(); self.assertTrue(entered.wait(seconds()))
                         workers[1].start()
-                        self.assertTrue(sent.wait(1), "native /stop dispatch waited for artifact storage")
-                        self.assertTrue(finished.wait(1), "empty publisher cleanup delayed stop completion")
+                        self.assertTrue(sent.wait(seconds()), "native /stop dispatch waited for artifact storage")
+                        self.assertTrue(finished.wait(seconds()), "empty publisher cleanup delayed stop completion")
                         stopped = results["stop"]
                         self.assertEqual(stopped["status"], "completed", stopped)
                         self.assertTrue(server._operations[stopped["operation_id"]].done.is_set())
                         self.assertFalse(release.is_set())
                         self.assertTrue(workers[0].is_alive())
                         release.set()
-                        for worker in workers: worker.join(2)
+                        for worker in workers: worker.join(seconds())
                     self.assertEqual(results["capture"]["status"], "completed")
                 finally:
                     release.set()
                     for worker in workers:
-                        if worker.ident is not None: worker.join(2)
+                        if worker.ident is not None: worker.join(seconds())

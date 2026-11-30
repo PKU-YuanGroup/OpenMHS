@@ -867,6 +867,35 @@ class IdempotencyPersistenceTests(_StateDirCase):
         restarted, _rpc2, _device2, _bridge2 = self.serve()
         self.assertFalse(restarted._latched[DEVICE_ID])
 
+    def test_a_failing_artifact_store_close_still_releases_the_state_directory(self) -> None:
+        from mhs.artifacts import LocalArtifactStore
+
+        artifacts = LocalArtifactStore()
+        original_close = artifacts.close
+        self.addCleanup(original_close)
+
+        def boom() -> None:
+            raise OSError("controlled store close failure")
+
+        artifacts.close = boom
+        server, _rpc, _device, _bridge = self.serve(artifact_store=artifacts)
+        releases: list[str] = []
+        state = server._state
+        original_state_close = state.close
+
+        def counting_close() -> None:
+            releases.append("state")
+            original_state_close()
+
+        state.close = counting_close
+        with self.assertRaises(OSError) as caught:
+            server.close()
+        self.assertEqual(str(caught.exception), "controlled store close failure")
+        self.assertEqual(releases, ["state"])
+        self.assertTrue(state.closed)
+        restarted, _rpc2, _device2, _bridge2 = self.serve()
+        self.assertFalse(restarted._latched[DEVICE_ID])
+
     def test_fsync_true_syncs_every_append(self) -> None:
         server, rpc, device, _bridge = self.serve(fsync=True)
         session = open_session(rpc, device)

@@ -14,6 +14,7 @@ python3 -m mhs sim plan  robots/huggingface__gym-pusht          # what build and
 python3 -m mhs sim build robots/huggingface__gym-pusht          # build the environment and run the gate
 python3 -m mhs sim serve robots/huggingface__gym-pusht --stdio  # the endpoint, on the real simulator
 python3 -m mhs sim serve robots/huggingface__gym-pusht --mcp    # the same endpoint as an MCP server
+python3 -m mhs sim serve robots/klintan__ros2_video_streamer --stdio --artifacts
 python3 -m mhs sim list                                         # built environments
 python3 -m mhs sim rm    robots/huggingface__gym-pusht          # drop src, env and the build record
 python3 -m mhs sim plan  <package> --lock <draft>               # plan a draft that is not yet sim.lock.json
@@ -27,6 +28,8 @@ The package is what `mhs serve` accepts for a market package: an id such as `rob
 `record <package> --draft FILE` builds from a draft exactly as `build` does. When the gate passes it writes `<package>/sim.lock.json` with the freeze list, the gate's stable digest, `RESULT.json`'s `gate.digest` as `fake_gate_digest`, and the UTC date. A failed gate leaves no record. An existing `sim.lock.json` is refused. The command is the first record of any simulator package, including one whose environment is only pip.
 
 `build` exports the pinned commit, installs it, and runs the gate. `serve` replaces this process with the serve container, for a ROS record and for every other record, so stdin, stdout and signals pass straight through. `--stdio` is the default. `--mcp` serves the MCP projection. Choose one.
+
+`mhs sim serve --artifacts` appends `--artifacts` to the in-container `mhs serve` command, for `--stdio` and for `--mcp`, on a Python environment and on a ROS environment. `mhs sim serve --artifacts` refuses a record whose `run_env` sets `TMPDIR`, `TEMP` or `TMP`. The store is then created in Python's effective temporary directory: the container's tmpfs `/tmp` is the usual choice, when it is writable and no earlier candidate (a temporary-directory variable set inside the container) takes precedence. Without `--artifacts` those record variables are passed to the container as before. `mhs sim plan` does not take serve options, so it does not take `--artifacts`. Image bytes stay unreadable over the stdio pipe. See [image-artifacts.md](image-artifacts.md).
 
 Exit codes are the CLI table. 2 is usage: a bad flag, an unknown package, or a record that does not validate. 1 is a command that ran and failed: the runtime is missing, the clone is missing, the install or the gate fails, the record is stale, or `serve` has no successful build for this record's digest.
 

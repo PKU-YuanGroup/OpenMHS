@@ -1574,10 +1574,14 @@ class MHSServer:
         try:
             self._evidence.close()
         finally:
-            if self._artifact_store is not None:
-                self._artifact_store.close()
-            if store is not None:
-                store.close()
+            # A failing artifact-store close must not skip the state directory.
+            # Its exception propagates after that release.
+            try:
+                if self._artifact_store is not None:
+                    self._artifact_store.close()
+            finally:
+                if store is not None:
+                    store.close()
 
     def read_artifact(self, uri: str, *, session_id: str, auth_token: str | None = None) -> dict[str, Any]:
         """Local transport API only: authenticated, original-session artifact read.

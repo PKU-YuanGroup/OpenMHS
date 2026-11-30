@@ -114,6 +114,18 @@ def _octal(word: str) -> str:
     return "".join(f"\\{byte:03o}" for byte in word.encode("utf-8"))
 
 
+def _endpoint_argv(script: str) -> list[str]:
+    """Decode the ``argv-endpoint`` file the ROS entry script writes."""
+    words: list[str] = []
+    for line in script.splitlines():
+        if "argv-endpoint" not in line or not line.startswith("printf "):
+            continue
+        body = line.split("'")[3]
+        raw = bytes(int(body[index + 1:index + 4], 8) for index in range(0, len(body), 4))
+        words.append(raw.decode("utf-8"))
+    return words
+
+
 def _shell() -> str:
     """The container's shell is dash. Use it when this host has it; otherwise ``sh``."""
     return shutil.which("dash") or "sh"
@@ -523,6 +535,160 @@ class RosPlanTests(_Case):
         self.assertEqual(limited["ros"]["deployment_input"], left)
         self.assertFalse((self.home / "build").exists())
 
+    def _ros_plan(self, **kwargs: Any) -> dict[str, Any]:
+        lock = self._lock(
+            base_image="ros:humble-ros-base",
+            system_packages=["ros-humble-nav-msgs"],
+            install=["pip install websocket-client"],
+            constraints=[],
+            ros=copy.deepcopy(_ROS),
+        )
+        lock["deployment_digest"] = "sha256:" + "d" * 64
+        return plan(self.pkg, lock, home=self.home, **kwargs)
+
+    def test_artifacts_is_in_the_serve_script_only_when_requested(self) -> None:
+        # The tail is the in-container argv, written out so a change of every plan cannot compare equal.
+        package = str(self.pkg.resolve())
+        for mode in ("stdio", "mcp"):
+            flag = "--mcp" if mode == "mcp" else "--stdio"
+            tail = [
+                "/env/venv/bin/python", "-m", "mhs", "serve", package, "--backend", "sim", flag,
+                "--state-dir", "/state", "--simulation-endpoint", "ws://127.0.0.1:9090",
+            ]
+            with self.subTest(mode=mode, artifacts=False):
+                omitted = self._ros_plan(mode=mode)
+                same = self._ros_plan(mode=mode, artifacts=False)
+                self.assertEqual(_endpoint_argv(omitted["ros"]["serve_script"]), tail)
+                self.assertEqual(_endpoint_argv(same["ros"]["serve_script"]), tail)
+                self.assertNotIn("--artifacts", format_plan(omitted))
+                self.assertNotIn(_octal("--artifacts"), omitted["ros"]["serve_script"])
+            with self.subTest(mode=mode, artifacts=True):
+                given = self._ros_plan(mode=mode, artifacts=True)
+                self.assertEqual(_endpoint_argv(given["ros"]["serve_script"]), [*tail, "--artifacts"])
+        limits = self.home / "site-limits.json"
+        for mode in ("stdio", "mcp"):
+            for site in (None, limits):
+                with self.subTest(mode=mode, site=site is not None):
+                    baseline = self._ros_plan(mode=mode, site_limits=site)
+                    given = self._ros_plan(mode=mode, site_limits=site, artifacts=True)
+                    flag = "--mcp" if mode == "mcp" else "--stdio"
+                    endpoint = _endpoint_argv(given["ros"]["serve_script"])
+                    self.assertEqual(
+                        endpoint,
+                        [*_endpoint_argv(baseline["ros"]["serve_script"]), "--artifacts"],
+                    )
+                    self.assertEqual(endpoint.count("--artifacts"), 1)
+                    self.assertEqual(endpoint[-1], "--artifacts")
+                    self.assertEqual(given["ros"]["serve_script"].count(_octal("--artifacts")), 1)
+                    self.assertNotIn("--artifacts", given["ros"]["serve_script"])
+                    self.assertNotIn(_octal("--artifacts"), given["ros"]["gate_script"])
+                    self.assertNotIn("--artifacts", _endpoint_argv(given["ros"]["gate_script"]))
+                    self.assertLess(endpoint.index(flag), endpoint.index("--artifacts"))
+                    if site is not None:
+                        self.assertLess(endpoint.index("--site-limits"), endpoint.index("--artifacts"))
+                    else:
+                        self.assertNotIn("--site-limits", endpoint)
+                    self.assertNotEqual(given["ros"]["serve_script_path"], baseline["ros"]["serve_script_path"])
+                    self.assertEqual(given["ros"]["gate_script"], baseline["ros"]["gate_script"])
+                    self.assertEqual(given["ros"]["gate_script_path"], baseline["ros"]["gate_script_path"])
+                    self.assertEqual(given["ros"]["deployment_input"], baseline["ros"]["deployment_input"])
+                    self.assertEqual(given["gate"]["argv"], baseline["gate"]["argv"])
+                    self.assertEqual(given["install"]["argv"], baseline["install"]["argv"])
+                    self.assertEqual(given["workspace"]["argv"], baseline["workspace"]["argv"])
+                    self.assertEqual(given["record_digest"], baseline["record_digest"])
+                    self.assertEqual(_command(given["serve"]["argv"]), ["sh", "/mhs-ros-serve.sh"])
+                    self.assertNotIn("--artifacts", given["serve"]["argv"])
+                    self.assertNotIn("--artifacts", format_plan(given))
+                    self.assertIn(_octal("--artifacts"), format_plan(given))
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            message = (
+                f"--artifacts is refused for a record that sets {name}: "
+                "the store must stay on the serve container's /tmp"
+            )
+            for value in ("/state", "", "anywhere"):
+                for mode in ("stdio", "mcp"):
+                    with self.subTest(name=name, value=value, mode=mode):
+                        lock = self._lock(
+                            base_image="ros:humble-ros-base",
+                            system_packages=["ros-humble-nav-msgs"],
+                            install=["pip install websocket-client"],
+                            constraints=[],
+                            ros=copy.deepcopy(_ROS),
+                            run_env={name: value},
+                        )
+                        lock["deployment_digest"] = "sha256:" + "d" * 64
+                        omitted = plan(self.pkg, lock, home=self.home, mode=mode)
+                        self.assertNotIn("--artifacts", _endpoint_argv(omitted["ros"]["serve_script"]))
+                        with self.assertRaises(SimUsage) as caught:
+                            plan(self.pkg, lock, home=self.home, mode=mode, artifacts=True)
+                        self.assertEqual(str(caught.exception), message)
+                        self._write(lock)
+                        with patch("mhs.simenv.staleness", side_effect=AssertionError("staleness")), \
+                             patch("mhs.simenv._deployment_binding",
+                                   side_effect=AssertionError("deployment")), \
+                             patch("mhs.simenv._built_for_serve", side_effect=AssertionError("build")), \
+                             patch("mhs.simenv.start_process", side_effect=AssertionError("process")):
+                            with self.assertRaises(SimUsage) as served:
+                                serve(self.pkg, home=self.home, mode=mode, artifacts=True)
+                        self.assertEqual(str(served.exception), message)
+                        self.assertFalse((self.home / "build").exists())
+                        self.assertFalse((self.home / "state").exists())
+                        with self.assertRaises(SimError):
+                            serve(self.pkg, home=self.home, mode=mode)
+        # Checked-in plan of one fixture. Nothing here runs git or reads another commit.
+        fixture = {
+            "openmhs": "0.9",
+            "backend": "sim",
+            "environment": {
+                "platform": "linux/arm64",
+                "base_image": "ros:humble-ros-base",
+                "python": "3.10",
+                "system_packages": ["ros-humble-nav-msgs"],
+                "install": ["pip install websocket-client"],
+                "constraints": ["websocket-client<2"],
+                "resolved": ["websocket-client==1.8.0"],
+                "ros": {
+                    "distro": "humble",
+                    "packages": ["turtlebot3_fake_node"],
+                    "processes": [[
+                        "ros2", "run", "turtlebot3_fake_node", "turtlebot3_fake_node",
+                        "--ros-args", "--params-file", "{src}/turtlebot3_fake_node/param/burger.yaml",
+                    ]],
+                    "rosbridge": {"port": 9090},
+                    "ready": {"topics": ["/odom"], "timeout_s": 30},
+                },
+            },
+            "upstream": {"commit": "a" * 40},
+            "gate": {
+                "sdk_version": "0.9.0.dev0",
+                "digest": "sha256:" + "c" * 64,
+                "evidence_state": "contract_checked",
+                "warnings": [],
+            },
+            "fake_gate_digest": "sha256:" + "b" * 64,
+            "deployment_digest": "sha256:" + "d" * 64,
+            "checked_at": "2026-11-17",
+        }
+        bare = plan(self.pkg, fixture, home=self.home, mode="stdio")
+        self.assertEqual(
+            bare["record_digest"],
+            "sha256:4c23034ec3924f65b0bd6f92f51606be6af627dc04f26e13f5f07e68f39d412e",
+        )
+        package = str(self.pkg.resolve())
+        tail = [
+            "/env/venv/bin/python", "-m", "mhs", "serve", package, "--backend", "sim", "--stdio",
+            "--state-dir", "/state", "--simulation-endpoint", "ws://127.0.0.1:9090",
+        ]
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            with self.subTest(variable=name):
+                recorded = copy.deepcopy(fixture)
+                recorded["environment"]["run_env"] = {name: "/state"}
+                omitted = plan(self.pkg, recorded, home=self.home, mode="stdio")
+                endpoint = _endpoint_argv(omitted["ros"]["serve_script"])
+                self.assertEqual(endpoint, tail)
+                self.assertNotIn("--artifacts", endpoint)
+                self.assertEqual(_envs(omitted["serve"]["argv"]).count(f"{name}=/state"), 1)
+
     def test_a_companions_root_is_passed_to_the_gate_only(self) -> None:
         plain = self._planned()
         self.assertNotIn("--companions-root", plain["ros"]["gate_script"])
@@ -628,7 +794,9 @@ class EntryScriptTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def _run(self, path: Path, env: dict[str, str], timeout: float = 15) -> subprocess.CompletedProcess[str]:
+    def _run(self, path: Path, env: dict[str, str], timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+        if timeout is None:
+            timeout = seconds()
         return subprocess.run([_shell(), str(path)], capture_output=True, text=True, env=env,
                               check=False, timeout=timeout)
 
@@ -652,7 +820,7 @@ class EntryScriptTests(unittest.TestCase):
     def test_a_topic_probe_past_the_deadline_exits_3(self) -> None:
         env = self._stubs(python_status=0, topics="/odom", topic_sleep=5)
         started = time.monotonic()
-        done = self._run(self._entry(1), env, timeout=8)
+        done = self._run(self._entry(1), env, timeout=seconds())
         elapsed = time.monotonic() - started
         self.assertEqual(done.returncode, 3, done.stderr)
         self.assertEqual(done.stdout, "")
@@ -687,7 +855,7 @@ class EntryScriptTests(unittest.TestCase):
                 "    time.sleep(0.05)'\n")
         env = self._stubs(python_status=0, topics="/odom", python_body=body)
         started = time.monotonic()
-        done = self._run(self._entry(1), env, timeout=8)
+        done = self._run(self._entry(1), env, timeout=seconds())
         self.assertEqual(done.returncode, 3, done.stderr)
         self.assertEqual(done.stdout, "")
         self.assertLess(time.monotonic() - started, 5, done.stderr)
@@ -1156,8 +1324,8 @@ class RecordTests(_Case):
                     if mounted.read_bytes() != data:
                         raise AssertionError("the gate ran before the input held the bytes build read")
                     self.gate_entered.set()
-                    if not self.release_gate.wait(30):
-                        raise AssertionError("the gate was not released within 30s")
+                    if not self.release_gate.wait(seconds()):
+                        raise AssertionError("the gate was not released")
                     return subprocess.CompletedProcess(argv, self.gate_code, self.gate_stdout, "")
                 return super().__call__(argv, replace=replace, **kwargs)
 
@@ -1185,12 +1353,12 @@ class RecordTests(_Case):
             with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
                  patch("mhs.simenv.start_process", runner):
                 first.start()
-                self.assertTrue(runner.gate_entered.wait(seconds()), "the first build did not reach the gate within 30s")
+                self.assertTrue(runner.gate_entered.wait(seconds()), "the first build did not reach the gate")
                 before = _signatures(self.home)
                 calls = len(runner.calls)
                 second.start()
-                second.join(30)
-                self.assertFalse(second.is_alive(), "the second build did not return within 30s")
+                second.join(seconds())
+                self.assertFalse(second.is_alive(), "the second build did not return")
                 self.assertNotEqual(first.ident, second.ident)
                 self.assertNotIn("second_error", outcome)
                 refused = outcome.get("refused", "")
@@ -1200,11 +1368,11 @@ class RecordTests(_Case):
                 self.assertEqual(_signatures(self.home), before)
                 self.assertEqual(len(runner.calls), calls)
                 runner.release_gate.set()
-                first.join(30)
+                first.join(seconds())
         finally:
             runner.release_gate.set()
-            first.join(30)
-        self.assertFalse(first.is_alive(), "the first build did not return within 30s")
+            first.join(seconds())
+        self.assertFalse(first.is_alive(), "the first build did not return")
         self.assertNotIn("error", outcome)
         self.assertTrue(outcome["built"]["ok"])
         published = self.home / "build" / "inputs" / f"{hashlib.sha256(data).hexdigest()}.json"
@@ -1255,8 +1423,8 @@ class RecordTests(_Case):
         selector = selectors.DefaultSelector()
         selector.register(proc.stdout, selectors.EVENT_READ)
         try:
-            ready = selector.select(timeout=15)
-            self.assertTrue(ready, "the lock holder did not report held within 15s")
+            ready = selector.select(timeout=seconds())
+            self.assertTrue(ready, "the lock holder did not report held")
             self.assertEqual(proc.stdout.readline(), b"held\n")
             with self.assertRaises(SimError) as caught:
                 _acquire_build_lock(self.home, "pkg", "pkg")
@@ -1265,7 +1433,7 @@ class RecordTests(_Case):
         finally:
             selector.close()
             proc.kill()
-            proc.wait(timeout=15)
+            proc.wait(timeout=seconds())
             proc.stdout.close()
         held = _acquire_build_lock(self.home, "pkg", "pkg")
         try:
@@ -1412,6 +1580,34 @@ class RecordTests(_Case):
         self.assertEqual(launch.captured, pilot)
         self.assertEqual(json.loads(launch.captured)["deployment_id"], "turtlebot3-fake")
         self.assertEqual(_load_document(deployed)["deployment_id"], "turtlebot3-edited")
+        plain = _endpoint_argv(script_path.read_text(encoding="utf-8"))
+        self.assertNotIn("--artifacts", plain)
+
+    def test_serve_puts_artifacts_in_the_mounted_entry_script(self) -> None:
+        deployed = self.pkg / "sim.deployment.json"
+        original = deployed.read_bytes()
+        self._record(RosRunner(
+            install_stdout="websocket-client==1.8.0\n",
+            gate_stdout=json.dumps({"passed": True, "sdk_version": "0.9.0.dev0", "gates": []}),
+        ))
+
+        def launched(artifacts: bool) -> tuple[list[str], list[str]]:
+            launch = _ServeLaunch(deployed, original)
+            with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
+                 patch("mhs.simenv.start_process", launch):
+                code = serve(self.pkg, home=self.home, runtime="docker", artifacts=artifacts)
+            self.assertEqual(code, 0)
+            mounts = [item for item in launch.argv if str(item).endswith(":/mhs-ros-serve.sh:ro")]
+            self.assertEqual(len(mounts), 1)
+            script = Path(str(mounts[0]).split(":")[0]).read_text(encoding="utf-8")
+            return _endpoint_argv(script), launch.argv
+
+        plain, plain_argv = launched(False)
+        self.assertNotIn("--artifacts", plain)
+        self.assertFalse(any(str(item).startswith("TMPDIR=") for item in plain_argv))
+        armed, armed_argv = launched(True)
+        self.assertEqual(armed[-1:], ["--artifacts"])
+        self.assertFalse(any(str(item).startswith("TMPDIR=") for item in armed_argv))
 
     def test_the_gate_mounts_the_bytes_the_lock_names(self) -> None:
         original = b'{"deployment": 1}\n'

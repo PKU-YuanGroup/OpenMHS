@@ -1191,8 +1191,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         raise UsageError("--token-file and --operator-token-file authenticate HTTP clients: use them with --port")
     mcp_only = [flag for flag, value in (("--mcp-config", args.mcp_config), ("--operator-tools", args.operator_tools),
                                          ("--allow-external-sessions", args.allow_external_sessions)) if value]
-    if getattr(args, "artifacts", False) and (not args.mcp or args.target in _REFERENCE_NAMES):
-        raise UsageError("--artifacts requires a driver directory or adapter with --mcp")
+    if getattr(args, "artifacts", False) and (not (args.mcp or args.stdio) or args.target in _REFERENCE_NAMES):
+        raise UsageError("--artifacts requires a driver directory or adapter with --stdio or --mcp")
     if mcp_only and not args.mcp:
         raise UsageError(f"{', '.join(mcp_only)} apply to --mcp only")
     previous = _install_sigterm()
@@ -1233,34 +1233,35 @@ def _serve_driver(args: argparse.Namespace) -> int:
     if deployment is not None:
         options["simulation_deployment"] = deployment
     artifact_store = None
-    if getattr(args, "artifacts", False):
-        from .artifacts import LocalArtifactStore
-        artifact_store = LocalArtifactStore()
-        options["artifact_store"] = artifact_store
-    # Before load(): importing the driver, its backend or the upstream can
-    # write to descriptor 1. HTTP does not claim, so its ready line stays
-    # on the process stdout.
-    channel = _claim_protocol(args)
-    loaded = False
+    channel = None
     server = None
+    serving = False
+    # load() and the assignment sit in the try whose finally closes them.
+    # Serving continues in that same body, so no line lies between the
+    # assignment and the protection. The channel release is its own finally:
+    # a failing close cannot skip it. Until load() returns, the CLI owns the store.
+    # Owning a server is not the same as having entered serving. An interrupt
+    # before ``serving`` is set returns 130; an interrupt after it returns 0.
+    # The finally closes the server either way.
     try:
+        if getattr(args, "artifacts", False):
+            from .artifacts import LocalArtifactStore
+
+            try:
+                artifact_store = LocalArtifactStore()
+            except OSError:
+                print("mhs serve: the driver cannot be served: the artifact store cannot be created",
+                      file=sys.stderr)
+                return EXIT_REJECTED
+            options["artifact_store"] = artifact_store
+        # Before load(): importing the driver, its backend or the upstream can
+        # write to descriptor 1. HTTP does not claim, so its ready line stays
+        # on the process stdout.
+        channel = _claim_protocol(args)
         try:
             server = load(args.target, backend=args.backend or "fake", site_limits=args.site_limits,
                           allow_hardware=args.allow_hardware, state_dir=args.state_dir, **options)
-            loaded = True
-        except LoadError as exc:
-            print(f"mhs serve: refused ({exc.reason}): {exc}", file=sys.stderr)
-            return _load_error_exit(exc)
-        except PermissionError as exc:
-            print(f"mhs serve: refused: {exc}", file=sys.stderr)
-            return EXIT_AUTH
-        except ValueError as exc:
-            print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
-            return EXIT_REJECTED
-        finally:
-            if artifact_store is not None and not loaded:
-                artifact_store.close()
-        try:
+            serving = True
             if args.mcp:
                 return _serve_mcp(server, args, channel)
             if args.stdio:
@@ -1277,12 +1278,35 @@ def _serve_driver(args: argparse.Namespace) -> int:
             finally:
                 handle.shutdown()
             return EXIT_OK
+        except LoadError as exc:
+            # These three handlers belong to load(). Serving shares the try so
+            # the assignment has no unprotected line after it.
+            if server is not None:
+                raise
+            print(f"mhs serve: refused ({exc.reason}): {exc}", file=sys.stderr)
+            return _load_error_exit(exc)
+        except PermissionError as exc:
+            if server is not None:
+                raise
+            print(f"mhs serve: refused: {exc}", file=sys.stderr)
+            return EXIT_AUTH
+        except ValueError as exc:
+            if server is not None:
+                raise
+            print(f"mhs serve: the driver cannot be served: {exc}", file=sys.stderr)
+            return EXIT_REJECTED
         except KeyboardInterrupt:
+            if not serving:
+                raise
             return EXIT_OK
-        finally:
-            close_server(server)
     finally:
-        _release_protocol(channel)
+        try:
+            if server is not None:
+                close_server(server)
+            elif artifact_store is not None:
+                artifact_store.close()
+        finally:
+            _release_protocol(channel)
 
 
 # ---------------------------------------------------------------------------
@@ -1364,7 +1388,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=None, help="serve HTTP on this port (0: a free port; default 7400)")
     p.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
     p.add_argument("--artifacts", action="store_true",
-                   help="--mcp: enable bounded temporary image artifacts for this endpoint")
+                   help="--stdio or --mcp: enable bounded temporary image artifacts for this endpoint")
     p.add_argument("--host", default="127.0.0.1",
                    help="HTTP bind address (a non-loopback address needs --token-file)")
     p.add_argument("--token-file", default=None, metavar="FILE",
@@ -1621,6 +1645,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--stdio", action="store_true",
                     help="newline-delimited JSON-RPC on stdin/stdout (the default)")
     sp.add_argument("--mcp", action="store_true", help="serve the MCP projection on stdin/stdout")
+    sp.add_argument("--artifacts", action="store_true",
+                    help="append --artifacts to the in-container mhs serve command")
     sp.add_argument("--state-dir", default=None, metavar="DIR",
                     help="e-stop latch and evidence (default: <home>/state/<slug>)")
     sp.add_argument("--site-limits", default=None, metavar="FILE",

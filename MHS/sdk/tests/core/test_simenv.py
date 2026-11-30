@@ -10,6 +10,7 @@ import copy
 import io
 import json
 import os
+import shlex
 import stat
 import subprocess
 import tarfile
@@ -29,6 +30,7 @@ from mhs.simenv import (
     execute,
     export_source,
     fetch_command,
+    format_plan,
     install_script,
     list_environments,
     plan,
@@ -371,6 +373,142 @@ class PlannerTests(_Case):
         self.assertIn(mounted, _mounts(planned["serve"]["argv"]))
         self.assertIn("--site-limits", command)
         self.assertIn(str(limits.resolve()), command)
+
+    def test_artifacts_appends_to_the_serve_command_and_the_default_plan_is_unchanged(self) -> None:
+        # The tail is the in-container argv, written out so a change of every plan cannot compare equal.
+        package = str(self.pkg.resolve())
+        for mode in ("stdio", "mcp"):
+            flag = "--mcp" if mode == "mcp" else "--stdio"
+            tail = [
+                "/env/bin/python", "-m", "mhs", "serve", package, "--backend", "sim", flag,
+                "--state-dir", "/state",
+            ]
+            with self.subTest(mode=mode, artifacts=False):
+                omitted = plan(self.pkg, home=self.home, mode=mode)
+                same = plan(self.pkg, home=self.home, mode=mode, artifacts=False)
+                self.assertEqual(_command(omitted["serve"]["argv"]), tail)
+                self.assertEqual(_command(same["serve"]["argv"]), tail)
+                self.assertNotIn("--artifacts", format_plan(omitted))
+                self.assertNotIn("--artifacts", format_plan(same))
+            with self.subTest(mode=mode, artifacts=True):
+                given = plan(self.pkg, home=self.home, mode=mode, artifacts=True)
+                self.assertEqual(_command(given["serve"]["argv"]), [*tail, "--artifacts"])
+        limits = self.root / "site-limits.json"
+        limits.write_text("{}\n", encoding="utf-8")
+        cases: list[tuple[str, Path | None, dict[str, Any]]] = [
+            ("stdio", None, {}),
+            ("mcp", None, {}),
+            ("stdio", limits, {}),
+            ("mcp", limits, {}),
+            ("stdio", None, {"display": "xvfb"}),
+            ("mcp", limits, {"display": "xvfb"}),
+        ]
+        for mode, site, environment in cases:
+            with self.subTest(mode=mode, site=site is not None, environment=sorted(environment)):
+                lock = self._lock(**environment)
+                baseline = plan(self.pkg, lock, home=self.home, mode=mode, site_limits=site)
+                given = plan(self.pkg, lock, home=self.home, mode=mode, site_limits=site, artifacts=True)
+                self.assertEqual(
+                    given["serve"]["argv"],
+                    [*baseline["serve"]["argv"], "--artifacts"],
+                )
+                self.assertEqual(given["gate"]["argv"], baseline["gate"]["argv"])
+                self.assertEqual(given["install"]["argv"], baseline["install"]["argv"])
+                self.assertEqual(given["record_digest"], baseline["record_digest"])
+                command = _command(given["serve"]["argv"])
+                self.assertEqual(command[-1:], ["--artifacts"])
+                self.assertEqual(command.count("--artifacts"), 1)
+                if site is not None:
+                    self.assertLess(command.index("--site-limits"), command.index("--artifacts"))
+                else:
+                    self.assertNotIn("--site-limits", command)
+                self.assertNotIn("--artifacts", format_plan(baseline))
+                self.assertEqual(
+                    format_plan(given),
+                    format_plan(baseline).replace(
+                        shlex.join(baseline["serve"]["argv"]),
+                        shlex.join(given["serve"]["argv"]),
+                        1,
+                    ),
+                )
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            message = (
+                f"--artifacts is refused for a record that sets {name}: "
+                "the store must stay on the serve container's /tmp"
+            )
+            for value in ("/state", "", "anywhere"):
+                for mode in ("stdio", "mcp"):
+                    with self.subTest(name=name, value=value, mode=mode):
+                        lock = self._lock(run_env={name: value, "ASSET_ROOT": "/assets/models"})
+                        omitted = plan(self.pkg, lock, home=self.home, mode=mode)
+                        self.assertNotIn("--artifacts", omitted["serve"]["argv"])
+                        with self.assertRaises(SimUsage) as caught:
+                            plan(self.pkg, lock, home=self.home, mode=mode, artifacts=True)
+                        self.assertEqual(str(caught.exception), message)
+                        self._write(lock)
+                        with patch("mhs.simenv.staleness", side_effect=AssertionError("staleness")), \
+                             patch("mhs.simenv._deployment_binding",
+                                   side_effect=AssertionError("deployment")), \
+                             patch("mhs.simenv._built_for_serve", side_effect=AssertionError("build")), \
+                             patch("mhs.simenv.start_process", side_effect=AssertionError("process")):
+                            with self.assertRaises(SimUsage) as served:
+                                serve(self.pkg, home=self.home, mode=mode, artifacts=True)
+                        self.assertEqual(str(served.exception), message)
+                        self.assertFalse((self.home / "build").exists())
+                        self.assertFalse((self.home / "state").exists())
+                        with self.assertRaises(SimError) as missing:
+                            serve(self.pkg, home=self.home, mode=mode)
+                        self.assertIn("no built environment", str(missing.exception))
+        # Checked-in plan of one fixture. Nothing here runs git or reads another commit.
+        fixture = {
+            "openmhs": "0.9",
+            "backend": "sim",
+            "environment": {
+                "platform": "linux/arm64",
+                "base_image": "python:3.10-slim-bookworm",
+                "python": "3.10",
+                "install": ["pip install ."],
+                "constraints": ["pymunk<7"],
+                "resolved": ["gymnasium==1.4.0"],
+            },
+            "upstream": {"commit": "a" * 40},
+            "gate": {
+                "sdk_version": "0.9.0.dev0",
+                "digest": "sha256:" + "c" * 64,
+                "evidence_state": "contract_checked",
+                "warnings": [],
+            },
+            "fake_gate_digest": "sha256:" + "b" * 64,
+            "checked_at": "2026-11-17",
+        }
+        bare = plan(self.pkg, fixture, home=self.home, mode="stdio")
+        self.assertEqual(
+            bare["record_digest"],
+            "sha256:b906294650caf6dbefad49dcb46ed46244e57b81427c6b2f167832189c1e8a83",
+        )
+        package = str(self.pkg.resolve())
+        tail = [
+            "/env/bin/python", "-m", "mhs", "serve", package, "--backend", "sim", "--stdio",
+            "--state-dir", "/state",
+        ]
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            with self.subTest(variable=name):
+                recorded = copy.deepcopy(fixture)
+                recorded["environment"]["run_env"] = {name: "/state"}
+                omitted = plan(self.pkg, recorded, home=self.home, mode="stdio")
+                endpoint = _command(omitted["serve"]["argv"])
+                self.assertEqual(endpoint, tail)
+                self.assertNotIn("--artifacts", endpoint)
+                self.assertEqual(_envs(omitted["serve"]["argv"]).count(f"{name}=/state"), 1)
+        # tempfile tries TMPDIR, then TEMP, then TMP. The message names the first that is set.
+        ranked = self._lock(run_env={"TMP": "/state", "TEMP": "", "TMPDIR": "anywhere"})
+        with self.assertRaises(SimUsage) as first:
+            plan(self.pkg, ranked, home=self.home, artifacts=True)
+        self.assertEqual(
+            str(first.exception),
+            "--artifacts is refused for a record that sets TMPDIR: "
+            "the store must stay on the serve container's /tmp",
+        )
 
     def test_a_symlink_clone_is_mounted_at_the_path_the_gate_resolves(self) -> None:
         outside = Path(self.tmp.name) / "outside"
@@ -1004,6 +1142,17 @@ class ServeTests(_Case):
             self.assertNotIn(forbidden, argv)
         self.assertTrue((self.home / "state" / "pkg").is_dir())
         self.assertFalse((self.home / "build" / "inputs").exists())
+        plain = _command(argv)
+        self.assertNotIn("--artifacts", plain)
+        self.assertFalse(any(item.startswith("TMPDIR=") for item in _envs(argv)))
+        with_artifacts = _Runner()
+        with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
+             patch("mhs.simenv.start_process", with_artifacts), redirect_stdout(io.StringIO()):
+            code = serve(self.pkg, home=self.home, artifacts=True)
+        self.assertEqual(code, 0)
+        armed = with_artifacts.replaced or []
+        self.assertEqual(_command(armed)[-1:], ["--artifacts"])
+        self.assertFalse(any(item.startswith("TMPDIR=") for item in _envs(armed)))
         limits = self.root / "limits.json"
         limits.write_text("{}", encoding="utf-8")
         with self.assertRaises(SimUsage):
@@ -1171,6 +1320,36 @@ class CliTests(_Case):
         self.assertIn("uv pip install --python /env/bin/python -c /constraints.txt .", out)
         self.assertIn("--network none", out)
         self.assertNotIn("--allow-hardware", out)
+
+    def test_sim_serve_passes_artifacts_only_when_the_flag_is_given(self) -> None:
+        seen: list[dict[str, Any]] = []
+
+        def fake_serve(*_args: Any, **kwargs: Any) -> int:
+            seen.append(kwargs)
+            return 0
+
+        with patch("mhs.simenv.serve", fake_serve):
+            code, _out, err = self._cli("sim", "serve", str(self.pkg), "--home", str(self.home), "--artifacts")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen[-1]["mode"], "stdio")
+        self.assertIs(seen[-1]["artifacts"], True)
+        with patch("mhs.simenv.serve", fake_serve):
+            code, _out, err = self._cli(
+                "sim", "serve", str(self.pkg), "--mcp", "--artifacts", "--home", str(self.home))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen[-1]["mode"], "mcp")
+        self.assertIs(seen[-1]["artifacts"], True)
+        with patch("mhs.simenv.serve", fake_serve):
+            code, _out, err = self._cli("sim", "serve", str(self.pkg), "--home", str(self.home))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen[-1]["mode"], "stdio")
+        self.assertIs(seen[-1]["artifacts"], False)
+        code, out, err = self._cli("sim", "plan", str(self.pkg), "--home", str(self.home))
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("--artifacts", out)
+        code, _out, err = self._cli("sim", "plan", str(self.pkg), "--artifacts", "--home", str(self.home))
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments", err)
 
 
 if __name__ == "__main__":
