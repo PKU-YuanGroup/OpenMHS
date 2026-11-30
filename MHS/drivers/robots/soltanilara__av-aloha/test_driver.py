@@ -13,7 +13,6 @@ from mhs.testing import check_driver, client_for
 
 HERE = Path(__file__).resolve().parent
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
-ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 XML = "gym_guided_vision/gym_guided_vision/assets/aloha_sim.xml"
 ENV = "gym_guided_vision/gym_guided_vision/env.py"
@@ -27,12 +26,33 @@ CAMERAS = {
 }
 
 
-def _load_driver_module():
-    """Load the package's driver.py by path (it imports only mhs and the standard library)."""
-    spec = importlib.util.spec_from_file_location("av_aloha_driver_under_test", HERE / "driver.py")
+def _load_module(name, filename):
+    """Load one package file by path."""
+    spec = importlib.util.spec_from_file_location(name, HERE / filename)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _load_driver_module():
+    """Load the package's driver.py by path (it imports only mhs and the standard library)."""
+    return _load_module("av_aloha_driver_under_test", "driver.py")
+
+
+def _load_fake_module():
+    """Load fake.py by path. The sim-limit case uses it as a supplied native and does not import the clone."""
+    return _load_module("av_aloha_fake_under_test", "fake.py")
+
+
+class _Clock:
+    """Stand-in physics clock: 2 ms timestep and a zero clock, the timing profile's two reads."""
+
+    class model:
+        class opt:
+            timestep = 0.002
+
+    class data:
+        time = 0.0
 
 
 class _Physics:
@@ -114,9 +134,10 @@ class InsertPegCases(unittest.TestCase):
         self.assertEqual(set(observation), {"pixels", "agent_pos"})
         self.assertEqual(set(observation["pixels"]), CAMERAS)
         for camera in CAMERAS:
-            image = observation["pixels"][camera]["values"]
-            # the upstream renders 480x640x3 (env.py:66-85); the fake returns a 2x2x3 placeholder
-            self.assertEqual((len(image), len(image[0]), len(image[0][0])), (2, 2, 3), camera)
+            frame = observation["pixels"][camera]["frame"]
+            # env.py:66-85: uint8 (480, 640, 3), served as a descriptor; the bytes are a zero placeholder
+            self.assertEqual((frame["shape"], frame["dtype"]), ([480, 640, 3], "uint8"), camera)
+            self.assertNotIn("values", observation["pixels"][camera])
         self.assertEqual(len(observation["agent_pos"]["values"]), 21)
 
     def test_step_applies_the_21_value_action_layout(self) -> None:
@@ -244,24 +265,35 @@ class InsertPegCases(unittest.TestCase):
 
     def test_the_step_action_declares_a_cited_limit_on_every_element(self) -> None:
         driver = _load_driver_module()
-        limits = driver.AVAlohaInsertPeg.actions["cap.world.step.v1"].limits
+        fake_mod = _load_fake_module()
+        # The class mapping is the fake envelope until a sim instance is built.
+        self.assertEqual(len(driver.AVAlohaInsertPeg.actions), 0)
+        fake = driver.AVAlohaInsertPeg(backend="fake", native=fake_mod.FakeInsertPegEnv())
+        self.addCleanup(fake.close)
+        fake_step = next(item for item in fake._model.bindings if item.capability_id == "cap.world.step.v1")
+        self.assertFalse(fake_step.limits)
+        env = fake_mod.FakeInsertPegEnv()
+        env.physics = _Clock()
+        sim = driver.AVAlohaInsertPeg(backend="sim", native=env)
+        self.addCleanup(sim.close)
+        limits = next(item for item in sim._model.bindings if item.capability_id == "cap.world.step.v1").limits
         self.assertEqual(set(limits), {f"action.values[{index}]" for index in range(21)})
         waist = limits["action.values[0]"]
-        self.assertEqual((waist.min, waist.max, waist.ref), (-3.14158, 3.14158, f"{XML}:37"))
+        self.assertEqual((waist["min"], waist["max"], waist["ref"]), (-3.14158, 3.14158, f"{XML}:37"))
         left_gripper = limits["action.values[6]"]
         right_gripper = limits["action.values[13]"]
-        self.assertEqual((left_gripper.min, left_gripper.max, left_gripper.ref), (0.0, 1.0, f"{ENV}:205"))
-        self.assertEqual((right_gripper.min, right_gripper.max, right_gripper.ref), (0.0, 1.0, f"{ENV}:207"))
-        self.assertEqual(limits["action.values[20]"].ref, f"{XML}:69")
+        self.assertEqual((left_gripper["min"], left_gripper["max"], left_gripper["ref"]), (0.0, 1.0, f"{ENV}:205"))
+        self.assertEqual((right_gripper["min"], right_gripper["max"], right_gripper["ref"]), (0.0, 1.0, f"{ENV}:207"))
+        self.assertEqual(limits["action.values[20]"]["ref"], f"{XML}:69")
 
-    def test_a_gripper_command_outside_0_to_1_is_refused(self) -> None:
+    def test_a_gripper_command_outside_0_to_1_is_accepted_on_the_fake(self) -> None:
         client = self.serve()
         values = [0.0] * 21
-        values[6] = 1.1
-        refused = self.step(client, values)
-        self.assertEqual(refused["status"], "rejected", refused)
-        self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
-        self.assertEqual(self.state(client)["tick"], 0)
+        values[6] = 1.1                                          # the fake Box is unbounded (env.py:87)
+        receipt = self.step(client, values)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        self.assertEqual(receipt["output"]["observation"]["agent_pos"]["values"][6], 1.1)
+        self.assertEqual(self.state(client)["tick"], 1)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

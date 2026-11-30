@@ -17,30 +17,28 @@ The device is a simulator (R0): there is no hardware backend and no physical sto
 ``backends["sim"]`` factory.  ``pip install .`` installs the packages ``find_packages()`` returns and no
 ``package_data`` (``setup.py:40-42``), so the factory takes the upstream configuration and assets from the pinned
 checkout the gate mounts (the checkout the README clones and installs, ``README.md:5-12``) and builds the installed
-``PlayTableSimEnv`` from the upstream ``config_data_collection`` configuration with the headless data-collection
-script's three arguments (``calvin_env/scripts/reset_env_rendered_episode.py:35-37``); ``use_egl`` keeps the
+``PlayTableSimEnv`` from the upstream ``config_data_collection`` configuration with the replay script's headless
+environment configuration (``calvin_env/scripts/reset_env_rendered_episode.py:35-37``); ``use_egl`` keeps the
 configuration's ``true`` (``conf/env/play_table_env.yaml:11``).  The constructor's last statement logs
 ``get_git_commit_hash(Path(calvin_env.__file__))`` (``calvin_env/envs/play_table_env.py:72``), which opens
 ``git.Repo(search_parent_directories=True)`` on the installed package and reads its index and HEAD
 (``calvin_env/utils/utils.py:113-119``); a wheel or editable tree installed from a ``git archive`` has no
 repository above it, so that lookup raises after the world, robot and cameras are built.  The factory calls the
 upstream constructor on the object and catches only that missing-repository exception; it creates no repository,
-changes no ``sys.path`` or ``sys.modules`` and copies nothing.  It then sets ``action_space`` on that instance to
-the length-7 relative sequence the step method already accepts.  The simulation itself is the real pybullet model.
+changes no ``sys.path`` or ``sys.modules`` and copies nothing.  It then sets ``action_space`` on that instance to a
+NumPy-backed ``float64`` Box of shape ``(7,)`` with infinite bounds, so the bridge passes a float vector into
+``relative_to_absolute``.  The simulation itself is the real pybullet model.
 
 ``fidelity`` describes the fake (kinematic, F0).  ``fidelity_by_backend["sim"]`` describes the real PyBullet model
 (F1), so the sim endpoint does not publish the fake's contract (spec 05-fidelity FID-002).  Every fact cites a line of
 the clone at the pinned commit 797142c588c21e76717268b7b430958dbd13bf48.  This package is model-authored and
-unreviewed: the fake is checked here and the orchestrator's ``--backend sim`` run is the only evidence for the real
-environment; no hardware or upstream run is claimed by this session.
+unreviewed (``reviewed_by`` stays null).  ``sim.lock.json`` is the record of the gate on the real simulator.
 """
 
 import os
 from pathlib import Path
 
 from mhs.driver import Action, Fact, GymnasiumDriver, Limit
-
-from .fake import relative_action_space
 
 ENV = "calvin_env/envs/play_table_env.py"
 ROBOT = "calvin_env/robot/robot.py"
@@ -120,13 +118,37 @@ def _compose_config(root: Path):
                          overrides=[f"data_path={(root / DATA).resolve().as_posix()}"])
 
 
+def _sim_action_space():
+    """NumPy-backed ``float64`` Box of shape ``(7,)`` with infinite bounds, for the sim instance only.
+
+    ``relative_to_absolute`` copies the vector and multiplies the position and orientation slices in place
+    (``calvin_env/robot/robot.py:228-233``).  A Python list of JSON numbers becomes an integer array, and that
+    multiply fails.  A float64 Box makes the bridge convert the vector to floats
+    (``MHS/sdk/src/mhs/bridge/gymnasium.py:2854-2860``).  Infinite bounds publish no finite box limits.  The gripper
+    membership stays the declared limit (``robot.py:295``).  The class defines no action space (``robot.py:281-283``).
+    The fake keeps its own tuple-backed space.
+    """
+    import numpy as np
+
+    class Box:
+        """A Box the bridge recognises by name, with NumPy ``low`` and ``high``."""
+
+    space = Box()
+    space.shape = (7,)
+    space.dtype = np.float64
+    space.low = np.full((7,), -np.inf, dtype=np.float64)
+    space.high = np.full((7,), np.inf, dtype=np.float64)
+    return space
+
+
 def make_sim_env(**_options):
     """Build the installed real ``PlayTableSimEnv`` from the pinned configuration and assets.
 
     The upstream registers no gym id, so this is the package's sim factory.  It composes the same Hydra
-    configuration the headless data-collection script uses (``reset_env_rendered_episode.py:35-37``) and calls the
-    upstream constructor with that script's three arguments: ``show_gui=False`` (no window), ``use_vr=False`` (no
-    shared-memory server) and ``use_scene_info=True``.  ``use_egl`` stays as configured
+    configuration the replay script's headless environment configuration uses
+    (``reset_env_rendered_episode.py:35-37``) and calls the upstream constructor with that configuration's three
+    arguments: ``show_gui=False`` (no window), ``use_vr=False`` (no shared-memory server) and ``use_scene_info=True``.
+    ``use_egl`` stays as configured
     (``conf/env/play_table_env.yaml:11``).  The composed node is in struct mode, which refuses ``pop`` (the last
     run failed with "DictConfig in struct mode does not support pop full_key: env._target_"); ``OmegaConf.to_container``
     copies and resolves the node into a plain mapping, from which the Hydra ``_target_``/``_recursive_`` keys are then
@@ -136,11 +158,10 @@ def make_sim_env(**_options):
     ``git archive`` and has no repository above it, so that provenance lookup raises after the world, robot and
     cameras are built.  The object is held and its own ``__init__`` is called, so only that missing-repository
     exception is caught; no repository, copy, alias or ``sys.path``/``sys.modules`` entry is created.  After
-    construction the factory assigns ``action_space`` to the length-7 relative sequence
-    ``apply_action`` already accepts (robot.py:281-283), the same object the fake publishes, so the bridge can
-    describe that input.  The space has no finite bounds.  It does not wrap the instance, replace ``step`` or
-    ``reset``, or change what a legal action means.  The physics, rendering, observations and rewards are the
-    upstream ones.
+    construction the factory assigns ``action_space`` to a NumPy-backed float64 Box of shape ``(7,)`` with infinite
+    bounds, the relative sequence ``apply_action`` already accepts (robot.py:281-283), so the bridge converts the
+    vector to floats.  The space has no finite bounds.  It does not wrap the instance, replace ``step`` or ``reset``,
+    or change what a legal action means.  The physics, rendering, observations and rewards are the upstream ones.
     """
     import git
     import hydra
@@ -164,7 +185,7 @@ def make_sim_env(**_options):
         # The only such lookup is the constructor's last statement; the robot, scene and cameras are already built.
         if getattr(env, "robot", None) is None or getattr(env, "scene", None) is None:
             raise
-    env.action_space = relative_action_space()
+    env.action_space = _sim_action_space()
     return env
 
 
@@ -180,10 +201,11 @@ class CalvinPlayTable(GymnasiumDriver):
     backends = {"fake": ".fake:FakePlayTableSimEnv", "sim": make_sim_env}
     env_id = None  # no gym/gymnasium id is registered in the clone (calvin_env/__init__.py:1-10)
     #: The class defines no action space.  The bridge therefore publishes whatever space the backend instance
-    #: carries.  Both backends carry the length-7 relative sequence (robot.py:281-283) with no finite box bounds,
-    #: because the first six components are scaled and not clipped (robot.py:228-237).  The gripper element is
-    #: exactly -1 or 1 (robot.py:295).  A continuous interval would accept 0, which that assertion rejects, and
-    #: would reject a pose delta the environment accepts.  name stays "step", the family's reference name.
+    #: carries.  Both backends publish the length-7 relative sequence (robot.py:281-283) with no finite box bounds,
+    #: because the first six components are scaled and not clipped (robot.py:228-237).  The sim instance carries a
+    #: NumPy float64 Box so the bridge converts the vector to floats; the fake keeps its tuple-backed space.  The
+    #: gripper element is exactly -1 or 1 (robot.py:295).  A continuous interval would accept 0, which that
+    #: assertion rejects, and would reject a pose delta the environment accepts.  name stays "step".
     actions = {
         "cap.world.step.v1": Action(name="step", limits={
             "action.values[6]": Limit(allowed=(-1, 1), source="upstream_code", ref=f"{ROBOT}:295"),
@@ -233,9 +255,9 @@ class CalvinPlayTable(GymnasiumDriver):
         Fact("get_git_commit_hash opens git.Repo(search_parent_directories=True) on the package's parent, reads "
              "repo.index.diff(None) and returns repo.head.object.hexsha", source="upstream_code",
              ref=f"{UTILS}:113-119"),
-        Fact("The headless data-collection script composes config_data_collection and instantiates cfg.env with "
-             "show_gui=False, use_vr=False and use_scene_info=True", source="upstream_code",
-             ref=f"{HEADLESS_SCRIPT}:35-37"),
+        Fact("The replay script's headless environment configuration composes config_data_collection and "
+             "instantiates cfg.env with show_gui=False, use_vr=False and use_scene_info=True",
+             source="upstream_code", ref=f"{HEADLESS_SCRIPT}:35-37"),
         Fact("config_data_collection selects no_cameras, calvin_scene_D and panda_longer_finger",
              source="upstream_code", ref=f"{DATA_COLLECTION_CONF}:12-16"),
         Fact("The play_table_env configuration keeps use_egl true and show_gui false", source="upstream_code",
@@ -268,12 +290,12 @@ class CalvinPlayTable(GymnasiumDriver):
     safe_state = ("the simulation stops advancing: no step or reset is accepted after an e-stop until "
                   "mhs.safety.reset clears the latch; the world state is kept and stays readable")
     #: The upstream reset takes the initial scene and robot observations, not a seed or options.  The bridge's legacy
-    #: path can apply a seed through seed(); options are not forwarded to a reset with this signature, so the contract
-    #: advertises only the seed and refuses anything else instead of silently dropping it.
+    #: path passes a seed to seed() before reset.  On sim the scene keeps the constructor RNG
+    #: (play_table_env.py:57-60,176-179).  Options are not forwarded, so the contract advertises only the seed.
     _RESET_INPUTS = {
         "seed": {"type": "integer", "minimum": 0,
-                 "description": "Seed applied through the legacy seed() before reset; it fixes the environment's "
-                                "scene draw"},
+                 "description": "Seed passed to the legacy seed() method before reset. On sim, the scene retains "
+                                "its constructor RNG."},
     }
     #: The fake's contract: a kinematic stand-in that does not integrate the upstream physics, so F0.  The real
     #: PyBullet model is described by fidelity_by_backend["sim"] below.  timestep_ms is the nominal control period the
@@ -311,50 +333,71 @@ class CalvinPlayTable(GymnasiumDriver):
             "snapshot and restore are not offered: the environment exposes no get_state or set_state",
         ],
     }
-    #: The real simulator's contract (F1: PyBullet rigid-body dynamics and contacts).  The factory builds the upstream
-    #: config_data_collection environment with the headless script's arguments, so reset is full, the clock advances
-    #: only in step (play_table_env.py:237-238), and no wall-clock pacing is implied (realtime_factor 0, FID-014).
-    #: timestep_ms names the physics tick of 1/240 s (play_table_env.py:126); one action holds for action_repeat = 8
-    #: ticks (play_table_env.py:53 and :237-238), a 33.33 ms control period, as a gap states (FID-015).
+    #: The real simulator's contract (F1).  Commands advance physics during both reset and step
+    #: (play_table_env.py:170-174, play_table_scene.py:131-144, play_table_env.py:235-239).  The served DIRECT,
+    #: non-VR path bypasses the paced VR branch (play_table_env.py:82-113,222-243).  realtime_factor stays 0.
+    #: timestep_ms is the nominal control period 1000/30 ms: one protocol tick is one env.step of action_repeat 8
+    #: physics steps of 1/240 s (conf/env/play_table_env.yaml:5-12, play_table_env.py:53,126,235-243).  There is no
+    #: timing_by_backend entry.  The stock family publishes no operating notes for this untimed backend, so the
+    #: timing, reset and checkpoint facts are in the gaps.
     fidelity_by_backend = {
         "sim": {
             "engine": "pybullet:PlayTableSimEnv",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
-                "seed_control": "parameter",
-                "notes": "seed() replaces the environment generator with gym.utils.seeding.np_random "
-                         "(play_table_env.py:176-179); the client is a fixed-step DIRECT simulation with "
-                         "deterministicOverlappingPairs=1 (play_table_env.py:123, :126). Same seed and same actions "
-                         "should repeat the same pybullet trajectory; no repeatability run was made here",
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "The scene samples object poses using the constructor's generator. Later seed() calls "
+                         "only replace the environment's generator. On 2026-11-30, observations and hashes matched "
+                         "for one reset and eight steps across two fresh endpoints.",
             },
-            "timestep_ms": 1000.0 / 240.0,
+            "timestep_ms": 1000.0 / 30.0,
             "realtime_factor": 0,
             "clock": "lockstep",
-            "reset": "full",
+            "reset": "partial",
             "snapshot_restore": False,
             "gaps": [
-                "rigid-body PyBullet dynamics and position-controlled joints; no actuator, contact, friction or "
-                "sensor model is validated against the physical CALVIN table, and the motor forces are pybullet's "
-                "defaults (F1)",
-                "one action advances action_repeat = int(240.0 // 30) = 8 physics ticks (play_table_env.py:53 and "
-                ":237-238), so one control step is 33.33 ms; timestep_ms names the 1/240 s physics tick "
-                "(play_table_env.py:126)",
+                "PyBullet integrates rigid bodies with contacts and friction "
+                "(calvin_env/envs/play_table_env.py:129-136,235-239; data/blocks/block_blue_small.urdf:4-11,22-26). "
+                "The arm and gripper use position control with configured force limits "
+                "(conf/robot/panda.yaml:6-7,17; calvin_env/robot/robot.py:299-329). Physical validation is absent.",
+                "The deployed simulator uses PyBullet 3.2.7 (sim.lock.json:68). requirements.txt:13 names PyBullet "
+                "without a version. The engine is pybullet:PlayTableSimEnv "
+                "(calvin_env/envs/play_table_env.py:17-18,27).",
+                "One protocol tick is one control call of approximately 33.333 ms, comprising eight physics steps "
+                "of approximately 4.167 ms each (conf/env/play_table_env.yaml:5-12; "
+                "calvin_env/envs/play_table_env.py:53,126,235-243). The physics steps inside a tick are not counted "
+                "and the step output counts control calls, because the bridge dispatches one env.step per protocol "
+                "tick and reads no physics clock (MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3296,3467-3468). "
+                "PlayTableSimEnv.step always returns done False (play_table_env.py:243), so the call itself does "
+                "not end early; a multi-tick request stops the remaining ticks when the episode is already "
+                "terminated or truncated, and a cancellation between ticks raises before the next call "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3272-3282). Reset also integrates physics "
+                "(play_table_env.py:170-174; calvin_env/scene/play_table_scene.py:131-144), and those steps are "
+                "not protocol ticks.",
                 "no cameras: config_data_collection selects no_cameras (conf/config_data_collection.yaml:12), so "
-                "get_camera_obs returns empty rgb_obs and depth_obs (play_table_env.py:181-189); the configured static "
-                "200x200, gripper 84x84 and tactile 120x160 camera models are NOT COVERED",
-                "no wall-clock pacing: stepSimulation is called in a loop and the environment never sleeps "
-                "(play_table_env.py:222-243)",
-                "reset(robot_obs, scene_obs) takes initial observations (play_table_env.py:170-174); the bridge's "
-                "legacy reset calls seed() and reset() without them, so a reset draws a new scene and robot start "
-                "state instead of reproducing a recorded one",
-                "no snapshot/restore: there is no get_state/set_state pair; serialize()/reset_from_storage() are "
-                "file-level (play_table_env.py:245-264)",
+                "the constructor builds an empty camera list (calvin_env/envs/play_table_env.py:66-71) and "
+                "get_camera_obs returns empty rgb_obs and depth_obs (play_table_env.py:181-189). The unused camera "
+                "configurations are static 200x200 (conf/cameras/cameras/static.yaml:7-8), gripper 84x84 "
+                "(conf/cameras/cameras/gripper.yaml:7-8) and tactile 120x160 "
+                "(conf/cameras/cameras/tactile.yaml:3-4); those arrays are NOT COVERED",
+                "no wall-clock pacing: the served DIRECT, non-VR path bypasses the paced VR branch and calls "
+                "stepSimulation in a loop without sleeping (play_table_env.py:82-113,222-243)",
+                "The bridge does not forward recorded robot or scene observations. Reset restores the configured "
+                "robot pose, resamples movable objects, and leaves the last gripper command recorded "
+                "(calvin_env/envs/play_table_env.py:170-174; calvin_env/robot/robot.py:143-146,202-208; "
+                "calvin_env/scene/play_table_scene.py:91-109,131-144; "
+                "MHS/sdk/src/mhs/bridge/gymnasium.py:3581). The button keeps its press-edge history across reset "
+                "(calvin_env/scene/objects/button.py:40-62).",
+                "The driver configures no protocol checkpoint. Upstream offers dictionary serialization and "
+                "pickle-based reload (calvin_env/envs/play_table_env.py:245-264). The bridge publishes no "
+                "checkpoint without an explicit profile (MHS/sdk/src/mhs/bridge/gymnasium.py:2186).",
                 "PlayTableSimEnv defines no action_space or observation_space. The served action is the length-7 "
-                "relative sequence apply_action already accepts (robot.py:281-283); the factory assigns that space "
-                "on the constructed instance and does not wrap step or reset. The first six components are scaled "
-                "and not clipped (robot.py:228-237), so they have no finite limit. The gripper must be -1 or 1 "
-                "(robot.py:295). Observations stay an open object",
+                "relative sequence apply_action already accepts (robot.py:281-283). The factory assigns a "
+                "NumPy-backed float64 Box of shape (7,) with infinite bounds on the constructed instance and does "
+                "not wrap step or reset. The first six components are scaled and not clipped (robot.py:228-237), "
+                "so they have no finite limit. The gripper must be -1 or 1 (robot.py:295). Observations stay an "
+                "open object",
                 "the constructor's final provenance log is skipped: get_git_commit_hash opens git.Repo on the "
                 "installed package (play_table_env.py:72, utils.py:113-119), and a wheel installed from a git "
                 "archive has no repository above it, so the factory catches only that missing-repository exception "

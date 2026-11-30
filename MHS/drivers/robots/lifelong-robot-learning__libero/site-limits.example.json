@@ -1,0 +1,20 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
+  "openmhs": "0.9",
+  "site": "Example operator envelope for the LIBERO step action",
+  "issued_by": {"id": "operator:example"},
+  "notes": "Example only. The numbers below are operator values, not a LIBERO or robosuite bound. They fill action.values so a conformance run can step. The pinned clone names OSC_POSE and forwards the action (env_wrapper.py:17,47,87-88) and states no live input bound. scripts/get_dataset_info.py:151-153 checks recorded dataset extrema.",
+  "devices": {
+    "mhs://localhost/libero": {
+      "cap.world.step.v1": {
+        "action.values": {
+          "min": -1,
+          "max": 1,
+          "unit": "1",
+          "source": "operator",
+          "reason": "example only: operator values so the fake gate can step; not a device bound"
+        }
+      }
+    }
+  }
+}

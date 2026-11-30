@@ -26,7 +26,8 @@ class DriverGate(unittest.TestCase):
 
 class LiberoOffScreenCases(unittest.TestCase):
     def serve(self):
-        server = load(HERE, backend="fake")
+        # The example overlay's -1..1 numbers are operator values. They keep the fake's previous input behaviour.
+        server = load(HERE, backend="fake", site_limits=str(HERE / "site-limits.example.json"))
         self.addCleanup(close_server, server)
         client = client_for(server)
         device_id = client.hello()["devices"][0]["device_id"]
@@ -94,7 +95,7 @@ class LiberoOffScreenCases(unittest.TestCase):
         self.assertEqual(self.reset(client, seed=5)["status"], "completed")
         refused = self.step(client, [1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
         self.assertEqual(refused["status"], "rejected", refused)
-        # scripts/get_dataset_info.py:151-153: an action element outside [-1, 1] is refused before env.step
+        # The example operator overlay refuses an element outside its -1..1 values before env.step.
         self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
         self.assertEqual(self.state(client)["tick"], 0)
 

@@ -4,10 +4,12 @@ The card classifies the repository as a simulated Gymnasium environment (``famil
 configuration-only :class:`mhs.driver.GymnasiumDriver`: ``env_id`` names the registered environment
 ``gym_guided_vision/InsertPeg-3Arms-v0`` and the bridge derives ``cap.world.step.v1``, ``cap.world.reset.v1`` and
 ``cap.world.seed.v1`` from the environment's spaces and reset signature.  The action space is the unbounded
-``Box(-inf, inf, (21,), float32)`` of ``env.py:87``, so the bridge derives no finite bound from it.  The step
-action declares one limit per element.  Each joint target cites the position ``ctrlrange`` of the actuator class
-``step`` writes it to.  Each gripper action cites the ``0`` to ``1`` range written next to that element.  The
-Python ``step`` does not clip; the endpoint refuses a value outside those cited bounds before the native call.
+``Box(-inf, inf, (21,), float32)`` of ``env.py:87``, so the bridge derives no finite bound from it.  The sim
+binding of ``cap.world.step.v1`` declares one limit per element.  Each joint target cites the position
+``ctrlrange`` of the actuator class ``step`` writes it to.  Each gripper action cites the ``0`` to ``1`` range
+written next to that element.  The Python ``step`` does not clip.  The sim endpoint refuses a value outside
+those cited bounds before the native call.  The fake binding declares no element limits, so it keeps the
+unbounded Box.
 
 ``backends["fake"]`` is the package's ``FakeInsertPegEnv`` (``fake.py``), an analytic stand-in with the upstream
 action layout and observation keys, not the upstream simulator and not a recording; the class-level ``fidelity``
@@ -27,7 +29,14 @@ model-authored and unreviewed; the fake backend is checked here and the orchestr
 check of the real environment.
 """
 
+import contextvars
+from collections.abc import Mapping
+
 from mhs.driver import Action, Fact, GymnasiumDriver, Limit
+
+#: The backend name of the instance whose model is being built.  The family reads ``cls.actions``
+#: while it builds that model, and it reads the class attribute.  The default is the fake envelope.
+_SERVED_BACKEND: contextvars.ContextVar[str] = contextvars.ContextVar("av_aloha_served_backend", default="fake")
 
 ENV = "gym_guided_vision/gym_guided_vision/env.py"
 CONSTANTS = "gym_guided_vision/gym_guided_vision/constants.py"
@@ -66,6 +75,37 @@ def _step_limits() -> dict[str, Limit]:
         f"action.values[{index}]": Limit(min=low, max=high, source="upstream_code", ref=ref)
         for index, (low, high, ref) in enumerate(specs)
     }
+
+
+class _SelectBackend(type):
+    """Remember ``backend=`` while the instance model is built.
+
+    This is not a method of the Gymnasium family subclass.  ``Driver.__init__`` builds the model after
+    ``self.backend`` is set, and the family still copies ``cls.actions``.
+    """
+
+    def __call__(cls, *args, **kwargs):
+        token = _SERVED_BACKEND.set(str(kwargs.get("backend") or "fake"))
+        try:
+            return super().__call__(*args, **kwargs)
+        finally:
+            _SERVED_BACKEND.reset(token)
+
+
+class _BackendActions(Mapping):
+    """The cited step limits while a sim instance is built, and an empty mapping for the fake."""
+
+    def __getitem__(self, key):
+        if _SERVED_BACKEND.get() != "sim" or key != "cap.world.step.v1":
+            raise KeyError(key)
+        return Action(name="step", limits=_step_limits())
+
+    def __iter__(self):
+        if _SERVED_BACKEND.get() == "sim":
+            yield "cap.world.step.v1"
+
+    def __len__(self):
+        return 1 if _SERVED_BACKEND.get() == "sim" else 0
 
 
 class _SimEnv:
@@ -140,7 +180,7 @@ def make_sim_env():
     return _SimEnv(gymnasium.make(AVAlohaInsertPeg.env_id))
 
 
-class AVAlohaInsertPeg(GymnasiumDriver):
+class AVAlohaInsertPeg(GymnasiumDriver, metaclass=_SelectBackend):
     """The registered 3-arm InsertPeg environment of ``gym_guided_vision``."""
 
     device_id = "av-aloha-insert-peg"
@@ -150,8 +190,9 @@ class AVAlohaInsertPeg(GymnasiumDriver):
     native = "gym_guided_vision.env:InsertPegEnv"
     backends = {"fake": ".fake:FakeInsertPegEnv", "sim": make_sim_env}
     action_space_ref = f"{ENV}:87"
-    #: The space is unbounded, so these cited element bounds are the step envelope (they are not derived).
-    actions = {"cap.world.step.v1": Action(name="step", limits=_step_limits())}
+    #: The space is unbounded (``env.py:87``).  The sim binding keeps the cited element limits.
+    #: The fake binding is empty, so the fake keeps that Box.
+    actions = _BackendActions()
     #: One native ``env.step`` integrates SIM_PHYSICS_ENV_STEP_RATIO physics steps of SIM_PHYSICS_DT
     #: (``constants.py:20-23``, ``env.py:217-218``); reset restores the model without integrating
     #: (``env.py:228-249``).  The physics timestep and clock are the dm_control model's own (``env.py:54-56``);
@@ -274,8 +315,8 @@ class AVAlohaInsertPeg(GymnasiumDriver):
             "the fake backend is an analytic stand-in, not the upstream MuJoCo simulator: it has no rigid-body "
             "dynamics, contacts, gravity, constraints, actuator model, peg or hole object, or contact-based "
             "reward; its joints follow the commanded targets immediately and its reward is always 0",
-            "the upstream renders six cameras at 480x640x3 uint8 (env.py:66-85, __init__.py:9-11); the fake "
-            "returns a 2x2x3 placeholder image per camera to keep receipts small",
+            "the fake's six cameras match the upstream 480x640x3 uint8 render (env.py:66-85, __init__.py:9-11) "
+            "and are served as descriptors; the pixel bytes are a zero placeholder, not a MuJoCo picture",
             "the fake is not a recording and was not compared with the upstream environment: the sim backend "
             "builds the real MuJoCo model (fidelity_by_backend['sim']) but no recorded episode was replayed "
             "against the fake",
@@ -308,7 +349,9 @@ class AVAlohaInsertPeg(GymnasiumDriver):
         #: The real simulator's contract (spec 05-fidelity FID-002): the registered environment built by
         #: ``make_sim_env``.  Observations are the upstream arrays; large uint8 frames are frame descriptors.
         "sim": {
-            "engine": "mujoco:gym_guided_vision/InsertPeg-3Arms-v0 (dm_control mjcf)",
+            "engine": "mujoco==3.17.0 (sim.lock.json:75), dm-control==1.0.50 (sim.lock.json:46); "
+                      "gym_guided_vision/pyproject.toml:10-11 allows mujoco ^3.2.2 and dm-control ^1.0.22; "
+                      "mujoco:gym_guided_vision/InsertPeg-3Arms-v0 (dm_control mjcf, env.py:53-56)",
             "fidelity_level": "F1",
             "determinism": {
                 "kind": "statistical",
@@ -335,15 +378,16 @@ class AVAlohaInsertPeg(GymnasiumDriver):
                 "env.py:180-190) and the sim backend returns those arrays unchanged; a uint8 image of at least "
                 "16384 elements is published as a frame descriptor (shape, dtype and digest) instead of an inline "
                 "number list, and nothing is resized, cropped or dropped",
-                "contacts and actuators are the upstream MJCF model's (position actuators with ctrlrange and the "
-                "armature/frictionloss in assets/aloha_sim.xml:37-57); no sensor noise is added, and the model was "
-                "never validated against a physical AV-ALOHA, so this is F1, not F3",
+                "get_obs renders each camera with the dm_control physics renderer at the observation height and width "
+                "(env.py:180-190); InsertPegEnv.get_reward reads native contact pairs and scores gripper, table, "
+                "peg-hole and pin contacts (env.py:425-472). Those are a synthetic camera and a native "
+                "contact-derived reward. Their physical calibration and noise fidelity were unvalidated",
                 "reset(seed) does not control the peg and hole placement (env.py:482, 489), so replay is "
                 "statistical",
                 "no wall-clock pacing: realtime_factor 0; each environment step advances 20 physics steps of "
                 "0.002 s, i.e. 40 ms (constants.py:20-23, env.py:218)",
-                "snapshot and restore are not offered: the environment exposes set_qpos but no state getter "
-                "(env.py:251-253), so the bridge cannot offer the pair",
+                "snapshot and restore are not offered: this package declares no SDK checkpoint profile, so the bridge "
+                "publishes no native checkpoint and snapshot_restore is false",
                 "only InsertPegEnv is served; SlotInsertionEnv, SewNeedleEnv, TubeTransferEnv and HookPackageEnv "
                 "are separate tasks outside this package",
                 "no physical device is modelled and the model was never validated against one",

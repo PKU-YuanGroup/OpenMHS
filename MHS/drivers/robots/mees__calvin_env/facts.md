@@ -26,7 +26,7 @@ Every fact cites its source at commit `797142c588c21e76717268b7b430958dbd13bf48`
 | serialize returns the robot and scene state, and reset_from_storage loads a pickle file; there is no get_state/set_state pair | upstream_code | calvin_env/envs/play_table_env.py:245-264 |
 | The constructor logs get_git_commit_hash(Path(calvin_env.__file__)) after the environment is loaded and the cameras are built | upstream_code | calvin_env/envs/play_table_env.py:72 |
 | get_git_commit_hash opens git.Repo(search_parent_directories=True) on the package's parent, reads repo.index.diff(None) and returns repo.head.object.hexsha | upstream_code | calvin_env/utils/utils.py:113-119 |
-| The headless data-collection script composes config_data_collection and instantiates cfg.env with show_gui=False, use_vr=False and use_scene_info=True | upstream_code | calvin_env/scripts/reset_env_rendered_episode.py:35-37 |
+| The replay script's headless environment configuration composes config_data_collection and instantiates cfg.env with show_gui=False, use_vr=False and use_scene_info=True | upstream_code | calvin_env/scripts/reset_env_rendered_episode.py:35-37 |
 | config_data_collection selects no_cameras, calvin_scene_D and panda_longer_finger | upstream_code | conf/config_data_collection.yaml:12-16 |
 | The play_table_env configuration keeps use_egl true and show_gui false | upstream_code | conf/env/play_table_env.yaml:7-11 |
 | Robot.get_observation returns the tcp position, the tcp orientation, the gripper opening width, the seven arm joint states and the gripper action | upstream_code | calvin_env/robot/robot.py:181-212 |
@@ -46,14 +46,19 @@ Every fact cites its source at commit `797142c588c21e76717268b7b430958dbd13bf48`
 Limits: `cap.world.step.v1` serves `action.values`, a length-7 relative sequence (position xyz, orientation xyz,
 gripper). The class defines no action space. Both backends carry that sequence with no finite box bounds, because
 `relative_to_absolute` scales the first six components and does not clip them (`calvin_env/robot/robot.py:228-237`).
-The gripper element `action.values[6]` is limited to -1 or 1 (`calvin_env/robot/robot.py:295`). A continuous
-interval would accept 0, which that assertion rejects, and would reject a pose delta the environment accepts.
+The gripper element `action.values[6]` is limited to -1 or 1 (`calvin_env/robot/robot.py:295`). The sim instance
+carries a NumPy-backed float64 Box of shape `(7,)` with infinite bounds, so the bridge converts the vector to
+floats. The fake keeps its tuple-backed space. A continuous interval would accept 0, which that assertion
+rejects, and would reject a pose delta the environment accepts.
 `ticks` stays the bridge range 1 to 10000. `cap.world.seed.v1` derives a non-negative seed. The device is simulated
 (R0), so no limit is `operator_required` and there is no `site-limits.example.json`.
 
 Reset: the upstream `reset(robot_obs, scene_obs)` takes initial observations, not a seed or options. The bridge's
-legacy path can apply a seed through `seed()`; the package advertises only that reset input and refuses anything else
-rather than dropping it. The initial scene and robot observations are therefore not exposed by this driver.
+legacy path passes a seed to `seed()` before reset. On sim, the scene retains its constructor RNG
+(`calvin_env/envs/play_table_env.py:57-60,176-179`). The package advertises only that reset input. The bridge does
+not forward recorded robot or scene observations. Reset restores the configured robot pose, resamples movable
+objects, and leaves the last gripper command recorded (`calvin_env/robot/robot.py:143-179,202-208`). The button
+keeps its press-edge history (`calvin_env/scene/objects/button.py:40-62`).
 
 Fidelity contract (`driver.py`, `fidelity = {...}`): the fake's contract is engine `analytic:kinematic`, level **F0**
 (a kinematic stand-in that does not integrate the upstream physics), determinism `seeded` with seed control `parameter`,
@@ -63,25 +68,38 @@ nominal timestep 33.33 ms (the control period the fake mirrors: 8 physics ticks 
 configured cameras are 200x200 and 84x84 (`conf/cameras/cameras/static.yaml:7-8`, `gripper.yaml:7-8`), and that the fake
 was never compared with a pybullet run.
 
-`fidelity_by_backend["sim"]` is the real model's contract: engine `pybullet:PlayTableSimEnv`, level **F1** (rigid-body
-dynamics and contacts), determinism `seeded` with seed control `parameter` (`play_table_env.py:123`, `:126`,
-`:176-179`), physics timestep 4.1667 ms (1/240 s, `play_table_env.py:126`) with one 33.33 ms control step of
-`action_repeat` 8 ticks (`:53`, `:237-238`), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot. Its gaps
-state the unvalidated contact/actuator model (F1), the 8-tick control period, that `no_cameras` leaves `rgb_obs` and
-`depth_obs` empty (`conf/config_data_collection.yaml:12`, `play_table_env.py:181-189`), no wall-clock pacing, that the
-legacy reset cannot take the recorded initial observations (`play_table_env.py:170-174`), no `get_state`/`set_state`
-pair (`:245-264`), and that the class defines no action or observation space. The served action is the length-7
-relative sequence (`calvin_env/robot/robot.py:281-283`); the factory assigns that space on the constructed instance.
-The first six components have no finite limit (`:228-237`). The gripper must be -1 or 1 (`:295`).
+`fidelity_by_backend["sim"]` is the real model's contract: engine `pybullet:PlayTableSimEnv`. The deployed simulator
+uses PyBullet 3.2.7 (`sim.lock.json:68`); `requirements.txt:13` names PyBullet without a version. Level **F1**.
+PyBullet integrates rigid bodies with contacts and friction (`play_table_env.py:129-136,235-239`;
+`data/blocks/block_blue_small.urdf:4-11,22-26`). The arm and gripper use position control with configured force
+limits (`conf/robot/panda.yaml:6-7,17`; `robot.py:299-329`). Physical validation is absent. Determinism kind `none`
+and seed control `none`: the scene samples object poses using the constructor's generator
+(`play_table_env.py:57-60`, `play_table_scene.py:25-31,45-57`, `movable_object.py:22,47-64`). Later `seed()` calls
+only replace the environment's generator (`play_table_env.py:176-179`). On 2026-11-30, observations and hashes
+matched for one reset and eight steps across two fresh endpoints. That measurement does not show that the requested
+seed reached object sampling. `timestep_ms` is `1000.0 / 30.0`. One protocol tick is one control call of
+approximately 33.333 ms, comprising eight physics steps of approximately 4.167 ms each
+(`conf/env/play_table_env.yaml:5-12`, `play_table_env.py:53,126,235-243`). The physics steps inside a tick are not
+counted and the step output counts control calls. `realtime_factor` 0, clock `lockstep`. Commands advance physics
+during both reset and step (`play_table_env.py:170-174`, `play_table_scene.py:131-144`, `play_table_env.py:235-239`).
+The served DIRECT, non-VR path bypasses the paced VR branch (`play_table_env.py:82-113,222-243`). Reset is
+`partial`. `snapshot_restore` is false: the driver configures no protocol checkpoint, and upstream offers dictionary
+serialization and pickle-based reload (`play_table_env.py:245-264`). `no_cameras` leaves `rgb_obs` and `depth_obs`
+empty (`conf/config_data_collection.yaml:12`, `play_table_env.py:66-71,181-189`). The unused camera configurations
+are static 200x200, gripper 84x84 and tactile 120x160 (`conf/cameras/cameras/static.yaml:7-8`, `gripper.yaml:7-8`,
+`tactile.yaml:3-4`). The factory assigns a NumPy-backed float64 Box of shape `(7,)` with infinite bounds. The class
+defines no action space. The first six components have no finite limit (`robot.py:228-237`). The gripper must be -1
+or 1 (`robot.py:295`).
 
 Sim backend: no gym id exists (`calvin_env/__init__.py:1-10`), so `backends["sim"]` is `make_sim_env`. `pip install .`
 installs only `find_packages()` and no `package_data` (`setup.py:40-42`), so the factory takes the configuration and
 assets from the pinned checkout the gate mounts (the one the README's `git clone --recursive` + `pip install -e .` uses,
 `README.md:5-12`), composes `conf/config_data_collection.yaml` with an absolute `data_path` override (the scene keeps an
 absolute path as given and otherwise joins a relative one to `Path(__file__).parents[2]`,
-`calvin_env/scene/play_table_scene.py:21-35`), and calls the installed `PlayTableSimEnv` constructor with the upstream
-headless script's `show_gui=False`, `use_vr=False`, `use_scene_info=True`
-(`calvin_env/scripts/reset_env_rendered_episode.py:35-37`). `use_egl` stays true (`conf/env/play_table_env.yaml:11`).
+`calvin_env/scene/play_table_scene.py:21-35`), and calls the installed `PlayTableSimEnv` constructor with the replay
+script's headless environment configuration: `show_gui=False`, `use_vr=False`, `use_scene_info=True`
+(`calvin_env/scripts/reset_env_rendered_episode.py:35-37`), scene D, the longer-finger Panda and no cameras
+(`conf/config_data_collection.yaml:12-16`). `use_egl` stays true (`conf/env/play_table_env.yaml:1-12`).
 The constructor's last statement logs `get_git_commit_hash(Path(calvin_env.__file__))`
 (`calvin_env/envs/play_table_env.py:72`), which opens `git.Repo` and reads the index/HEAD
 (`calvin_env/utils/utils.py:113-119`); a wheel or editable tree installed from a `git archive` has no repository above
@@ -91,5 +109,32 @@ it, so that lookup raises after the world, robot and cameras are built. The fact
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the state stays readable.
+
+## History
+
+`driver.lock.json` records `authored_by` deepseek-v4.1-flash:1017 (run wC-043, 2026-10-30). `reviewed_by` stays
+null. grok-4.7 authored the 2026-11-30 action fix. grok-4.7 applied the corrections from this review.
+
+2026-10-30, the original fake-only gate. It passed on the fake backend (`python3 -m mhs.driver check
+MHS/drivers/robots/mees__calvin_env --backend fake`, evidence `contract_checked`, never an MHS-Device level). No
+hardware was attached and the sim backend was not run.
+
+2026-11-29, the earlier simulator gate and incomplete joint run. The simulator gate passed. The joint run did not
+finish successfully: conformance, drive, MCP and the OpenAI4S stage failed, and the step did not complete.
+
+2026-11-30, the grok-4.7 action fix. The served step action is the length-7 relative sequence
+`Robot.apply_action` already accepts, and the gripper element is limited to -1 or 1. The fix changes action
+decoding. It does not change the control budget or the number of native physics iterations.
+
+2026-11-30, the post-fix fake gate and simulator record. The fake gate passed. The joint run completed all seven
+stages (environment, hello, conformance, drive, evidence, MCP and OpenAI4S). `sim.lock.json` is the record of the
+gate on the real simulator (`checked_at` 2026-11-30). Two fresh endpoints matched at one reset and eight steps.
+That measurement does not show that the requested seed reached object sampling.
+
+2026-11-30, this model review. An independent review checked 19 sim fidelity values and gaps and found 11 values
+unsupported. grok-4.7 applied the corrections. `reviewed_by` stays null. OpenMHS issue 30's control-period
+question applies: `timestep_ms` is the nominal period of one control call, 1000/30 ms, comprising eight physics
+steps of 1/240 s. The contact-level question does not apply, because PyBullet resolves contacts. The sim level
+stays F1. Physical validation is absent.
 
 Tags: calvin, simulation, pybullet, gym, manipulation, reinforcement-learning, world

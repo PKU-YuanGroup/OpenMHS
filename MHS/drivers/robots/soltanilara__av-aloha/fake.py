@@ -12,19 +12,20 @@ What is modelled (every constant below is test data, marked ``# placeholder`` wh
 * the observation layout: a per-camera ``pixels`` mapping and a 21-value ``agent_pos`` vector;
 * the action space ``Box(-inf, inf, (num_joints,), float32)`` and the observation space
   ``Dict(pixels=<camera: Box(480, 640, 3)>, agent_pos=Box(21))`` copied from the upstream lines named in the
-  driver's ``action_space_ref`` and ``facts``; the finite per-element bounds live on the driver, and this
-  stand-in does not clip, matching the upstream ``step`` (``env.py:203-215``);
+  driver's ``action_space_ref`` and ``facts``; this stand-in does not clip, matching the upstream ``step``
+  (``env.py:203-215``);
 * ``reset(seed, options)`` returning ``(observation, info)`` and ``step(action)`` returning the Gymnasium
   five-tuple, with the upstream's constant ``terminated=False`` and ``truncated=False`` (``env.py:222-224``).
 
 What is not modelled: MuJoCo physics, contacts, gravity, constraints, actuator dynamics, the peg and hole task
 objects, and the contact-based reward of ``InsertPegEnv.get_reward`` (``env.py:425-472``).  The fake therefore
 returns reward 0 and ``is_success`` False, and its joints follow the commanded targets immediately.  The upstream
-renders six cameras at 480x640x3 (``env.py:66-85``); the fake returns a 2x2x3 placeholder image per camera to keep
-receipts small, as disclosed in the driver's fidelity ``gaps`` and in RESULT.json.  Every numeric literal here is
-test data, not a Fact, a Limit or a reference.
+renders six cameras at 480x640x3 (``env.py:66-85``); the fake returns a zero uint8 array of that shape per camera.
+The bridge publishes each array as a frame descriptor.  Every numeric literal here is test data, not a Fact, a
+Limit or a reference.
 """
 
+import numpy
 import random
 
 #: The upstream camera names (constants.py:8-15), copied here so the fake observation dict has the same keys.
@@ -37,9 +38,7 @@ CAMERAS = (
     "worms_eye_cam",
 )
 
-#: placeholder: the fake returns a tiny image; the upstream renders 480x640x3 (env.py:66-85).
-FAKE_PIXEL_HEIGHT = 2
-FAKE_PIXEL_WIDTH = 2
+#: Upstream render is 480x640x3 uint8 (env.py:66-85).
 FAKE_PIXEL_CHANNELS = 3
 #: placeholder: the upstream starts its arm poses from constants.py:26-28; the fake starts at zero.
 FAKE_START_POSE = 0.0
@@ -47,6 +46,31 @@ FAKE_START_POSE = 0.0
 OPEN_GRIPPER = 1.0
 #: The upstream InsertPegEnv sets max_reward = 4 (env.py:420).
 MAX_REWARD = 4
+
+
+class _Frame:
+    """Compact uint8 image.  ``tolist`` is the nested ints the bridge encoder publishes."""
+
+    def __init__(self, shape):
+        self.shape = tuple(int(item) for item in shape)
+        self.dtype = "uint8"
+        count = 1
+        for item in self.shape:
+            count *= item
+        self._data = numpy.zeros(count, dtype=numpy.uint8)          # placeholder pixel value
+
+    def array(self):
+        """C-order uint8 view. The bridge reads this array; ``tolist`` matches its bytes."""
+        return self._data.reshape(self.shape)
+
+    def tobytes(self, order="C"):
+        if order != "C":
+            raise ValueError("only C order is available")
+        return self._data.tobytes()
+
+    def tolist(self):
+        """Nested ints in C order, the list the bridge encoder publishes for this box."""
+        return self.array().tolist()
 
 
 class Box:
@@ -106,10 +130,10 @@ class FakeInsertPegEnv:
 
     def get_obs(self):
         """Return the same observation keys as ``GuidedVisionEnv.get_obs`` (env.py:168-190)."""
-        image = [[[0, 0, 0] for _ in range(FAKE_PIXEL_WIDTH)]          # placeholder pixel value
-                 for _ in range(FAKE_PIXEL_HEIGHT)]
+        # env.py:66-85: each camera is uint8 (480, 640, 3).  The bytes stay zero (placeholder).
+        image = _Frame((self.observation_height, self.observation_width, FAKE_PIXEL_CHANNELS)).array()
         return {
-            "pixels": {camera: [row[:] for row in image] for camera in self.cameras},
+            "pixels": {camera: image for camera in self.cameras},
             "agent_pos": list(self._qpos),
         }
 

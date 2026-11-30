@@ -3,11 +3,12 @@
 Every fact cites the clone at commit `14fd6f022ff6647defc24e73563b95aa36670f43`; the same facts are written in
 `driver.py` (`facts = [...]`), and the reference file is generated from the driver, not from this page.
 
-The package serves the card's fourth entry symbol, `Libero_Living_Room_Tabletop_Manipulation`, with the package's
-documented environment: the README's default `libero_10` task 0 (`README.md:106-126`). The card's first entry symbol,
-`Libero_Coffee_Table_Manipulation`, is registered in the clone but has no BDDL task in the pinned tree; that class
-asserts its parsed problem name equals its own class name (`bddl_base_domain.py:191-195`), so it cannot be built from
-a shipped task and authoring one is not a permitted sim-backend change.
+The shared declarations and the fake keep the origin/main identity `libero-coffee-table`
+(`Libero_Coffee_Table_Manipulation`, `FakeLiberoCoffeeTableManipulation`). The sim device is
+`libero-living-room-tabletop`. `ControlEnv` requires a BDDL problem (`env_wrapper.py:49-59`), and the pinned BDDL
+tree has no coffee-table task to construct (`bddl_generation_utils.py:411`; `bddl_base_domain.py:191-195`), so the
+sim factory builds the README's default `libero_10` task 0 (`README.md:106-126`;
+`libero_suite_task_map.py:38-39`). The living-room rows below describe that sim device.
 
 | fact | source | ref |
 |---|---|---|
@@ -18,7 +19,7 @@ a shipped task and authoring one is not a permitted sim-backend change.
 | The README says only a sparse reward is supported: +1 when the task is finished | vendor_doc | README.md:136 |
 | The package is published as libero and requires Python >=3.8 | upstream_code | pyproject.toml:5-14 |
 | The runtime pins robomimic==0.2.0, robosuite==1.4.0 and bddl==1.0.1 | upstream_code | pyproject.toml:22-24 |
-| The entry class is registered with @register_problem and subclasses BDDLBaseDomain | upstream_code | libero/libero/envs/problems/libero_living_room_tabletop_manipulation.py:11-12 |
+| Libero_Living_Room_Tabletop_Manipulation is registered with @register_problem and subclasses BDDLBaseDomain | upstream_code | libero/libero/envs/problems/libero_living_room_tabletop_manipulation.py:11-12 |
 | The living-room constructor rewrites robots to OnTheGround{name}, sets the living_room_table offsets and the living-room arena and scene XML | upstream_code | libero/libero/envs/problems/libero_living_room_tabletop_manipulation.py:13-42 |
 | BDDLBaseDomain subclasses robosuite's SingleArmEnv | upstream_code | libero/libero/envs/bddl_base_domain.py:37 |
 | The constructor requires bddl_file_name and robots and parses the BDDL problem from that file | upstream_code | libero/libero/envs/bddl_base_domain.py:42-45 |
@@ -54,12 +55,13 @@ a shipped task and authoring one is not a permitted sim-backend change.
 
 ## Limits
 
-`cap.world.step.v1` `action.values` is `Limit.operator_required`. The pinned clone names the default controller
-`OSC_POSE` (`env_wrapper.py:17`) and the README steps a seven-element zero action (`README.md:131`), and
-`BDDLBaseDomain.step` forwards that vector without clipping it (`bddl_base_domain.py:800-809`).
+The 7-value requirement and `Limit.operator_required` apply to the sim identity alone. The pinned clone names the
+default controller `OSC_POSE` (`env_wrapper.py:17`) and the README steps a seven-element zero action
+(`README.md:131`), and `BDDLBaseDomain.step` forwards that vector without clipping it (`bddl_base_domain.py:800-809`).
 `scripts/get_dataset_info.py:151-154` checks that recorded dataset actions lie in [-1, 1]. That check is not
-`env.step`, so it is not declared as a device bound. `site-limits.example.json` fills an illustrative symmetric
-range for the conformance probe. The runtime enforces the overlay. The fake does not clamp it.
+`env.step`, so the sim binding publishes `operator_required` and `site-limits.example.json` fills an illustrative
+symmetric range for `mhs://localhost/libero-living-room-tabletop`. The fake schema stays an unbounded nonempty
+numeric vector and does not use that overlay.
 
 Catalogue schema, refused as `MHS.CAPABILITY.INPUT_INVALID` rather than an envelope limit:
 
@@ -71,19 +73,32 @@ invented. The e-stop stays the runtime software latch. There is no native stop.
 
 ## Fidelity
 
-The driver publishes `fidelity` F0 for the `fake` backend (the physics-free placeholder) and
-`fidelity_by_backend["sim"]` F1 for the real simulator. The sim backend builds the clone's own `OffScreenRenderEnv`
-(`libero/libero/envs/env_wrapper.py:152-161`, the README environment at `README.md:119-124`) on the README's
-`libero_10` task 0 (`libero/libero/benchmark/libero_suite_task_map.py:38-39`); the wrapper resolves
-`TASK_MAPPING[problem_name]` and builds `Libero_Living_Room_Tabletop_Manipulation`
-(`libero/libero/envs/problems/libero_living_room_tabletop_manipulation.py:11-12`, `env_wrapper.py:49-59`) with the
-wrapper's `Panda` / `OSC_POSE` defaults (`env_wrapper.py:16-17`), its 128x128 offscreen cameras
-(`env_wrapper.py:31-36`, `:152-161`) and the constructor's own `hard_reset=False` option (`env_wrapper.py:30,72`;
-`bddl_base_domain.py:66,152`), so a reset reuses the compiled MuJoCo model and OSMesa context. The reset still runs
-robosuite's `sim.reset()` and `_reset_internal`, which samples the object placements and calls `mujoco.mj_step1`
-(`bddl_base_domain.py:731-777`). Seed control is `np.random.seed` (`bddl_base_domain.py:162-163`), one tick is one
-control step of `control_freq` 20 (50 ms, `bddl_base_domain.py:63`), and no rollout was compared with the real
-simulator here.
+The fake contract is F0, engine `libero:coffee_table_manipulation`, determinism `seeded` / `parameter`,
+`timestep_ms` 0. The sim contract is F1. Its engine records MuJoCo 3.1.6 and robosuite 1.4.0 (`sim.lock.json:99`,
+`sim.lock.json:145`); `pyproject.toml:23` pins `robosuite==1.4.0` and `pyproject.toml:39` allows
+`mujoco>=3.0.0,<3.9.0`. Determinism is `none` / `none`: reset forwards the seed through `env_wrapper.py:133-134`
+to `np.random.seed` (`bddl_base_domain.py:162-163`), and `bddl_base_domain.py:731-777` runs the reset samplers.
+Those lines do not control every dependency RNG. The saved fresh-endpoint run diverged at the reset (point 0) on
+both the observation and the state hash. `timestep_ms` stays 50: one protocol tick is one 20 Hz control call
+(`env_wrapper.py:27,69`), nominally 25 steps of 2 ms with locked robosuite
+(`robosuite/macros.py:11`, `robosuite/environments/base.py:178-184` and `:388`). The adapter does not count those
+steps. The wrapper's horizon is 1000 with `ignore_done` false (`env_wrapper.py:28-29,70-71`); robosuite sets its
+internal done and refuses the next call (`robosuite/environments/base.py:375-376`, `:428-429`) while
+`bddl_base_domain.py:800-809` replaces the returned done with task success, and the driver publishes
+`truncated` false. Camera, contact, actuator and sensor calibration and noise fidelity were unvalidated
+(`env_wrapper.py:19,61` leaves `initialization_noise=None`; `bddl_base_domain.py:52` turns object observations on;
+`MHS/sdk/src/mhs/simenv.py:129-135` is the launcher's OSMesa default).
+
+On 2026-10-30 the documented fake gate passed (G7.MAYBE_ABSENT for reset and close, G8.SAFE014_NOT_APPLICABLE).
+claude-opus-5-5 accepted that gate the same day, and gpt-6 synchronized the card rank on 2026-11-02.
+`driver.lock.json` names `deepseek-v4.1-flash:1017` (run `wB2-104`, 2026-10-29) as the package author. That record
+does not name a model id for the sim fidelity values. The commit that added them records Gongbo Zhang on 2026-11-30.
+On 2026-11-30 `sim.lock.json:192` records the gate on the real simulator (`checked_at` 2026-11-30). grok-4.7, named
+on the first line of the fix1 log, set the shared `operator_required` binding that day. The saved fresh-endpoint
+pair diverged at reset. Codex reviewed the sim contract the same day and found 8 values unsupported (4 wrong, 4
+weak). grok-4.7 applied those corrections on 2026-11-30. `reviewed_by` stays null. The open question that applies
+is FID-015: `timestep_ms` when one protocol tick is one control call. `sim.lock.json` is the record of that real
+simulator gate and was not edited here.
 
 ## Safety
 

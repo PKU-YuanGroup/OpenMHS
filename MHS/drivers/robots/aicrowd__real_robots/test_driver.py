@@ -105,7 +105,11 @@ class RealRobotCases(unittest.TestCase):
         retina = observation["retina"]["values"]
         self.assertEqual((len(retina), len(retina[0]), len(retina[0][0])), (24, 32, 3))
         depth = observation["depth"]["values"]
-        self.assertEqual((len(depth), len(depth[0]), len(depth[0][0])), (24, 32, 4))
+        self.assertEqual((len(depth), len(depth[0])), (24, 32))
+        self.assertEqual(depth[0][0], 0.0)
+        mask = observation["mask"]["values"]
+        self.assertEqual((len(mask), len(mask[0])), (24, 32))
+        self.assertEqual(mask[0][0], 0)
         self.assertEqual(set(observation["object_positions"]), {"cube", "tomato", "mustard"})
 
     def test_the_fidelity_contract_is_published(self) -> None:

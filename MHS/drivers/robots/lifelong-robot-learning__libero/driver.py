@@ -7,8 +7,8 @@ The upstream is a robosuite/MuJoCo manipulation benchmark, not a hardware SDK.  
 20 means 50 ms of control time).  ``cap.world.reset.v1`` takes an optional ``seed``, calls ``env.seed(seed)`` and then
 ``env.reset()``.  The world resource publishes the low-dimensional observation the clone uses in
 ``get_robot_state_vector`` plus the reward, terminal flags, tick, episode and seed.  The device is simulated (R0): there
-is no hardware backend and no e-stop path to a machine.  Each of the seven action elements is limited to -1..1,
-the range ``scripts/get_dataset_info.py:151-153`` requires of a demonstration action.
+is no hardware backend and no e-stop path to a machine.  The seven action elements have no live bound in the clone;
+the operator overlay supplies the example envelope.
 
 DEVIATION FROM THE CARD: the card names the ``MujocoDriver`` helper, but this upstream interface is the environment
 object, not a bare MJCF file.  A ``MujocoDriver`` would load a model path and its fake would have to expose the
@@ -51,9 +51,11 @@ REQUIREMENTS = "requirements.txt"
 #: The low-dimensional observation members of the robosuite observation dict (bddl_base_domain.py:828).
 OBS_KEYS = ("robot0_eef_pos", "robot0_eef_quat", "robot0_gripper_qpos")
 ACTION_LENGTH = 7
-#: The dataset helper raises when any action element is outside this range (scripts/get_dataset_info.py:151-153).
-ACTION_LIMIT = Limit(min=-1.0, max=1.0, unit="1", source="upstream_code",
-                     ref="scripts/get_dataset_info.py:151-153")
+#: No live OSC_POSE bound is stated: env_wrapper.py:17 names the controller, :47 loads it and :87-88 forwards the
+#: action.  scripts/get_dataset_info.py:151-153 only raises on recorded dataset extrema.
+ACTION_LIMIT = Limit.operator_required(
+    "the pinned clone states no live OSC_POSE bound: env_wrapper.py:17 names the controller, :47 loads it and "
+    ":87-88 forwards the action; scripts/get_dataset_info.py:151-153 only checks recorded dataset extrema")
 #: The tree root of the gate's editable install: the run mounts the pinned export at /src (editable.txt).
 SOURCE_ROOT = Path("/src")
 #: The pinned checkout as it sits in the OpenMHS tree (only used when no /src mount is present).
@@ -241,20 +243,26 @@ class LiberoOffScreen(Driver):
     #: The real environment's contract (spec 05-fidelity FID-002).  Only the ``sim`` backend selects it: the factory
     #: builds the clone's OffScreenRenderEnv (env_wrapper.py:152-161) on the kitchen BDDL task (BDDL_FILE:1-3), whose
     #: TASK_MAPPING entry is Libero_Kitchen_Tabletop_Manipulation (KITCHEN:11-12; env_wrapper.py:49-56).  It is a
-    #: MuJoCo/robosuite world (bddl_base_domain.py:37) with the wrapper's OSC_POSE controller (env_wrapper.py:17),
-    #: 20 control steps per second (env_wrapper.py:27) and 128x128 offscreen cameras (env_wrapper.py:31-36,152-161).
+    #: MuJoCo 3.1.6 world through robosuite 1.4.0 (sim.lock.json:65,82; bddl_base_domain.py:13,37) with the
+    #: wrapper's OSC_POSE controller (env_wrapper.py:17), 20 control steps per second (env_wrapper.py:27, forwarded
+    #: at :69) and 128x128 offscreen cameras (env_wrapper.py:31-36,152-161).  Determinism stays none: the saved
+    #: compact observations and hashes agreed, and only the cited samplers' RNG routing was established.
     fidelity_by_backend = {
         "sim": {
-            "engine": "mujoco:libero",
+            "engine": "mujoco 3.1.6 (robosuite 1.4.0)",
             "fidelity_level": "F1",
             "determinism": {
-                "kind": "seeded",
-                "seed_control": "parameter",
-                "notes": "cap.world.reset.v1 calls env.seed(seed), which calls np.random.seed(seed) "
-                         "(bddl_base_domain.py:162-163), and reset then samples the object placements from that "
-                         "generator (bddl_base_domain.py:731-777); robosuite restores the robot and controller "
-                         "state, so one seed and one action sequence repeat the sampled placements and the MuJoCo "
-                         "trajectory, but that was not compared with a recorded rollout",
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "no determinism claim until the end-to-end seed path is sourced. The saved run's nine "
+                         "compact observations and hashes agreed. Only the cited samplers' RNG routing was "
+                         "established: BDDLBaseDomain.seed calls np.random.seed (bddl_base_domain.py:162-163), "
+                         "_reset_internal samples placements from that generator (bddl_base_domain.py:731-777), "
+                         "the region sampler draws with np.random.uniform and np.random.randint "
+                         "(regions/base_region_sampler.py:80-107,179-182), and the open/close and turn on/off "
+                         "samplers draw with np.random.uniform (regions/object_property_sampler.py:99,117). "
+                         "Those lines do not cover robosuite's reset samplers or the observables updated inside "
+                         "env.step",
             },
             "timestep_ms": 50.0,
             "realtime_factor": 0,
@@ -275,8 +283,22 @@ class LiberoOffScreen(Driver):
                 "the sim factory passes the constructor's own hard_reset=False (env_wrapper.py:30,72; "
                 "bddl_base_domain.py:66,152) so reset reuses the compiled model and OSMesa context the constructor "
                 "created instead of destroying and rebuilding them",
-                "one tick is one control step of control_freq 20 (env_wrapper.py:27), i.e. 50 ms; the physics "
-                "substeps inside it use robosuite's SIMULATION_TIMESTEP, which is not in the clone",
+                "no wall-clock pacing (realtime_factor 0, lockstep). A tick is one 20 Hz native env.step, and "
+                "timestep_ms is that 50 ms control period: env_wrapper.py:27 defaults control_freq to 20 and :69 "
+                "forwards it. The locked robosuite 1.4.0 (sim.lock.json:82) sets model_timestep from "
+                "SIMULATION_TIMESTEP 0.002 s "
+                "(https://github.com/ARISE-Initiative/robosuite/blob/v1.4.0/robosuite/macros.py#L9-L11) and one "
+                "env.step runs int(control_timestep / model_timestep) sim.step calls "
+                "(https://github.com/ARISE-Initiative/robosuite/blob/v1.4.0/robosuite/environments/base.py#L386-L393), "
+                "nominally 25 steps of 2 ms. MuJoCo is 3.1.6 (sim.lock.json:65). Those inner steps are not counted "
+                "and the step output's tick counts calls, because the driver only sees env.step's return and adds "
+                "one tick per call. A call ends before any physics when robosuite's self.done is already set "
+                "(https://github.com/ARISE-Initiative/robosuite/blob/v1.4.0/robosuite/environments/base.py#L375-L376); "
+                "_post_action sets that flag from the horizon "
+                "(https://github.com/ARISE-Initiative/robosuite/blob/v1.4.0/robosuite/environments/base.py#L428-L429; "
+                "default horizon 1000 at env_wrapper.py:28). A multi-tick request stops after the call whose done "
+                "is task success (bddl_base_domain.py:800-809; the driver breaks at that call and always returns "
+                "truncated false). timing_by_backend is not declared",
                 "the sim backend was not compared with a recorded upstream trajectory; contact, actuator, sensor "
                 "and camera noise are not validated",
             ],
@@ -394,7 +416,7 @@ class LiberoOffScreen(Driver):
 
     @action(cap="cap.world.step.v1", action_name="step",
             description="Advance the environment by a bounded number of control steps with one seven-element "
-                        "OSC_POSE action; each element is limited to -1..1",
+                        "OSC_POSE action",
             input={
                 "ticks": Field("integer", unit="1",
                                description="Control steps to advance; the action is applied at every step"),
@@ -402,8 +424,8 @@ class LiberoOffScreen(Driver):
                                 properties={"values": Field(
                                     "array", items=Field("number", unit="1"), length=ACTION_LENGTH,
                                     limit=ACTION_LIMIT,
-                                    description="Seven normalized OSC_POSE numbers in [-1, 1]: end-effector "
-                                                "delta x, y, z, rotation x, y, z and the gripper command")}),
+                                    description="Seven OSC_POSE numbers: end-effector delta x, y, z, rotation "
+                                                "x, y, z and the gripper command")}),
             })
     def step_world(self, action, ticks=1):
         values = _action_values(action)

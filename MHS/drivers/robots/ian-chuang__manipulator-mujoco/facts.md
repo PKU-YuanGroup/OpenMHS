@@ -75,11 +75,14 @@ numeric command that needs an operator bound, so no limit is `operator_required`
 The device is a simulation: `mode = "simulated"`, no hardware backend, no physical e-stop.  The risk stays R1, above
 the card's R0 floor.  Nothing in the package touches a physical Aubo i5, AG95 or MuJoCo device.  `AuboI5Env` has no
 pause or stop.  `close` only closes a viewer (`manipulator_mujoco/envs/aubo_i5_env.py:173-178`), and `step` always
-runs the operational-space controller and one physics step (`manipulator_mujoco/envs/aubo_i5_env.py:111-121`).  Both
-backends run in the SDK isolated simulator host so the e-stop can reach a stop.  That stop is the host's built-in
-halt: the host refuses to advance the simulation.  It is not an upstream function.  After the halt, no step or reset
-reaches the environment until `mhs.safety.reset` clears the halt flag and the host fence, and the simulated state
-stays readable.  The safety reset does not rewind the simulation.  No hardware run was made.
+runs the operational-space controller and one physics step (`manipulator_mujoco/envs/aubo_i5_env.py:111-121`).  The
+sim backend runs in the SDK isolated simulator host (`isolated_process_v1`) so the e-stop can reach a stop.  That
+stop is the host's built-in halt (`MHS/sdk/docs/sim-host.md:26-42,100-106`): the host refuses to advance the
+simulation, and the read-back is true only after in-flight work settles.  It is not an upstream function.  After
+the halt, no step or reset reaches the environment until `mhs.safety.reset` clears the halt flag and the host
+fence, and the simulated state stays readable.  The safety reset does not rewind the simulation.  The fake backend
+is not hosted.  Its e-stop is the runtime software latch (native null), the stop contract published before the sim
+host was added.  No hardware run was made.
 
 ## Mock path
 
@@ -88,8 +91,11 @@ stand-in (`fake.py`) for the public API of `AuboI5Env`: `reset`, `step`, `render
 the action space, a tick counter and the upstream all-zero observation.  It integrates no dynamics and was never
 compared with the upstream environment.  The `sim` backend is `.host:make_env`.  The host child imports
 `manipulator_mujoco` (the import runs the two `register(...)` calls at `manipulator_mujoco/__init__.py:1-18`) and
-calls `gymnasium.make("manipulator_mujoco/AuboI5Env-v0")`.  The endpoint does not import the environment.  Both
-backends use the same halt profile; the timeout numbers are package choices, not upstream bounds.
+calls `gymnasium.make("manipulator_mujoco/AuboI5Env-v0")`.  The endpoint does not import the environment.  The
+sim backend uses the halt profile.  The fake backend has no process profile.  The 120 s reset bound is a package
+choice on completion of the existing physics reset and the arm and mocap placement
+(`manipulator_mujoco/envs/aubo_i5_env.py:67` constructs the physics; `:96-109` uses that object's reset context).
+It is not an upstream bound.
 
 ## Sim backend inputs
 
@@ -101,14 +107,20 @@ backends use the same halt profile; the timeout numbers are package choices, not
   `manipulator_mujoco/robots/ag95.py:4-7`) and open them with `dm_control.mjcf.from_path`
   (`manipulator_mujoco/robots/arm.py:9`, `manipulator_mujoco/robots/gripper.py:5`), and the environment compiles
   that model at `manipulator_mujoco/envs/aubo_i5_env.py:67`.
-- `fidelity_by_backend = {"sim": {...}}`: engine `mujoco`, level F1 (rigid-body dynamics with contacts), determinism
-  `seeded`/`parameter` (reset accepts a seed at `manipulator_mujoco/envs/aubo_i5_env.py:96-109`, then sets a fixed
-  qpos and target at `:101-104`; step ignores the action and runs the OSC and one MuJoCo step at `:111-121`),
-  timestep 2 ms (`manipulator_mujoco/arenas/standard.py:10`, stored at `:84`), `realtime_factor` 0, `lockstep`, full
-  reset, no snapshot, and gaps for the unvalidated contacts/actuator, the ignored action, the constant zeros(6)
-  observation, no snapshot, no pacing, the editable install of the omitted wheel assets, no rendering
-  (`render_mode` is None at `:20`) and the host stop (built-in halt, not an upstream function; `close` only closes
-  the viewer at `:173-178`).
+- `fidelity_by_backend = {"sim": {...}}`: engine `mujoco 3.1.6` with dm_control 1.0.20, the recorded deployment
+  (`sim.lock.json:32-33,44,56`); `requirements.txt:1-4` names those dependencies without versions.  Level F1
+  (rigid-body dynamics with contacts).  Determinism `none` / `none`: reset forwards the seed to Gymnasium and then
+  sets a fixed qpos and target (`manipulator_mujoco/envs/aubo_i5_env.py:96-109`); step ignores the action, runs the
+  OSC and one MuJoCo step, and returns the constant zeros(6) observation (`:111-133`); the controller path has no
+  random draw (`manipulator_mujoco/controllers/operational_space_controller.py:54-104`).  A saved measurement agreed
+  at all nine points and cannot distinguish the native arm trajectory through that constant observation.  Timestep
+  2 ms (`manipulator_mujoco/arenas/standard.py:10`, stored at `:84`), `realtime_factor` 0, `lockstep`, full reset,
+  `snapshot_restore` false.  The methods at `aubo_i5_env.py:88-178` include no state getter or setter, and protocol
+  snapshots require a json_state_v1 checkpoint profile
+  (`MHS/sdk/src/mhs/bridge/gymnasium.py:2187-2192,2206-2214`).  Gaps cover the unvalidated contacts and actuator,
+  the ignored action, the constant observation, no pacing, the editable install of the omitted wheel assets, no
+  rendering (`render_mode` is None at `:20`) and the host stop (built-in halt, not an upstream function; `close`
+  only closes the viewer at `:173-178`).
 - Dependency pins: `mujoco==3.1.6` because `get_fullM` calls `mjlib.mj_fullM(model, M, data.qM)`
   (`manipulator_mujoco/utils/mujoco_utils.py:17-19`) from `OperationalSpaceController.run`
   (`manipulator_mujoco/controllers/operational_space_controller.py:67-72`) on every step
@@ -132,11 +144,37 @@ The class-level contract in `driver.py` describes the fake as deployed: engine
 `gymnasium:manipulator_mujoco/AuboI5Env-v0`, level F0 (kinematic stand-in, no dynamics), determinism `seeded` with
 `seed_control: parameter`, timestep 2 ms (`manipulator_mujoco/arenas/standard.py:10`), `realtime_factor` 0, clock
 `lockstep`, reset `full`, no snapshot/restore.  `fidelity_by_backend["sim"]` is the real environment's contract:
-engine `mujoco`, level F1 (rigid-body dynamics with contacts), the same 2 ms timestep, lockstep clock, full reset,
-no snapshot, and gaps for the unvalidated contacts/actuator, the ignored action
-(`manipulator_mujoco/envs/aubo_i5_env.py:111-121`), the constant zeros(6) observation, no wall-clock pacing, the
-editable install of the omitted wheel assets, no rendering and the host stop.  The gaps also say the environment was
-not run where this driver was written; the sim gate is the execution that checks registration, construction, reset
-and step.  Both backends run in the SDK isolated simulator host.  The e-stop is that host's built-in halt.
+engine `mujoco 3.1.6` with dm_control 1.0.20 (`sim.lock.json:32-33,44,56`), level F1 (rigid-body dynamics with
+contacts), determinism `none` / `none`, the same 2 ms timestep, lockstep clock, full reset, no snapshot, and gaps
+for the unvalidated contacts and actuator, the ignored action (`manipulator_mujoco/envs/aubo_i5_env.py:111-121`),
+the constant zeros(6) observation, no wall-clock pacing, the editable install of the omitted wheel assets, no
+rendering and the host stop.  The methods at `aubo_i5_env.py:88-178` include no checkpoint getter or setter
+(`MHS/sdk/src/mhs/bridge/gymnasium.py:2187-2192,2206-2214`).  Only the sim backend runs in the SDK isolated
+simulator host.  Its e-stop is that host's built-in halt.  The fake e-stop is the runtime software latch.
+
+## History
+
+2026-10-30, the original fake-only gate, recorded in `RESULT.json`.  It passed on the fake backend (evidence
+`contract_checked`, never an MHS-Device level).  No hardware was attached and the sim backend was not run.  The
+package lock records `authored_by` deepseek-v4.1-flash:1017, run wB2-066, date 2026-10-29, and `reviewed_by` null.
+The same notes record the claude-opus-5-5 review of 2026-10-30 and the gpt-6 metadata reviews of 2026-11-02.
+
+2026-11-30, the simulator record.  deepseek-v4.1-flash:1017 authored the sim fidelity values in the s8-20261128
+simulator-fix loop: that loop's authorisation names this model, and the package's sim-fix notes are the round that
+published `fidelity_by_backend`.  `reviewed_by` stays null.  `sim.lock.json` is the record of the gate on the real
+simulator (`checked_at` at `sim.lock.json:86`).  The saved joint report of the same day served the device, completed
+reset and eight steps, and agreed at all nine measurement points.  The constant zeros(6) observation cannot
+distinguish the native arm trajectory.
+
+2026-11-30, the grok-4.7 halt fix.  The first line of the package's fix1 log names grok-4.7.  The sim backend keeps
+`isolated_process_v1` and `builtin:halt`.  The saved run after that fix confirms the e-stop with native
+`builtin:halt` and reports no SAFE-028 failure.  The fake backend keeps the earlier software latch (native null).
+
+2026-11-30, Codex review.  An independent review found 5 items unsupported.  grok-4.7 applied the corrections
+(`reviewed_by` stays null).  Neither open question of OpenMHS issue 30 applies.  The question of the level of a
+model without contact resolution does not apply, because the served model integrates rigid-body dynamics with
+contacts.  The question of `timestep_ms` when a tick is a control call of several physics steps does not apply,
+because one protocol tick is one physics step of 2 ms (`manipulator_mujoco/arenas/standard.py:10`,
+`manipulator_mujoco/envs/aubo_i5_env.py:84,121`).
 
 Tags: aubo-i5, ag95, manipulation, mujoco, gymnasium, simulation, reinforcement-learning

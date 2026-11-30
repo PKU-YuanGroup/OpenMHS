@@ -1,4 +1,4 @@
-"""Acceptance run of the LIBERO living-room tabletop package: the gate plus cases for its world contract.
+"""Acceptance run of the LIBERO coffee-table package: the gate plus cases for its world contract.
 
 Add cases, never remove ``check_driver``.  The cases run on the fake backend (fake.py); MuJoCo, robosuite and the
 upstream package are not installed or imported here.
@@ -13,8 +13,6 @@ from mhs.testing import check_driver, client_for
 HERE = Path(__file__).resolve().parent
 INPUT_INVALID = "MHS.CAPABILITY.INPUT_INVALID"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
-ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
-LIMITS_UNSET = "MHS.SAFETY.LIMITS_UNSET"
 #: Test data, not a fact: the README example uses a seven-element zero action (README.md:131).
 ACTION = {"values": [0.0] * 7}
 
@@ -93,33 +91,21 @@ class LiberoCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
+        self.assertEqual(self.ids["device_id"], "mhs://localhost/libero-coffee-table")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("libero:living_room_tabletop_manipulation", "F0"))
+                         ("libero:coffee_table_manipulation", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 5)
 
-    def test_the_example_overlay_bounds_each_action_value(self) -> None:
-        client = self.serve()
-        accepted = self.step(client, ticks=1, action={"values": [-1.0] * 7})
-        self.assertEqual(accepted["status"], "completed", accepted)
-        self.assertEqual(accepted["output"]["tick"], 1)
-        for index, value in ((0, 1.1), (6, -1.1)):
-            values = [0.0] * 7
-            values[index] = value
-            refused = self.step(client, ticks=1, action={"values": values})
-            self.assertEqual(refused["status"], "rejected", (index, value))
-            self.assertEqual(refused["error"]["mhs_code"], ENVELOPE, refused)
-            self.assertEqual(refused["error"]["details"]["path"], f"action.values[{index}]")
-        self.assertEqual(self.state(client)["tick"], 1)
-
-    def test_a_step_without_the_overlay_is_limits_unset(self) -> None:
+    def test_the_fake_accepts_any_nonempty_numeric_vector_without_an_overlay(self) -> None:
         client = self.serve(with_limits=False)
-        refused = self.step(client, ticks=1, action=ACTION)
-        self.assertEqual(refused["status"], "rejected", refused)
-        self.assertEqual(refused["error"]["mhs_code"], LIMITS_UNSET, refused)
-        self.assertEqual(self.state(client)["tick"], 0)
+        short = self.step(client, ticks=1, action={"values": [1.1]})
+        self.assertEqual(short["status"], "completed", short)
+        wide = self.step(client, ticks=1, action={"values": [1.1, -1.1]})
+        self.assertEqual(wide["status"], "completed", wide)
+        self.assertEqual(self.state(client)["tick"], 2)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

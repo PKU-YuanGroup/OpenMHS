@@ -47,25 +47,32 @@ HookPackageEnv are separate task classes. The data_collection_scripts/real_env.p
 through ROS/Interbotix and its reset reboots motors and moves the arms; it is outside this R0 simulation package.
 
 The fake copies the selected environment's 21-value unbounded Box from env.py:87, so the bridge derives no finite
-bound from the space. The step action still declares one limit per element. Joint targets cite the position
-ctrlrange of the actuator class `step` writes them to (`aloha_sim.xml:37` through `:69`, reached because
-InsertPegEnv loads `task_insert_peg.xml`, which includes `scene.xml`, which includes `aloha_sim.xml` and
-`joint_position_actuators.xml`). Gripper elements 6 and 13 cite the 0 to 1 range at env.py:205 and env.py:207.
-The vector has mixed units: joint targets follow those ctrlranges and gripper actions are normalized. The Python
-step writes the vector through without clipping. The endpoint refuses a value outside the cited bounds before
-that call. The finger ctrlrange `0.002 0.037` is meters after unnormalization (`aloha_sim.xml:95`, `env.py:160-161`)
-and is not the action bound.
+bound from the space. The fake binding declares no element limits and keeps that Box. The sim binding declares one
+limit per element. Joint targets cite the position ctrlrange of the actuator class `step` writes them to
+(`aloha_sim.xml:37` through `:69`, reached because InsertPegEnv loads `task_insert_peg.xml`, which includes
+`scene.xml`, which includes `aloha_sim.xml` and `joint_position_actuators.xml`). Gripper elements 6 and 13 cite
+the 0 to 1 range at env.py:205 and env.py:207. The vector has mixed units: joint targets follow those ctrlranges
+and gripper actions are normalized. The Python step writes the vector through without clipping. The sim endpoint
+refuses a value outside the cited bounds before that call. The fake endpoint accepts any finite value of the
+unbounded Box. The finger ctrlrange `0.002 0.037` is meters after unnormalization (`aloha_sim.xml:95`,
+`env.py:160-161`) and is the finger travel after unnormalization. The sim action bound for those elements is the
+documented 0 to 1 range.
 
 ## Fidelity and safety
 
 `fidelity_by_backend` has two entries. `fake` selects analytic:av-aloha-insert-peg-fake, F0, exact determinism and
 no seed control: it has fixed placeholder arm poses and pixels, no task objects and reward 0. `sim` (the real
-simulator, built by `make_sim_env`) is F1 MuJoCo rigid-body dynamics through dm_control `mjcf`
-(`env.py:54-56`), statistical determinism (the registration sets `nondeterministic=True`, `__init__.py:92-94`, and
-the peg/hole placement comes from the global numpy RNG, `env.py:482,489`), the model's 2 ms physics timestep
-(`constants.py:20`, `env.py:54`) with a 40 ms control period of 20 physics ticks (`constants.py:20-23`,
-`env.py:217-218`), full reset, no snapshot (set_qpos at `env.py:251-253` but no state getter), and no wall-clock
-pacing.
+simulator, built by `make_sim_env`) is F1. The recorded releases are MuJoCo 3.17.0 (`sim.lock.json:75`) and
+dm_control 1.0.50 (`sim.lock.json:46`). `gym_guided_vision/pyproject.toml:10-11` allows mujoco `^3.2.2` and
+dm-control `^1.0.22`; those lines are ranges. The engine is MuJoCo through dm_control `mjcf` (`env.py:53-56`).
+Determinism is statistical (the registration sets `nondeterministic=True`, `__init__.py:92-94`, and the peg/hole
+placement comes from the global numpy RNG, `env.py:482,489`). The published timestep is the model's 2 ms physics
+timestep (`constants.py:20`, `env.py:54`) with a 40 ms control period of 20 physics ticks (`constants.py:20-23`,
+`env.py:217-218`). Reset is full. Snapshot restore is false because this package declares no SDK checkpoint
+profile. There is no wall-clock pacing. `get_obs` renders each camera with the dm_control physics renderer
+(`env.py:180-190`) and `InsertPegEnv.get_reward` scores native contact pairs (`env.py:425-472`). Those are a
+synthetic camera and a native contact-derived reward. Their physical calibration and noise fidelity were
+unvalidated.
 
 `timing_by_backend["sim"]` declares `physics_ticks_v1` with `control_decimation` 20, reads the MJCF
 `physics.model.opt.timestep` and the dm_control clock `physics.data.time` through the wrapper's read-only
@@ -78,10 +85,11 @@ The upstream differs from the fake: InsertPegEnv places objects through the glob
 marks nondeterministic=True. Accepting a seed at the bridge does not validate upstream seed reproducibility.
 
 The fake has no rigid-body dynamics, contacts, gravity, constraints or actuator dynamics. Its joints immediately
-follow targets. It returns 2x2x3 placeholder images while declaring the upstream's six 480x640x3 cameras; this size
-gap is explicit and no recorded episode was replayed against the fake. The control period is 40 ms, lockstep with no
-wall-clock pacing, full reset and no snapshot/restore. The software latch freezes the fake once in-flight work settles
-and refuses step, reset and seed until a safety reset; it does not stop the separate physical RealEnv.
+follow targets. Its six cameras match the upstream 480x640x3 uint8 render and are served as descriptors; the pixel
+bytes are a zero placeholder, and no recorded episode was replayed against the fake. The control period is 40 ms,
+lockstep with no wall-clock pacing, full reset and no snapshot/restore. The software latch freezes the fake once
+in-flight work settles and refuses step, reset and seed until a safety reset; it does not stop the separate physical
+RealEnv.
 
 The sim backend is a pass-through wrapper (`_SimEnv`) around the registered environment: `reset` and `step` return
 the upstream reward, terminal flags, info and observation unchanged. Each camera stays the uint8 array
@@ -91,6 +99,24 @@ observation spaces are the upstream objects, so the bridge derives the same spac
 upstream close (`env.py:400-408`, which only closes the passive viewer) and then releases the dm_control render
 contexts that the upstream leaves to garbage collection; this is deterministic cleanup after the episode, not a
 change to any observation or physics value.
+
+On 2026-11-17 the documented fake-only gate was recorded. `driver.lock.json` `authored_by` is
+deepseek-v4.1-flash:1017 (run retriage-drivers-1-045). `reviewed_by` stays null. The notes of that driver record a
+grok-4.7 change that served the six cameras as full-size uint8 frame descriptors. On 2026-11-30 `sim.lock.json` is
+the record of the gate on the real simulator (`checked_at` 2026-11-30). The sim fidelity values, the
+`physics_ticks_v1` timing declaration and the per-element step limits were added that day by a commit co-authored
+by Claude Fable 5.2. That author is separate from the fake-gate author. The package contains no separate saved-run
+file. On 2026-11-30 a Codex review found 3 wrong values and 2 weak values. grok-4.7 applied the corrections: the
+fake again returns full-size synthetic uint8 frames, the cited limits stay on the sim binding, the engine names the
+recorded MuJoCo 3.17.0 and dm_control 1.0.50 releases, and the snapshot and noise gaps cite the missing checkpoint
+profile and the unvalidated camera and contact reward.
+
+`physics_ticks_v1` exposes 2 ms physics units, accepts whole groups of 20 and calls native `step` once per group
+(`constants.py:20-23`, `env.py:217-218`, `MHS/sdk/docs/simulation-timing.md:26-35`). Neither open question of
+OpenMHS issue 30 applies to this deployment's published tick. The model integrates rigid-body dynamics and
+`InsertPegEnv.get_reward` reads native contacts (`env.py:425-472`), so the level of a model without contact
+resolution does not apply. `timestep_ms` names the physics unit, so the question of a tick that is only a control
+call does not apply.
 
 The card records NOASSERTION and publish_review: required. The simulation assets carry a separate Trossen
 Robotics three-clause redistribution notice; it does not establish a licence for all repository code. Publication

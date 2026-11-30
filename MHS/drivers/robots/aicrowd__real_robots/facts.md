@@ -44,22 +44,28 @@ bridge from the environment's own action space: `action.joint_command` is the 9-
 `driver.py` `fidelity = {...}` describes the **fake**: engine `pybullet:REALRobot2020`, level F0 (the fake is
 kinematic: it has no rigid-body dynamics or contacts), determinism `seeded` with `seed_control` `parameter`,
 timestep 5 ms (`env.py:202-204` states 0.005 s), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot
-and restore. The gaps say that the fake is a kinematic stand-in, that retina and goal are 24x32x3 and that depth,
-mask and goal_mask are 24x32x4 uint8 byte frames for the device's 240x320 images (`robot.py:30-31,86-95`). Each
-byte frame holds four little-endian bytes per sample (float32 for depth, int32 for the masks), and the fake's
-samples are synthetic zeros. Only the fake honours a reset seed (the upstream `reset()` at `env.py:206` takes
-none). `goal_mask` and `goal_positions` are zero arrays where the upstream extended observation has None until a
-goal is set (`env.py:97-98,307-309`). The simulation is lockstep with `realtime_factor` 0, snapshots are absent,
-and nothing was validated against a device.
+and restore. The gaps say that the fake is a kinematic stand-in, and that the retina, depth, mask and goal arrays
+are 24x32 (three channels for the images) instead of the device's 240x320x3 and 240x320 (`robot.py:30-31,86-95`).
+Depth, mask and goal_mask are scalar samples of that rank, not four bytes per sample. The values are synthetic
+test data. Only the fake honours a reset seed (the upstream `reset()` at `env.py:206` takes none). `goal_mask`
+and `goal_positions` are zero arrays where the upstream extended observation has None until a goal is set
+(`env.py:97-98,307-309`). The simulation is lockstep with `realtime_factor` 0, snapshots are absent, and nothing
+was validated against a device.
 
 `fidelity_by_backend["sim"]` describes the **real registered environment** that `open_sim` builds with
-`gym.make`: engine `pybullet:REALRobot2020`, level F1 (rigid-body dynamics and contacts), determinism `none`
-(the upstream reset has no seed at `env.py:206` and the bridge seed only reaches inherited bookkeeping), timestep
-5 ms and frame_skip 1 (`env.py:202-204`), `realtime_factor` 0, clock `lockstep`, reset `full` (the reset calls
-`resetSimulation` and reloads the URDFs, `env.py:206-219`, `robot.py:120-123,165-179`), no snapshot/restore, and
-gaps for unvalidated contacts/actuators, the synthetic camera (`env.py:553-567`), the byte-frame publication of
-depth and the masks, the None goal mask and positions, and the absence of any comparison with a device or the
-fake.
+`gym.make`: engine `pybullet:REALRobot2020`, level F1 (rigid-body dynamics and contacts). The deployed release is
+PyBullet 3.2.7. That pin is the deployment record (`sim.lock.json:36,57`); `setup.py:24-31` declares `pybullet`
+without a version. Determinism is `none` / `none`: `REALRobotEnv.reset()` takes no seed argument
+(`env.py:206-219`), and the wrapper can call legacy `env.seed()` before that unseeded native reset
+(`sim.py:126-141`). Seed control of the physics transition is unverified (`env.py:326-342`). The saved run agreed
+at all nine observations and state hashes, and that measurement is not a seed path. Timestep is 5 ms with
+frame_skip 1 (`env.py:202-204`), `realtime_factor` 0, clock `lockstep`, reset `full` (the reset calls
+`resetSimulation` and reloads the URDFs, `env.py:206-219`, `robot.py:120-123,165-179`), and no snapshot/restore.
+The gaps also name unvalidated contacts and actuators, the synthetic camera (`env.py:553-567`), the adapter's
+float32 and int32 byte packing and its refusal of samples it cannot represent (`sim.py:40-71,157-183`), frame
+publication (`MHS/sdk/docs/bridges.md:290-320`), the four touch readings as the maximum qualifying contact force
+at each skin patch (`robot.py:131-163`), the None goal mask and positions, and the absence of any comparison
+with a device or the fake.
 
 ## Safety
 
@@ -74,7 +80,36 @@ only `reset` and `step`, the two public methods of `REALRobotEnv` (gate G7), plu
 backend is the callable `open_sim` in `sim.py` (gate G2 compares backends only when every entry is a string, so
 `driver.lock.json` keeps the fake entry). `open_sim` imports `real_robots` (`__init__.py:11-28`), calls
 `gym.make('REALRobot2020-R1J3-v0')` with the registration kwargs, and re-publishes depth and the segmentation
-masks as uint8 frames of their little-endian sample bytes. The work/ pins install gym 0.23.1, PyBullet 3.2.7
-and OpenCV. This package does not claim that path was run here.
+masks as uint8 frames of their little-endian sample bytes. The deployment record pins gym 0.23.1 and PyBullet
+3.2.7 (`sim.lock.json:34,36,50,57`). The fake keeps scalar 24x32 depth, mask and goal_mask arrays.
+
+## History
+
+2026-10-30, the original fake-only gate. It passed on the fake backend (`python3 -m mhs.driver check
+MHS/drivers/robots/aicrowd__real_robots --backend fake`, evidence `contract_checked`, never an MHS-Device level).
+No hardware was attached and the sim backend was not run. `driver.lock.json` records `authored_by`
+deepseek-v4.1-flash:1017, run wC-040, and `reviewed_by` null. The same notes record the claude-opus-5-5 review
+of 2026-10-30 and the gpt-6 metadata reviews of 2026-11-02 and 2026-11-04.
+
+2026-11-30, the simulator record. Claude Fable 5.2 authored the sim fidelity values. The package lock still names
+deepseek-v4.1-flash:1017 for the original driver, and `reviewed_by` stays null. `sim.lock.json` is the record of
+the gate on the real simulator (`checked_at` 2026-11-30). The saved joint report of that day served the simulated
+device. A first run completed reset and steps and agreed at all nine observations and state hashes, and the
+OpenAI4S stage failed because the MCP response exceeded the frame limit.
+
+2026-11-30, the grok-4.7 frame fix. `open_sim` publishes depth and the segmentation masks as uint8 frames of
+their little-endian float32 and int32 sample bytes, and refuses a sample it cannot represent. The fake keeps
+the original scalar 24x32 arrays.
+
+2026-11-30, the post-fix run. The saved joint report shows the simulated device served, conformance at CL3 with
+the optional SAFE-028 software-latch failure, and reset plus steps completed. The two fresh endpoints agreed at
+all nine observations and state hashes. Determinism stays `none`.
+
+2026-11-30, this Codex model review. It found 5 items unsupported or wrong: the engine release, the determinism
+notes and the reset gap, the camera and touch gap, the fake depth and mask arrays, and the history. grok-4.7
+applied the corrections. `reviewed_by` stays null. Neither open question of OpenMHS issue 30 applies. The model
+integrates rigid-body dynamics with contacts, so the question of a level without contact resolution does not
+apply. One protocol tick is one environment step of frame_skip 1 at 0.005 s (`env.py:202-204`), so `timestep_ms`
+names that physics step.
 
 Tags: kuka, iiwa, manipulation, pybullet, reinforcement-learning, simulation, gym

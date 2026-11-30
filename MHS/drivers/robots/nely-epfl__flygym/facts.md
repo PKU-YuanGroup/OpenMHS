@@ -6,13 +6,14 @@ clone such as README.md or docs/*.md, or a PDF page as `docs/manual.pdf:PAGE`) o
 reference file is generated from the driver, not from this page.
 
 The package serves the card's first model, the MJCF document `src/flygym/assets/model/flybody/fruitfly.xml`
-(`models[0]`), as a `MujocoDriver`. The fake backend reads that file from the read-only clone. The compiler sets
-`meshdir="assets"` (`fruitfly.xml:2`) and names 85 OBJ files (`fruitfly.xml:210-294`) that are not in the pinned
-tree (`.gitignore:9-11` stores the composed model's mesh directory on S3). The original meshes are the `assets/`
-directory beside the XML (`src/flygym/flybody/parse_flybody.py:836`), from the repository FlyGym names at
-`src/flygym/compose/fly/flybody.py:60`. `FIX-ASSETS.json` fetches only that archive. The sim factory reads the
-clone's XML and sets `meshdir` to the unpacked `flybody/fruitfly/assets` directory, which is absolute, so MuJoCo
-opens those OBJ files. The `FlyBody` constructor's `mesh_basedir` (`flybody.py:89`) and `FLYGYM_ASSET_CACHE_DIR`
+(`models[0]`), as a `MujocoDriver`. `model_xml` is that pinned file with only `meshdir` resolved, and the fake
+parses the same string. The compiler sets `meshdir="assets"` (`fruitfly.xml:2`) and names 85 OBJ files
+(`fruitfly.xml:210-294`) that are not in the pinned tree (`.gitignore:9-11` stores the composed model's mesh
+directory on S3). The original meshes are the `assets/` directory beside the XML
+(`src/flygym/flybody/parse_flybody.py:836`), from the repository FlyGym names at
+`src/flygym/compose/fly/flybody.py:60`. `sim.lock.json` records that one archive (`sim.lock.json:86-94`). `model_xml`
+sets `meshdir` to the unpacked `flybody/fruitfly/assets` directory, which is absolute, so MuJoCo opens those OBJ
+files. The `FlyBody` constructor's `mesh_basedir` (`flybody.py:89`) and `FLYGYM_ASSET_CACHE_DIR`
 (`src/flygym/utils/assets_lazy_loading.py:55-63`) serve the composed model and its S3 cache, not this static MJCF.
 The XML file on disk is unchanged, nothing is copied into the package, and the clone stays read-only. The package
 does not import the upstream Python package.
@@ -61,16 +62,50 @@ snapshot restore true. Its gaps say that the stand-in is not the engine (no mesh
 tendon, inertia or actuator dynamics), that the 15 sensors and nine cameras are not exposed, that the card's
 Gymnasium entry symbol is not run, and that no trajectory was compared with MuJoCo or with a physical fly.
 
-`fidelity_by_backend["sim"]` describes the real MuJoCo model and is F1: engine `mujoco:fruitfly`, timestep 0.1 ms
-(`fruitfly.xml:4`), exact determinism (the model has no random element, `fruitfly.xml:4-5`), reset `full`,
+`fidelity_by_backend["sim"]` describes the real MuJoCo model and is F1: engine `mujoco 3.9.0:fruitfly`
+(`fruitfly.xml:1`, `pyproject.toml:24`, deployed MuJoCo 3.9.0 at `sim.lock.json:32,57`), timestep 0.1 ms
+(`fruitfly.xml:4`), exact determinism with `seed_control` `none`. The standalone MJCF executes without a seed: its
+actuators and sensors (`fruitfly.xml:943-1039`) declare no random source, reset is `mj_resetData` then `mj_forward`
+and each tick is one `mj_step` (`MHS/sdk/src/mhs/bridge/mujoco.py:522-529,546-569`). The optional reset seed is
+recorded and does not initialize the compiled model. A saved repeat agreed at all nine points. Reset is `full`,
 snapshot_restore true, realtime_factor 0, clock `lockstep`. Its gaps state that the engine is the real MuJoCo
 rigid-body engine over the upstream model (102 hinge joints, 78 actuators, contact exclusions, tendons, adhesion and
 15 sensors, `fruitfly.xml:1-1038`), that contact and actuator fidelity were not validated against the animal, that
-the 85 meshes are the original FlyBody assets and the XML is the pinned clone's file with `meshdir` made absolute,
-that the bridge exposes only time/qpos/qvel/ctrl, that the card's Gymnasium entry symbol is not run, and that no
-trajectory was compared with a physical fly. The sim backend loads the clone's XML and points `meshdir` at the
-unpacked FlyBody `assets` directory because the clone has no mesh directory beside the XML. The file on disk is
-unchanged.
+the 85 meshes are the original FlyBody assets and `model_xml` is the pinned clone's file with `meshdir` made
+absolute (`sim.lock.json:86-94`), that camera images and the 15 sensor readings are unserved
+(`fruitfly.xml:302-332,1023-1039`) while the world document is the integration state (`time_ms`, `qpos`, `qvel`,
+`ctrl`, `tick`, `timestep_ms`) and the checkpoint metadata (`seed`, `native_checkpoint`)
+(`MHS/sdk/src/mhs/bridge/mujoco.py:488-507`), that the card's Gymnasium entry symbol is not run, and that the
+endpoint serves the standalone anatomical MJCF: no live animal was involved and this deployment did not compare
+trajectories with an animal (`README.md:25-28`). The stock bridge loads `model_xml`. The file on disk is unchanged.
+
+## History
+
+2026-10-30, the original fake-only gate, recorded in `RESULT.json`. It passed on the fake backend (evidence
+`contract_checked`, never an MHS-Device level). No hardware was attached and the sim backend was not run.
+`driver.lock.json` records `authored_by` deepseek-v4.1-flash:1017, run wB2-208, date 2026-10-29, and `reviewed_by`
+null. The same notes record the claude-opus-5-5 review of 2026-10-30 and the gpt-6 metadata reviews of 2026-11-02.
+
+2026-11-30, the simulator record. deepseek-v4.1-flash:1017 authored the sim fidelity values: the package's sim-fix
+notes, round 2, are the round that published `fidelity_by_backend`, and the s8-20261128 simulator-fix loop names
+that model. `reviewed_by` stays null. `sim.lock.json` is the record of the gate on the real simulator (`checked_at`
+2026-11-30, `sim.lock.json:111`). It records one archive (`sim.lock.json:86-94`) and the deployed engine MuJoCo
+3.9.0 (`sim.lock.json:32,57`).
+
+2026-11-30, the grok-4.7 asset fix. The first line of the package's fix1 log names grok-4.7. The nested fruitfly.xml
+asset was removed. `model_xml` is the pinned clone's fruitfly.xml with compiler `meshdir` set to the unpacked
+FlyBody assets directory. The XML file on disk is unchanged.
+
+2026-11-30, the saved run. The saved joint report shows the simulated device served, conformance achieved at CL3
+with the optional SAFE-028 software-latch failure, and reset plus steps completed. The repeat agreed at all nine
+observations and state hashes.
+
+2026-11-30, Codex review. An independent review found 6 values unsupported (3 wrong, 3 weak). grok-4.7 applied the
+corrections. `reviewed_by` stays null. Neither open question of OpenMHS issue 30 applies to raw MJCF stepping. The
+served model integrates rigid-body dynamics with contacts (`fruitfly.xml:17-18`), so the question of a level
+without contact resolution does not apply. One protocol tick is one `mj_step` of the 0.0001 s option
+(`fruitfly.xml:4`; `MHS/sdk/src/mhs/bridge/mujoco.py:564-568`), so the question of `timestep_ms` when a tick is a
+control call does not apply.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch (a simulator needs no operator for that), and the world
