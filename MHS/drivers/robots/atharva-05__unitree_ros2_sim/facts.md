@@ -181,7 +181,7 @@ differs (`companion:gazebo_classic/gazebo/physics/World.cc:809-828,1587-1602`). 
 samples (`driver.py:86-98`), which a stalled simulation can also exhibit while the ROS service remains responsive.
 The worst case (pause 1000 ms, two read-backs of 1000 ms, an interval of at least 250 ms)
 exceeds the default 1000 ms e-stop budget, so the package declares `estop_latency_ms = 3500` (gate G3 checks the
-arithmetic). The bounds leave room for rosbridge: inside the serve container both services answer in under 10 ms, while the whole stop through rosbridge took 450 to 720 ms on the recorded linux/amd64 image under load, and with bounds of 400 and 300 ms one e-stop in twelve stayed unconfirmed. It is a frozen simulation time, not a measured standstill: any ROS 2 client of `/unpause_physics`, the
+arithmetic). The bounds leave room for rosbridge: inside the serve container both services answer in under 10 ms, while the whole stop through rosbridge took 271 to 632 ms on the recorded linux/amd64 image, and with bounds of 400 and 300 ms one of 35 stops stayed unconfirmed. It is a frozen simulation time, not a measured standstill: any ROS 2 client of `/unpause_physics`, the
 Gazebo GUI or a WorldControl message can advance or unpause the world, and MHS does not watch it after the e-stop.
 While paused, the topics published from world updates (and `/clock`) are silent, so their reads fail `NOT_READY`
 after their timeouts; the device resource reads no topic. `README.md:3` supports ROS Humble on Ubuntu 22.04 with
