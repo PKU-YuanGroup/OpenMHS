@@ -381,10 +381,13 @@ class BehaviourRun:
         bindings = {binding.capability_id: binding for binding in synth.bindings_for(published, published)}
         return published, bindings
 
-    def _valid(self, binding: synth.Binding, *, served: bool = False) -> dict[str, Any] | None:
+    def _valid(self, binding: synth.Binding, *, served: bool = False,
+               required_only: bool = False) -> dict[str, Any] | None:
         try:
-            build_input = synth.served_input if served else synth.valid_input
-            payload, _source = build_input(binding, self.fixtures)
+            if served:
+                payload, _source = synth.served_input(binding, self.fixtures, required_only=required_only)
+            else:
+                payload, _source = synth.valid_input(binding, self.fixtures)
             return payload
         except synth.Unsynthesizable as exc:
             self.warning("NO_INPUT", f"{binding.capability_id}: no valid input can be built ({exc}); add it to "
@@ -675,7 +678,7 @@ class BehaviourRun:
                 self.error("NOT_COMPLETED", f"{binding.capability_id}: no world reset binding to obtain a frame",
                            binding.capability_id)
                 return
-            payload = self._valid(reset_binding, served=True)
+            payload = self._valid(reset_binding, served=True, required_only=True)
         else:
             payload = self._valid(binding)
         if payload is None:

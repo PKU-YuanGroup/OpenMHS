@@ -24,7 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from mhs import signals
+from mhs import canonical, signals
 from mhs.bridge import sim_host
 from mhs.bridge.gymnasium import GymnasiumBridge
 from mhs.bridge.sim_host import (ChildCallError, HostAfterEffect, HostBusy, HostFenced, HostTimeout,
@@ -32,7 +32,7 @@ from mhs.bridge.sim_host import (ChildCallError, HostAfterEffect, HostBusy, Host
 from mhs.client import MHSClient
 from mhs.driver import GymnasiumDriver, build_server, close_server
 from mhs.schema import validate
-from tests.bridges.sim_host_fixture import ArrayWorld, PromptCameraWorld, TextWorld
+from tests.bridges.sim_host_fixture import ArrayWorld, PromptCameraWorld, SurrogateTextActionWorld, TextWorld
 
 HERE = Path(__file__).resolve().parent
 STEP, RESET = "cap.world.step.v1", "cap.world.reset.v1"
@@ -510,6 +510,32 @@ class TextHostTests(unittest.TestCase):
 
     def test_served_text_actions_work_in_process_and_in_the_host(self):
         self.check_text_actions()
+
+    def test_surrogate_text_action_publishes_a_canonical_device_document(self):
+        class TextDriver(GymnasiumDriver):
+            device_id = "text-world"
+            backends = {"fake": SurrogateTextActionWorld, "sim": ".sim_host_fixture:SurrogateTextActionWorld"}
+            process_by_backend = {"sim": PROFILE}
+            safe_state = "The world does not advance without a step"
+
+        for backend in ("fake", "sim"):
+            with self.subTest(backend=backend):
+                server = build_server(TextDriver(backend=backend))
+                try:
+                    client = MHSClient(server)
+                    device = client.hello()["devices"][0]["device_id"]
+                    client.open_session([device], mode="simulated")
+                    published = json.loads(canonical.jcs(client.inspect(device)))
+                    step = next(cap for cap in published["capabilities"] if cap["capability_id"] == STEP)
+                    value_schema = step["input_schema"]["properties"]["action"]["properties"]["value"]
+                    self.assertEqual(value_schema, {"type": "string", "minLength": 1, "maxLength": 2})
+                    for value, status in (("a", "completed"), ("b", "failed")):
+                        payload = {"ticks": 1, "action": {"value": value}}
+                        self.assertFalse(validate(payload, step["input_schema"]))
+                        receipt = client.invoke(STEP, payload, device_id=device, wait=True)
+                        self.assertEqual(receipt["status"], status, receipt)
+                finally:
+                    close_server(server)
 
     @unittest.skipUnless(importlib.util.find_spec("gymnasium"), "gymnasium is required")
     def test_served_native_gymnasium_text_actions_work_in_process_and_in_the_host(self):

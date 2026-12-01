@@ -886,11 +886,12 @@ def _project(example: Mapping[str, Any], schema: Mapping[str, Any]) -> dict[str,
     return {key: copy.deepcopy(value) for key, value in example.items() if key in properties}
 
 
-def _examples(binding: Binding) -> list[dict[str, Any]]:
+def _examples(binding: Binding, *, only: set[str] | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for example in (binding.class_entry or {}).get("examples") or []:
         if isinstance(example, Mapping):
-            projected = _project(example, binding.schema)
+            fields = example if only is None else {key: value for key, value in example.items() if key in only}
+            projected = _project(fields, binding.schema)
             if binding.valid(projected) and projected not in out:
                 out.append(projected)
     return out
@@ -913,31 +914,52 @@ def valid_input(binding: Binding, fixtures: Fixtures | None = None) -> tuple[dic
     return payload, "synthesized"
 
 
-def served_input(binding: Binding, fixtures: Fixtures | None = None) -> tuple[dict[str, Any], str]:
+def served_input(binding: Binding, fixtures: Fixtures | None = None, *,
+                 required_only: bool = False) -> tuple[dict[str, Any], str]:
     """Like :func:`valid_input`, but the input must also validate against the schema the endpoint publishes.
 
     A compatibility-mode endpoint serves the binding's own ``input_schema``;
     a skeleton one (no properties) can be narrower than the class schema the
     suite synthesizes from, so a class example with optional fields would be
     refused.  Used for the read command of OP-001, whose inputs are optional.
+
+    With ``required_only``, preserve a valid fixture verbatim. Otherwise prefer
+    an empty payload and use class examples only for required fields.
     """
 
     served = binding.capability.get("input_schema")
     served = dict(served) if isinstance(served, Mapping) and served else None
+
+    def accepted(payload: Mapping[str, Any]) -> bool:
+        return binding.valid(payload) and (served is None or _schema_valid(payload, served))
+
     candidates: list[tuple[dict[str, Any], str]] = []
-    try:
-        candidates.append(valid_input(binding, fixtures))
-    except Unsynthesizable:
-        pass
-    if served is not None:
+    if required_only:
+        fixture = (fixtures or Fixtures()).entry(binding.device_id, binding.capability_id).get("valid")
+        if isinstance(fixture, Mapping):
+            if accepted(fixture):
+                return copy.deepcopy(dict(fixture)), "fixture"
+            raise Unsynthesizable(f"fixture for {binding.capability_id} does not validate against its "
+                                  "published input_schema")
+        if accepted({}):
+            return {}, "synthesized"
+        required = set((served or binding.schema).get("required") or [])
+        candidates.extend((example, "class example") for example in _examples(binding, only=required))
+    else:
         try:
-            payload = synthesize(served, binding.bounds)
+            candidates.append(valid_input(binding, fixtures))
+        except Unsynthesizable:
+            pass
+    schema = (served or binding.schema) if required_only else served
+    if schema is not None:
+        try:
+            payload = synthesize(schema, binding.bounds)
         except Unsynthesizable:
             payload = None
         if isinstance(payload, dict):
             candidates.append((payload, "synthesized"))
     for payload, source in candidates:
-        if binding.valid(payload) and (served is None or _schema_valid(payload, served)):
+        if accepted(payload):
             return payload, source
     raise Unsynthesizable(f"no input for {binding.capability_id} validates against its published input_schema")
 

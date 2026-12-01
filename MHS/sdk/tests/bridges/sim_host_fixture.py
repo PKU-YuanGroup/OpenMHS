@@ -349,6 +349,20 @@ class TextWorld:
         pass
 
 
+class SurrogateTextActionWorld(TextWorld):
+    def __init__(self):
+        super().__init__(charset="a\ud800")
+        self.observation_space = Box([-1.0], [1.0])
+
+    def reset(self, seed=None, options=None):
+        return [0.0], {}
+
+    def step(self, action):
+        if any(char not in self.action_space.character_set for char in action):
+            raise ValueError("character outside the native action space")
+        return [1.0], 0.0, False, False, {}
+
+
 class PromptCameraWorld:
     def __init__(self, native_spaces=False):
         import numpy as np

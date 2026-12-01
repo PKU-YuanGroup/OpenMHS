@@ -134,6 +134,18 @@ def package(test, host=None, extra="", fake=FAKE):
     return directory
 
 
+def sim_camera_package(test, actions, sim=CAMERA_WORLD):
+    directory = package(test, extra=actions, fake=CAMERA_WORLD)
+    (directory / "sim.py").write_text(sim, encoding="utf-8")
+    backends = {"fake": ".fake:FakeWorld", "sim": ".sim:CameraWorld"}
+    gs.edit(directory, "driver.py", "{'fake': '.fake:FakeWorld'}", repr(backends))
+    gs.edit(directory, "driver.py", "{'fake': HOST}", "{'fake': HOST, 'sim': HOST}")
+    gs.edit_json(directory, "driver.lock.json", backends=backends)
+    gs.regenerate(directory)
+    (directory / "site-limits.example.json").unlink()
+    return directory
+
+
 def serve(test, directory, **options):
     server = load(directory, backend="fake", options=options or None)
     test.addCleanup(close_server, server)
@@ -145,23 +157,47 @@ def serve(test, directory, **options):
 
 class HostedGateTests(unittest.TestCase):
     @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_g6_render_setup_omits_optional_reset_inputs(self):
+        sim = CAMERA_WORLD.replace("return self.camera, {}", "return (None if seed == 42 else self.camera), {}")
+        directory = sim_camera_package(self, "", sim)
+        calls = []
+        command = Session.command
+
+        def observe(session, capability_id, payload, **options):
+            receipt = command(session, capability_id, payload, **options)
+            if capability_id in (RESET, RENDER):
+                calls.append((session.session_id, capability_id, payload, options, receipt))
+            return receipt
+
+        with patch.object(Session, "command", observe):
+            report = gs.check(directory, backend="sim", gates=("G6",))
+        self.assertEqual(report["failed"], [], report)
+        self.assertNotIn(("G6.NOT_EXERCISED", RENDER), gs.coded(report, "G6"))
+        renders = [session for session, cap, _, _, receipt in calls
+                   if cap == RENDER and receipt["status"] == "completed"]
+        self.assertEqual(len(renders), 1, calls)
+        setup = [(payload, options["test_permit"]) for session, cap, payload, options, receipt in calls
+                 if cap == RESET and session == renders[0] and receipt["status"] == "completed"]
+        self.assertEqual(setup, [({}, False)])
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
     def test_g6_renders_a_frame_on_the_sim_backend(self):
         actions = """
     actions = {
         "cap.world.render.v1": Action(limits={"width": Limit(min=32, max=160, unit="1",
              source="upstream_code", ref="thermo/hosted.py:12")}),
         "cap.world.reset.v1": Action(requires_permit=True,
-             input={"seed": Field("integer", required=True, description="Initial seed")}),
+             input={"seed": Field("integer", description="Initial seed")}),
     }
+
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        super()._fill_model(model, instance, problems)
+        reset = model.binding("cap.world.reset.v1")
+        if reset is not None:
+            reset.input_schema["required"] = ["seed"]
 """
-        directory = package(self, extra=actions, fake=CAMERA_WORLD)
-        (directory / "sim.py").write_text(CAMERA_WORLD, encoding="utf-8")
-        backends = {"fake": ".fake:FakeWorld", "sim": ".sim:CameraWorld"}
-        gs.edit(directory, "driver.py", "{'fake': '.fake:FakeWorld'}", repr(backends))
-        gs.edit(directory, "driver.py", "{'fake': HOST}", "{'fake': HOST, 'sim': HOST}")
-        gs.edit_json(directory, "driver.lock.json", backends=backends)
-        gs.regenerate(directory)
-        (directory / "site-limits.example.json").unlink()
+        directory = sim_camera_package(self, actions)
         fixtures = directory / "fixtures" / "conformance.json"
         fixtures.parent.mkdir(exist_ok=True)
         calls = []
@@ -173,12 +209,15 @@ class HostedGateTests(unittest.TestCase):
                 calls.append((session.session_id, capability_id, payload, options, receipt))
             return receipt
 
-        for minimum, render_fixture in ((32, {}), (32, {RENDER: {"valid": {"width": 40, "height": 40}}}),
-                                        (150, {})):
-            with self.subTest(minimum=minimum, render_fixture=render_fixture):
+        for minimum, render_fixture, seed in ((32, {}, None),
+                                              (32, {RENDER: {"valid": {"width": 40, "height": 40}}}, 7),
+                                              (150, {}, 7)):
+            with self.subTest(minimum=minimum, render_fixture=render_fixture, seed=seed):
                 if minimum != 32:
                     gs.edit(directory, "driver.py", "Limit(min=32,", f"Limit(min={minimum},")
-                document = {RESET: {"valid": {"seed": 7}}, **render_fixture}
+                document = dict(render_fixture)
+                if seed is not None:
+                    document[RESET] = {"valid": {"seed": seed}}
                 fixtures.write_text(json.dumps(document), encoding="utf-8")
                 calls.clear()
                 with patch.object(Session, "command", observe):
@@ -194,9 +233,10 @@ class HostedGateTests(unittest.TestCase):
                 self.assertEqual(len(prepared), 1, (report, render_calls))
                 session, _, request, _, receipt = prepared[0]
                 reset_input, reset_options, reset_receipt = resets[session]
-                self.assertEqual(reset_input, {"seed": 7})
+                expected_seed = 42 if seed is None else seed
+                self.assertEqual(reset_input, {"seed": expected_seed})
                 self.assertTrue(reset_options["test_permit"])
-                self.assertEqual(reset_receipt["output"]["seed"], 7)
+                self.assertEqual(reset_receipt["output"]["seed"], expected_seed)
                 if minimum == 32:
                     self.assertEqual(report["failed"], [], report)
                     self.assertEqual(request, {"width": 128, "height": 96})

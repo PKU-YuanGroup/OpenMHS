@@ -2372,9 +2372,13 @@ class GymnasiumBridge(Bridge):
             return {"type": "integer", "minimum": low, "maximum": high}
         if kind == "text":
             schema = {"type": "string", "minLength": space.min_length, "maxLength": space.max_length}
-            if space.character_set:
+            charset = space.character_set
+            # A surrogate cannot appear in canonical JSON. Leave charset validation to the environment.
+            if charset is None or any("\ud800" <= char <= "\udfff" for char in charset):
+                return schema
+            if charset:
                 # Reject a disallowed character even at the end of the string.
-                chars = "".join("\\" + char if char in "\\^-[]" else char for char in sorted(space.character_set))
+                chars = "".join("\\" + char if char in "\\^-[]" else char for char in sorted(charset))
                 schema["not"] = {"pattern": f"[^{chars}]"}
             else:
                 schema["const"] = ""

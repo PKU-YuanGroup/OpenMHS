@@ -284,8 +284,10 @@ def describe_space(space, depth=0):
         charset = space.character_set
         if any(not isinstance(char, str) or len(char) != 1 for char in charset):
             raise ValueError("Text character set entries must be single characters")
+        # A null charset requests bounds-only publication. Keep the original set in the native space.
+        wire_charset = None if any("\ud800" <= char <= "\udfff" for char in charset) else "".join(sorted(charset))
         return {"kind": "Text", "min_length": int(minimum), "max_length": int(maximum),
-                "charset": "".join(sorted(charset))}
+                "charset": wire_charset}
     if kind == "MultiDiscrete":
         start = getattr(space, "start", None)
         return {"kind": "MultiDiscrete", "nvec": [int(item) for item in _flat(space.nvec)],
