@@ -72,6 +72,8 @@ from .sim_lock import (
     SIM_LOCK_FILE,
     SIM_LOCK_SCHEMA,
     ROS_DISTROS,
+    _PINNED_GIT_REQUIREMENT,
+    _pip_arg_problem,
     check_record,
     container_asset_mount,
     deployment_file_digest,
@@ -313,44 +315,24 @@ def _has_interpreter(env_dir: Path) -> bool:
     return os.path.lexists(env_dir / "bin" / "python")
 
 
-#: ``pip install`` options a record may use. Anything else, a URL or an absolute path is refused: the list is run
-#: with a network, and a record must not be able to point the installer at another index or outside the source.
-_PIP_OPTIONS_WITH_VALUE = {"-r", "--requirement", "-e", "--editable", "-c", "--constraint"}
-_PIP_FLAGS = {"--no-build-isolation", "--no-deps", "--pre", "--no-binary", "--only-binary"}
-_PIP_FLAGS_WITH_VALUE = {"--no-binary", "--only-binary"}
-
-
-def _checked_pip_args(command: str, words: Sequence[str]) -> None:
-    def refuse(why: str) -> None:
+def _checked_pip_args(command: str, words: list[str]) -> None:
+    why = _pip_arg_problem(words)
+    if why is not None:
         raise SimUsage(f"environment.install command is refused ({why}): {command!r}")
-
-    expect_value = False
-    for word in words:
-        if expect_value:
-            expect_value = False
-        elif word.startswith("-"):
-            name = word.split("=", 1)[0]
-            if name in _PIP_OPTIONS_WITH_VALUE or name in _PIP_FLAGS_WITH_VALUE:
-                expect_value = "=" not in word
-            elif name not in _PIP_FLAGS:
-                refuse(f"pip option {name} is not allowed")
-            if "=" not in word:
-                continue
-            word = word.split("=", 1)[1]
-        if "://" in word or word.startswith(("git+", "/", "~")) or ".." in Path(word).parts:
-            refuse("a URL, an absolute path or a path outside the source tree")
-    if expect_value:
-        refuse("an option without its value")
 
 
 def install_script(python: str, commands: Sequence[str]) -> str:
     """The install container's shell script. Every command's status is checked on its own.
 
-    ``pip install ARGS`` runs as ``uv pip install --python /env/bin/python -c /constraints.txt ARGS``; a command
-    that is not ``pip install``, an option outside the short allowed list, a URL and an absolute path are refused
-    (:func:`_checked_pip_args`). The last command prints ``uv pip freeze``. A conditional such as ``if ! A && B`` is not used: that form can succeed
-    when a command failed.
+    ``pip install ARGS`` runs as ``uv pip install --python /env/bin/python -c /constraints.txt ARGS``.
+    The last command reports the installed distributions on stdout.
     """
+    script, _ = _render_install_script(python, commands)
+    return script
+
+
+def _render_install_script(python: str, commands: Sequence[str]) -> tuple[str, bool]:
+    """Render the install script and report whether its validated arguments require Git."""
     lines = [
         "#!/bin/sh",
         "set -eu",
@@ -364,6 +346,7 @@ def install_script(python: str, commands: Sequence[str]) -> str:
         lines.append(f"{shell} || fail {shlex.quote(shown)}")
 
     emit(f"uv venv --python {shlex.quote(python)} /env >&2", f"uv venv --python {python} /env")
+    needs_git = False
     for command in commands:
         if not isinstance(command, str) or not command.strip():
             raise SimUsage("environment.install has an empty command")
@@ -374,12 +357,19 @@ def install_script(python: str, commands: Sequence[str]) -> str:
         if len(words) < 3 or words[0] != "pip" or words[1] != "install":
             # Every record so far holds only `pip install ...`; another command is not run by guessing.
             raise SimUsage(f"environment.install command is refused (only `pip install ...` is run): {command!r}")
-        _checked_pip_args(command, words[2:])
-        argv = ["uv", "pip", "install", "--python", "/env/bin/python", "-c", "/constraints.txt", *words[2:]]
+        args = words[2:]
+        _checked_pip_args(command, args)
+        needs_git = needs_git or any(_PINNED_GIT_REQUIREMENT.fullmatch(arg) for arg in args)
+        argv = ["uv", "pip", "install", "--python", "/env/bin/python", "-c", "/constraints.txt", *args]
         emit(" ".join(shlex.quote(part) for part in argv) + " >&2", " ".join(argv))
-    emit("uv pip freeze --python /env/bin/python", "uv pip freeze --python /env/bin/python")
+    if needs_git:
+        # A direct reference appears as a URL in pip freeze. The record stores installed versions.
+        inventory = "uv pip list --python /env/bin/python --format freeze"
+    else:
+        inventory = "uv pip freeze --python /env/bin/python"
+    emit(inventory, inventory)
     lines.append("")
-    return "\n".join(lines)
+    return "\n".join(lines), needs_git
 
 
 def ros_dockerfile(distro: str, system_packages: Sequence[str] | None = None) -> str:
@@ -1631,20 +1621,22 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     graphics = fetched["graphics"]
     raw_packages = environment.get("system_packages")
     if raw_packages is None:
-        system_packages: list[str] | None = None
+        system_packages: list[str] = []
     elif isinstance(raw_packages, list) and all(isinstance(item, str) for item in raw_packages):
         system_packages = list(raw_packages)
     else:
         raise SimUsage("environment.system_packages is not a list of package names")
+    commands = environment.get("install")
+    if not isinstance(commands, list):
+        raise SimUsage("environment.install is not a list")
+    script, needs_git = _render_install_script(minor, commands)
+    if needs_git and "git" not in system_packages:
+        system_packages.append("git")
     dockerfile = dockerfile_text(
         str(environment.get("python")), str(platform),
         display=display, graphics=graphics, system_packages=system_packages,
     )
     tag = _image_tag(minor, str(platform), display, dockerfile, graphics=graphics == "vulkan")
-    commands = environment.get("install") if isinstance(environment.get("install"), list) else None
-    if commands is None:
-        raise SimUsage("environment.install is not a list")
-    script = install_script(minor, commands)
     ros_raw = environment["ros"] if "ros" in environment else None
     if ros_raw is not None and not isinstance(ros_raw, Mapping):
         raise SimUsage("environment.ros is not an object")
@@ -2685,7 +2677,7 @@ def build(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
     """Export, install and gate the package. A failed step leaves ``build/<slug>.json`` with ``ok`` false.
 
     An environment already built for this record digest, image and commit is kept, unless ``rebuild`` is set.
-    ``uv pip freeze`` differences are warnings. A gate that passes with a different stable digest is still a
+    Differences in installed distributions are warnings. A gate that passes with a different stable digest is still a
     successful build and is reported as ``passed, digest differs``. A record with ``lfs`` or ``assets`` downloads
     those bytes on the host after the export and before the install. A record with neither does not.
     The package's build lock is held on an open descriptor until this call returns. ``record`` passes

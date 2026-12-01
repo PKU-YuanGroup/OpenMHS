@@ -15,7 +15,8 @@ from pathlib import Path
 from mhs import market
 from mhs.driver.check import run_check
 from mhs.schema import default_store
-from mhs.sim_lock import SIM_LOCK_FILE, check_record, market_sim, run_settings, staleness
+from mhs.sim_lock import SIM_LOCK_FILE, _check_install, check_record, market_sim, run_settings, staleness
+from mhs.simenv import SimUsage, install_script
 
 REPO = Path(__file__).resolve().parents[4]
 EXAMPLE = REPO / "MHS" / "sdk" / "examples" / "thermostat"
@@ -87,6 +88,51 @@ class SchemaTests(unittest.TestCase):
             bad = copy.deepcopy(RECORD)
             bad["environment"].update(change)
             self.assertNotEqual(store.validate(bad, "sim-lock.schema.json"), [], change)
+
+
+class InstallValidationTests(unittest.TestCase):
+    def test_pinned_git_requirements_are_allowed_as_pip_arguments(self) -> None:
+        for requirement in (
+            f"dep @ git+https://git.example.invalid/Owner/repo@{COMMIT}",
+            f"Dep_name[render,io-extra] @ git+https://example.invalid/owner/repo.git@{COMMIT}",
+        ):
+            with self.subTest(requirement=requirement):
+                command = f"pip install --no-deps '{requirement}' numpy"
+                problems: list[str] = []
+                _check_install({"install": [command]}, problems)
+                self.assertEqual(problems, [])
+                self.assertIn(f"'{requirement}' numpy", install_script("3.10", [command]))
+
+    def test_only_pinned_git_requirements_get_the_url_exception(self) -> None:
+        repo = "example.invalid/owner/repo.git"
+        requirement = f"dep @ git+https://{repo}@{COMMIT}"
+        for arguments in (
+            f"'dep @ git+https://{repo}@main'",
+            f"'dep @ git+https://{repo}@v1.0'",
+            f"'dep @ git+https://{repo}@{COMMIT[:12]}'",
+            f"'dep @ git+https://{repo}@{COMMIT.upper()}'",
+            f"'dep @ git+http://{repo}@{COMMIT}'",
+            f"'dep @ git+ssh://{repo}@{COMMIT}'",
+            f"'dep @ git+https://user@{repo}@{COMMIT}'",
+            f"'dep @ git+https://{repo}@{COMMIT}?ref=main'",
+            f"'dep @ git+https://{repo}@{COMMIT}#subdirectory=src'",
+            f"'dep @ git+https://example.invalid/owner/../repo@{COMMIT}'",
+            f"'dep @ git+https://example.invalid/owner/nested/repo@{COMMIT}'",
+            f"git+https://{repo}@{COMMIT}",
+            f"'{requirement} https://example.invalid/other'",
+            f"'{requirement}' https://example.invalid/other.whl",
+            f"'{requirement}' /outside",
+            f"-r '{requirement}'",
+            f"--editable='{requirement}'",
+        ):
+            with self.subTest(arguments=arguments):
+                command = f"pip install {arguments}"
+                problems: list[str] = []
+                _check_install({"install": [command]}, problems)
+                self.assertEqual(len(problems), 1)
+                self.assertIn("environment.install[0] is refused", problems[0])
+                with self.assertRaisesRegex(SimUsage, "environment.install command is refused"):
+                    install_script("3.10", [command])
 
 
 class FreshnessTests(unittest.TestCase):
