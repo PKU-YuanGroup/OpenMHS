@@ -1,0 +1,99 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/amd64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg",
+   "libgl1-mesa-dev",
+   "libglew-dev",
+   "libosmesa6-dev"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install -e .",
+   "pip install gym==0.23.1 mujoco-py==2.1.2.14 matplotlib scipy numpy"
+  ],
+  "constraints": [
+   "Cython<3",
+   "gym==0.23.1",
+   "mujoco-py==2.1.2.14",
+   "numpy<2"
+  ],
+  "resolved": [
+   "cffi==2.1.1",
+   "cloudpickle==3.1.3",
+   "contourpy==1.3.2",
+   "cycler==0.12.1",
+   "cython==0.29.37",
+   "fasteners==0.20",
+   "fonttools==4.65.0",
+   "glfw==2.11.0",
+   "gym==0.23.1",
+   "gym-notices==0.1.0",
+   "imageio==2.38.0",
+   "kiwisolver==1.5.1",
+   "matplotlib==3.10.9",
+   "mujoco-py==2.1.2.14",
+   "numpy==1.26.4",
+   "packaging==26.4",
+   "pillow==12.3.0",
+   "pycparser==3.11",
+   "pyparsing==3.3.3",
+   "python-dateutil==3.0.0",
+   "scipy==1.15.3",
+   "six==1.17.0",
+   "tzdata==2026.6"
+  ],
+  "writable_env": true,
+  "source_on_path": true,
+  "assets": [
+   {
+    "url": "https://github.com/deepmind/mujoco/releases/download/2.1.0/mujoco210-linux-x86_64.tar.gz",
+    "sha256": "a436ca2f4144c38b837205635bbd60ffe1162d5b44c87df22232795978d7d012",
+    "bytes": 4385135,
+    "path": "mujoco",
+    "unpack": "tar"
+   }
+  ],
+  "run_env": {
+   "MUJOCO_PY_MUJOCO_PATH": "/assets/mujoco/mujoco210",
+   "LD_LIBRARY_PATH": "/assets/mujoco/mujoco210/bin"
+  }
+ },
+ "upstream": {
+  "commit": "c13535254b6f6ecc84a32e49320cd989b54304d5"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:7c3decb74ff1a4bcb20f881abceae2afd7f70a2edbd2e49a4725518195bc5e0e",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NO_NATIVE_CALL",
+   "G7.MAYBE_ABSENT",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:8b5d16c91e1ce03bae74faabf76dd448c48c6eef58405dad6e50ae3ad8d4abea",
+ "checked_at": "2026-12-01",
+ "notes": "the source tree of the pinned commit is on PYTHONPATH (installed editable, as the upstream documents); ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build); the installed environment was writable during the gate: the upstream writes into its own package directory at run time"
+}
