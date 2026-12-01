@@ -16,10 +16,16 @@ rosbridge; it declares no Python native class and starts no ROS node.
 | `AUVMotion` publishes `EntityState` on the absolute `/ucat/state` topic with queue size 10. | `upstream_code`, `eeuv_sim/scripts/AUVMotion.py:113` |
 | `AUVMotion` subscribes to the absolute `/ucat/reset` topic with `std_msgs/Bool` and calls `reset_callback`. | `upstream_code`, `eeuv_sim/scripts/AUVMotion.py:96` |
 | `AUVMotion` creates a `SetEntityState` client on the absolute `/gazebo/set_entity_state` service. | `upstream_code`, `eeuv_sim/scripts/AUVMotion.py:79` |
+| `AUVMotion` waits for the `/gazebo/set_entity_state` service before it continues building the node. | `upstream_code`, `eeuv_sim/scripts/AUVMotion.py:79-85` |
+| The UCAT launch runs `gazebo` with the factory, init and force-system plugins on `diver_world.world`. | `upstream_code`, `eeuv_sim/launch/spawn_UCAT.launch.py:80-84` |
+| `diver_world.world` loads `libgazebo_ros_state.so` in the `/gazebo` namespace from its world plugin. | `upstream_code`, `eeuv_sim/worlds/diver_world.world:88-93` |
 | The `AUVMotion` timer integrates body velocity and position every tick (`vel += acc * dt`, `pos += pos_dot * dt`) and then publishes the state; the loop has no stop or pause flag. | `upstream_code`, `eeuv_sim/scripts/AUVMotion.py:295-311` |
+| `update_state` assigns the `EntityState` pose position and orientation and the twist linear and angular components from `pos` and `vel`, then publishes the message on `/ucat/state`. | `upstream_code`, `eeuv_sim/scripts/AUVMotion.py:375-410` |
 | `reset_callback` calls `reset()` when the current time differs from the previous reset time by more than 10000 ns; `reset()` zeroes `pos`, `vel`, `acc` and `U` and sets position z to 5. | `upstream_code`, `eeuv_sim/scripts/AUVMotion.py:417-429` |
 | `reset()` builds an `EntityState`, publishes it on `/ucat/state` and calls `/gazebo/set_entity_state`; it does not stop the `moveFins` timer or a fin command stream. | `upstream_code`, `eeuv_sim/scripts/AUVMotion.py:447-479` |
 | `moveFins` subscribes to the absolute `/hw/flippers_cmd` topic with `eeuv_sim_interfaces/Flippers` and publishes `FlippersFeedbacks` on the absolute `/hw/flippers_feedback` topic. | `upstream_code`, `eeuv_sim/scripts/actuator/moveFins.py:135-139` |
+| `moveFins` waits for the `/gazebo/set_entity_state` service before it creates its publishers, timer and subscriptions. | `upstream_code`, `eeuv_sim/scripts/actuator/moveFins.py:68-71` |
+| `updateJointStates` assigns `angular_vel`, `angular_pos` and `angular_acc` for `flipper_fr`, `flipper_br`, `flipper_bl` and `flipper_fl`, then publishes `FlippersFeedbacks` on `/hw/flippers_feedback`. | `upstream_code`, `eeuv_sim/scripts/actuator/moveFins.py:303-344` |
 | `moveFins` subscribes to the absolute `/ucat/reset` topic with `std_msgs/Bool`. | `upstream_code`, `eeuv_sim/scripts/actuator/moveFins.py:140` |
 | `moveFins.reset_joints` sends the four fins to their initial poses but leaves the fin timer running. | `upstream_code`, `eeuv_sim/scripts/actuator/moveFins.py:358-364` |
 | `flippersCallback` copies `amplitude`, `frequency`, `zero_direction` and `phase_offset` from each of the four `Flipper` messages without checking a bound. | `upstream_code`, `eeuv_sim/scripts/actuator/moveFins.py:163-169` |
@@ -104,25 +110,59 @@ period. A `fast_forward` above 1 shortens the span below 19 ms and the stop
 fails closed unless the operator lowers `min_span_ms`. A `fast_forward` above
 2 also publishes faster than `min_interval_ms` 5 and fails closed. Thresholds
 are operator-required. `fixtures/estop-confirmation.json` holds fake
-placeholders.
+placeholders. A zero command removes the oscillating fin target. Fin and body
+motion can persist during settling. If either sensed twist norm fails to satisfy
+the confirmation window, the stop reports `SAFE_STATE_UNREACHED` and keeps the
+latch engaged.
+
+## Simulation deployment
+
+`sim.lock.json` records the headless Humble graph that `mhs sim` launches from
+the pinned source:
+
+- `gzserver -s libgazebo_ros_init.so {src}/eeuv_sim/worlds/diver_world.world`.
+  The system plugin is the launch's own `libgazebo_ros_init.so`
+  (`spawn_UCAT.launch.py:81-82`), loaded headless. Both Python nodes block
+  on `/gazebo/set_entity_state` (`AUVMotion.py:79-85`, `moveFins.py:68-71`);
+  the world's `libgazebo_ros_state.so` plugin serves it under `/gazebo`
+  (`diver_world.world:88-93`). The launch starts the GUI `gazebo` client and
+  spawns the URDF (`spawn_UCAT.launch.py:49-90`), so the record starts
+  `gzserver` headless instead. The record omits the UCAT spawn, so there are no
+  UCAT entities for their pose requests to update. Both nodes publish their own
+  telemetry and ignore the service's application result.
+- `ros2 run eeuv_sim AUVMotion.py` with `robot_model:=UCAT` and
+  `yaml_dynamics:=UCATDynamics.yaml` publishes `/ucat/state`
+  (`AUVMotion.py:113`) and integrates the Fossen dynamics
+  (`AUVMotion.py:295-311`).
+- `ros2 run eeuv_sim moveFins.py` with the same parameters publishes
+  `/hw/flippers_feedback` and subscribes `/hw/flippers_cmd`
+  (`moveFins.py:135-139`).
+
+The ready topics are `/ucat/state` and `/hw/flippers_feedback`. The AUV motion
+is the Python integration, not Gazebo physics; `README.md:25` says Gazebo is
+used only for visualization without physics. `sim.deployment.json` declares the
+deployment fidelity, the two operator thresholds of the sensed stop, and the
+gaps (no spawned AUV body, partial reset, arrival-based confirmation).
 
 ## Mock path
 
-`mock_strategy.preferred` is `upstream-sim`, but the upstream simulator needs
-ROS 2 Humble, Gazebo Classic 11, the Python dynamics modules and the launch
-stack; it is not installed or run here.  The package therefore ships a
-ROS-free `RecordingRosTransport` fake in `fake.py`.  The fake is an analytic
-contract stand-in, not a recording of captured traffic: it answers the two
-subscriptions with placeholder messages and records the two declared
-publications.  It runs no Fossen dynamics, fin CPG, Gazebo scene, ROS graph or
-timer.  All fake numbers are marked `# placeholder`.
+`mock_strategy.preferred` is `upstream-sim`; the upstream simulator is the ROS 2
+Humble graph with Gazebo Classic 11 and the Python dynamics modules that
+`sim.lock.json` records, and `mhs sim` launches that graph from the pinned
+source. The package also ships a ROS-free `RecordingRosTransport`
+fake in `fake.py` for the fake backend. The fake is an analytic contract
+stand-in, not a recording of captured traffic: it answers the two subscriptions
+with placeholder messages and records the two declared publications. It runs no
+Fossen dynamics, fin CPG, Gazebo scene, ROS graph or timer. All fake numbers are
+marked `# placeholder`.
 
 ## Outcome
 
-`RESULT.json` status is pass on the fake backend. Evidence is `contract_checked`.
-No Gazebo, Fossen integration or hardware run is claimed. `reviewed_by` stays
-null. Licence NOASSERTION; `publish_review` stays required, and this record
-does not publish the package.
+`RESULT.json` status is pass on the fake backend. Evidence is
+`contract_checked`. The live simulation record is separate evidence; a
+`sim.lock.json` exists only after `mhs sim record` passes the gate against the
+real graph. `reviewed_by` stays null. Licence NOASSERTION; `publish_review`
+stays required, and this record does not publish the package.
 
 Risk is R2 under REVIEW.md item 12. `connect_microCAT.launch.py:13-19` starts
 executable `microcatHardwareInterface.py` with `serial_port` `/dev/ttyACM0`.

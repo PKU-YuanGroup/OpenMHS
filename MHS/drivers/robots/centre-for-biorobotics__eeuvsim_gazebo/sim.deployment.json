@@ -1,0 +1,87 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "ucat-gazebo11",
+  "fidelity": {
+    "engine": "dynamic: six-degree-of-freedom AUV body dynamics integrated in Python",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "The deployment has no repeatability guarantee. The body integrator consumes the latest wrench delivered by ROS, and the two node timers run independently. Domain randomization is disabled in this invocation."
+    },
+    "timestep_ms": 10,
+    "realtime_factor": 0,
+    "clock": "free_running",
+    "reset": "partial",
+    "snapshot_restore": false,
+    "gaps": [
+      "The two nodes wait for `/gazebo/set_entity_state`. The record omits the UCAT spawn, so there are no UCAT entities for their pose requests to update. Both nodes publish their own telemetry and ignore the service's application result.",
+      "Python integrates the six-degree-of-freedom Fossen body model (README.md:3) from the fin wrench (moveFins.py:133, AUVMotion.py:110). Headless Gazebo loads the seabed and sea-surface world and provides the state plugin. The UCAT body, its Gazebo sensors and Gazebo contacts are absent. The Python model applies a surface-depth clamp, and the recorded invocation leaves optional Python obstacles disabled.",
+      "The 10 ms figure is the control and integration period: AUVMotion's timer is dt / fast_forward with dt 0.01 (AUVMotion.py:75-76,97), rl_setting.yaml:2 sets fast_forward 1.0, and moveFins uses the same period (moveFins.py:73,137). The Gazebo world's ODE step is also 10 ms (diver_world.world:23-26) but it advances a scene with no AUV body.",
+      "A zero command removes the oscillating fin target. Fin and body motion can persist during settling. If either sensed twist norm fails to satisfy the confirmation window, the stop reports `SAFE_STATE_UNREACHED` and keeps the latch engaged.",
+      "`/ucat/reset` reinitializes the Python body state at `z = 5` and sends four Gazebo fin-pose requests. The fin simulation retains its state and command and continues on the next tick.",
+      "At the shipped `fast_forward: 1.0`, the nominal interval is 10 ms and three samples span 20 ms. The nominal span falls below 19 ms above `20/19`, the interval falls below 5 ms above `2`, and the interval exceeds 500 ms below `0.02`. Confirmation uses observed arrival times.",
+      "The e-stop thresholds body_linear 0.05 m/s and body_angular 0.05 rad/s are operator values: no line of the clone states an at-rest bound for the body twist, and the operator supplies and may tighten them in this file.",
+      "/hw/flippers_cmd is the simulator's own fin command topic. connect_microCAT.launch.py:13-19 starts a microcatHardwareInterface.py with serial_port /dev/ttyACM0 that is not in the clone; whether a physical micro-CAT consumes the topic is a human review question, so the class stays R2 and the endpoint stays on loopback.",
+      "The launch file starts the GUI gazebo executable, spawn_entity.py and robot_state_publisher (spawn_UCAT.launch.py:49-90); this deployment starts gzserver headless with the launch's libgazebo_ros_init.so system plugin (spawn_UCAT.launch.py:81-82), AUVMotion and moveFins directly and does not spawn the UCAT URDF, so /robot_description, /tf and Gazebo AUV model states are absent. The factory and force_system system plugins are not loaded because no entity is spawned and the Python nodes set the entity state through the world plugin's /gazebo/set_entity_state.",
+      "`realtime_factor: 0` records that no effective AUV realtime factor was measured. The nominal body timer period is 10 ms.",
+      "The record loads the Gazebo state and init plugins. The driver binds only the four UCAT topics, and the two Python timers run without a `use_sim_time` override."
+    ]
+  },
+  "estop_confirmation": {
+    "thresholds": {
+      "body_linear": 0.05,
+      "body_angular": 0.05
+    }
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "upstream_code",
+        "ref": "eeuv_sim/scripts/AUVMotion.py:255-321"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the pinned tree implements a six-degree-of-freedom Fossen dynamics model with added mass, drag, buoyancy and fin forces but has no fidelity-level vocabulary; F1 records a dynamic body model with no declared sensor model or noise model, which MHS-005 asks for at F2, and with no validation against a physical U-CAT"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "The deployment has no repeatability guarantee: the body integrator consumes the latest wrench delivered by ROS, and the two node timers run independently; domain randomization is disabled in this invocation."
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "eeuv_sim/scripts/AUVMotion.py:75"
+      },
+      "realtime_factor": {
+        "source": "operator_required",
+        "reason": "`realtime_factor: 0` records that no effective AUV realtime factor was measured. The nominal body timer period is 10 ms."
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "both nodes create wall timers (AUVMotion.py:97, moveFins.py:137) and set no use_sim_time; /ucat/state has no header, so the e-stop freshness is arrival, not a producer clock"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "`/ucat/reset` reinitializes the Python body state at `z = 5` and sends four Gazebo fin-pose requests. The fin simulation retains its state and command and continues on the next tick, so the reset is partial."
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "neither script creates or accepts a snapshot; AUVMotion.py:417-479 is the only reset path and moveFins.py:358-364 the only fin reset, and neither serializes or restores node or world state"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps describe the pinned source and this deployment: both constructors wait for /gazebo/set_entity_state (AUVMotion.py:79-85, moveFins.py:68-71), the world loads the state plugin (diver_world.world:88-93), AUV dynamics and surface clamp are Python (AUVMotion.py:255-261,295-321), optional obstacles stay disabled (AUVMotion.py:34-36,499-502), the reset is partial (moveFins.py:163-169,358-366), the body timer period is `dt / fast_forward` (AUVMotion.py:75-76,97), thresholds are operator values"
+      }
+    },
+    "thresholds": {
+      "body_linear": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the body twist (AUVMotion.py:398-403); the operator supplies the largest linear speed norm that counts as stopped in this deployment"
+      },
+      "body_angular": {
+        "source": "operator_required",
+        "reason": "the clone states no at-rest bound for the body twist (AUVMotion.py:401-403); the operator supplies the largest angular speed norm that counts as stopped in this deployment"
+      }
+    }
+  }
+}

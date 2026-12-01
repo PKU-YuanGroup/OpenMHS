@@ -1,0 +1,35 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
+  "openmhs": "0.9",
+  "site": "Example Easys camera-pipeline deployment (operator data, not a device fact)",
+  "issued_by": {
+    "id": "operator:example"
+  },
+  "notes": "This R0 passive camera profile declares no numeric actuation or measurement limit. Its only overlayable input is the closed camera selector of cap.sensing.image.v1, already enumerated as camera and detected; the example repeats those values rather than inventing a bound. The live device id is the declared id plus /sim/easys-garden.",
+  "devices": {
+    "mhs://localhost/easys-camera": {
+      "cap.sensing.image.v1": {
+        "camera": {
+          "allowed": [
+            "camera",
+            "detected"
+          ],
+          "source": "operator",
+          "reason": "operator confirms the two declared image sources; no other camera is served"
+        }
+      }
+    },
+    "mhs://localhost/easys-camera/sim/easys-garden": {
+      "cap.sensing.image.v1": {
+        "camera": {
+          "allowed": [
+            "camera",
+            "detected"
+          ],
+          "source": "operator",
+          "reason": "operator confirms the two declared image sources; no other camera is served"
+        }
+      }
+    }
+  }
+}

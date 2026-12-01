@@ -21,8 +21,10 @@ sensed-confirmation stop (SAFE-049, simulated devices only): one zero-amplitude
 of it.  ``AUVMotion.reset`` zeroes velocity but does not clear the fin command
 ``moveFins`` stored, so a reset can leave a wrench command in place.
 ``/ucat/state`` is ``gazebo_msgs/EntityState`` and has no header, so freshness
-is arrival from the volatile publisher.  Evidence is the fake backend's
-contract check only.  ``connect_microCAT.launch.py`` is not a binding.
+is arrival from the volatile publisher.  The fake backend's contract check is
+one evidence path; ``sim.lock.json`` records the headless Humble graph that
+``mhs sim`` launches from the pinned source.  ``connect_microCAT.launch.py`` is
+not a binding.
 
 Every endpoint, type and fact cites the pinned clone at
 ``7276ed34215c6b75caf03d6d5144ee550aaf6600``.  The fake transport is ROS-free;
@@ -72,6 +74,16 @@ _FINS_CLAMPS_REF = "eeuv_sim/scripts/actuator/moveFins.py:128-130"
 _FINS_SET_STATE_REF = "eeuv_sim/scripts/actuator/moveFins.py:270-294"
 #: reset_joints sends the four fins to their initial pose.
 _RESET_JOINTS_BODY_REF = "eeuv_sim/scripts/actuator/moveFins.py:358-364"
+
+#: The UCAT launch starts Gazebo and the world loads the entity-state service.
+_GAZEBO_LAUNCH_REF = "eeuv_sim/launch/spawn_UCAT.launch.py:80-84"
+_WORLD_STATE_PLUGIN_REF = "eeuv_sim/worlds/diver_world.world:88-93"
+#: Both Python nodes block on /gazebo/set_entity_state before they build their endpoints.
+_STATE_WAIT_REF = "eeuv_sim/scripts/AUVMotion.py:79-85"
+_FINS_WAIT_REF = "eeuv_sim/scripts/actuator/moveFins.py:68-71"
+#: The state values and the fin feedback are assigned just before each publication.
+_STATE_ASSIGN_REF = "eeuv_sim/scripts/AUVMotion.py:375-410"
+_FINS_ASSIGN_REF = "eeuv_sim/scripts/actuator/moveFins.py:303-344"
 
 #: RL_UCAT oscillation action space: amplitudes and zero directions.
 _RL_ACTION_SPACE_REF = "eeuv_sim/scripts/RL/RL_UCAT.py:67-71"
@@ -187,6 +199,27 @@ _PUBLISHED = {
                                                "arrival or stop confirmation"),
 }
 
+#: The transmitted Flippers array, not a measurement.  All eight resource fields are excluded from the
+#: state hash as free-running telemetry, so two different publications stay distinguishable only in this
+#: receipt (conformance TCAP-003).
+_SENT_FLIPPERS = Field(
+    "array",
+    length=4,
+    description="The four Flipper objects the driver handed to rosbridge (the transmitted request, not a "
+                "measurement of motion or of arrival)",
+    items=Field(
+        "object",
+        description="One transmitted Flipper message",
+        properties={
+            "amplitude": Field("number", unit="rad", description="Transmitted fin amplitude"),
+            "frequency": Field("number", unit="Hz", description="Transmitted fin frequency"),
+            "zero_direction": Field("number", unit="rad", description="Transmitted fin zero direction"),
+            "phase_offset": Field("number", unit="rad", description="Transmitted fin phase offset"),
+        },
+    ),
+)
+_FINS_PUBLISHED = dict(_PUBLISHED, sent_flippers=_SENT_FLIPPERS)
+
 #: The four fin commands.  The array order and the four fields mirror
 #: Flipper.msg; the values are mapped to the Flippers message as-is.
 _FIN_INPUT = Field(
@@ -271,6 +304,12 @@ _FINS_TOPIC = {
         ],
     },
     "args": {"flippers": {"from": "input.flippers"}},
+    # The transmitted Flippers array, not a measurement; see _SENT_FLIPPERS.
+    "result": {"map": {
+        "published": "published",
+        "confirmed": "confirmed",
+        "sent_flippers": "message.flippers",
+    }},
 }
 
 _NO_TWIST_BOUND = (
@@ -353,9 +392,18 @@ class EeuvSimUcat(RosDriver):
              "reset_callback.", source="upstream_code", ref=_RESET_SUBSCRIBE_REF),
         Fact("AUVMotion creates a SetEntityState client on the absolute /gazebo/set_entity_state service.",
              source="upstream_code", ref=_SET_ENTITY_REF),
+        Fact("AUVMotion waits for the /gazebo/set_entity_state service before it continues building the node.",
+             source="upstream_code", ref=_STATE_WAIT_REF),
+        Fact("The UCAT launch runs gazebo with the factory, init and force-system plugins on diver_world.world.",
+             source="upstream_code", ref=_GAZEBO_LAUNCH_REF),
+        Fact("diver_world.world loads libgazebo_ros_state.so in the /gazebo namespace from its world plugin.",
+             source="upstream_code", ref=_WORLD_STATE_PLUGIN_REF),
         Fact("AUVMotion's timer integrates body velocity and position every tick (vel += acc * dt, "
              "pos += pos_dot * dt) and then publishes the state; the loop has no stop or pause flag.",
              source="upstream_code", ref=_MOTION_LOOP_REF),
+        Fact("update_state assigns the EntityState pose position and orientation and the twist linear and angular "
+             "components from pos and vel, then publishes the message on /ucat/state.", source="upstream_code",
+             ref=_STATE_ASSIGN_REF),
         Fact("reset_callback calls reset() when the current time differs from the previous reset time by more "
              "than 10000 ns; reset() zeroes pos, vel, acc and U and sets position z to 5.",
              source="upstream_code", ref=_RESET_CALLBACK_REF),
@@ -365,6 +413,11 @@ class EeuvSimUcat(RosDriver):
         Fact("moveFins subscribes to the absolute /hw/flippers_cmd topic with eeuv_sim_interfaces/Flippers "
              "and publishes FlippersFeedbacks on the absolute /hw/flippers_feedback topic.",
              source="upstream_code", ref=_FINS_TOPIC_REF),
+        Fact("moveFins waits for the /gazebo/set_entity_state service before it creates its publishers, timer "
+             "and subscriptions.", source="upstream_code", ref=_FINS_WAIT_REF),
+        Fact("updateJointStates assigns angular_vel, angular_pos and angular_acc for flipper_fr, flipper_br, "
+             "flipper_bl and flipper_fl, then publishes FlippersFeedbacks on /hw/flippers_feedback.",
+             source="upstream_code", ref=_FINS_ASSIGN_REF),
         Fact("moveFins subscribes to the absolute /ucat/reset topic with std_msgs/Bool.",
              source="upstream_code", ref=_RESET_JOINTS_REF),
         Fact("moveFins.reset_joints sends the four fins to their initial poses but leaves the fin timer "
@@ -453,6 +506,15 @@ class EeuvSimUcat(RosDriver):
         "flipper_bl": _FLIPPER_FEEDBACK,
         "flipper_fl": _FLIPPER_FEEDBACK,
     }
+    # The nodes schedule free-running telemetry at a nominal 10 ms period in this deployment. AUVMotion skips
+    # publication when its state fails the NaN check (AUVMotion.py:75-76,97,295-311,405-410); moveFins publishes
+    # /hw/flippers_feedback from its timer (moveFins.py:73,135-140,332-344). The four EntityState fields and the
+    # four feedback fields are read from those two topics, so the state hash excludes them on every backend
+    # (ADPT-014).
+    volatile_fields = (
+        "name", "pose", "twist", "reference_frame",
+        "flipper_fr", "flipper_br", "flipper_bl", "flipper_fl",
+    )
     reads = {
         "name": dict(_STATE_TOPIC, path="name", timeout_ms=2000),
         "pose": dict(_STATE_TOPIC, path="pose", timeout_ms=2000),
@@ -493,7 +555,7 @@ class EeuvSimUcat(RosDriver):
                         "The receipt confirms only that rosbridge accepted the publication, not that moveFins "
                         "applied it or that the AUV moved or stopped.",
             input={"flippers": _FIN_INPUT},
-            output=_PUBLISHED,
+            output=_FINS_PUBLISHED,
         ),
         "x-cap.centre-for-biorobotics.auv_state.v1": Action(
             name="read_auv_state",
