@@ -1,7 +1,8 @@
 """Acceptance run of the ReconArena package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): gym and pybullet are
-not installed where the gate runs, so nothing here compares the fake with the upstream environment.
+Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py).  The simulator run
+installs the dependencies recorded in `sim.lock.json` before the gate.  The gate builds ReconArena in the isolated
+host, but nothing here compares the fake with the upstream environment.
 """
 
 import unittest

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import os
 import subprocess
 import sys
@@ -471,7 +472,14 @@ class PlannerTests(_Case):
             head_plans = json.loads(dest.read_text(encoding="utf-8"))
         self.assertEqual(set(head_plans), set(current))
         for path, blob in current.items():
-            self.assertEqual(head_plans[path], blob, path)
+            expected = head_plans[path]
+            declared = json.loads(Path(path).read_text(encoding="utf-8")).get("environment") or {}
+            if declared.get("source_on_path") and declared.get("writable_env"):
+                # The one intended difference (OpenMHS #52): a writable_env record with the source on the path
+                # mounts this build's export at /src writable in the gate and serve containers.
+                slug = f"{Path(path).parent.parent.name}__{Path(path).parent.name}"
+                expected = re.sub(r'"([^"]*/src/' + re.escape(slug) + r'):/src:ro"', r'"\1:/src"', expected)
+            self.assertEqual(expected, blob, path)
         self.assertFalse(home.exists())
 
 

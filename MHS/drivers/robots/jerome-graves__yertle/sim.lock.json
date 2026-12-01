@@ -1,0 +1,72 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install numpy==1.26.4 pybullet==3.2.7 gymnasium==1.0.0"
+  ],
+  "constraints": [
+   "numpy<2",
+   "pybullet==3.2.7",
+   "gymnasium==1.0.0"
+  ],
+  "resolved": [
+   "cloudpickle==3.1.3",
+   "farama-notifications==0.0.6",
+   "gymnasium==1.0.0",
+   "ikpy==4.5.1",
+   "keyboard==0.13.5",
+   "mpmath==1.3.0",
+   "numpy==1.26.4",
+   "packaging==26.4",
+   "pybullet==3.2.7",
+   "pyserial==3.5",
+   "scipy==1.15.3",
+   "setuptools==60.10.0",
+   "simple-pid==2.0.1",
+   "sympy==1.14.0",
+   "typing-extensions==4.16.0",
+   "wheel==0.48.0"
+  ],
+  "source_on_path": true
+ },
+ "upstream": {
+  "commit": "9d04e2d2c1da07d5845807bd36b242b1d0eff843"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:41d2d28cc4bc6633db2651cd064bed3851e70b6befdfcdf77bb64a1bbcfdb545",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NO_NATIVE_CALL",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:68dd54b5e52dba12f8f9abd7719c7ece2661192689f3e59c64daed901c0b0ce3",
+ "checked_at": "2026-12-01",
+ "notes": "the source tree of the pinned commit is on PYTHONPATH (the upstream documents an editable install, which the build tools of this record could not build)"
+}
