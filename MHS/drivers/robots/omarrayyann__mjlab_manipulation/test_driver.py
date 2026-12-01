@@ -1,8 +1,9 @@
 """Acceptance run of the mjlab manipulation package: the gate, plus cases for this driver.
 
-The cases run on the fake backend (fake.py): MuJoCo itself is not installed where the gate runs, so nothing here
-compares the stand-in with the real engine.  The model file is the card's first MJCF model in the read-only clone,
-and the fake derives its shape from that file.
+The cases run on the fake backend (fake.py), which is this package's stand-in for the mujoco module; the fake is a
+placeholder and its contract is F0.  The real ``sim`` backend is the installed ``mujoco`` module loading the same
+MJCF and is declared separately in ``fidelity_by_backend``; these cases do not open it.  The model file is the card's
+first MJCF model in the read-only clone, and the fake derives its shape from that file.
 """
 
 import unittest
@@ -96,10 +97,11 @@ class MjlabDroidCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:franka_droid", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("mujoco:franka_droid", "F0"))
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual(fidelity["reset"], "full")
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+        self.assertTrue(any("stand-in" in gap for gap in fidelity["gaps"]))
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

@@ -42,6 +42,29 @@ the node, feed its LiDAR/IMU inputs or step its estimator.
 | The README starts tb3_controller_node with act_mode:=real. | vendor_doc | README.md:476 |
 | The infra_sensor_urg package manifest declares the licence TOPPERS. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/package.xml:3-8 |
 
+## Deployment facts
+
+The table above is the driver's endpoint contract. These facts are the pinned source lines behind the recorded live
+deployment; they are not extra driver bindings.
+
+| fact | source | ref |
+|---|---|---|
+| The sensor run script sources `/opt/ros/humble/setup.bash`. | upstream_code | real/sensors/run_nodes.bash:3 |
+| The node creates a Twist publisher, a LaserScan subscription and an Imu subscription, then initialises flags and a lock; it creates no ROS timer, service or action server. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_subscriber.py:78-103 |
+| The node publishes `/TB3RoboAvatar_cmd_pos` only at the end of `listener_callback`, which runs for each LaserScan. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_subscriber.py:121-142 |
+| The node's `main` creates a `QApplication`, starts a ROS spin thread and a keyboard thread, and enters the Qt event loop. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_subscriber.py:162-180 |
+| The estimator constructor constructs a `LiDARPlotter` and calls `show()`. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/pos_estimator.py:70-71 |
+| The plotter module imports PyQt5 and matplotlib's Qt5Agg backend. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_plotter.py:1-7 |
+| `KeyboardMonitor` reads standard input; `set_scan_mode` only assigns `self.scan_mode` under the lock; `main` connects the monitor signal to it. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_subscriber.py:144-176 |
+| The README's virtual-test setup names the virtual URG sensor as Unity and lists RosProxy. | vendor_doc | README.md:108-115 |
+| The README's individual run procedure starts the Hakoniwa drone simulator, ShmProxy and RosProxy before the sensor node. | vendor_doc | README.md:379-385 |
+| The real URG path uses `urg_node2` against a USB HOKUYO URG-04LX-UG01. | vendor_doc | README.md:93-95, real/sensors/drivers/Hokuyo/urg/README.md:48-73 |
+| The estimator initialises `average_x`, `average_y` and `average_r` to 0.0; `is_scan_mode` returns True until `finalized`; `run` returns `write_pos(None)` while the environment scan is unfinished. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/pos_estimator.py:65,227-252 |
+| `run` selects a significant segment and returns `write_pos(self.target_robot)`; with no valid target `write_pos(None)` returns the stored averages. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/pos_estimator.py:244-313 |
+| The `infra_sensor_urg` manifest declares only test dependencies and no `<depend>`, `<build_depend>` or `<exec_depend>` entry. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/package.xml:1-16 |
+| The node imports rclpy, sensor_msgs, geometry_msgs, PyQt5, numpy and scipy. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_subscriber.py:1-18; real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/pos_estimator.py:1-14 |
+| The LaserScan filter initialises its accumulator from the first scan's range count and averages each index. | upstream_code | real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_filter.py:16-41 |
+
 ## Scope
 
 The package binds one ROS 2 topic observation: a fresh `geometry_msgs/msg/Twist` subscribed on the absolute
@@ -66,6 +89,37 @@ The node publishes only when it receives a scan; a deployment that starts the no
 with `act_mode:=real` must expose the corresponding resolved topic to rosbridge. The package does not infer a
 ROS graph, QoS match, remapping or publisher liveness from the declaration.
 
+## Volatile state
+
+The driver's main resource declares no state field. `parameters` is empty, `commands['cap.sensing.read.v1']` is a
+fresh subscription, and `call()` flattens the returned Twist into a per-call `values` object; no topic value is
+projected into resource state. `volatile_fields` is therefore empty. `/TB3RoboAvatar_cmd_pos` is created at
+`real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_subscriber.py:78` and filled and published at
+`:121-142`; that continuous publication is not part of any state hash. The fake's values are placeholders and do not
+establish the deployment's values.
+
+## Live deployment
+
+The record builds `infra_sensor_urg` and starts the upstream `lidar_subscriber` with `act_mode:=sim`
+(`lidar_subscriber.py:66-73`). The node publishes only when a LaserScan arrives (`:121-142`); the pinned tree has no
+scan publisher, and the README's sim input is the external Unity/Hakoniwa virtual URG behind RosProxy
+(`README.md:108-115,379-385`). The recorded process therefore supplies the missing input as a fixed 12-point
+synthetic ring on `/LiDARSensor2D_scan` at 10 Hz from a stock `ros2 topic pub`, then execs the upstream node. No
+`/TB3RoboModel_imu` is published, so `listener_imu` does not run and the angular channels stay 0.0
+(`lidar_subscriber.py:88-92,105-116`). The fixed ring has no significant segment, so the node's estimator keeps
+`average_x` and `average_y` at 0.0 and publishes `(0.0, 0.0)` after its 50-scan environment scan
+(`pos_estimator.py:65,227-252,289-313`). The node imports PyQt5 and constructs and shows a `LiDARPlotter`
+(`lidar_subscriber.py:10-11,163`; `pos_estimator.py:70-71`); the record sets `QT_QPA_PLATFORM=offscreen`, uses
+no display or GPU and starts no separate GUI client. The simulator entry script drops standard input, so the wrapper
+keeps an open pipe on it; `KeyboardMonitor` (`lidar_subscriber.py:148-157`) blocks and no operator enters `s` or `p`;
+`set_scan_mode` creates no ROS endpoint (`:144-146,173-176`). `geometry_msgs/msg/Twist` has no header, so the
+driver's `sampled_at` is the local receive time, not the publisher's sample time.
+
+The package declares no numeric input limit. Its only input is the optional `fields` string array; the example
+overlay bounds it with an operator `allowed` list of the six recognized channel names, for both the base device id
+and the live `/sim/hakoniwa-infra-sensor` id. The driver's declared limits are unchanged; the overlay is operator
+data and may only narrow.
+
 ## Fidelity contract
 
 `driver.py` describes the deployed fake: engine `canned:ROS 2 /TB3RoboAvatar_cmd_pos transcript (no estimator,
@@ -73,8 +127,9 @@ LiDAR or physics)`, level F0, determinism `none`, `timestep_ms: 0` (event-driven
 estimator or physics step), `realtime_factor: 0` (not paced), reset `none`, and no snapshot/restore. The fake
 answers the declared subscription with placeholder Twist messages and runs no `infra_sensor_urg` node, LiDAR
 filter, circle fit, PyQt plotter or ROS graph. Its pose values are test data and do not establish estimator
-accuracy, tracking or a physical position. The upstream Unity/Hakoniwa simulator is outside the clone and was
-not started; no ROS graph or hardware was contacted.
+accuracy, tracking or a physical position. The recorded deployment starts the pinned node against a fixed synthetic
+LaserScan; the upstream Unity/Hakoniwa simulator is outside the clone and is not part of the record. No hardware is
+contacted.
 
 ## Safety
 
@@ -82,8 +137,18 @@ The selected node is a passive position publisher. This package binds only its p
 no actuation, motion command, native stop, reset or safe-state action. The stock e-stop therefore latches in
 software and reports no native stop (`native: null`); this is not a physical emergency stop and no safe-state
 achievement is claimed. A catalogue-confirmed read class remains available during the software latch. RosDriver
-refuses every hardware backend without a human hardware review; this package was exercised only with the fake
-backend.
+refuses every hardware backend without a human hardware review; the recorded deployment uses the simulated backend
+and no hardware backend is declared.
+
+The device is R0. Its only bound class, `cap.sensing.read.v1`, is R0 in the capability catalogue
+(`MHS/spec/appendix-a-capabilities.md:72` at OpenMHS main `b84e505a`), and a read has no physical effect; a device's
+risk class is the highest class risk of what it binds (SAFE-007). The card's earlier floor R1 came from the
+scan-derived candidate `cap.device.configure.v1`, for which the node offers no runtime configuration: `act_mode` is a
+startup parameter read once in the constructor (`lidar_subscriber.py:66-73`), the node creates one publisher and two
+subscriptions (`:78-92`), and `set_scan_mode`, reached only from the keyboard monitor (`:173-176`), only assigns a flag
+under a lock (`:144-146`). The registry override `ros-cl2-20261201.json` lists the reviewed class, and the card's floor follows it. At R0 the
+conformance suite does not require the e-stop to reach the device (SAFE-028): the package serves no effect for it to
+stop.
 
 ## Tags
 

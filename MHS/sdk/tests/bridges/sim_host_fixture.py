@@ -1,6 +1,6 @@
 """A synthetic environment that the isolated simulator host imports in its child process (tests only).
 
-Standard library only, and it imports nothing of ``mhs`` or ``tests``: the host loads this directory as a private
+It imports nothing of ``mhs`` or ``tests``: the host loads this directory as a private
 package.  ``make(**options)`` builds a world that advances only inside a step; ``conn.pause()`` stops it and
 ``conn.properties()`` reads it back.  The options are switches for the test cases (construction failures, exits,
 delays, a stop that does not take effect, a step that unpauses at its end, loud output, an event log).
@@ -262,3 +262,234 @@ def make(**options):
 
 def make_wrapped(**options):
     return Wrapper(Env(**options))
+
+
+class ArrayBox:
+    def __init__(self, low, high):
+        self.low, self.high = low, high
+        self.shape, self.dtype = low.shape, low.dtype
+
+
+class Dict:
+    def __init__(self, spaces):
+        self.spaces = spaces
+
+
+class Discrete:
+    n = 2
+
+
+class CameraWorld:
+    """One RGB camera with the same pixels in either native layout."""
+
+    def __init__(self, channel_first=False):
+        import numpy as np
+
+        image = np.arange(480 * 640 * 3, dtype="uint32").astype("uint8").reshape(480, 640, 3)
+        self.image = image.transpose(2, 0, 1) if channel_first else image
+        self.observation_space = ArrayBox(np.zeros_like(self.image), np.full_like(self.image, 255))
+        self.action_space = Discrete()
+
+    def reset(self, seed=None, options=None):
+        return self.image, {}
+
+    def step(self, action):
+        return self.image, 0.0, False, False, {}
+
+
+class RCSCameraWorld:
+    """Three full-size cameras under the RCS observation keys."""
+
+    def __init__(self):
+        import numpy as np
+
+        shape = (720, 1280, 3)
+        camera = ArrayBox(np.zeros(shape, "uint8"), np.full(shape, 255, "uint8"))
+        state = ArrayBox(np.full(2, -1, "float32"), np.ones(2, "float32"))
+        names = ("bird_eye", "left_wrist", "right_wrist")
+        spaces = {name: Dict({"rgb": Dict({"data": camera})}) for name in names}
+        frames = {name: {"rgb": {"data": np.full(shape, fill, "uint8")}}
+                  for name, fill in zip(names, (17, 41, 85))}
+        self.observation_space = Dict({"frames": Dict(spaces), "state": state})
+        self.action_space = Discrete()
+        self.observation = {"frames": frames, "state": np.array([0.25, -0.5], "float32")}
+
+    def reset(self, seed=None, options=None):
+        return self.observation, {}
+
+    def step(self, action):
+        return self.observation, 0.0, False, False, {}
+
+
+class Text:
+    def __init__(self, max_length, *, min_length, charset):
+        self.min_length = min_length
+        self.max_length = max_length
+        self.character_set = frozenset(charset)
+
+
+class TextWorld:
+    def __init__(self, min_length=1, max_length=2, charset="aé🧪", native_spaces=False):
+        text = Text
+        if native_spaces:
+            from gymnasium.spaces import Text as GymText
+
+            text = GymText
+        self.action_space = self.observation_space = text(max_length, min_length=min_length, charset=charset)
+        self.conn = Conn(self)
+
+    def reset(self, seed=None, options=None):
+        return "a" * self.action_space.min_length, {}
+
+    def step(self, action):
+        assert type(action) is str, action
+        return action, 0.0, False, False, {}
+
+    def close(self):
+        pass
+
+
+class SurrogateTextActionWorld(TextWorld):
+    def __init__(self):
+        super().__init__(charset="a\ud800")
+        self.observation_space = Box([-1.0], [1.0])
+
+    def reset(self, seed=None, options=None):
+        return [0.0], {}
+
+    def step(self, action):
+        if any(char not in self.action_space.character_set for char in action):
+            raise ValueError("character outside the native action space")
+        return [1.0], 0.0, False, False, {}
+
+
+class PromptCameraWorld:
+    def __init__(self, native_spaces=False):
+        import numpy as np
+
+        self.np = np
+        self.conn = Conn(self)
+        self.options = {}
+        shape = (64, 80, 3)
+        if native_spaces:
+            from gymnasium import spaces
+
+            text, dictionary = spaces.Text, spaces.Dict
+            camera = spaces.Box(0, 255, shape=shape, dtype=np.uint8)
+            self.action_space = spaces.Discrete(2)
+        else:
+            text, dictionary = Text, Dict
+            camera = ArrayBox(np.zeros(shape, "uint8"), np.full(shape, 255, "uint8"))
+            self.action_space = Discrete()
+        self.observation_space = dictionary({
+            "camera": camera,
+            "prompt": text(15, min_length=0, charset="go stép-]"),
+        })
+        self.shape = shape
+
+    def observation(self, prompt, pixel):
+        return {"prompt": prompt, "camera": self.np.full(self.shape, pixel, "uint8")}
+
+    def reset(self, seed=None, options=None):
+        return self.observation("go", 23), {}
+
+    def step(self, action):
+        return self.observation("stép", 24), 1.0, False, False, {}
+
+    def log(self, event):
+        pass
+
+    def close(self):
+        pass
+
+
+class _ReservedKey(str):
+    __hash__ = str.__hash__
+
+    def __eq__(self, other):
+        return False
+
+
+class ArrayWorld:
+    """Seeded observations from real NumPy arrays, also usable in process for comparisons."""
+
+    camera_shape = (720, 1280, 3)
+    depth_shape = (480, 640)
+
+    def __init__(self, three_cameras=False, invalid=None, large_action=False, flat_bounds=False):
+        import numpy as np
+
+        self.np = np
+        self.conn = Conn(self)
+        self.options = {}
+        self.invalid = invalid
+        self.sample = 0
+        self.cameras = ("front", "left", "right") if three_cameras else ("front",)
+        self.action_space = (ArrayBox(np.full(4096, -1, "float32"), np.ones(4096, "float32"))
+                             if large_action else Discrete())
+        if flat_bounds:
+            self.action_space = ArrayBox(np.zeros(8192, "float32"), np.ones(8192, "float32"))
+            self.action_space.shape = (64, 128)
+        camera = ArrayBox(np.zeros(self.camera_shape, "uint8"), np.full(self.camera_shape, 255, "uint8"))
+        depth = ArrayBox(np.zeros(self.depth_shape, "float32"), np.full(self.depth_shape, 255, "float32"))
+        spaces = {key: camera for key in self.cameras}
+        spaces["depth"] = depth
+        if not three_cameras:
+            lows = np.arange(100000, dtype="float32") / -4
+            spaces["nonuniform"] = ArrayBox(lows, 1 - lows)
+            spaces["flags"] = ArrayBox(np.zeros((64, 64), "bool"), np.ones((64, 64), "bool"))
+            spaces["index"] = ArrayBox(np.zeros(5000, ">i8"), np.full(5000, 10000, ">i8"))
+            spaces["small"] = ArrayBox(np.zeros(3, "float32"), np.ones(3, "float32"))
+        self.observation_space = Dict(spaces)
+
+    def log(self, event):
+        pass
+
+    def observation(self, invalid=None):
+        np = self.np
+        if invalid == "object":
+            return {"front": np.zeros(4096, "uint8"), "bad": np.full(4096, object(), dtype=object)}, {}
+        if invalid == "reserved":
+            return {"front": np.zeros(4096, "uint8")}, {"nested": {"__mhs_ndarray__": {}}}
+        if invalid == "reserved_subclass":
+            return {"front": np.zeros(4096, "uint8"), _ReservedKey("__mhs_ndarray__"): {}}, {}
+        if invalid == "budget":
+            return np.zeros(33 * 1024 * 1024, "uint8"), {"other": np.zeros(32 * 1024 * 1024, "uint8")}
+        if invalid == "at_budget":
+            return np.zeros(64 * 1024 * 1024, "uint8"), {}
+        if invalid == "masked":
+            values = np.ma.array(np.ones(4096, "uint8"), mask=False, fill_value=77)
+            values.mask[1] = True
+            return values, {}
+        values = {}
+        for offset, key in enumerate(self.cameras):
+            image = np.full(self.camera_shape, self.sample + offset, "uint8")
+            image[:, :100] = offset
+            values[key] = image[:, ::-1]
+        values["depth"] = np.full(self.depth_shape, self.sample / 4, "float32")
+        if len(self.cameras) == 1:
+            values["flags"] = (np.arange(4096).reshape(64, 64) % (self.sample + 2) == 0).T
+            values["index"] = np.arange(self.sample, self.sample + 5000, dtype=">i8")
+            values["small"] = np.array([0.25, 0.5, 0.75], "float32")
+        if invalid == "wrong_shape":
+            values["front"] = np.zeros((64, 64), "uint8")
+        return values, {}
+
+    def reset(self, seed=None, options=None):
+        self.sample = seed or 0
+        return self.observation((options or {}).get("invalid"))
+
+    def step(self, action):
+        if isinstance(self.action_space, ArrayBox):
+            assert type(action) is self.np.ndarray and action.shape == (4096,)
+        self.sample += 1
+        values, info = self.observation(self.invalid)
+        if self.invalid == "terminated":
+            return values, 1.0, self.np.zeros(4096, "bool"), False, info
+        return values, 0.0, False, False, info
+
+    def render(self):
+        raise AssertionError("render must use the held observation")
+
+    def close(self):
+        pass

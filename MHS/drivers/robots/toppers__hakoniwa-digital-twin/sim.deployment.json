@@ -1,0 +1,69 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "hakoniwa-infra-sensor",
+  "fidelity": {
+    "engine": "geometric LiDAR position estimator in infra_sensor_urg.lidar_subscriber (numpy means, numpy least squares and scipy least_squares); no physics engine and no Unity/Hakoniwa scene; the LaserScan input is a fixed 12-point synthetic ring",
+    "fidelity_level": "F0",
+    "determinism": {
+      "kind": "exact",
+      "notes": "the active estimator path is a deterministic mean and least-squares computation over the received scan and uses no random source; the imported plotter has a dormant _data_updater that calls np.random, but the node never calls it; the recorded LaserScan frame is fixed"
+    },
+    "timestep_ms": 0,
+    "realtime_factor": 0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The upstream node is started on the ROS 2 graph, but its LaserScan input is a fixed 12-point synthetic ring published by ros2 topic pub -r 10 on /LiDARSensor2D_scan, not the external Unity/Hakoniwa virtual LiDAR (README.md:108-115, 380-382) and not a real URG scanner (real/sensors/drivers/Hokuyo/urg/README.md:48-73). The node selects those sim input topics at lidar_subscriber.py:66-73.",
+      "No Imu is published on /TB3RoboModel_imu, so listener_imu does not run and the three angular channels stay 0.0 (lidar_subscriber.py:88-92, 105-116).",
+      "The fixed constant ring produces no significant segment, so the node's own estimator keeps average_x and average_y at 0.0 and publishes (0.0, 0.0) after the 50-scan environment scan; this is the node's output for this input, not a measured robot position (pos_estimator.py:65, 227-252, 289-313).",
+      "The node constructs a PyQt5 LiDARPlotter and calls show() in its constructor (lidar_subscriber.py:10-11, 163; pos_estimator.py:70-71). The deployment sets QT_QPA_PLATFORM=offscreen in environment.run_env; no display or GPU is used and no separate GUI client is started.",
+      "KeyboardMonitor reads standard input (lidar_subscriber.py:148-157); the simulator entry script drops standard input, so the wrapper keeps an open pipe on it, the monitor thread blocks and no operator can enter s or p. set_scan_mode only assigns an internal flag and creates no ROS service, action or runtime parameter endpoint (lidar_subscriber.py:144-146, 173-176).",
+      "The node publishes only from the LaserScan callback and creates no timer, service or action (lidar_subscriber.py:80-92, 121-142). geometry_msgs/msg/Twist carries no header or stamp, so the driver's sampled_at is the local receive time, not the publisher's sample time (lidar_subscriber.py:135-142).",
+      "The clone's infra_sensor_tg15 node publishes on the same /TB3RoboAvatar_cmd_pos topic, and tb3_controller_node subscribes to it as its position input (real/sensors/workspace/src/infra_sensor_tg15/infra_sensor_tg15/lidar_subscriber.py:18; real/robot/workspace/src/tb3_controller/src/tb3_controller.cpp:92-94; README.md:451-465, 476). Neither node is started, and this package only observes the topic.",
+      "The deployment does not reproduce the upstream digital-twin scene, Hakoniwa PDU bridge, Unity asset, virtual signal or robot controller; it validates the node's publication path and the driver's read contract, not estimator accuracy, target tracking or a physical robot position (README.md:75-115, 375-388).",
+      "The synthetic scan is published at 10 Hz, which is an input cadence, not a simulation step or an upstream control period; the node itself has no timer (lidar_subscriber.py:80-92)."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "upstream_code",
+        "ref": "real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_subscriber.py:121-142"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the node is an event-driven geometric estimator with no physics engine or scene; F0 records that level"
+      },
+      "determinism": {
+        "source": "upstream_code",
+        "ref": "real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/pos_estimator.py:21-36"
+      },
+      "timestep_ms": {
+        "source": "operator_required",
+        "reason": "the node creates only subscriptions and no timer (lidar_subscriber.py:80-92); 0 records that it has no simulation step"
+      },
+      "realtime_factor": {
+        "source": "operator_required",
+        "reason": "the node has no simulation clock or realtime factor; 0 records that absence, while the synthetic scan is published at 10 Hz in wall time"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "the node uses the ROS wall clock and publishes no /clock or use_sim_time setting; free_running records that clock"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "the node creates no reset or re-enable endpoint; reset none records that absence"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the node has no snapshot or restore path; false records that absence"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the pinned source: the sim scan and Imu topics (lidar_subscriber.py:66-73,88-92), the 50-scan 0.0 output (pos_estimator.py:65,227-252,289-313), the PyQt plotter (lidar_subscriber.py:10-11,163; pos_estimator.py:70-71), stdin-only scan mode (:144-157,173-176), the scan callback (:121-142), the other publisher (infra_sensor_tg15/lidar_subscriber.py:18), the external Unity/Hakoniwa scene (README.md:75-115,375-388), and the 10 Hz synthetic input cadence"
+      }
+    }
+  }
+}
