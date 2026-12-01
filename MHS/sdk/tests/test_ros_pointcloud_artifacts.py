@@ -321,6 +321,14 @@ class RosPointCloudArtifactTests(unittest.TestCase):
                         client.cancel(early["operation_id"], deadline_ms=50)
                     elif interrupt == "close":
                         close_server(server)
+                    else:
+                        # The call returns when its 100 ms deadline passes, which is also the action's budget
+                        # (measured: 100.0 to 111 ms after the conversion started). The server still has to act on
+                        # the expired deadline then, and a conversion released at that very instant was accepted
+                        # as "completed" in rare runs (twice in CI). Hold the conversion past the deadline, so the
+                        # receipt is decided by the expired deadline and not by which thread ran first.
+                        self.assertEqual(interrupt, "deadline")
+                        self.assertFalse(release.wait(0.3))
                     release.set()
                     self.assertTrue(operation.done.wait(2))
                 if operation.final_receipt is not None:
