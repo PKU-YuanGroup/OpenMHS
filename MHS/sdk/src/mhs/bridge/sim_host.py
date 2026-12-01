@@ -54,6 +54,7 @@ endpoint's exit; a host whose endpoint died stops and closes its environment by 
 from __future__ import annotations
 
 import atexit
+import base64
 import itertools
 import json
 import math
@@ -81,7 +82,15 @@ FDS_ENV = "MHS_SIM_HOST_FDS"
 GUARD_ENV = "MHS_SIM_HOST_GUARD"
 GUARDED_ENV = "MHS_PROCESS_GUARDED"
 CHILD_SCRIPT = Path(__file__).with_name("sim_host_child.py")
-MAX_LINE = 16 * 1024 * 1024
+MAX_REQUEST_LINE = 16 * 1024 * 1024
+# Wire constants shared with the standalone sim_host_child.py.
+MAX_REPLY_LINE = 104 * 1024 * 1024
+MAX_ARRAY_BYTES = 64 * 1024 * 1024
+ARRAY_MARKER = "__mhs_ndarray__"
+ARRAY_DTYPES = frozenset({"|b1", "|i1", "|u1"}) | frozenset(
+    order + kind for order in "<>" for kind in ("i2", "i4", "i8", "u2", "u4", "u8", "f2", "f4", "f8")
+)
+_INVALID_ARRAY_REPLY = "the simulator host sent an invalid array reply"
 #: A request (an action, a reset) that cannot be written within this bound means the child does not read.
 WRITE_BOUND_S = 2.0
 #: After a close bound: SIGTERM, then this long, then SIGKILL of the child's process group, then this long.
@@ -338,8 +347,8 @@ class ProcessProfile:
 
 # -- duck-typed spaces (the bridge dispatches on these class names) --------------------------------------------------
 class Box:
-    def __init__(self, low: list[float], high: list[float], shape: tuple[int, ...], dtype: str, integer: bool):
-        self.low, self.high, self.shape, self.dtype = list(low), list(high), tuple(shape), dtype
+    def __init__(self, low: Any, high: Any, shape: tuple[int, ...], dtype: str, integer: bool):
+        self.low, self.high, self.shape, self.dtype = low, high, shape, dtype
         if integer:
             self.mhs_integer_values = True   # integer items: a non-integral value is refused before the host
 
@@ -384,12 +393,24 @@ def space_from(doc: Any, depth: int = 0) -> Any:
 
     shape = tuple(ints(doc.get("shape", [])))
     if kind == "Box":
-        low, high = doc.get("low"), doc.get("high")
-        if not isinstance(low, list) or not isinstance(high, list) or len(low) != len(high) or any(
-                isinstance(v, bool) or not isinstance(v, (int, float)) for v in low + high):
+        dtype = str(doc.get("dtype") or "")
+        if any(axis < 0 for axis in shape):
             raise ValueError("invalid Box description")
-        return Box([float(v) for v in low], [float(v) for v in high], shape, str(doc.get("dtype") or ""),
-                   doc.get("integer") is True)
+
+        def bound(value: Any) -> tuple[Any, int]:
+            if isinstance(value, list) and all(type(v) in (int, float) for v in value):
+                return [float(v) for v in value], len(value)
+            numpy = sys.modules.get("numpy")
+            if (numpy is not None and type(value) is numpy.ndarray and value.shape == shape
+                    and value.dtype.str in ARRAY_DTYPES and str(value.dtype) == dtype):
+                return value, value.size
+            raise ValueError("invalid Box description")
+
+        low, low_size = bound(doc.get("low"))
+        high, high_size = bound(doc.get("high"))
+        if low_size != high_size:
+            raise ValueError("invalid Box description")
+        return Box(low, high, shape, dtype, doc.get("integer") is True)
     if kind == "Discrete":
         n, start = doc.get("n"), doc.get("start", 0)
         if any(isinstance(v, bool) or not isinstance(v, int) for v in (n, start)) or n < 1:
@@ -414,6 +435,35 @@ def space_from(doc: Any, depth: int = 0) -> Any:
             raise ValueError("invalid Tuple description")
         return Tuple([space_from(sub, depth + 1) for sub in items])
     raise ValueError(f"unsupported space kind {kind!r}")
+
+
+def _decode_arrays(value: Any, remaining: list[int]) -> Any:
+    """Decode array markers in a private reply document before publishing any of it."""
+    if isinstance(value, dict):
+        if ARRAY_MARKER in value:
+            marker = value[ARRAY_MARKER]
+            if len(value) != 1 or not isinstance(marker, dict) or marker.keys() != {"dtype", "shape", "data"}:
+                raise ValueError(_INVALID_ARRAY_REPLY)
+            dtype, shape, data = marker["dtype"], marker["shape"], marker["data"]
+            if (not isinstance(dtype, str) or dtype not in ARRAY_DTYPES or not isinstance(shape, list)
+                    or any(type(axis) is not int or axis < 0 for axis in shape) or not isinstance(data, str)):
+                raise ValueError(_INVALID_ARRAY_REPLY)
+            size = math.prod(shape) * int(dtype[-1])
+            remaining[0] -= size
+            if remaining[0] < 0 or len(data) != 4 * ((size + 2) // 3):
+                raise ValueError(_INVALID_ARRAY_REPLY)
+            raw = base64.b64decode(data, validate=True)
+            if len(raw) != size:
+                raise ValueError(_INVALID_ARRAY_REPLY)
+            import numpy  # optional for hosts that only send JSON values
+
+            return numpy.frombuffer(raw, dtype=dtype).reshape(shape).copy(order="C")
+        for key, item in value.items():
+            value[key] = _decode_arrays(item, remaining)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            value[index] = _decode_arrays(item, remaining)
+    return value
 
 
 # -- the host -------------------------------------------------------------------------------------------------------
@@ -649,6 +699,7 @@ class ProcessHost:
 
     def _read(self, fd: int, proc: subprocess.Popen) -> None:
         buffer = bytearray()
+        searched = 0
         problem = None
         try:
             while problem is None:
@@ -657,13 +708,18 @@ class ProcessHost:
                     break
                 buffer += chunk
                 while problem is None:
-                    index = buffer.find(b"\n")
+                    index = buffer.find(b"\n", searched)
                     if index < 0:
-                        if len(buffer) > MAX_LINE:
+                        searched = len(buffer)
+                        if searched >= MAX_REPLY_LINE:
                             problem = "the simulator host sent an oversized reply"
+                        break
+                    if index >= MAX_REPLY_LINE:
+                        problem = "the simulator host sent an oversized reply"
                         break
                     line = bytes(buffer[:index])
                     del buffer[:index + 1]
+                    searched = 0
                     if line.strip():
                         problem = self._on_line(line)
         except OSError:
@@ -674,17 +730,23 @@ class ProcessHost:
     def _on_line(self, line: bytes) -> str | None:
         try:
             document = json.loads(line.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             return "the simulator host sent a reply that is not JSON"
         if not isinstance(document, dict) or not isinstance(document.get("id"), int) \
                 or isinstance(document.get("id"), bool):
             return "the simulator host sent a reply without a request id"
+        ok = document.get("ok") is True
+        if ok:
+            try:
+                result = _decode_arrays(document.get("result"), [MAX_ARRAY_BYTES])
+            except (ValueError, OverflowError, ImportError, RecursionError):
+                return _INVALID_ARRAY_REPLY
         with self._cond:
             request = self._pending.pop(document["id"], None)
             if request is None:
                 return "the simulator host answered a request it was not sent"
-            if document.get("ok") is True:
-                request.result = document.get("result")
+            if ok:
+                request.result = result
             else:
                 request.error = self._error(document.get("error"))
             request.done = True
@@ -717,10 +779,12 @@ class ProcessHost:
         return failure
 
     def _on_eof(self, proc: subprocess.Popen, problem: str | None) -> None:
-        try:
-            proc.wait(timeout=KILL_GRACE_S)
-        except subprocess.TimeoutExpired:
-            pass
+        # An invalid marker already answers the call. Let it fail before waiting for the child to exit.
+        if problem != _INVALID_ARRAY_REPLY:
+            try:
+                proc.wait(timeout=KILL_GRACE_S)
+            except subprocess.TimeoutExpired:
+                pass
         with self._cond:
             self._exit_code = proc.returncode
             if self._state not in ("closing", "closed", "failed"):
@@ -728,7 +792,10 @@ class ProcessHost:
                 self._reason = problem or (f"the simulator host exited (status {proc.returncode})"
                                            if proc.returncode is not None else "the simulator host closed its pipe")
             for request in self._pending.values():
-                request.error = HostUnavailable(self._reason or "the simulator host ended", sent=True)
+                if problem == _INVALID_ARRAY_REPLY and request.op in ("step", "reset"):
+                    request.error = HostAfterEffect(problem)
+                else:
+                    request.error = HostUnavailable(self._reason or "the simulator host ended", sent=True)
                 request.done = True
             self._pending.clear()
             self._lanes = {"world": None, "control": None}
@@ -742,8 +809,8 @@ class ProcessHost:
     def _write(self, document: Mapping[str, Any], deadline: float) -> None:
         """Write one request line; the caller holds the send lock (the write end is closed only under it)."""
         data = (json.dumps(document, separators=(",", ":")) + "\n").encode("utf-8")
-        if len(data) > MAX_LINE:
-            raise HostUnavailable(f"the request exceeds {MAX_LINE} bytes")
+        if len(data) > MAX_REQUEST_LINE:
+            raise HostUnavailable(f"the request exceeds {MAX_REQUEST_LINE} bytes")
         fd = self._write_fd
         if fd is None:
             raise HostUnavailable("the request pipe of the simulator host is closed")

@@ -50,11 +50,25 @@ options (JSON values), and the result is the environment. An attribute-path prof
 thread (ROS 1 must initialise its node there). A built-in halt profile does it on the world lane, the thread that
 later resets, steps and closes the environment. The host describes its action and
 observation spaces (`Box`, `Discrete`, `MultiDiscrete`, `MultiBinary`, `Dict`, `Tuple`) to the endpoint, which builds
-the contract from them as for any Gymnasium environment; an integer `Box` publishes integer items. Actions go to the
-host as JSON and are converted to the real space's arrays there; observations come back as JSON values. An `info`
-value that is not JSON is sent as a type label, never failing the call; an observation that is not JSON makes the
-call's outcome unknown (it ran). The stop and read-back paths are resolved on `env.unwrapped` when the environment has
-one (a Gymnasium wrapper chain), else on the environment.
+the contract from them as for any Gymnasium environment. An integer `Box` publishes integer items. Actions go to the
+host as JSON and are converted to the real space's arrays there. The stop and read-back paths are resolved on
+`env.unwrapped` when the environment has one (a Gymnasium wrapper chain), else on the environment.
+
+### Array transport
+
+The child embeds a NumPy array of at least 4,096 elements in the JSON reply as
+`{"__mhs_ndarray__": {"dtype": "|u1", "shape": [720, 1280, 3], "data": "..."}}`.
+The fields are NumPy's `dtype.str`, a list of axis lengths, and base64 of the raw C-order bytes.
+`__mhs_ndarray__` is reserved in environment mappings, including `info`. The encoding supports bool, 8-, 16-, 32-
+and 64-bit signed and unsigned integers, and 16-, 32- and 64-bit floats, in either byte order where applicable.
+The endpoint uses NumPy to rebuild writable, C-contiguous arrays. Large NumPy `Box` bounds can use this same encoding
+so the host preserves their exact values and shape.
+
+Smaller arrays, NumPy scalars and other dtypes use the existing JSON conversion. Unsupported leaves in `info`
+become type labels. Each world result field retains its 1,000,000-item JSON budget, and a binary array counts as one
+item. A reply has a combined budget of 64 MiB of raw array data and a 104 MiB line limit including base64 and JSON.
+Requests keep their 16 MiB line limit. If the result of a step or reset cannot be encoded, exceeds a budget, or
+contains a malformed array marker on receipt, the outcome is unknown and the bridge applies no part of that result.
 
 The child's standard input, output and error are `/dev/null`: nothing the environment prints reaches the endpoint's
 streams (a stdio MCP server stays intact) or the protocol, which uses two private pipes. The child imports nothing of
@@ -94,8 +108,9 @@ absolute path) selects it; the default is the endpoint's interpreter.
 name that acknowledges a request (`success`, `status`, `status_message`, `ok`, `result` ...) is refused at
 definition. The profile does not combine with physics timing, JSON checkpoints, the asynchronous profile or the dm_env
 profile on one backend, and a manifest built on one backend is never projected onto another whose profile differs.
-An environment served through this host does not get frame descriptors. Its observations are published as on the
-main branch, and `cap.world.render.v1` is not bound for it.
+The Gymnasium bridge applies its usual frame rules to the reconstructed observation space. It publishes recognised
+uint8 frames as descriptors, keeps float depth arrays as JSON, and binds `cap.world.render.v1` for publishable
+cameras. Render uses the latest observation the bridge holds. A frame reaches the bridge as an array only when it has at least 4,096 elements; with a `frame_min_samples` below that, a smaller hosted frame arrives as JSON and is published as the main branch publishes it, unlike the same frame in process.
 
 ## The built-in halt
 

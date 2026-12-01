@@ -11,11 +11,15 @@ import time
 import unittest
 
 from mhs.adapter import close_server, load, load_driver
+from mhs.artifacts import LocalArtifactStore
+from mhs.client import MHSClient
 from mhs.driver import DriverDefinitionError, GymnasiumDriver, build_manifest
 from mhs.testing import client_for
+from tests.bridges.test_sim_host import NUMPY
 from tests.driver import gate_support as gs
 
 STEP, RESET = "cap.world.step.v1", "cap.world.reset.v1"
+RENDER = "cap.world.render.v1"
 UNREACHED = "MHS.SAFETY.SAFE_STATE_UNREACHED"
 
 UPSTREAM = (
@@ -87,10 +91,10 @@ def driver_source(host=None, extra=""):
             "    safe_state = 'the world is paused, confirmed by its paused read-back'\n" + extra)
 
 
-def package(test, host=None, extra=""):
+def package(test, host=None, extra="", fake=FAKE):
     directory = gs.copy_tutorial(test)
     (directory / "vendor" / "thermo" / "hosted.py").write_text(UPSTREAM, encoding="utf-8")
-    (directory / "fake.py").write_text(FAKE, encoding="utf-8")
+    (directory / "fake.py").write_text(fake, encoding="utf-8")
     (directory / "driver.py").write_text(driver_source(host, extra), encoding="utf-8")
     gs.edit_json(directory, "task.json", family="gymnasium", helper="GymnasiumDriver", decision="family-config",
                  safety={"expected_mode": "simulated", "risk_floor": "R0", "limit_hints": []},
@@ -143,6 +147,44 @@ class HostedGateTests(unittest.TestCase):
 
 
 class HostedServerTests(unittest.TestCase):
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_a_hosted_camera_is_bound_and_renders_through_the_stock_server(self):
+        fake = FAKE + """
+import numpy as np
+
+class CameraWorld(FakeWorld):
+    def __init__(self):
+        super().__init__()
+        shape = (128, 128, 3)
+        self.camera = np.full(shape, 42, dtype=np.uint8)
+        self.observation_space = Box([], [])
+        space = self.observation_space
+        space.low, space.high = np.zeros_like(self.camera), np.full_like(self.camera, 255)
+        space.shape, space.dtype = shape, self.camera.dtype
+
+    def reset(self, seed=None, options=None):
+        return self.camera, {}
+
+    def render(self):
+        raise AssertionError("render must use the held observation")
+
+FakeWorld = CameraWorld
+"""
+        directory = package(self, fake=fake)
+        server = load(directory, backend="fake", artifact_store=LocalArtifactStore())
+        self.addCleanup(close_server, server)
+        client = MHSClient(server)
+        device = client.hello()["devices"][0]["device_id"]
+        session = client.open_session(device_ids=[device])["session_id"]
+        ids = {"device_id": device, "session_id": session}
+        reset = client.invoke(RESET, {}, **ids)
+        self.assertEqual(reset["status"], "completed", reset)
+        self.assertEqual(reset["output"]["observation"]["frame"]["shape"], [128, 128, 3])
+        result = client.invoke(RENDER, {"width": 128, "height": 128}, **ids)
+        self.assertEqual(result["status"], "completed", result)
+        blob = client.read_artifact(result["output"]["image_ref"], session_id=session)["data"]
+        self.assertTrue(blob.startswith(b"\x89PNG\r\n\x1a\n"))
+
     def test_the_stock_server_confirms_the_stop_through_the_host(self):
         client, ids = serve(self, package(self))
         self.assertEqual(client.invoke(STEP, {"ticks": 2, "action": {"values": [0.5, 0.0]}}, **ids)["status"],
@@ -184,6 +226,7 @@ class HostedServerTests(unittest.TestCase):
         driver = load_driver(directory, backend="fake")
         self.addCleanup(driver.close)
         manifest = build_manifest(driver)
+        self.assertNotIn(RENDER, [item["capability_id"] for item in manifest["capabilities"]])
         self.assertEqual(manifest["safety"]["estop"]["native"], "link.pause")
         self.assertIn("isolated_process_v1", " ".join(manifest["profile"]["operating_notes"]))
         step = next(item for item in manifest["capabilities"] if item["capability_id"] == STEP)
