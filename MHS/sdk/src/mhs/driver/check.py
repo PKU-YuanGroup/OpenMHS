@@ -2700,7 +2700,7 @@ def _g6(ctx: _Context, gate: Gate) -> None:
                        recorded=ctx.records_native, has_prerequisites=ctx.prerequisites is not None,
                        sensed=_sensed_sources(ctx), stall=_stall_source(ctx), fresh=_fresh_source(ctx),
                        hosted=bool(_hosted_api(ctx)),
-                       prepare_frame_render=ctx.backend == "sim",
+                       prepare_frame_render=getattr(ctx, "backend", None) == "sim",
                        live=getattr(ctx, "simulation_deployment", None) is not None)
     try:
         findings = run.run()
