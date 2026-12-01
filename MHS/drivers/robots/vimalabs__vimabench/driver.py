@@ -1,283 +1,336 @@
 """OpenMHS driver for gh.vimalabs/vimabench: VIMA-Bench, a PyBullet tabletop manipulation simulator.
 
+Line numbers under `MHS/` refer to OpenMHS main at `9de2ec9e`.
+
 VIMA-Bench is a legacy ``gym.Env`` (``vima_bench/env/base.py:25``) built by its own factory ``vima_bench.make``
-(``vima_bench/__init__.py:14``), not by a registered Gymnasium id.  A ``GymnasiumDriver`` derives its whole contract
-from ``gymnasium.make(env_id)`` and its spaces; it cannot call ``vima_bench.make(task_name=...)``, and the clone
-registers no Gymnasium id (no ``gym.register`` call exists in it).  This package is therefore a direct ``Driver`` over
-the clone's entry class ``vima_bench.env.base:VIMAEnvBase`` (see RESULT.json, "DEVIATION FROM THE CARD"), with the
-``sim`` backend naming the clone's own factory and a package fake for the gate.
+(``vima_bench/__init__.py:14-53``); the clone registers no Gymnasium id.  This package serves it through the
+Gymnasium family, whose ``cap.world.*`` bindings are derived from the environment's Dict observation and action
+spaces.  The served task is the README's ``visual_manipulation`` (``README.md:33-37``,
+``vima_bench/tasks/task_suite/instruction_following/simple_manipulation.py:27``), built with the task's configurable
+``name`` prompt expressions (``simple_manipulation.py:35-36,66-76``) instead of the default ``image`` expressions.
+That declared text-prompt configuration leaves the scene, objects, observations, action space, reward and
+success/failure logic unchanged; it only changes how the prompt names the two placeholder objects.  The image branch
+opens a temporary ``DIRECT`` client and requests ``ER_BULLET_HARDWARE_OPENGL``.  The name branch formats the object
+name and adds its color when configured
+(``vima_bench/tasks/components/placeholders/placeholder_obj.py:115-124,148-193``).
 
-The bound capabilities are ``cap.world.step.v1``, ``cap.world.reset.v1`` and ``cap.world.seed.v1``.  A step applies
-the pick-and-place action object (the four Box fields of ``VIMAEnvBase.action_space``, ``base.py:181-196`` and
-``:402-408``) once per tick and returns the four-tuple ``(obs, reward, done, info)`` (``base.py:455``); a reset seeds
-the environment through ``VIMAEnvBase.seed`` (``base.py:224-229``) and reloads the scene (``base.py:248-389``); the
-seed capability sets the same seed without resetting.  ``VIMAEnvBase.seed`` seeds numpy's generator and the task
-generator (``base.py:224-229``, ``tasks/task_suite/base.py:141-143``).
+The real environment is built in the SDK's isolated simulator host (``isolated_process_v1``):
+``backends["sim"]`` is ``.host:make_env``, which imports ``vima_bench`` and returns ``vima_bench.make(...)`` in the
+child.  The host is required because several step-path PyBullet calls name no ``physicsClientId``, so they use the
+process's default client: the suction constraint in ``Suction.__init__``
+(``vima_bench/tasks/components/end_effectors.py:193-203``), ``Suction.detect_contact``
+(``:325-347``) and ``activate`` (``:257-288``).  One environment per process is the construction the upstream
+assumes.  The host's stop is its built-in halt: the host refuses to advance the simulation.  The SDK host supplies
+the halt; that refusal is not an upstream function.  The native ``close()`` disconnects the PyBullet client
+(``MHS/sdk/docs/sim-host.md:124-131``; ``vima_bench/env/base.py:221-222``).  The fake backend stays in the endpoint
+process and keeps its software latch.
 
-The device is simulated (R0): there is no hardware backend, no e-stop path to a machine and no operator-required
-limit.  The gate runs the package fake only; the ``sim`` backend (``vima_bench:make``) needs
-pybullet, gym==0.21.0 and the clone's assets (``requirements.txt:1-2``) and was not run here.  This package is
-model-authored and unreviewed.
+The upstream ``reset`` takes only ``workspace_only`` (``vima_bench/env/base.py:248``), so the hosted profile declares
+``reset_kwargs`` empty: the bridge resets with no arguments and serves no ``cap.world.seed.v1`` binding, and the
+fidelity contract makes no seed claim.  ``VIMAEnvBase.__init__`` seeds itself from the ``seed`` argument
+(``base.py:147``) and ``make`` passes none (``vima_bench/__init__.py:42-49``).  The README reset is an explicit call
+(``README.md:37``); when no reset was requested, the bridge performs its own reset before the first step.
+
+``VIMAEnvBase.step`` ends the episode (its ``done`` value is true) when the pick-and-place primitive times out
+(``base.py:420-424``) or the task reports success or failure (``base.py:452-455``), and the upstream leaves the next
+reset to the caller.  With ``autoreset = True``, the bridge resets before the next native step after termination or
+truncation, including between ticks of one command (``MHS/sdk/src/mhs/bridge/gymnasium.py:3425-3452``); that is the
+bridge's documented step configuration (``MHS/sdk/docs/bridges.md`` "Gymnasium and MuJoCo"), the environment itself
+still ends the episode, and its ``done`` value, physics, observations, reward and action are unchanged.
+
+``cap.world.step.v1`` declares ``STEP_MAX_DURATION_MS``, an execution budget of 105,590 ms: ten times the longest world
+step, 10,559 ms, that the end-to-end check of 2026-12-01 measured through the public launcher (the baseline
+one-tick command had exceeded the former 5,000 ms bound).  One control tick runs one pick-and-place primitive whose ``movej`` calls
+each have a 5 s wall-clock timeout (``vima_bench/env/base.py:391-435,692-727``) and then renders the camera
+observations (``base.py:660-673``).  The budget is the binding's execution budget, not a duration the upstream states
+and not a safety limit; it changes no physics, observation, reward or action.  The binding stays non-cancellable
+because the class constraint is non-cancellable.
+
+The class-level ``fidelity`` describes the package fake: ``fake.py`` is a pure Python kinematic stand-in, so it is
+F0.  ``fidelity_by_backend["sim"]`` describes the real PyBullet environment (F1).  This package is model-authored
+and unreviewed; the fake backend is checked in this workspace and the sim backend is the orchestrator's execution.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
-
-from mhs import canonical
-from mhs.bridge.base import MappingError, jsonable
-from mhs.driver import Driver, Fact, Field, Limit, action, read
+from mhs.driver import Action, Fact, GymnasiumDriver
 
 BASE = "vima_bench/env/base.py"
 TASK = "vima_bench/tasks/task_suite/base.py"
 INIT = "vima_bench/__init__.py"
+SIMPLE = "vima_bench/tasks/task_suite/instruction_following/simple_manipulation.py"
+PLACEHOLDER = "vima_bench/tasks/components/placeholders/placeholder_obj.py"
+EFFECTOR = "vima_bench/tasks/components/end_effectors.py"
+PRIMITIVES = "vima_bench/tasks/components/action_primitives.py"
+PYBULLET_UTILS = "vima_bench/tasks/utils/pybullet_utils.py"
+MISC = "vima_bench/tasks/utils/misc_utils.py"
+PROMPT_RENDERER = "vima_bench/env/wrappers/prompt_renderer.py"
+TASKS_INIT = "vima_bench/tasks/__init__.py"
+TEXTURES = "vima_bench/tasks/components/encyclopedia/textures.py"
 README = "README.md"
+SETUP = "setup.py"
 
-#: The four action-space members, in the order ``VIMAEnvBase.step`` reads them (base.py:402-408).
-POSE_FIELDS = ("pose0_position", "pose0_rotation", "pose1_position", "pose1_rotation")
+#: ``cap.world.step.v1`` execution budget (CORE-100): ten times the 10,559 ms longest world step of the end-to-end
+#: check of 2026-12-01; the baseline one-tick command had exceeded the former 5,000 ms bound
+#: (``MHS/spec/capabilities.json:421-423``).  It is not a duration the upstream
+#: states and not a safety limit; it changes no physics, observation, reward or action.  One tick executes one
+#: pick-and-place primitive whose ``movej`` calls each have a 5 s wall-clock timeout
+#: (``vima_bench/env/base.py:391-435,692-727``) and then renders (``:660-673``).
+STEP_MAX_DURATION_MS = 105_590
+
+#: Sim-host bounds are package choices, not upstream numbers.  ``reset(workspace_only=False)`` is the native
+#: signature (``vima_bench/env/base.py:248``), so ``reset_kwargs`` is empty.  The stop is the SDK host's built-in
+#: halt, not an attribute of the environment: ``VIMAEnvBase`` publishes no pause and ``close`` only disconnects its
+#: PyBullet client (``vima_bench/env/base.py:221-222``).  The bounds leave room for the import of torch and the
+#: other module-scope libraries, a PyBullet DIRECT connection and the first scene load; they are not measurements.
+#: ``step_timeout_s`` is above ``STEP_MAX_DURATION_MS`` so the host does not abandon a step the endpoint still owns.
+_HOST = {
+    "mode": "isolated_process_v1",
+    "reset_kwargs": [],
+    "stop": {"builtin": "halt"},
+    "readback": {"builtin": "halt"},
+    "source_refs": [],
+}
 
 
-def _json(value: Any) -> Any:
-    """JSON data from a native observation/info value (numpy arrays become lists)."""
-    try:
-        return jsonable(value)
-    except MappingError as exc:
-        raise ValueError(f"VIMA-Bench returned a value that is not JSON data: {exc}") from exc
-
-
-class VIMAEnv(Driver):
+class VIMAEnv(GymnasiumDriver):
     device_id = "vima-bench"
-    device_kind = "world.sim"
-    resource_id = "world"
-    mode = "simulated"
-    risk = "R0"
     native = "vima_bench.env.base:VIMAEnvBase"
-    backends = {"fake": ".fake:FakeVIMAEnv", "sim": "vima_bench:make"}
-    display_name = "VIMA-Bench multimodal robot manipulation benchmark (PyBullet)"
+    backends = {"fake": ".fake:FakeVIMAEnv", "sim": ".host:make_env"}
+    #: The action space is a Dict of four Boxes defined at ``vima_bench/env/base.py:180-196``; the bridge derives the
+    #: step limits from it and records this source for them.
+    action_space_ref = f"{BASE}:180-196"
+    #: ``VIMAEnvBase.step`` ends the episode on a primitive timeout (``vima_bench/env/base.py:420-424``) or on the
+    #: task's success/failure (``base.py:452-455``) and leaves the reset to the caller.  With ``autoreset = True``,
+    #: the bridge resets before the next native step after termination or truncation, including between ticks of one
+    #: command (``MHS/sdk/src/mhs/bridge/gymnasium.py:3425-3452``); the native ``done`` value, physics, observation,
+    #: reward and action are unchanged.  The class-level declaration applies to both backends; on the fake it only
+    #: adds that reset between episodes.
+    autoreset = True
+    #: Declaring the step action publishes ``long_running`` and ``max_duration_ms`` while the simulator family keeps
+    #: the bridge-derived step input, including its required ``action``.  The action stays non-cancellable because the
+    #: class constraint is non-cancellable and the synchronous bridge cannot interrupt a native step.
+    actions = {
+        "cap.world.step.v1": Action(name="step", long_running=True, cancellable=False,
+                                    max_duration_ms=STEP_MAX_DURATION_MS),
+    }
+    #: The sim profile uses the SDK's built-in halt.  The fake backend stays in the endpoint process and keeps its
+    #: software latch.  The per-call bounds are this package's choices; ``step_timeout_s`` covers the declared step
+    #: budget and ``reset_timeout_s`` the native reset that loads and renders the scene.
+    process_by_backend = {
+        "sim": {**_HOST, "start_timeout_s": 600.0, "step_timeout_s": 120.0, "reset_timeout_s": 120.0,
+                "close_timeout_s": 60.0, "stop_timeout_s": 5.0, "settle_timeout_s": 120.0},
+    }
+    display_name = "VIMA-Bench visual_manipulation, text-prompt variant (PyBullet)"
     vendor, model = "vimalabs", "VIMA-Bench"
     tags = ["vima", "robot-manipulation", "pybullet", "tabletop", "multimodal-prompt", "reinforcement-learning",
             "simulation", "gym"]
     facts = [
-        Fact("The public factory is vima_bench.make, which returns a VIMAEnvBase", source="upstream_code",
-             ref=f"{INIT}:14-42"),
+        Fact("With record_gui=False and render_prompt=False, vima_bench.make returns VIMAEnvBase directly",
+             source="upstream_code", ref=f"{INIT}:23-53"),
+        Fact("vima_bench.make requires a task_name and forwards task_name and task_kwargs to VIMAEnvBase",
+             source="upstream_code", ref=f"{INIT}:14-50"),
         Fact("VIMAEnvBase is a gym.Env subclass", source="upstream_code", ref=f"{BASE}:25"),
         Fact("The README calls the interface Gym-style and shows make(task_name=...), env.reset()",
              source="vendor_doc", ref=f"{README}:30-40"),
+        Fact("The README installs the checkout with pip install -e .", source="vendor_doc", ref=f"{README}:24-27"),
+        Fact("The README builds make(task_name=\"visual_manipulation\") and then calls env.reset()",
+             source="vendor_doc", ref=f"{README}:33-37"),
+        Fact("SimpleManipulation.task_name is visual_manipulation", source="upstream_code", ref=f"{SIMPLE}:27"),
+        Fact("SimpleManipulation accepts dragged_obj_express_types and base_obj_express_types of image or name and "
+             "passes them into each placeholder expression", source="upstream_code", ref=f"{SIMPLE}:35-76"),
+        Fact("PlaceholderObj.get_expression for the image expression opens a temporary DIRECT client and requests "
+             "ER_BULLET_HARDWARE_OPENGL; the name branch formats the object name and adds its color when configured",
+             source="upstream_code", ref=f"{PLACEHOLDER}:115-193"),
+        Fact("VIMAEnvBase computes assets_root from its own package directory and asserts that it exists",
+             source="upstream_code", ref=f"{BASE}:42-45"),
+        Fact("connect_pybullet_hook uses p.DIRECT unless display_debug_window is true", source="upstream_code",
+             ref=f"{BASE}:156-157"),
+        Fact("VIMAEnvBase loads the fileIOPlugin from the PyBullet client it opened", source="upstream_code",
+             ref=f"{BASE}:116-125"),
+        Fact("VIMAEnvBase seeds itself with np.random.default_rng(seed) from its constructor argument",
+             source="upstream_code", ref=f"{BASE}:147"),
+        Fact("vima_bench.make passes seed=None to VIMAEnvBase by default", source="upstream_code",
+             ref=f"{INIT}:42-49"),
         Fact("VIMA-Bench is a PyBullet simulation of a UR5 workspace: reset loads the plane, workspace and UR5 URDFs "
              "and sets gravity to -9.8 m/s^2", source="upstream_code", ref=f"{BASE}:248-287"),
         Fact("The constructor defaults are hz=240 and max_sim_steps_to_static=1000", source="upstream_code",
              ref=f"{BASE}:36-37"),
         Fact("VIMAEnvBase sets p.setTimeStep(1.0 / hz), the physics integration step", source="upstream_code",
              ref=f"{BASE}:131"),
-        Fact("One VIMAEnvBase.step with an action executes one pick-and-place primitive and then steps the "
-             "simulation until the rigid bodies are static, for at most max_sim_steps_to_static steps",
-             source="upstream_code", ref=f"{BASE}:391-433"),
+        Fact("reset(workspace_only=False) takes only the workspace_only keyword", source="upstream_code",
+             ref=f"{BASE}:248"),
+        Fact("A tick requests one pick-and-place primitive. On a non-timeout return, the settle loop makes zero to "
+             "1,002 additional physics calls at the default threshold of 1,000. The control period varies. The "
+             "physics step is 1/240 s, about 4.167 ms", source="upstream_code",
+             ref=f"{BASE}:36-727"),
         Fact("The action space is a Dict of four Boxes: pose0_position and pose1_position are [0.25, -0.5] to "
              "[0.75, 0.50], and pose0_rotation and pose1_rotation are -1.0 to 1.0 with four elements",
-             source="upstream_code", ref=f"{BASE}:181-196"),
+             source="upstream_code", ref=f"{BASE}:180-196"),
         Fact("step reads the four action keys pose0_position, pose0_rotation, pose1_position and pose1_rotation",
              source="upstream_code", ref=f"{BASE}:402-408"),
         Fact("step returns the legacy four-tuple (obs, reward, done, info)", source="upstream_code",
              ref=f"{BASE}:455"),
         Fact("The reward is always 0 in VIMA-Bench", source="upstream_code", ref=f"{BASE}:437-438"),
         Fact("done is the task's success or failure flag", source="upstream_code", ref=f"{BASE}:452-455"),
+        Fact("A primitive timeout returns done=True before the settle loop and normal goal-update path. The returned "
+             "info still checks task success", source="upstream_code", ref=f"{BASE}:420-682"),
         Fact("The info dict carries the prompt, success and failure", source="upstream_code",
              ref=f"{BASE}:675-682"),
         Fact("The default observation modalities are rgb and segm, each a Dict over the camera views, plus an "
-             "ee Discrete(2) indicator", source="upstream_code", ref=f"{BASE}:69-106"),
+             "ee Discrete(2) indicator", source="upstream_code", ref=f"{BASE}:60-111"),
         Fact("A task's default observation image size is (128, 256) and its default views are front and top",
-             source="upstream_code", ref=f"{TASK}:67-114"),
+             source="upstream_code", ref=f"{TASK}:56-114"),
         Fact("The observations are rendered per view; ee is 0 for the Suction end effector and 1 for Spatula",
-             source="upstream_code", ref=f"{BASE}:663-671"),
+             source="upstream_code", ref=f"{BASE}:660-673"),
+        Fact("render_camera calls p.getCameraImage with renderer p.ER_BULLET_HARDWARE_OPENGL",
+             source="upstream_code", ref=f"{BASE}:622-630"),
         Fact("reset reloads the scene, resets the task, generates the prompt and returns the first observation",
              source="upstream_code", ref=f"{BASE}:248-389"),
+        Fact("reset ends by calling step() with no action and returns its observation", source="upstream_code",
+             ref=f"{BASE}:387-389"),
         Fact("reset generates the prompt with Task.generate_prompt, which returns the prompt string and an assets "
              "dict", source="upstream_code", ref=f"{BASE}:330"),
+        Fact("The text expressions fill the prompt but leave the prompt-assets map empty", source="upstream_code",
+             ref=f"{TASK}:454-474"),
         Fact("seed creates a numpy default_rng, stores the seed and seeds the task generator", source="upstream_code",
              ref=f"{BASE}:224-229"),
         Fact("Task.set_seed creates the task's numpy default_rng and stores the seed", source="upstream_code",
              ref=f"{TASK}:141-143"),
-        Fact("Some task code draws from Python's global random and numpy's global generator, which "
-             "VIMAEnvBase.seed does not set", source="upstream_code", ref=f"{TASK}:560-599"),
+        Fact("reset can draw temporary URDF file names for templated URDFs from Python's global random through "
+             "fill_template, which VIMAEnvBase.seed does not set", source="upstream_code",
+             ref=f"{PYBULLET_UTILS}:27-132"),
+        Fact("The Suction constructor creates a fixed constraint and then changes it without a physicsClientId, so "
+             "those calls use the process's default PyBullet client", source="upstream_code",
+             ref=f"{EFFECTOR}:193-203"),
+        Fact("Suction.activate reads contacts and creates the object constraint without a physicsClientId",
+             source="upstream_code", ref=f"{EFFECTOR}:257-288"),
+        Fact("movej stops after a 5 second wall-clock timeout, and movep calls it after solving IK",
+             source="upstream_code", ref=f"{BASE}:692-727"),
+        Fact("The pick-and-place primitive calls movep several times: a pre-pick move, a descent loop until "
+             "contact, a post-pick move, a place descent loop and a post-place move",
+             source="upstream_code", ref=f"{PRIMITIVES}:183-241"),
         Fact("close disconnects the PyBullet client", source="upstream_code", ref=f"{BASE}:221-222"),
+        Fact("The package imports cv2, kornia, matplotlib.pyplot, torch and transforms3d at module scope",
+             source="upstream_code", ref=f"{MISC}:2-9"),
+        Fact("PromptRenderer imports einops.rearrange at module scope", source="upstream_code",
+             ref=f"{PROMPT_RENDERER}:8"),
+        Fact("The package imports PromptRenderer at package import", source="upstream_code", ref=f"{INIT}:6"),
+        Fact("tasks/__init__.py imports importlib_resources and OmegaConf and loads the partition yaml through "
+             "importlib_resources.files used as a context manager", source="upstream_code",
+             ref=f"{TASKS_INIT}:3-75"),
+        Fact("_texture_fpath uses importlib_resources.files as a context manager", source="upstream_code",
+             ref=f"{TEXTURES}:15"),
+        Fact("setup.py imports pkg_resources and parses requirements.txt", source="upstream_code",
+             ref=f"{SETUP}:3-22"),
+        Fact("find_packages is called with the include strings vima_bench.* and vimasim.*, and include_package_data "
+             "is set with no package_data map", source="upstream_code", ref=f"{SETUP}:41-45"),
         Fact("The install requirements are pybullet and gym==0.21.0", source="vendor_doc",
              ref="requirements.txt:1-2"),
     ]
-    safe_state = ("the simulation stops advancing: no step, reset or seed is accepted after an e-stop until "
-                  "mhs.safety.reset clears the latch; the stored observation, tick and prompt stay readable")
-    #: The fidelity contract of the model as deployed (spec 05-fidelity FID-002).  ``timestep_ms`` names the
-    #: PyBullet physics step; one cap.world.step tick is one env.step primitive, which runs a variable number of
-    #: those steps until the objects settle (base.py:391-433), so the control period is not fixed (a gap below).
+    safe_state = ("On the sim backend the SDK simulation host refuses to advance the simulation; that refusal is "
+                  "not an upstream function. No step or reset reaches the environment until mhs.safety.reset, and "
+                  "the simulated state stays readable. The fake backend is not hosted, so its e-stop is the runtime "
+                  "software latch.")
+    #: The fidelity contract of the default (fake) backend.  ``fake.py`` is a pure Python kinematic stand-in for the
+    #: environment interface; it integrates no PyBullet dynamics, so it is F0.  The real simulator's contract is
+    #: ``fidelity_by_backend["sim"]`` below.
     fidelity = {
-        "engine": "pybullet:vima_bench/VIMAEnvBase",
-        "fidelity_level": "F1",
+        "engine": "analytic:vima_bench/fake.py:FakeVIMAEnv",
+        "fidelity_level": "F0",
         "determinism": {
             "kind": "seeded",
             "seed_control": "parameter",
-            "notes": "reset(seed) and cap.world.seed.v1 call VIMAEnvBase.seed, which makes a numpy default_rng and "
-                     "seeds the task generator (base.py:224-229, task_suite/base.py:141-143); not every upstream "
-                     "draw is controlled by that seed (a gap below). The package fake uses Python's random.Random "
-                     "instead, so one seed does not give the same trajectory on the fake and upstream",
+            "notes": "the fake reseeds a Python random.Random in seed(seed) and repeats its placeholder trajectory; "
+                     "it is not the upstream PyBullet model",
         },
-        "timestep_ms": 4.166666666666667,
+        "timestep_ms": 1000.0 / 240.0,
         "realtime_factor": 0,
         "clock": "lockstep",
         "reset": "full",
         "snapshot_restore": False,
         "gaps": [
-            "one cap.world.step.v1 tick is one VIMAEnvBase.step primitive, not one physics step: the primitive "
-            "moves the arm and then integrates until the rigid bodies are static (at most max_sim_steps_to_static "
-            "= 1000 steps, base.py:36-37 and :425-433), so the simulated duration of one tick is not fixed; "
-            "timestep_ms names the PyBullet physics step (1/hz, hz default 240)",
-            "the package fake is a pure Python kinematic stand-in: it moves one placeholder object to the place "
-            "position and never uses PyBullet, contact dynamics, the UR5, the assets or the task success/failure "
-            "logic; its object, target and prompt are placeholders",
+            "F0: the fake is a pure Python kinematic stand-in; it models no rigid-body dynamics, contacts, UR5 "
+            "joints, suction, task success/failure or PyBullet physics",
             "the fake observation arrays are 3 x 2 x 2 rgb and 2 x 2 segm placeholders for the front and top views; "
-            "the real arrays are 3 x 128 x 256 and 128 x 256 by the task defaults (task_suite/base.py:67), so the "
-            "fake returns much smaller arrays than the device",
-            "the fake draws with Python's random.Random, upstream with numpy's default_rng; the fake was never "
-            "compared with the upstream PyBullet environment (pybullet and gym are not installed where the gate "
-            "runs) and the model was never validated against a physical robot",
-            "the upstream path is not fully reproducible from the seed alone: some task code also draws from "
-            "Python's global random (tasks/task_suite/base.py:560) and numpy's global generator "
-            "(tasks/task_suite/base.py:599), which VIMAEnvBase.seed does not set; the fake is reproducible from "
-            "its own seed but does not model those draws",
-            "no wall-clock pacing (realtime_factor 0); the fake does not model the physics step or the settle loop",
-            "rendering is not served: the clone renders rgb/segm/depth through render_camera and cap.world.render.v1 "
-            "needs an artifact store; depth is also rejected by the clone's modality assertion (base.py:67)",
-            "snapshot and restore are not offered: VIMAEnvBase exposes no get_state/set_state",
+            "the real arrays are 3 x 128 x 256 and 128 x 256 by the task defaults "
+            "(vima_bench/tasks/task_suite/base.py:56-57,67)",
+            "timestep_ms is the upstream PyBullet physics step 1/hz with the hz=240 default "
+            "(vima_bench/env/base.py:36,131); the fake does not integrate a physics timestep, so one fake tick "
+            "updates placeholder state and observations without integrating physics",
+            "the fake draws with Python's random.Random while the upstream reset and task code also use numpy "
+            "generators (vima_bench/env/base.py:224-229, vima_bench/tasks/task_suite/base.py:141-143,560-599); the "
+            "fake was never compared with the upstream PyBullet environment",
+            "no wall-clock pacing (realtime_factor 0); the fake does not model the physics settle loop",
+            "the fake offers no MHS checkpoint or restore and no separate render capability",
+            "autoreset is enabled as a bridge configuration: after terminated or truncated the next step calls the "
+            "fake's reset() and starts a new episode; the fake's own done value and rule are unchanged, and this "
+            "does not change its physics, observation, reward or action",
             "prompt_assets (the images the prompt refers to) is not exposed; the prompt string is readable through "
-            "the info read after a reset or a step",
+            "the world state after a step",
         ],
     }
-
-    # ------------------------------------------------------------------ state
-    def _tick_value(self) -> int:
-        return int(getattr(self, "_tick", 0))
-
-    def _episode_value(self) -> int:
-        return int(getattr(self, "_episode", 0))
-
-    def _observation_json(self) -> dict[str, Any]:
-        return _json(getattr(self, "_observation", {})) or {}
-
-    @read("observation", type="object",
-          description="Current observation dict from VIMAEnvBase: rgb and segm per view plus the ee indicator")
-    def observation(self) -> dict[str, Any]:
-        return self._observation_json()
-
-    @read("reward", type="number", unit="1", description="Reward of the last step; VIMA-Bench always returns 0")
-    def reward(self) -> float:
-        return float(getattr(self, "_reward", 0.0))
-
-    @read("terminated", type="boolean", description="True when the task reported success or failure")
-    def terminated(self) -> bool:
-        return bool(getattr(self, "_terminated", False))
-
-    @read("truncated", type="boolean", description="True when a time limit ended the episode; VIMA-Bench has none")
-    def truncated(self) -> bool:
-        return bool(getattr(self, "_truncated", False))
-
-    @read("tick", type="integer", unit="1", description="Primitives applied since the last reset")
-    def tick(self) -> int:
-        return self._tick_value()
-
-    @read("episode", type="integer", unit="1", description="Resets performed since the backend opened")
-    def episode(self) -> int:
-        return self._episode_value()
-
-    @read("info", type="object",
-          description="Info dict of the last step: prompt, success and failure, as VIMAEnvBase._get_info builds it")
-    def info(self) -> dict[str, Any]:
-        return _json(getattr(self, "_info", {})) or {}
-
-    # ---------------------------------------------------------------- actions
-    @action(cap="cap.world.step.v1",
-            description="Apply one VIMA-Bench pick-and-place action per tick and return the environment step result",
-            input={
-                "ticks": Field("integer", unit="1",
-                               description="Primitives to apply; the action is used at every tick"),
-                "action": Field("object", description="Pick-and-place action (the four Box fields)",
-                                properties={
-                                    "pose0_position": Field(
-                                        "array", items="number", unit="m", length=2,
-                                        description="Pick xy in metres",
-                                        limit=Limit(min=[0.25, -0.5], max=[0.75, 0.50], names=["x", "y"],
-                                                    source="upstream_code", ref=f"{BASE}:181-196")),
-                                    "pose0_rotation": Field(
-                                        "array", items="number", unit="1", length=4,
-                                        description="Pick quaternion (x, y, z, w)",
-                                        limit=Limit(min=-1.0, max=1.0, source="upstream_code",
-                                                    ref=f"{BASE}:190-196")),
-                                    "pose1_position": Field(
-                                        "array", items="number", unit="m", length=2,
-                                        description="Place xy in metres",
-                                        limit=Limit(min=[0.25, -0.5], max=[0.75, 0.50], names=["x", "y"],
-                                                    source="upstream_code", ref=f"{BASE}:181-196")),
-                                    "pose1_rotation": Field(
-                                        "array", items="number", unit="1", length=4,
-                                        description="Place quaternion (x, y, z, w)",
-                                        limit=Limit(min=-1.0, max=1.0, source="upstream_code",
-                                                    ref=f"{BASE}:193-196")),
-                                }),
-            })
-    def step(self, ticks: int, action: dict[str, Any]) -> dict[str, Any]:
-        native_action = {name: list(action[name]) for name in POSE_FIELDS}
-        for _ in range(int(ticks)):
-            try:
-                observation, reward, done, info = self.native.step(native_action)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"VIMAEnvBase.step did not return (obs, reward, done, info): {exc}") from exc
-            self._observation = observation
-            self._reward = float(reward)
-            self._terminated = bool(done)
-            self._truncated = False
-            self._info = dict(info or {}) if isinstance(info, Mapping) else {"info": info}
-            self._tick = self._tick_value() + 1
-            if self._terminated:
-                break
-        observation_json = self._observation_json()
-        return {
-            "observation": observation_json,
-            "reward": float(getattr(self, "_reward", 0.0)),
-            "terminated": bool(getattr(self, "_terminated", False)),
-            "truncated": bool(getattr(self, "_truncated", False)),
-            "tick": self._tick_value(),
-            "state_hash": canonical.digest({
-                "observation": observation_json,
-                "tick": self._tick_value(),
-                "episode": self._episode_value(),
-                "terminated": bool(getattr(self, "_terminated", False)),
-                "truncated": bool(getattr(self, "_truncated", False)),
-            }),
-        }
-
-    @action(cap="cap.world.reset.v1",
-            description="Seed VIMAEnvBase, reload its scene and task, and return the first observation",
-            input={"seed": Field("integer", unit="1",
-                                 description="Seed for VIMAEnvBase.seed and the task generator (non-negative)")})
-    def reset_world(self, seed: int) -> dict[str, Any]:
-        self.native.seed(int(seed))
-        observation = self.native.reset()
-        self._observation = observation
-        self._reward = 0.0
-        self._terminated = False
-        self._truncated = False
-        self._tick = 0
-        self._episode = self._episode_value() + 1
-        self._seed = int(seed)
-        self._info = self.native._get_info()
-        return {"observation": self._observation_json(), "seed": int(seed)}
-
-    @action(cap="cap.world.seed.v1",
-            description="Seed VIMAEnvBase's random generators for the subsequent reset and steps, without resetting",
-            input={"seed": Field("integer", unit="1",
-                                 description="Seed passed to VIMAEnvBase.seed (non-negative)")})
-    def seed_world(self, seed: int) -> dict[str, Any]:
-        self.native.seed(int(seed))
-        self._seed = int(seed)
-        return {"seed": int(seed), "accepted": True}
-
-    def teardown(self) -> None:
-        self.native.close()
+    #: The sim backend serves the real PyBullet environment through ``.host:make_env``; its contract is selected by
+    #: ``fidelity_by_backend``.  The class-level contract above stays the default fake's.  The deployed engine is
+    #: PyBullet 3.2.5 (``sim.lock.json:70``).
+    fidelity_by_backend = {
+        "sim": {
+            "engine": "pybullet 3.2.5:vima_bench/VIMAEnvBase",
+            "fidelity_level": "F1",
+            "determinism": {
+                "kind": "none",
+                "seed_control": "none",
+                "notes": "The hosted reset has no seed parameter. The factory uses seed=None, and this binding makes "
+                         "no replay-equality claim (vima_bench/__init__.py:14-23,42-49; "
+                         "vima_bench/env/base.py:224-229,248).",
+            },
+            "timestep_ms": 1000.0 / 240.0,
+            "realtime_factor": 0,
+            "clock": "lockstep",
+            "reset": "full",
+            "snapshot_restore": False,
+            "gaps": [
+                "The deployed model uses joint position targets and fixed-constraint suction "
+                "(vima_bench/tasks/components/end_effectors.py:257-288). The front and top "
+                "cameras publish rendered RGB and segmentation, with camera noise disabled "
+                "(vima_bench/env/base.py:61-67,632-673,710-717; "
+                "vima_bench/tasks/components/cameras.py:33-35,56-74)",
+                "A tick requests one pick-and-place primitive. On a non-timeout return, the settle loop makes zero "
+                "to 1,002 additional physics calls at the default threshold of 1,000. The control period varies. "
+                "The physics step is 1/240 s, about 4.167 ms "
+                "(vima_bench/env/base.py:36-37,131,401-435,581-583,692-727)",
+                "the binding's execution budget is 105,590 ms (STEP_MAX_DURATION_MS in this driver), ten times the "
+                "10,559 ms longest world step of the end-to-end check of 2026-12-01; the baseline one-tick command "
+                "had exceeded the former 5,000 ms bound. It is the binding's execution budget, not a duration "
+                "the upstream states and not a safety limit, and it changes no physics, observation, reward or "
+                "action",
+                "With autoreset=True, the bridge resets before the next native step after termination or "
+                "truncation, including between ticks of one command "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3425-3452); VIMAEnvBase sets done on a primitive timeout or "
+                "on task success/failure and leaves the reset to the caller "
+                "(vima_bench/env/base.py:248-389,420-424,452-455); the native done value, physics, observation, "
+                "reward and action are unchanged",
+                "no seed control: the hosted reset takes no seed (vima_bench/env/base.py:248) and the factory "
+                "constructs the environment with its default seed None (vima_bench/__init__.py:21,42-49); reset can draw temporary URDF file names for templated URDFs "
+                "from Python's global random (vima_bench/tasks/task_suite/base.py:162-190; "
+                "vima_bench/tasks/utils/pybullet_utils.py:27-37,117-132), so replay equality is not claimed",
+                "the served task uses the declared text-prompt variant: the name expressions replace the image "
+                "placeholders and leave prompt_assets empty "
+                "(vima_bench/tasks/task_suite/instruction_following/simple_manipulation.py:35-36,66-76; "
+                "vima_bench/tasks/task_suite/base.py:454-474); the scene, objects, observations, action space and "
+                "task logic are unchanged",
+                "render_camera requests ER_BULLET_HARDWARE_OPENGL on the DIRECT client (vima_bench/env/base.py:"
+                "156-157,622-630); the actual renderer used by the acceptance run is not identified, and the "
+                "observations are published as observation data (the bridge publishes recognised uint8 frames as "
+                "descriptors; MHS/sdk/docs/sim-host.md:120-122)",
+                "If no explicit reset precedes the first step, the bridge resets first and that command includes "
+                "the scene-load and reset-render cost "
+                "(MHS/sdk/src/mhs/bridge/gymnasium.py:3425-3428,3804-3821; vima_bench/env/base.py:387-389)",
+                "The isolated-process profile exposes no MHS checkpoint or restore. Its built-in halt refuses new "
+                "step and reset calls (close stays accepted) and confirms once any in-flight call returns "
+                "(MHS/sdk/docs/sim-host.md:118-119,124-131)",
+                "No wall-clock pacing. Physics advances during commanded steps and may also advance during reset "
+                "(vima_bench/env/base.py:387-389,425-435,581-583)",
+            ],
+        },
+    }
