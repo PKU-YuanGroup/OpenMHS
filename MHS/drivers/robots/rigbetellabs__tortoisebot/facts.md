@@ -83,8 +83,8 @@ loop), bridged by ros_gz 0.244.27 (Humble) as `ros_gz_interfaces/srv/ControlWorl
 false for a failed request). The reply is true for any request the simulator queued, so it confirms nothing. The stop
 is confirmed by a fresh-sample topic read-back (E2): after the request returned, a new subscription to `/world/default/stats`
 discards its first sample and needs two samples in a row, each arriving at least 40 ms after the one before it, whose
-`paused` is true, within 600 ms (`PublishStats` copies `currentInfo.paused` into `WorldStatistics`, and the statistics
-are throttled to 10 per second). The 40 ms minimum interval and the 600 ms window are client execution bounds in
+`paused` is true, within 1000 ms (`PublishStats` copies `currentInfo.paused` into `WorldStatistics`, and the statistics
+are throttled to 10 per second). The 40 ms minimum interval and the 1000 ms window are client execution bounds in
 `driver.py`, chosen against that 10 per second rate; the upstream source states the rate and the paused flag, not
 the bounds. A request that is not answered, a reply `success` false, a world that keeps running
 (another client), no statistics (no bridge) or a burst of samples (a history replayed on subscribe) leaves the e-stop
@@ -103,7 +103,7 @@ any client of the control service can unpause or step the world, and MHS does no
 Neither endpoint exists unless the operator runs ros_gz's `parameter_bridge` with the two arguments of
 `operator_bridges` (`REFERENCE.md`, "Operator must run"); the clone's own bridge carries topics only. Without them the
 control call is not answered and the read-back sees no sample, so the e-stop fails closed. The control call (400 ms)
-and the read-back bound (600 ms) add up to the default 1000 ms budget and leave no margin for the bridge, so the
+and the read-back bound (1000 ms) add up to 1400 ms, more than the default 1000 ms budget, so the
 package declares `estop_latency_ms = 1500` (gate G3 checks the arithmetic). The deployment's simulator and ros_gz must be the pinned
 releases; rosbridge cannot read their versions.
 

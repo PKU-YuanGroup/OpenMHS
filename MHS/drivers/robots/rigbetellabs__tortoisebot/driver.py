@@ -28,7 +28,7 @@ bridges it as ``ros_gz_interfaces/srv/ControlWorld``.  Its reply is true for any
 request the simulator queued, so it confirms nothing; the stop is confirmed by a
 fresh-sample topic read-back (E2): ``WorldStatistics.paused`` on
 ``/world/default/stats`` must be true in two samples that arrived at least 40 ms
-apart, after a discarded first one, within 600 ms.  Neither endpoint exists
+apart, after a discarded first one, within 1000 ms.  Neither endpoint exists
 unless the operator runs ros_gz's ``parameter_bridge`` with the two arguments in
 ``operator_bridges`` (E3); without them the e-stop fails closed.
 
@@ -107,7 +107,7 @@ _READBACK = {
     "description": "Read the world's paused flag from fresh statistics samples; the e-stop is confirmed only when two "
                    "samples that arrived after the request report paused true",
     "success": {"path": "paused", "equals": True},
-    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 600,
+    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 1000,
               "min_interval_ms": 40},
 }
 #: The declared re-enable after a reset (CORE-086): a WorldControl request with pause false.
@@ -403,7 +403,7 @@ class Tortoisebot(RosDriver):
     ]
     safe_state = (
         "The world default is paused: after the WorldControl pause two fresh stats samples, 40 ms or more apart "
-        "within 600 ms, reported paused true, so the world does not step and DiffDrive applies no velocity; it is the "
+        "within 1000 ms, reported paused true, so the world does not step and DiffDrive applies no velocity; it is the "
         "paused flag in that window, not a measured standstill, it needs the operator-run ros_gz bridges, and the GUI, "
         "a WorldControl client or a step request can unpause or step the world."
     )
@@ -445,7 +445,8 @@ class Tortoisebot(RosDriver):
             "arguments of operator_bridges (the clone's bridges carry topics only, ignition_sim.launch.py:69-109); "
             "without them the control call is not answered and the read-back sees no sample, so the e-stop fails "
             "closed; the declared estop_latency_ms 1500 covers the control call (400 ms) and the read-back bound "
-            "(600 ms)",
+            "(1000 ms); Gazebo caps its /world/default/stats publisher at 10 messages per second "
+            "(SimulationRunner.cc:649), so three publications from that publisher span at least 200 ms",
             "the read-back's freshness is the arrival time only: the bridged WorldStatistics header is the Ignition "
             "header, which PublishStats does not stamp (ros_gz convert copies it, ros_gz_interfaces.cpp:823); the "
             "bridge's publisher QoS sets only KeepLast with the queue size (factory.hpp:60-80), so its durability "
