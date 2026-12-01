@@ -238,6 +238,23 @@ class ObservationFaultTests(unittest.TestCase):
         published = other.call(RESET, {})["observation"]
         self.assertNotIn("frame", canonical.jcs(published).decode())
 
+    def test_a_legacy_name_collision_keeps_a_new_camera_inline_and_preserves_checkpoint(self) -> None:
+        box = frame_box((4, 4))
+        chw_shape = (3, 4, 5)
+        space = Dict({"a.b": box, "a": Dict({"b": box}), "extra": frame_box(chw_shape)})
+        first, second, extra = grid((4, 4), 1), grid((4, 4), 2), grid(chw_shape)
+        env = FrameEnv(space, [{"a.b": first, "a": {"b": second}, "extra": extra}])
+        bridge = bridge_for(self, env, frame_min_samples=1, checkpoint=dict(_CHECKPOINT))
+        bridge.call(RESET, {})
+        world = bridge.read("world")
+        self.assertFalse(bridge.serves_frames())
+        self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+        self.assertTrue(bridge.snapshot_supported)
+        self.assertIn("native_checkpoint", world)
+        self.assertEqual(world["observation"], {
+            "a.b": {"values": first}, "a": {"b": {"values": second}}, "extra": {"values": extra},
+        })
+
     def test_colliding_new_camera_names_stay_inline_without_disabling_existing_frames(self) -> None:
         box = frame_box((4, 4))
         pixels = grid((4, 4))
@@ -507,6 +524,39 @@ class InfoAndRestoreTests(unittest.TestCase):
         self.assertEqual(served["trace"], list(range(20)))
         self.assertNotIn("values", canonical.jcs(served["final_observation"]).decode())
         self.assertEqual(world["observation"]["frame"]["digest"], digest_of(screen.data))
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_world_read_keeps_info_inline_when_serialization_replaces_the_environment(self) -> None:
+        import numpy
+
+        pixels = numpy.full((4, 4), 7, dtype=numpy.uint8)
+        camera_space = Dict({"cam": frame_box((4, 4))})
+        plain_space = Dict({"cam": Box(0, 200, (4, 4), "uint8")})
+        env = FrameEnv(camera_space, [{"cam": pixels}])
+        replacement = FrameEnv(plain_space, [{"cam": pixels}])
+        bridge = bridge_for(self, env, frame_min_samples=1)
+        bridge.call(RESET, {})
+
+        class SwapEnvironment:
+            calls = 0
+
+            def tolist(self) -> list[int]:
+                self.calls += 1
+                bridge._env = replacement
+                return [1]
+
+        swap = SwapEnvironment()
+        bridge._last_info = {"final_observation": {"cam": pixels}, "swap": swap}
+        try:
+            first = bridge.read("world")
+            self.assertIs(bridge._env, replacement)
+            self.assertEqual(swap.calls, 1)
+            self.assertEqual(first["observation"], {"cam": {"values": pixels.tolist()}})
+            self.assertEqual(first["info"], {"final_observation": {"cam": pixels.tolist()}, "swap": [1]})
+            self.assertEqual(bridge.read("world")["info"], first["info"])
+        finally:
+            bridge._env = env
+            replacement.close()
 
     def test_a_non_frame_info_copy_stays_a_raw_list(self) -> None:
         space = Box(-1.0, 1.0, (2,), "float32")
@@ -3442,6 +3492,22 @@ class RoundThirtyTwoReviewTests(unittest.TestCase):
 
 
 class RoundThirtyThreeReviewTests(unittest.TestCase):
+    def test_reentrant_serves_frames_checks_which_environment_owns_the_decision(self) -> None:
+        space = Dict({"cam": frame_box((4, 4))})
+        first = FrameEnv(space, [{"cam": Screen((4, 4), fill=1)}])
+        second = FrameEnv(space, [{"cam": Screen((4, 4), fill=2)}])
+        bridge = bridge_for(self, first, frame_min_samples=1)
+        decided = bridge._frames
+        with bridge._frames_lock:
+            self.assertTrue(bridge.serves_frames())
+            bridge._env = second
+            try:
+                self.assertFalse(bridge.serves_frames())
+                self.assertIs(bridge._frames, decided)
+            finally:
+                bridge._env = first
+                second.close()
+
     def test_the_environment_is_never_read_while_the_decision_s_lock_is_held(self) -> None:
         owned_reads: list[bool] = []
 

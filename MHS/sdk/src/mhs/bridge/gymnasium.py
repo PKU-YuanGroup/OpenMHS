@@ -675,7 +675,7 @@ def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_Fram
     walk(space, (), set(), 0, legacy=True)
     existing_names = {field.name for field in existing}
     if len(existing_names) != len(existing):
-        existing.clear()
+        return []  # A collision under the original rule leaves the entire space inline.
     try:
         for node, path, stack, depth in pending:
             walk(node, path, stack, depth, legacy=False)
@@ -1294,10 +1294,8 @@ def _rewrite_info(info: Any, fields: Sequence[_FrameField], seen: set[int]) -> A
         seen.discard(ident)
 
 
-def _info_json(info: dict, plan: _Plan) -> Any:
+def _encode_info(info: dict, plan: _Plan, direct: _Direct) -> Any:
     """Encode info, carrying possible observation frames until their served paths are known."""
-
-    direct = _Direct()
 
     def encode(value: Any, depth: int, *, copies: bool = False, where: _Kind | None = None) -> Any:
         if depth > _JSONABLE_MAX_DEPTH:
@@ -1325,24 +1323,24 @@ def _info_json(info: dict, plan: _Plan) -> Any:
                 return encode(value, depth, copies=True)
         return encode(value, depth, where=where.key if where is not None else None)
 
-    def restore_rows(node: Any) -> Any:
-        carried = _carried(node)
-        if carried is not None:
-            return _rows(carried.raw, carried.shape)
-        if type(node) is dict:
-            for key, value in node.items():
-                replacement = restore_rows(value)
-                if replacement is not value:
-                    node[key] = replacement
-        elif type(node) is list:
-            for index, value in enumerate(node):
-                node[index] = restore_rows(value)
-        return node
+    return encode(info, 0, copies=True)
 
-    encoded = descriptorize_info(encode(info, 0, copies=True), plan.fields)
-    # A different key can win during JSON conversion, or a candidate may
-    # have no field at its final path. Those arrays keep their ordinary rows.
-    return restore_rows(encoded) if direct.live else encoded
+
+def _restore_info_rows(node: Any) -> Any:
+    """Expand any carried arrays that the world read did not publish as descriptors."""
+
+    carried = _carried(node)
+    if carried is not None:
+        return _rows(carried.raw, carried.shape)
+    if type(node) is dict:
+        for key, value in node.items():
+            replacement = _restore_info_rows(value)
+            if replacement is not value:
+                node[key] = replacement
+    elif type(node) is list:
+        for index, value in enumerate(node):
+            node[index] = _restore_info_rows(value)
+    return node
 
 
 def native_frame_bytes(value: Any, shape: tuple[int, ...]) -> bytes | None:
@@ -2771,9 +2769,9 @@ class GymnasiumBridge(Bridge):
 
         if self._frames_released:
             return self._served_frames
-        if self._frames_reentered():
-            return self._decide_frame_world()
         world = self._frame_world
+        if self._frames_reentered():
+            return bool(world)
         if world is None:
             if self._closed:
                 return self._served_frames
@@ -3276,14 +3274,18 @@ class GymnasiumBridge(Bridge):
             self._lock.release()
 
     def _public_world_state(self) -> dict[str, Any]:
-        info: Any
         plan = self._plan()
+        direct = None
         try:
             native_info = dict(self._last_info)
-            info = _info_json(native_info, plan) if plan is not None else jsonable(native_info)
+            if plan is None:
+                info = jsonable(native_info)
+            else:
+                direct = _Direct()
+                info = _encode_info(native_info, plan, direct)
         except MappingError:
             info = {}
-        return {
+        state: dict[str, Any] = {
             "observation": self.observation_json(),
             "reward": jsonable(self._last_reward) if self._last_reward is not None else None,
             "terminated": bool(self._terminated),
@@ -3291,8 +3293,24 @@ class GymnasiumBridge(Bridge):
             "tick": self._tick,
             "episode": self._episode,
             "seed": self._seed,
-            "info": info,
         }
+        if plan is not None and direct is not None:
+            try:
+                # Native serialization can replace the held environment. Keep
+                # the original document until the descriptor plan is verified.
+                if self._plan() is plan:
+                    described = descriptorize_info(info, plan.fields)
+                    if direct.live:
+                        described = _restore_info_rows(described)
+                    if self._plan() is plan:
+                        state["info"] = described
+                        return state
+                if direct.live:
+                    info = _restore_info_rows(info)
+            except MappingError:
+                info = {}
+        state["info"] = info
+        return state
 
     def _state_hash(self) -> str:
         if self._checkpoint is not None:
