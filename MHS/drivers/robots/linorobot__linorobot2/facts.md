@@ -97,7 +97,7 @@ loop), bridged by ros_gz 1.0.25 (Jazzy) as `ros_gz_interfaces/srv/ControlWorld` 
 false for a failed request). The reply is true for any request the simulator queued, so it confirms nothing. The stop
 is confirmed by a fresh-sample topic read-back (E2): after the request returned, a new subscription to `/world/turtlebot3_world/stats`
 discards its first sample and needs two samples in a row whose `paused` is true, each arriving at least 40 ms after the
-one before it, within 600 ms. The 40 ms minimum and the 600 ms window are this package's client bounds, not upstream
+one before it, within 1000 ms. The 40 ms minimum and the 1000 ms window are this package's client bounds, not upstream
 values: `PublishStats` copies `currentInfo.paused` into `WorldStatistics` (`SimulationRunner.cc:534`), and the statistics
 publisher is throttled to 10 messages per second (`SimulationRunner.cc:806-808`), so 40 ms is below the 100 ms producer
 period. A request that is not answered, a reply `success` false, a world that keeps running
@@ -116,9 +116,12 @@ any client of the control service can unpause or step the world, and MHS does no
 
 Neither endpoint exists unless the operator runs ros_gz's `parameter_bridge` with the two arguments of
 `operator_bridges` (`REFERENCE.md`, "Operator must run"); the clone's own bridge carries topics only. Without them the
-control call is not answered and the read-back sees no sample, so the e-stop fails closed. The control call (400 ms)
-and the read-back bound (600 ms) are both client bounds; they add up to the default 1000 ms budget and leave no margin
-for the bridge, so the package declares `estop_latency_ms = 1500` (gate G3 checks the arithmetic). The deployment's simulator and ros_gz must be the pinned
+control call is not answered and the read-back sees no sample, so the e-stop fails closed. The record also starts one
+process that is not an upstream node: it creates `/mhs_record/stats_steady`, the record's last ready topic. The
+readiness marker appears after the helper observes three seconds of unpaused statistics with no callback gap above
+0.5 s (`sim.lock.draft.json`, `environment.ros.processes` and `ready.topics`). The control call (400 ms)
+and the read-back bound (1000 ms) are both client bounds; they add up to 1400 ms, more than the default 1000 ms budget,
+so the package declares `estop_latency_ms = 1500` (gate G3 checks the arithmetic). The deployment's simulator and ros_gz must be the pinned
 releases; rosbridge cannot read their versions.
 
 The declared re-enable `x-cap.linorobot.resume.v1` (CORE-086) publishes a zero Twist on `/cmd_vel` and then sends a
