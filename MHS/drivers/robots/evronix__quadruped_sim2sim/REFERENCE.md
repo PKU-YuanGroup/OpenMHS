@@ -23,7 +23,7 @@ None.
 
 `x-cap.evronix.velocity_command.v1` on `main`: invoke, risk R2, extension.
 
-Publish one PoseStamped velocity setpoint on /robot_velocity_command; the receipt confirms only that rosbridge accepted the publication, not motion, arrival or stopping
+Publish one PoseStamped velocity setpoint on /robot_velocity_command; the recorded graph has no subscriber on that topic, the receipt reports the setpoints transmitted, and those setpoints do not drive the model
 
 Inputs:
 
@@ -71,7 +71,15 @@ Outputs:
 - HIM clips the computed torque command to -80 and 80. (upstream_code: robot_controller/robot_controller/load_him_policy.py:321-322)
 - The Gazebo controller manager runs at 1000 Hz and declares a joint_state_broadcaster plus an effort_controllers/JointGroupEffortController. (upstream_code: robot_gazebo/config/go1_ros_control.yaml:1-10)
 - The effort controller lists the FL, FR, RL and RR hip, thigh and calf joints and uses the effort command interface. (upstream_code: robot_gazebo/config/go1_ros_control.yaml:31-53)
-- The Gazebo launch enables use_sim_time and spawns entity go1 at z 0.4. (upstream_code: robot_gazebo/launch/go1_gazebo.launch.py:65-78)
+- go1_gazebo.launch.py starts robot_state_publisher, a joint_effort_controller spawner and a joint_states_controller spawner, includes gazebo_ros's gazebo.launch.py with use_sim_time true and go1_world.world, and starts spawn_entity.py for entity go1 at z 0.4. (upstream_code: robot_gazebo/launch/go1_gazebo.launch.py:36-79)
+- go1_world.world contains a go1 model. (upstream_code: robot_gazebo/worlds/go1_world.world:93)
+- The go1 model in go1_world.world loads gazebo_ros2_control with a parameter path under /home/kjh/quadruped_sim2sim/.... (upstream_code: robot_gazebo/worlds/go1_world.world:1138-1141)
+- go1_empty.world includes model://sun and model://ground_plane and declares no physics block. (upstream_code: robot_gazebo/worlds/go1_empty.world:1-13)
+- go1_world.world sets the ODE physics step to 0.001 s, real_time_factor 1 and real_time_update_rate 1000. (upstream_code: robot_gazebo/worlds/go1_world.world:72-76)
+- The go1 xacro attaches a gazebo_ros IMU sensor plugin named imu_plugin to imu_link with topicName trunk_imu and frameName imu_link. (upstream_code: robot_description/urdf/go1/go1.urdf.xacro:597-613)
+- DreamWaQ resolves its checkpoint from the absolute path /home/kjh/quadruped_sim2sim/policy_model/dreamwaq/model_5000.pt and exits when that file is absent. (upstream_code: robot_controller/robot_controller/load_dreamwaq_policy.py:273-278)
+- HIM resolves its checkpoint from the absolute path /home/kjh/quadruped_sim2sim/policy_model/him/model_10000.pt and exits when that file is absent. (upstream_code: robot_controller/robot_controller/load_him_policy.py:330-336)
+- Walk-These-Ways resolves its policy directory from the absolute path /home/kjh/sim2sim_quadruped/src/policy_model/walk-these-ways/025417.456545. (upstream_code: robot_controller/robot_controller/load_wtw_policy.py:45-50)
 - The URDF declares the FR hip joint as revolute with effort 23.7, lower -0.863, upper 0.863 and velocity 30.1. (upstream_code: robot_description/urdf/go1/go1.urdf.xacro:100-106)
 - The URDF declares the FR calf joint as revolute with effort 35.55, lower -2.818, upper -0.888 and velocity 20.06. (upstream_code: robot_description/urdf/go1/go1.urdf.xacro:170-176)
 - README's Real Robot Integration section is still 'Coming soon...'. (vendor_doc: README.md:113-115)
@@ -91,17 +99,18 @@ Outputs:
 - The factory plugin creates the get_model_list service with the gazebo_msgs::srv::GetModelList type. (upstream_code: companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp:139-143)
 - GetModelList sets header.stamp to the world's simulation time, lists the model names and sets success true. (upstream_code: companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp:164-174)
 - The GetModelList response documents header.stamp as the simulation time when the data was collected. (upstream_code: companion:gazebo_ros_pkgs/gazebo_msgs/srv/GetModelList.srv:2-5)
-- World::Step advances simulation time and calls Update only when the world is not paused, a step increment is pending or a reset is due; otherwise it adds the step to the pause time. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:835-854)
-- World::Step holds worldUpdateMutex while it steps the world. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:824-827)
-- World::SetPaused stores the paused flag under worldUpdateMutex. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1585-1593)
-- World::IsPaused returns the stored paused flag. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1579-1582)
-- World::Update fires the worldUpdateBegin event and then updates every model. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:920-929)
-- World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed on every step, paused or not. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:835-863)
-- A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the number of steps to run while paused. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1630-1640)
-- gazebo_ros2_control spins its controller manager's executor on a thread of its own. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:400-407)
-- gazebo_ros2_control connects its Update to the world-update begin event. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:409-414)
-- gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their commands to the joints. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:419-437)
+- World::Step advances simulation time and calls Update only when the world is not paused, a step increment is pending or a reset is due; otherwise it adds the step to the pause time. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:809-828)
+- World::Step holds worldUpdateMutex while it steps the world. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:798-801)
+- World::SetPaused stores the paused flag under worldUpdateMutex. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1553-1561)
+- World::IsPaused returns the stored paused flag. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1547-1550)
+- World::Update fires the worldUpdateBegin event and then updates every model. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:894-903)
+- World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed on every step, paused or not. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:809-837)
+- A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the number of steps to run while paused. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1592-1602)
+- gazebo_ros2_control spins its controller manager's executor on a thread of its own. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:414-421)
+- gazebo_ros2_control connects its Update to the world-update begin event. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:423-428)
+- gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their commands to the joints. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:433-451)
+- gazebo_ros_imu_sensor creates its publisher on ~/out, so the plugin named imu_plugin publishes /imu_plugin/out. (upstream_code: companion:gazebo_ros_pkgs/gazebo_plugins/src/gazebo_ros_imu_sensor.cpp:95-96)
 
 Tags: ros, ros2, gazebo, quadruped, simulation, policy, velocity, joint-state, imu.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:2c640f14c87106b21abe3cc45225d7eaa8aba05950410b4ccc2901be18bceaec`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:1a92929391a6aa5addf485d18ac73a8d9e3d54971a52be60c1f01d92774602e4`.

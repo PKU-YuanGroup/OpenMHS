@@ -48,9 +48,9 @@ from mhs.driver import Action, Fact, Field, Limit, RosDriver
 _INIT = "companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_init.cpp"
 _FACTORY = "companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp"
 _GZSERVER = "companion:gazebo_ros_pkgs/gazebo_ros/launch/gzserver.launch.py"
-#: Gazebo classic 11.15.1 at b22c6e15 (the corpus clone): the world step the pause gates.
+#: Gazebo classic 11.10.2 at 7299152b, fetched under work/companions: the world step the pause gates.
 _WORLD = "companion:gazebo_classic/gazebo/physics/World.cc"
-#: gazebo_ros2_control 0.4.12 (Humble) at 42d875b4, fetched under work/companions: the controller update.
+#: gazebo_ros2_control 0.4.10 (Humble) at 0eaad23f, fetched under work/companions: the controller update.
 _ROS2_CONTROL = "companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp"
 
 #: The e-stop: pause_physics (std_srvs/srv/Empty) sets the world's paused flag.
@@ -108,24 +108,27 @@ _COMPANION_FACTS = [
          source="upstream_code", ref="companion:gazebo_ros_pkgs/gazebo_msgs/srv/GetModelList.srv:2-5"),
     Fact("World::Step advances simulation time and calls Update only when the world is not paused, a step increment "
          "is pending or a reset is due; otherwise it adds the step to the pause time.", source="upstream_code",
-         ref=_WORLD + ":835-854"),
+         ref=_WORLD + ":809-828"),
     Fact("World::Step holds worldUpdateMutex while it steps the world.", source="upstream_code",
-         ref=_WORLD + ":824-827"),
+         ref=_WORLD + ":798-801"),
     Fact("World::SetPaused stores the paused flag under worldUpdateMutex.", source="upstream_code",
-         ref=_WORLD + ":1585-1593"),
-    Fact("World::IsPaused returns the stored paused flag.", source="upstream_code", ref=_WORLD + ":1579-1582"),
+         ref=_WORLD + ":1553-1561"),
+    Fact("World::IsPaused returns the stored paused flag.", source="upstream_code", ref=_WORLD + ":1547-1550"),
     Fact("World::Update fires the worldUpdateBegin event and then updates every model.", source="upstream_code",
-         ref=_WORLD + ":920-929"),
+         ref=_WORLD + ":894-903"),
     Fact("World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed "
-         "on every step, paused or not.", source="upstream_code", ref=_WORLD + ":835-863"),
+         "on every step, paused or not.", source="upstream_code", ref=_WORLD + ":809-837"),
     Fact("A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the "
-         "number of steps to run while paused.", source="upstream_code", ref=_WORLD + ":1630-1640"),
+         "number of steps to run while paused.", source="upstream_code", ref=_WORLD + ":1592-1602"),
     Fact("gazebo_ros2_control spins its controller manager's executor on a thread of its own.",
-         source="upstream_code", ref=_ROS2_CONTROL + ":400-407"),
+         source="upstream_code", ref=_ROS2_CONTROL + ":414-421"),
     Fact("gazebo_ros2_control connects its Update to the world-update begin event.", source="upstream_code",
-         ref=_ROS2_CONTROL + ":409-414"),
+         ref=_ROS2_CONTROL + ":423-428"),
     Fact("gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their "
-         "commands to the joints.", source="upstream_code", ref=_ROS2_CONTROL + ":419-437"),
+         "commands to the joints.", source="upstream_code", ref=_ROS2_CONTROL + ":433-451"),
+    Fact("gazebo_ros_imu_sensor creates its publisher on ~/out, so the plugin named imu_plugin publishes "
+         "/imu_plugin/out.", source="upstream_code",
+         ref="companion:gazebo_ros_pkgs/gazebo_plugins/src/gazebo_ros_imu_sensor.cpp:95-96"),
 ]
 
 #: DreamWaQ registers the velocity subscription with this absolute name.
@@ -354,8 +357,34 @@ class EvronixQuadrupedSim2sim(RosDriver):
         Fact("The effort controller lists the FL, FR, RL and RR hip, thigh and calf joints and uses the effort "
              "command interface.",
              source="upstream_code", ref="robot_gazebo/config/go1_ros_control.yaml:31-53"),
-        Fact("The Gazebo launch enables use_sim_time and spawns entity go1 at z 0.4.",
-             source="upstream_code", ref="robot_gazebo/launch/go1_gazebo.launch.py:65-78"),
+        Fact("go1_gazebo.launch.py starts robot_state_publisher, a joint_effort_controller spawner and a "
+             "joint_states_controller spawner, includes gazebo_ros's gazebo.launch.py with use_sim_time true and "
+             "go1_world.world, and starts spawn_entity.py for entity go1 at z 0.4.",
+             source="upstream_code", ref="robot_gazebo/launch/go1_gazebo.launch.py:36-79"),
+        Fact("go1_world.world contains a go1 model.", source="upstream_code",
+             ref="robot_gazebo/worlds/go1_world.world:93"),
+        Fact("The go1 model in go1_world.world loads gazebo_ros2_control with a parameter path under "
+             "/home/kjh/quadruped_sim2sim/....", source="upstream_code",
+             ref="robot_gazebo/worlds/go1_world.world:1138-1141"),
+        Fact("go1_empty.world includes model://sun and model://ground_plane and declares no physics block.",
+             source="upstream_code", ref="robot_gazebo/worlds/go1_empty.world:1-13"),
+        Fact("go1_world.world sets the ODE physics step to 0.001 s, real_time_factor 1 and real_time_update_rate "
+             "1000.", source="upstream_code", ref="robot_gazebo/worlds/go1_world.world:72-76"),
+        Fact("The go1 xacro attaches a gazebo_ros IMU sensor plugin named imu_plugin to imu_link with topicName "
+             "trunk_imu and frameName imu_link.", source="upstream_code",
+             ref="robot_description/urdf/go1/go1.urdf.xacro:597-613"),
+        Fact("DreamWaQ resolves its checkpoint from the absolute path "
+             "/home/kjh/quadruped_sim2sim/policy_model/dreamwaq/model_5000.pt and exits when that file is absent.",
+             source="upstream_code",
+             ref="robot_controller/robot_controller/load_dreamwaq_policy.py:273-278"),
+        Fact("HIM resolves its checkpoint from the absolute path "
+             "/home/kjh/quadruped_sim2sim/policy_model/him/model_10000.pt and exits when that file is absent.",
+             source="upstream_code",
+             ref="robot_controller/robot_controller/load_him_policy.py:330-336"),
+        Fact("Walk-These-Ways resolves its policy directory from the absolute path "
+             "/home/kjh/sim2sim_quadruped/src/policy_model/walk-these-ways/025417.456545.",
+             source="upstream_code",
+             ref="robot_controller/robot_controller/load_wtw_policy.py:45-50"),
         Fact("The URDF declares the FR hip joint as revolute with effort 23.7, lower -0.863, upper 0.863 and "
              "velocity 30.1.",
              source="upstream_code", ref="robot_description/urdf/go1/go1.urdf.xacro:100-106"),
@@ -419,8 +448,10 @@ class EvronixQuadrupedSim2sim(RosDriver):
             "a live world can be unpaused or stepped by the Gazebo GUI, a WorldControl message or any ROS 2 client "
             "of /unpause_physics; MHS does not watch the sim time after the e-stop (safety_status re-reads it only "
             "on request)",
-            "the deployment's gazebo_ros, gazebo_ros2_control and Gazebo must be the pinned 3.9.0, 0.4.12 and "
-            "11.15.1 releases the companion citations name; rosbridge cannot read their versions",
+            "The record requests the Humble Debian packages by name. The companion citations are for gazebo_ros "
+            "3.9.0, gazebo_ros2_control 0.4.10, and Gazebo Classic 11.10.2. Installed Debian versions are "
+            "unrecorded. The operator must verify that the running gazebo_ros, gazebo_ros2_control, and Gazebo "
+            "Classic match the cited releases, 3.9.0, 0.4.10, and 11.10.2.",
             "the clone supports three alternative policy controllers and hard-coded checkpoint paths; this "
             "package binds the common topic interface, not a particular policy, checkpoint or launch namespace",
             "the clone's Real Robot Integration is not implemented, so no hardware interface is claimed",
@@ -440,8 +471,9 @@ class EvronixQuadrupedSim2sim(RosDriver):
             verb="invoke",
             risk="R2",
             description=(
-                "Publish one PoseStamped velocity setpoint on /robot_velocity_command; the receipt confirms "
-                "only that rosbridge accepted the publication, not motion, arrival or stopping"
+                "Publish one PoseStamped velocity setpoint on /robot_velocity_command; the recorded graph has no "
+                "subscriber on that topic, the receipt reports the setpoints transmitted, and those setpoints do "
+                "not drive the model"
             ),
             input={
                 "forward_velocity": Field(

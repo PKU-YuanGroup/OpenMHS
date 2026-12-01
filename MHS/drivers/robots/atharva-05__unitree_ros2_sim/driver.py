@@ -63,9 +63,9 @@ from mhs.driver import Action, Fact, Field, Limit, RosDriver
 _INIT = "companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_init.cpp"
 _FACTORY = "companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp"
 _GZSERVER = "companion:gazebo_ros_pkgs/gazebo_ros/launch/gzserver.launch.py"
-#: Gazebo classic 11.15.1 at b22c6e15 (the corpus clone): the world step the pause gates.
+#: Gazebo classic 11.10.2 at 7299152b, fetched under work/companions: the world step the pause gates.
 _WORLD = "companion:gazebo_classic/gazebo/physics/World.cc"
-#: gazebo_ros2_control 0.4.12 (Humble) at 42d875b4, fetched under work/companions: the controller update.
+#: gazebo_ros2_control 0.4.10 (Humble) at 0eaad23f, fetched under work/companions: the controller update.
 _ROS2_CONTROL = "companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp"
 
 #: The e-stop: pause_physics (std_srvs/srv/Empty) sets the world's paused flag.
@@ -79,7 +79,7 @@ _PAUSE = {
     "description": "Pause the Gazebo world (gazebo_ros pause_physics: World::SetPaused(true))",
     "request": {},
     "success": {"path": "$", "equals": {}},
-    "timeout_ms": 400,
+    "timeout_ms": 1000,
 }
 #: The stall read-back that confirms it: get_model_list stamps its answer with the world's sim time, which advances
 #: only while the world steps; the e-stop is confirmed only when two answers 250 ms apart carry the same stamp.
@@ -94,7 +94,7 @@ _READBACK = {
     "request": {},
     "success": {"path": "success", "equals": True},
     "stall": {"path": "header.stamp", "samples": 2, "interval_ms": 250, "unchanged": True},
-    "timeout_ms": 300,
+    "timeout_ms": 1000,
 }
 
 #: Facts about the companions, each one clause on its cited range.
@@ -123,24 +123,24 @@ _COMPANION_FACTS = [
          source="upstream_code", ref="companion:gazebo_ros_pkgs/gazebo_msgs/srv/GetModelList.srv:2-5"),
     Fact("World::Step advances simulation time and calls Update only when the world is not paused, a step increment "
          "is pending or a reset is due; otherwise it adds the step to the pause time.", source="upstream_code",
-         ref=_WORLD + ":835-854"),
+         ref=_WORLD + ":809-828"),
     Fact("World::Step holds worldUpdateMutex while it steps the world.", source="upstream_code",
-         ref=_WORLD + ":824-827"),
+         ref=_WORLD + ":798-801"),
     Fact("World::SetPaused stores the paused flag under worldUpdateMutex.", source="upstream_code",
-         ref=_WORLD + ":1585-1593"),
-    Fact("World::IsPaused returns the stored paused flag.", source="upstream_code", ref=_WORLD + ":1579-1582"),
+         ref=_WORLD + ":1553-1561"),
+    Fact("World::IsPaused returns the stored paused flag.", source="upstream_code", ref=_WORLD + ":1547-1550"),
     Fact("World::Update fires the worldUpdateBegin event and then updates every model.", source="upstream_code",
-         ref=_WORLD + ":920-929"),
+         ref=_WORLD + ":894-903"),
     Fact("World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed "
-         "on every step, paused or not.", source="upstream_code", ref=_WORLD + ":835-863"),
+         "on every step, paused or not.", source="upstream_code", ref=_WORLD + ":809-837"),
     Fact("A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the "
-         "number of steps to run while paused.", source="upstream_code", ref=_WORLD + ":1630-1640"),
+         "number of steps to run while paused.", source="upstream_code", ref=_WORLD + ":1592-1602"),
     Fact("gazebo_ros2_control spins its controller manager's executor on a thread of its own.",
-         source="upstream_code", ref=_ROS2_CONTROL + ":400-407"),
+         source="upstream_code", ref=_ROS2_CONTROL + ":414-421"),
     Fact("gazebo_ros2_control connects its Update to the world-update begin event.", source="upstream_code",
-         ref=_ROS2_CONTROL + ":409-414"),
+         ref=_ROS2_CONTROL + ":423-428"),
     Fact("gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their "
-         "commands to the joints.", source="upstream_code", ref=_ROS2_CONTROL + ":419-437"),
+         "commands to the joints.", source="upstream_code", ref=_ROS2_CONTROL + ":433-451"),
 ]
 
 _CMD_VEL_ID = "x-cap.atharva-05.cmd_vel.v1"
@@ -434,6 +434,23 @@ class UnitreeRos2Sim(RosDriver):
              source="upstream_code", ref="go1_sim/go1_navigation/launch/navigation.launch.py:118-127"),
         Fact("start_world.launch.py includes gazebo_ros's gazebo.launch.py.", source="upstream_code",
              ref="go1_sim/go1_gazebo/launch/start_world.launch.py:44-50"),
+        Fact("The test_latest.world selects ODE physics with max_step_size 0.001, real_time_factor 1 and "
+             "real_time_update_rate 1000.", source="upstream_code",
+             ref="go1_sim/go1_gazebo/worlds/test_latest.world:71-75"),
+        Fact("spawn_go1.launch.py spawns GO1 at x=0, y=0, z=0.6 from the absolute /robot_description topic.",
+             source="upstream_code", ref="go1_sim/go1_gazebo/launch/spawn_go1.launch.py:33-60"),
+        Fact("spawn_go1.launch.py includes controllers_go1.launch.py and go1_visualize.launch.py and starts "
+             "the nav_tf_publisher node.", source="upstream_code",
+             ref="go1_sim/go1_gazebo/launch/spawn_go1.launch.py:108-146"),
+        Fact("go1_visualize.launch.py expands robot.xacro and creates robot_state_publisher_node.",
+             source="upstream_code", ref="go1_sim/go1_description/launch/go1_visualize.launch.py:24-44"),
+        Fact("go1_visualize.launch.py creates an rviz2 node unconditionally.",
+             source="upstream_code", ref="go1_sim/go1_description/launch/go1_visualize.launch.py:54-68"),
+        Fact("The xacro attaches gazebo_ros2_control with robot_param robot_description, robot_param_node "
+             "robot_state_publisher_node and config/jtc.yaml.", source="upstream_code",
+             ref="go1_sim/go1_description/xacro/ros2_control.xacro:347-354"),
+        Fact("The controller_manager update_rate is 1000 Hz and use_sim_time is true.",
+             source="upstream_code", ref="go1_sim/go1_description/config/jtc.yaml:1-5"),
         Fact("junior_ctrl's main loop calls ControlFrame::run until SIGINT clears the running flag.",
              source="upstream_code", ref="unitree_guide2/src/main.cpp:106-110"),
         Fact("FSM::run exchanges commands and states, runs the estimator and the current state, and waits for the "
@@ -486,7 +503,7 @@ class UnitreeRos2Sim(RosDriver):
             "/get_model_list reports and that advances on every answer unless paused; it runs no Gazebo World::Step",
             "a frozen get_model_list stamp is also what a hung but unpaused gzserver shows (nothing advances then "
             "either); a GUI step or a WorldControl multi_step between the two samples fails the check (fails "
-            "closed); the e-stop declares estop_latency_ms 1500 because the pause (400 ms), two read-backs (300 ms "
+            "closed); the e-stop declares estop_latency_ms 3500 because the pause (1000 ms), two read-backs (1000 ms "
             "each) and the 250 ms interval exceed the default 1000 ms budget",
             "no unpause is offered: a zero Twist clears move_base's stored velocity (State_move_base.cpp:81-85), "
             "but junior_ctrl's loop keeps running on the wall clock through the pause (main.cpp:106-110, "
@@ -501,8 +518,8 @@ class UnitreeRos2Sim(RosDriver):
             "a live world can be unpaused or stepped by the Gazebo GUI, a WorldControl message or any ROS 2 client "
             "of /unpause_physics; MHS does not watch the sim time after the e-stop (safety_status re-reads it only "
             "on request)",
-            "the deployment's gazebo_ros, gazebo_ros2_control and Gazebo must be the pinned 3.9.0, 0.4.12 and "
-            "11.15.1 releases the companion citations name; rosbridge cannot read their versions",
+            "the deployment's gazebo_ros, gazebo_ros2_control and Gazebo must be the pinned 3.9.0, 0.4.10 and "
+            "11.10.2 releases the companion citations name; rosbridge cannot read their versions",
             "the /cmd_vel interface acts only in move_base mode; the fake does not model the state "
             "machine and the driver has no ROS observation of the active FSM mode",
             "/tf, /imu_plugin/out, the twelve MotorCmd/MotorState controller topics and the internal "
@@ -524,8 +541,10 @@ class UnitreeRos2Sim(RosDriver):
 
     # The device resource reads no topic: /odom is published from the world update, so it is silent while the e-stop
     # holds the world paused, and a resource that waited for it would fail NOT_READY after every reset and delay
-    # every command by its timeout.  It stays an explicit read capability below.
-    estop_latency_ms = 1500
+    # every command by its timeout.  It stays an explicit read capability below.  The main resource therefore has
+    # no state fields, and no continuously sampled value is excluded from a state hash.
+    estop_latency_ms = 3500
+    volatile_fields = ()
     commands = {
         "x-cap.atharva-05.cmd_vel.v1": _CMD_VEL,
         "x-cap.atharva-05.scan.v1": _SCAN,

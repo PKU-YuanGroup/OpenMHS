@@ -235,9 +235,9 @@
     {
      "alias": "gazebo_ros2_control",
      "package_id": "gh.ros-controls/gazebo_ros2_control",
-     "commit": "42d875b482f0b254d9032950a91b2c5cbd7d1c3d",
+     "commit": "0eaad23f7ffec4f86efaaacc8f4f775b061f3d94",
      "profile": "ros2-humble-gazebo11",
-     "reason": "gazebo_ros2_control 0.4.12 (Humble) updates the controllers and writes their commands to the joints only from the world-update event (facts only).",
+     "reason": "gazebo_ros2_control 0.4.10 (Humble) updates the controllers and writes their commands to the joints only from the world-update event (facts only).",
      "version_evidence": [
       {
        "side": "package",
@@ -252,11 +252,11 @@
       {
        "side": "companion",
        "ref": "gazebo_ros2_control/package.xml:4",
-       "token": "0.4.12"
+       "token": "0.4.10"
       },
       {
        "side": "companion",
-       "ref": "README.md:22",
+       "ref": "README.md:23",
        "token": "Humble"
       },
       {
@@ -265,14 +265,14 @@
        "token": "libgazebo11-dev"
       }
      ],
-     "lock": "ros-controls__gazebo_ros2_control@0.4.12"
+     "lock": "ros-controls__gazebo_ros2_control@0.4.10"
     },
     {
      "alias": "gazebo_classic",
      "package_id": "gh.gazebosim/gazebo-classic",
-     "commit": "b22c6e15e52299865b31093b8feebc9ca19e26e8",
+     "commit": "7299152b769720d840e0483b837e856cd36b8535",
      "profile": "ros2-humble-gazebo11",
-     "reason": "World::Step advances sim time and runs every model and controller update only while the world is not paused (Gazebo 11.15.1; facts only).",
+     "reason": "World::Step advances sim time and runs every model and controller update only while the world is not paused (Gazebo 11.10.2; facts only).",
      "version_evidence": [
       {
        "side": "package",
@@ -302,9 +302,10 @@
       {
        "side": "companion",
        "ref": "Changelog.md:3",
-       "token": "Gazebo 11.15.1"
+       "token": "Gazebo 11.10.2"
       }
-     ]
+     ],
+     "lock": "gazebosim__gazebo-classic@gazebo11_11.10.2"
     }
    ]
   },
@@ -992,9 +993,9 @@
     {
      "alias": "gazebo_ros2_control",
      "package_id": "gh.ros-controls/gazebo_ros2_control",
-     "commit": "42d875b482f0b254d9032950a91b2c5cbd7d1c3d",
+     "commit": "0eaad23f7ffec4f86efaaacc8f4f775b061f3d94",
      "profile": "ros2-humble-gazebo11",
-     "reason": "gazebo_ros2_control 0.4.12 (Humble) updates the controllers and writes their commands to the joints only from the world-update event (facts only).",
+     "reason": "gazebo_ros2_control 0.4.10 (Humble) updates the controllers and writes their commands to the joints only from the world-update event (facts only).",
      "version_evidence": [
       {
        "side": "package",
@@ -1009,11 +1010,11 @@
       {
        "side": "companion",
        "ref": "gazebo_ros2_control/package.xml:4",
-       "token": "0.4.12"
+       "token": "0.4.10"
       },
       {
        "side": "companion",
-       "ref": "README.md:22",
+       "ref": "README.md:23",
        "token": "Humble"
       },
       {
@@ -1022,14 +1023,14 @@
        "token": "libgazebo11-dev"
       }
      ],
-     "lock": "ros-controls__gazebo_ros2_control@0.4.12"
+     "lock": "ros-controls__gazebo_ros2_control@0.4.10"
     },
     {
      "alias": "gazebo_classic",
      "package_id": "gh.gazebosim/gazebo-classic",
-     "commit": "b22c6e15e52299865b31093b8feebc9ca19e26e8",
+     "commit": "7299152b769720d840e0483b837e856cd36b8535",
      "profile": "ros2-humble-gazebo11",
-     "reason": "World::Step advances sim time and runs every model and controller update only while the world is not paused (Gazebo 11.15.1; facts only).",
+     "reason": "World::Step advances sim time and runs every model and controller update only while the world is not paused (Gazebo 11.10.2; facts only).",
      "version_evidence": [
       {
        "side": "package",
@@ -1054,9 +1055,10 @@
       {
        "side": "companion",
        "ref": "Changelog.md:3",
-       "token": "Gazebo 11.15.1"
+       "token": "Gazebo 11.10.2"
       }
-     ]
+     ],
+     "lock": "gazebosim__gazebo-classic@gazebo11_11.10.2"
     }
    ]
   },
@@ -2036,9 +2038,9 @@
     {
      "alias": "gazebo_ros2_control",
      "package_id": "gh.ros-controls/gazebo_ros2_control",
-     "commit": "42d875b482f0b254d9032950a91b2c5cbd7d1c3d",
+     "commit": "0eaad23f7ffec4f86efaaacc8f4f775b061f3d94",
      "profile": "ros2-humble-gazebo11",
-     "reason": "gazebo_ros2_control 0.4.12 (Humble) runs the controllers and writes their commands to the joints only from the world-update event, and only its plugin gives a GazeboSystem a model (facts only).",
+     "reason": "gazebo_ros2_control 0.4.10 (Humble) runs the controllers and writes their commands to the joints only from the world-update event, and only its plugin gives a GazeboSystem a model (facts only).",
      "version_evidence": [
       {
        "side": "package",
@@ -2058,11 +2060,11 @@
       {
        "side": "companion",
        "ref": "gazebo_ros2_control/package.xml:4",
-       "token": "0.4.12"
+       "token": "0.4.10"
       },
       {
        "side": "companion",
-       "ref": "README.md:22",
+       "ref": "README.md:23",
        "token": "Humble"
       },
       {
@@ -2071,14 +2073,14 @@
        "token": "libgazebo11-dev"
       }
      ],
-     "lock": "ros-controls__gazebo_ros2_control@0.4.12"
+     "lock": "ros-controls__gazebo_ros2_control@0.4.10"
     },
     {
      "alias": "gazebo_classic",
      "package_id": "gh.gazebosim/gazebo-classic",
-     "commit": "b22c6e15e52299865b31093b8feebc9ca19e26e8",
+     "commit": "7299152b769720d840e0483b837e856cd36b8535",
      "profile": "ros2-humble-gazebo11",
-     "reason": "While paused, World::Step still advances sim time and calls Update when stepInc > 0 or a reset is due (World.cc:835-841); WorldControl step and multi_step schedule that (World.cc:1630-1639). Gazebo 11.15.1; facts only.",
+     "reason": "While paused, World::Step still advances sim time and calls Update when stepInc > 0 or a reset is due (World.cc:809-815); WorldControl step and multi_step schedule that (World.cc:1592-1601). Gazebo 11.10.2; facts only.",
      "version_evidence": [
       {
        "side": "package",
@@ -2108,9 +2110,10 @@
       {
        "side": "companion",
        "ref": "Changelog.md:3",
-       "token": "Gazebo 11.15.1"
+       "token": "Gazebo 11.10.2"
       }
-     ]
+     ],
+     "lock": "gazebosim__gazebo-classic@gazebo11_11.10.2"
     }
    ]
   },

@@ -1,0 +1,127 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/amd64",
+    "base_image": "ros:humble-ros-base",
+    "python": "3.10",
+    "system_packages": [
+      "ros-humble-ament-cmake",
+      "ros-humble-ament-index-python",
+      "ros-humble-ament-lint-auto",
+      "ros-humble-ament-lint-common",
+      "ros-humble-controller-manager",
+      "ros-humble-controller-manager-msgs",
+      "ros-humble-example-interfaces",
+      "ros-humble-forward-command-controller",
+      "ros-humble-gazebo-dev",
+      "ros-humble-gazebo-msgs",
+      "ros-humble-gazebo-plugins",
+      "ros-humble-gazebo-ros",
+      "ros-humble-gazebo-ros2-control",
+      "ros-humble-geometry-msgs",
+      "ros-humble-hardware-interface",
+      "ros-humble-joint-state-broadcaster",
+      "ros-humble-joint-state-publisher-gui",
+      "ros-humble-launch",
+      "ros-humble-launch-ros",
+      "ros-humble-rclcpp",
+      "ros-humble-rclpy",
+      "ros-humble-robot-state-publisher",
+      "ros-humble-ros2launch",
+      "ros-humble-ros2param",
+      "ros-humble-ros2run",
+      "ros-humble-ros2topic",
+      "ros-humble-rosidl-default-generators",
+      "ros-humble-rosidl-default-runtime",
+      "ros-humble-rviz2",
+      "ros-humble-sensor-msgs",
+      "ros-humble-std-msgs",
+      "ros-humble-std-srvs",
+      "ros-humble-tf2-ros",
+      "ros-humble-urdf",
+      "ros-humble-xacro",
+      "build-essential",
+      "cmake",
+      "gazebo",
+      "libgazebo-dev",
+      "pkg-config",
+      "python3-lxml",
+      "python3-numpy",
+      "python3-yaml"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "run_env": {
+      "GAZEBO_MODEL_PATH": "/usr/share/gazebo-11/models:/env/ws/share:/opt/ros/humble/share",
+      "GAZEBO_PLUGIN_PATH": "/opt/ros/humble/lib:/env/ws/lib",
+      "GAZEBO_RESOURCE_PATH": "/usr/share/gazebo-11:/opt/ros/humble/share:/env/ws/share"
+    },
+    "ros": {
+      "distro": "humble",
+      "packages": [
+        "ikinterface",
+        "py_srvcli",
+        "FK",
+        "rrbot_description",
+        "rrbot_gazebo"
+      ],
+      "processes": [
+        [
+          "gzserver",
+          "--verbose",
+          "{src}/src/rrbot_simulation_files/rrbot_simulation_files/rrbot_gazebo/worlds/rrbot.world",
+          "-s",
+          "libgazebo_ros_init.so",
+          "-s",
+          "libgazebo_ros_factory.so"
+        ],
+        [
+          "python3",
+          "-c",
+          "import json, os, sys, xacro\nurdf = xacro.process_file(sys.argv[1]).toxml()\nparams = dict(robot_state_publisher=dict(ros__parameters=dict(robot_description=urdf)))\nf = open('/tmp/mhs_robot_state_publisher.json', 'w')\njson.dump(params, f)\nf.close()\nos.execvp('ros2', ['ros2', 'run', 'robot_state_publisher', 'robot_state_publisher', '--ros-args', '--params-file', '/tmp/mhs_robot_state_publisher.json'])",
+          "{src}/src/rrbot_simulation_files/rrbot_simulation_files/rrbot_description/urdf/rrbot.urdf.xacro"
+        ],
+        [
+          "python3",
+          "-c",
+          "import sys,xacro,os\nf = open('/tmp/scara_robot.urdf','w')\nf.write(xacro.process_file(sys.argv[1]).toxml())\nf.close()\nos.execvp('ros2',['ros2','run','gazebo_ros','spawn_entity.py','-file','/tmp/scara_robot.urdf','-entity','robot','-timeout','240','-b'])",
+          "{src}/src/rrbot_simulation_files/rrbot_simulation_files/rrbot_description/urdf/rrbot.urdf.xacro"
+        ],
+        [
+          "python3",
+          "-c",
+          "import subprocess, sys, time\nfor name in ('forward_effort_controller', 'joint_state_broadcaster'):\n    code = subprocess.call(('ros2', 'run', 'controller_manager', 'spawner', name, '--controller-manager', '/controller_manager', '--controller-manager-timeout', '240'))\n    if code:\n        sys.exit(code)\ntime.sleep(10**9)"
+        ],
+        [
+          "ros2",
+          "run",
+          "py_srvcli",
+          "control"
+        ],
+        [
+          "python3",
+          "-c",
+          "import os, rclpy\nfrom sensor_msgs.msg import JointState\nrclpy.init()\nnode = rclpy.create_node('mhs_wait_for_joint_states')\nnode.create_subscription(JointState, '/joint_states', lambda msg: os.execvp('ros2', ['ros2', 'run', 'FK', 'listener']), 1)\nrclpy.spin(node)"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/joint_states",
+          "/h_mat"
+        ],
+        "timeout_s": 300
+      }
+    }
+  },
+  "upstream": {
+    "commit": "ece3e91727b0922b336dadf803afaefbcc405e28"
+  },
+  "notes": "Humble (Python 3.10): the committed build artifacts name the distribution and the Gazebo line (install/setup.bash:22 sources /opt/ros/humble; build/rrbot_description/colcon_command_prefix_build.sh.env:37 sets ROS_DISTRO=humble and :13 names gazebo-11), and the pinned nodes are rclpy nodes; no file names Jazzy. The record requests linux/amd64 (sim.lock.json:12). The image package metadata names the Debian packages ros-humble-gazebo-ros, ros-humble-gazebo-ros2-control and gazebo; the Jammy gazebo package is 11.10.2, and the source gazebo_dev/package.xml:23-24 names the rosdep keys gazebo11 and libgazebo11-dev. The completed record's resolved list records gazebo-msgs==3.9.0 (sim.lock.json:74), which identifies the message package, not the runtime packages. The recorded stack must satisfy driver.py:723-727, which requires the reviewed releases gazebo_ros 3.9.0, gazebo_ros2_control 0.4.10 and Gazebo 11.10.2 (companion gazebo_ros/package.xml:5, gazebo_ros2_control/package.xml:4, gazebo_classic/Changelog.md:3); the image installs gazebo 11.10.2+dfsg-1, ros-humble-gazebo-ros 3.9.0 and ros-humble-gazebo-ros2-control 0.4.10 (dpkg-query in the image built from this record). Other hosts require runtime support for that platform (MHS/sdk/docs/sim-environments.md:217). Packages: the five colcon packages under src (ikinterface is needed at run time by py_srvcli.control_velocity and is not declared as its dependency, so it is named explicitly; FK and py_srvcli are ament_python; rrbot_description installs the xacro and the Gazebo/ros2_control fragments; rrbot_gazebo installs the world and gazebo_controllers.yaml). Processes: (1) headless gzserver on the upstream rrbot.world with the gazebo_ros init and factory system plugins, which serve /pause_physics and /get_model_list; (2) a one-argv helper that expands the upstream rrbot.urdf.xacro and execs robot_state_publisher with the expanded URDF in a parameter file, because the gazebo_ros2_control plugin reads robot_description from that node's parameter service before it loads the controllers (companion gazebo_ros2_control_plugin.cpp:180-200, :461-493; the upstream launch starts the same node at rrbot_world.launch.py:62-67); (3) a one-argv helper that expands the same xacro and execs the upstream gazebo_ros spawn_entity.py with -file and -b, so the model is inserted by the gazebo_ros /spawn_entity service; (4) a one-argv helper that starts the controller_manager spawner for forward_effort_controller, then the spawner for joint_state_broadcaster, with a 240 s controller-manager timeout, exits nonzero if either fails, and otherwise stays alive, so the broadcaster's /joint_states stream and the later /h_mat publication begin only after both controllers load; (5) py_srvcli control, which serves Forward_Velocity_Kinematics and publishes the PID effort on /forward_effort_controller/commands; (6) a one-argv helper that waits for one /joint_states sample and then execs FK listener, so ready waits for the broadcaster's stream and /h_mat appears only after a real joint-state sample and after both controller spawners have succeeded. The upstream rrbot_world.launch.py is not started: it includes gazebo.launch.py, which starts gzclient by default (a display is not available), and it starts a standalone ros2_control_node beside the plugin's controller manager under the same name; the standalone node has no Gazebo model, because GazeboSystem creates its private data only in initSim. The position and velocity controllers are not needed by the bound surface. rviz2 and joint_state_publisher_gui are installed as rrbot_description dependencies. The recorded process list starts neither (rrbot_description/package.xml:14-16; sim.lock.json:209-247). The graph has up to 300 s to become ready (ready.timeout_s is 300 s; sim.lock.json:248-253). Install: websocket-client for the gate's live transport. The record is a draft until mhs sim record writes sim.lock.json after a passing gate."
+}

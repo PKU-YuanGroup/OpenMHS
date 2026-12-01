@@ -67,7 +67,7 @@ Outputs:
 ## Safety
 
 - E-stop: software, latching, native stop `/pause_physics`, latency 1500 ms.
-- Safe state: Two /get_model_list answers 250 ms apart share header.stamp in that confirmation window: a frozen sim time, not a measured standstill. A paused World::Step still updates when a step is pending or a reset is due (World.cc:835-841; WorldControl :1630-1639), and gazebo_ros2_control writes joint commands (gazebo_ros2_control_plugin.cpp:433-436). safety_status returns that cached confirmation. No unpause is offered: stop traj_follow and control_velocity, decide the effort, and unpause outside MHS. (achieved by nothing declared).
+- Safe state: Two /get_model_list answers 250 ms apart share header.stamp in that confirmation window: a frozen sim time, not a measured standstill. A paused World::Step still updates when a step is pending or a reset is due (World.cc:809-815; WorldControl :1592-1601), and gazebo_ros2_control writes joint commands (gazebo_ros2_control_plugin.cpp:447-450). safety_status returns that cached confirmation. No unpause is offered: stop traj_follow and control_velocity, decide the effort, and unpause outside MHS. (achieved by nothing declared).
 - OpenMHS is not a safety certification and not a safety-rated channel; the physical e-stop stays authoritative.
 
 ## Facts
@@ -120,21 +120,21 @@ Outputs:
 - The factory plugin creates the get_model_list service with the gazebo_msgs::srv::GetModelList type. (upstream_code: companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp:139-143)
 - GetModelList sets header.stamp to the world's simulation time, lists the model names and sets success true. (upstream_code: companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp:164-174)
 - The GetModelList response documents header.stamp as the simulation time when the data was collected. (upstream_code: companion:gazebo_ros_pkgs/gazebo_msgs/srv/GetModelList.srv:2-5)
-- World::Step advances simulation time and calls Update only when the world is not paused, a step increment is pending or a reset is due; otherwise it adds the step to the pause time. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:835-854)
-- World::Step holds worldUpdateMutex while it steps the world. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:824-827)
-- World::SetPaused stores the paused flag under worldUpdateMutex. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1585-1593)
-- World::IsPaused returns the stored paused flag. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1579-1582)
-- World::Update fires the worldUpdateBegin event and then updates every model. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:920-929)
-- World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed on every step, paused or not. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:835-863)
-- A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the number of steps to run while paused. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1630-1640)
-- The gazebo_ros2_control plugin creates its controller manager node with the name controller_manager. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:362-370)
-- The gazebo_ros2_control plugin calls GazeboSystem::initSim with the model the plugin is loaded for. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:337-346)
-- gazebo_ros2_control spins its controller manager's executor on a thread of its own. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:400-407)
-- gazebo_ros2_control connects its Update to the world-update begin event. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:409-414)
-- gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their commands to the joints. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:419-437)
+- World::Step advances simulation time and calls Update only when the world is not paused, a step increment is pending or a reset is due; otherwise it adds the step to the pause time. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:809-828)
+- World::Step holds worldUpdateMutex while it steps the world. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:798-801)
+- World::SetPaused stores the paused flag under worldUpdateMutex. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1553-1561)
+- World::IsPaused returns the stored paused flag. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1547-1550)
+- World::Update fires the worldUpdateBegin event and then updates every model. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:894-903)
+- World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed on every step, paused or not. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:809-837)
+- A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the number of steps to run while paused. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1592-1602)
+- The gazebo_ros2_control plugin creates its controller manager node with the name controller_manager. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:376-384)
+- The gazebo_ros2_control plugin calls GazeboSystem::initSim with the model the plugin is loaded for. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:351-360)
+- gazebo_ros2_control spins its controller manager's executor on a thread of its own. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:414-421)
+- gazebo_ros2_control connects its Update to the world-update begin event. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:423-428)
+- gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their commands to the joints. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:433-451)
 - GazeboSystem::initSim creates the system's private data and stores the parent model. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_system.cpp:134-144)
 - GazeboSystem::write reads the simulation time from the parent model's world. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_system.cpp:818-825)
 
 Tags: ros, ros2, scara, rrp, gazebo, kinematics, trajectory, simulation.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:dd0eb33f82b47f8047763c096b248257ffd7718385d72a72a13a5dfe60bbbb83`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:27b6d889e00f29b951544d65bc71ad3f4363fb44fc5819bb99a20d922aae3a78`.

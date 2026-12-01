@@ -1,0 +1,71 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "go1-sim2sim",
+  "fidelity": {
+    "engine": "Gazebo Classic 11 headless gzserver, using the empty-world ODE default; the go1 xacro is spawned into the upstream go1_empty.world (sun and ground plane), its gazebo_ros2_control plugin creates controller_manager, and the upstream controller spawners load the joint-state broadcaster and effort controller; no policy controller runs.",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "The started world sets no seed; ODE, ROS 2 DDS delivery and wall-clock scheduling are not a replay proof."
+    },
+    "timestep_ms": 1,
+    "realtime_factor": 1,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The deployment starts the upstream go1_empty.world in a headless gzserver (Gazebo Classic 11) with the gazebo_ros init and factory system plugins; no gzclient, RViz or other GUI client is started. The upstream go1_gazebo.launch.py includes gazebo.launch.py with go1_world.world and spawns go1 again (go1_gazebo.launch.py:15-17, 65-79); go1_world.world is a saved world that already contains go1 and a gazebo_ros2_control parameter path under /home/kjh/... (go1_world.world:1138-1141), so the factory refuses the duplicate entity. The record therefore starts the empty world and spawns the xacro directly.",
+      "The robot is spawned from the upstream go1.urdf.xacro at z 0.4 (go1_gazebo.launch.py:74-79). One one-argv helper expands the xacro and execs robot_state_publisher for gazebo_ros2_control's robot_description parameter; a second process runs spawn_entity.py -topic robot_description -entity go1 -z 0.4 -b, which stays alive after the spawn; a third one-argv helper starts the two controller_manager spawner children and stays alive, because the sim entry script treats a process exit before readiness as failure. These helpers add no sensor data.",
+      "The two controller spawners load joint_states_controller (joint_state_broadcaster/JointStateBroadcaster) and joint_effort_controller (effort_controllers/JointGroupEffortController) from go1_ros_control.yaml:6-10, 31-53. The controller_manager declares update_rate 1000 Hz with use_sim_time true (go1_ros_control.yaml:1-4). The configured controller period is 1 ms. It matches the nominal Classic empty-world physics step when the installed defaults apply (gazebo_ros2_control_plugin.cpp:392-412; companion:gazebo_classic/gazebo/gui/ModelListWidget_TEST.cc:1175-1183).",
+      "The started world uses engine defaults. The pinned Classic empty-world test expects ODE, a 1 ms step, and a 1,000 Hz target (companion:gazebo_classic/gazebo/gui/ModelListWidget_TEST.cc:1090, 1144-1183). The operator confirms the installed settings.",
+      "The upstream policy controllers are not started. The recipe does not provision the policies' hard-coded checkpoint paths (load_dreamwaq_policy.py:273-278, load_him_policy.py:330-336, load_wtw_policy.py:45-50) and starts no policy process (sim.lock.json:196-236). The recorded graph has no subscriber on /robot_velocity_command. The receipt reports the setpoints transmitted, and those setpoints do not drive the model (driver.py:522-540). No recorded process sends a policy effort command. The Go1 evolves under Gazebo gravity and contact (go1_empty.world:9-11; go1.urdf.xacro:60-70; companion:gazebo_classic/gazebo/physics/ode/ODEPhysics.cc:214-217; companion:gazebo_classic/gazebo/physics/World.cc:907-942).",
+      "The observations are the simulation's own publishers: the joint_state_broadcaster publishes /joint_states, and the go1 xacro's IMU sensor plugin named imu_plugin publishes ~/out, i.e. /imu_plugin/out (go1.urdf.xacro:597-613; gazebo_ros_imu_sensor.cpp:95-96, companion). The IMU update rate is 1000 Hz (go1.urdf.xacro:599-607).",
+      "The e-stop is the companion gazebo_ros /pause_physics service (gazebo_ros_init.cpp:266-271, 328-339); the driver calls this empty service, then calls /get_model_list twice (driver.py:56-83, 520-521; ros-driver.md:525-533) and checks success and header.stamp (gazebo_ros_factory.cpp:164-174). MHS confirms a stall from two successful answers with equal valid timestamps. A step or unpause is detected if it changes the sampled simulation time (companion:gazebo_classic/gazebo/physics/World.cc:809-828, 1587-1602). A hung server can also return equal stamps. Two samples at least 250 ms apart, 400 ms for pause, 300 ms per read, and a 1,500 ms budget are driver-defined E1 bounds (driver.py:56-83, 519-520; ros-driver.md:525-539).",
+      "No unpause is offered: after mhs.safety.reset the world stays paused and the operator recovers outside MHS. Another ROS 2 client of /unpause_physics or a WorldControl message can resume the world; MHS does not watch the sim time after the e-stop.",
+      "The recorded run selected linux/amd64 and explicitly requested gazebo, libgazebo-dev, and the Humble Gazebo ROS packages (sim.lock.json:12, 253-285). On another architecture, the container runtime must support running linux/amd64 (sim-environments.md:217).",
+      "The record requests the Humble Debian packages by name. The companion citations are for gazebo_ros 3.9.0 (companion:gazebo_ros_pkgs/gazebo_ros/package.xml:5), gazebo_ros2_control 0.4.10 (companion:gazebo_ros2_control/gazebo_ros2_control/package.xml:4), and Gazebo Classic 11.10.2 (companion:gazebo_classic/Changelog.md:3), the releases the image installs: gazebo 11.10.2+dfsg-1, ros-humble-gazebo-ros 3.9.0 and ros-humble-gazebo-ros2-control 0.4.10 (dpkg-query in the image built from this record). The record does not pin these versions (sim.lock.json:14-193, 253-291).",
+      "F1 does not claim identified inertials, contact parameters or actuator gains, and no policy controller runs; the deployment is a dynamic Gazebo model, not a validated Go1."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "operator_required",
+        "reason": "the started go1_empty.world declares no <physics> block (go1_empty.world:1-14), so the installed gzserver supplies the engine defaults; the pinned Gazebo Classic empty-world test loads worlds/empty.world and checks ODE (companion:gazebo_classic/gazebo/gui/ModelListWidget_TEST.cc:1082-1090, 1144-1153), but the installed binary remains operator-confirmed"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "The deployment integrates rigid-body dynamics with ground contact. No physical Go1 validation is claimed. The xacro supplies collision geometry, mass and inertia (go1.urdf.xacro:60-70), the empty world supplies the ground plane (go1_empty.world:9-11), and World::Update runs collision and physics updates (companion:gazebo_classic/gazebo/physics/World.cc:907-942)."
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "the started go1_empty.world sets no seed, and the Gazebo default realtime pacing, ODE, DDS delivery and scheduling are not a replay proof; no determinism kind is claimed"
+      },
+      "timestep_ms": {
+        "source": "operator_required",
+        "reason": "1 ms nominal Gazebo physics step, using the Classic empty-world default. Operator confirms the installed value; the pinned Gazebo Classic empty-world test checks 0.001 s (companion:gazebo_classic/gazebo/gui/ModelListWidget_TEST.cc:1090, 1175-1183)."
+      },
+      "realtime_factor": {
+        "source": "operator_required",
+        "reason": "1 is nominal pacing with operator_required confirmation. The pinned empty-world test checks a 1 ms step and a 1,000 Hz target (companion:gazebo_classic/gazebo/gui/ModelListWidget_TEST.cc:1090, 1165-1183), and Gazebo paces against wall time (companion:gazebo_classic/gazebo/physics/World.cc:772-799). Realized throughput depends on the run."
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "the gazebo_ros init plugin publishes /clock from the world update and the world runs on its own wall clock; free_running records that no lockstep scheduler is used"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "the package declares no reset binding and mhs.safety.reset only releases the latch; the paused world stays paused, so reset is none"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the pinned clone and the started gazebo_ros plugins expose no snapshot or restore operation for the world"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the deployment: empty world and direct spawn (sim.lock.draft.json:58-88, go1_empty.world:1-14), controller spawners (go1_ros_control.yaml:1-10, 31-53), checkpoint paths (load_dreamwaq_policy.py:273-278), the IMU publisher (go1.urdf.xacro:597-613), pause and stall read-back (gazebo_ros_init.cpp:328-333, gazebo_ros_factory.cpp:164-174, driver.py:71-83) and the recorded linux/amd64 selection"
+      }
+    }
+  }
+}

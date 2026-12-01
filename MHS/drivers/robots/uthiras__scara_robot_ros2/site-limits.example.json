@@ -1,0 +1,32 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
+  "openmhs": "0.9",
+  "site": "Example SCARA/RRP Gazebo deployment (operator data, not a device fact)",
+  "issued_by": {
+    "id": "operator:example"
+  },
+  "devices": {
+    "mhs://localhost/scara-robot": {
+      "x-cap.uthiras.effort_command.v1": {
+        "efforts[*]": {
+          "min": -100,
+          "max": 100,
+          "unit": "1",
+          "source": "operator",
+          "reason": "same bound as the pinned ros2_control effort command interface (-100..100); the overlay repeats it for the deployed device and may only narrow it"
+        }
+      }
+    },
+    "mhs://localhost/scara-robot/sim/scara-rrbot-gazebo": {
+      "x-cap.uthiras.effort_command.v1": {
+        "efforts[*]": {
+          "min": -100,
+          "max": 100,
+          "unit": "1",
+          "source": "operator",
+          "reason": "same bound as the pinned ros2_control effort command interface (-100..100); the overlay repeats it for the deployed device and may only narrow it"
+        }
+      }
+    }
+  }
+}

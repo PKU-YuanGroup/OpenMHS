@@ -1,0 +1,75 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "go1-gazebo",
+  "fidelity": {
+    "engine": "Gazebo Classic 11 (README.md:3) headless gzserver with ODE rigid-body physics (go1_sim/go1_gazebo/worlds/test_latest.world:71-75); the go1_description xacro attaches the p3d ground-truth and ray-sensor Gazebo plugins",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "The world sets no seed. Physics advances on the real-time update rate with real_time_factor 1, and ROS 2 DDS delivery, the ODE solver and wall-clock scheduling are not a replay proof."
+    },
+    "timestep_ms": 1,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The deployment runs the pinned go1_sim/go1_gazebo/worlds/test_latest.world in a headless gzserver (Gazebo Classic 11) and spawns the go1_description xacro; no gzclient, RViz or other GUI client is started. The upstream spawn_go1.launch.py includes go1_visualize.launch.py, which starts rviz2 unconditionally (go1_sim/go1_description/launch/go1_visualize.launch.py:61-68), so the record starts the nodes directly.",
+      "The robot is spawned at x=0, y=0, z=0.6 as in spawn_go1.launch.py:33-60. One helper expands the same xacro, sets the ray sensor's always-on flag, writes the patched description to /tmp and execs robot_state_publisher as robot_state_publisher_node for gazebo_ros2_control (go1_sim/go1_description/xacro/ros2_control.xacro:347-354); a second reads that description and calls /spawn_entity. The world starts paused (gzserver -u). The spawn helper waits up to 60 seconds for each service, submits the request and stays alive after the future settles; a third helper waits for the spawned model's /odom and /scan publishers and two seconds more, unpauses the world, publishes /mhs_record/world_running and stays alive, so GO1 and its plugins load before the world steps (with the world running, gzserver ended with SIGSEGV during the insertion in 3 of 24 starts under amd64 emulation). The launcher waits for /odom, /scan and /mhs_record/world_running. The helpers publish no sensor data. The upstream default spawner exits after the call (companion:gazebo_ros_pkgs/gazebo_ros/scripts/spawn_entity.py:258-266,362-368), and the sim entry script treats a process exit before readiness as failure (MHS/sdk/docs/sim-environments.md:117).",
+      "Physics: ODE with max_step_size 0.001 s, real_time_factor 1 and real_time_update_rate 1000 Hz (go1_sim/go1_gazebo/worlds/test_latest.world:71-75). The controller_manager update_rate is 1000 Hz (go1_sim/go1_description/config/jtc.yaml:3-4), so the physics step and the nominal control period are both 1 ms here. No seed is set.",
+      "Odometry is configured at 100 Hz and LiDAR at 30 Hz in simulation time (go1_sim/go1_description/xacro/robot.xacro:220-227, 185-217). Once the paused world's in-flight samples drain, neither produces fresh data. The p3d publisher uses a world-update callback (companion:gazebo_ros_pkgs/gazebo_plugins/src/gazebo_ros_p3d.cpp:190-192); the ray sensor is scheduled in simulation time (companion:gazebo_classic/gazebo/sensors/Sensor.cc:244-266) and the ROS plugin relays its Gazebo transport messages (companion:gazebo_ros_pkgs/gazebo_plugins/src/gazebo_ros_ray_sensor.cpp:169-182,197-204).",
+      "The record adds <always_on>true</always_on> to force activation. The pinned ray implementation also activates on a Gazebo transport connection (companion:gazebo_classic/gazebo/sensors/RaySensor.cc:514-517; companion:gazebo_ros_pkgs/gazebo_plugins/src/gazebo_ros_ray_sensor.cpp:169-182 creates that connection). The need for this patch in the recorded Debian build is unverified. The sensor's 450 samples, 30 Hz rate, 0.4..35.0 m range, noise and libgazebo_ros_ray_sensor plugin are the upstream's (go1_sim/go1_description/xacro/robot.xacro:185-217).",
+      "The go1_gazebo package is not built; its world is read from the exported source at {src}/go1_sim/go1_gazebo/worlds/test_latest.world. Only go1_description is built, which installs the xacro, config and meshes into /env/ws/share. CMake requires ament_cmake, ament_lint_auto, urdf, xacro and robot_state_publisher (go1_sim/go1_description/CMakeLists.txt:8-13). The manifest declares ament_lint_auto and ament_lint_common as test dependencies (go1_sim/go1_description/package.xml:10-17); the record's system-package list is broader and includes deployment tooling and runtime dependencies (sim.lock.json:245-276).",
+      "This profile provides odometry, LiDAR and world pause, with a transmission-only velocity publication that has no consumer. The record starts no unitree_guide2 junior_ctrl, no ros2_unitree_legged_control controllers, no Nav2 and no go1_navigation publisher, so /cmd_vel has no subscriber in this graph (unitree_guide2/src/FSM/State_move_base.cpp:87-90 is the subscription in the omitted move_base state machine). The driver's command capability is its /cmd_vel publication, and the receipt is transmission-only, not a motion or stopping claim. The driver's safe_state describes the upstream deployment that runs junior_ctrl; this record does not run it, so the operator recovery is outside the recorded graph. A driving profile needs the upstream controller and mode path (README.md:32-36).",
+      "The e-stop is the gazebo_ros /pause_physics service (companion gazebo_ros_pkgs, gazebo_ros_init.cpp:266-271, 328-333); the read-back is two successful /get_model_list answers with the same header.stamp, the world simulation time (gazebo_ros_factory.cpp:139-143, 164-174; gazebo_classic World.cc:809-828), with the second call issued at least 250 ms after the first reply (driver.py:86-98; MHS/sdk/docs/ros-driver.md:525-538). The pause timeout is 1000 ms and each read-back timeout is 1000 ms, within the driver's estop_latency_ms 3500.",
+      "An external step or unpause causes failure if the sampled simulation time differs (companion:gazebo_classic/gazebo/physics/World.cc:809-828,1587-1602). Equal stamps show a stall across the samples (driver.py:86-98), which a stalled simulation can also exhibit while the ROS service remains responsive.",
+      "No unpause is offered. After mhs.safety.reset the world stays paused and the operator recovers outside MHS. Another ROS 2 client of /unpause_physics or a WorldControl message can resume the world, and MHS does not watch the sim time after the e-stop.",
+      "The gazebo_ros, gazebo_plugins, gazebo_ros2_control and Gazebo versions are the apt packages installed in the image, not values the record pins; the companion citations name gazebo_ros 3.9.0, gazebo_ros2_control 0.4.10 and Gazebo 11.10.2, the releases the image installs: gazebo 11.10.2+dfsg-1, ros-humble-gazebo-ros 3.9.0 and ros-humble-gazebo-ros2-control 0.4.10 (dpkg-query in the image built from this record).",
+      "The helper rewrites package:// to model://. The record's run_env sets GAZEBO_MODEL_PATH=/env/ws/share:/opt/ros/humble/share (sim.lock.draft.json:66,86-89). Upstream robot.xacro:48-53 supplies the original URI, and start_world.launch.py:29-37 shows the upstream path setup. The collision and inertial model is the xacro's. The scan is a ray cast, not a camera: the depth-camera includes are commented out (go1_sim/go1_description/xacro/robot.xacro:11-14) and the depth-camera blocks are commented out (go1_sim/go1_description/xacro/gazebo.xacro:63-176).",
+      "A scan containing an invalid range fails the driver read: Gazebo masks out-of-range beams to +/-inf (companion:gazebo_classic/gazebo/sensors/RaySensor.cc:481-499), the conversion copies the ranges (companion:gazebo_ros_pkgs/gazebo_ros/include/gazebo_ros/conversions/sensor_msgs.hpp:76-81), and the bridge refuses non-finite numbers. Odometry reports the simulated link's pose and twist (companion:gazebo_ros_pkgs/gazebo_plugins/src/gazebo_ros_p3d.cpp:231-277).",
+      "The record starts robot_state_publisher (go1_sim/go1_description/launch/go1_visualize.launch.py:34-44) but omits the joint-state broadcaster (go1_sim/go1_gazebo/launch/controllers_go1.launch.py:12-17) and navigation TF publisher (go1_sim/go1_gazebo/launch/spawn_go1.launch.py:63-68,142-145). Neither /tf nor /tf_static is driver-bound.",
+      "The recorded model uses the authored inertials and contact model. The controller manager is configured for 1 kHz (go1_sim/go1_description/config/jtc.yaml:1-5), but the Unitree leg controllers and their gains are inactive in this profile (go1_sim/go1_description/config/jtc.yaml:14-59; go1_sim/go1_gazebo/launch/controllers_go1.launch.py:50-119; companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:376-395,423-450). Unitree README.md:3 states ROS Humble on Ubuntu 22.04 with Gazebo 11; the record selects linux/amd64, ros:humble-ros-base and the Debian packages listed by name; the image installs gazebo 11.10.2+dfsg-1."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "upstream_code",
+        "ref": "go1_sim/go1_gazebo/worlds/test_latest.world:71-75"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "F1 covers ODE integration with gravity and contact. No physical GO1 identification or validation evidence is cited for this deployment. The world defines gravity, ground contact and ODE (go1_sim/go1_gazebo/worlds/test_latest.world:21-46,68-75); Gazebo Classic calls collision and physics updates (companion:gazebo_classic/gazebo/physics/World.cc:907-942)."
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "the world sets no seed, and real_time_factor 1 with real_time_update_rate 1000 is wall-clock paced (go1_sim/go1_gazebo/worlds/test_latest.world:71-75); ODE, DDS delivery and scheduling are not a replay proof, so no determinism kind is claimed"
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "go1_sim/go1_gazebo/worlds/test_latest.world:72"
+      },
+      "realtime_factor": {
+        "source": "upstream_code",
+        "ref": "go1_sim/go1_gazebo/worlds/test_latest.world:73"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "Gazebo Classic advances simulation time automatically while the world is unpaused (companion:gazebo_classic/gazebo/physics/World.cc:772-815); the gazebo_ros init plugin publishes /clock from that simulation time on a world-update callback (companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_init.cpp:181-185,206-207,291-299); free_running records that clock"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "the pinned clone and the started gazebo_ros init, factory and force_system plugins expose no MHS reset binding; the driver offers no reset and mhs.safety.reset only releases the latch, so reset is none"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the pinned clone and the started gazebo_ros plugins state no snapshot or restore operation for the world"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "The draft starts headless gzserver and two local helpers, omits the controller spawners, and adds <always_on>true</always_on> (sim.lock.draft.json:51-73). The pinned ray sensor also activates on a Gazebo transport connection (RaySensor.cc:514-517). The upstream launches being replaced are shown in spawn_go1.launch.py:33-60,108-121 and controllers_go1.launch.py:50-119."
+      }
+    }
+  }
+}

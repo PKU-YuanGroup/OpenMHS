@@ -1,0 +1,60 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
+  "openmhs": "0.9",
+  "site": "Example Unitree GO1 Gazebo deployment (operator data, not a device fact)",
+  "issued_by": {
+    "id": "operator:example"
+  },
+  "devices": {
+    "mhs://localhost/unitree-go1-sim": {
+      "x-cap.atharva-05.cmd_vel.v1": {
+        "linear_x": {
+          "min": -0.4,
+          "max": 0.4,
+          "unit": "m/s",
+          "source": "operator",
+          "reason": "operator-selected example envelope at the Go1Robot X velocity limit"
+        },
+        "linear_y": {
+          "min": -0.3,
+          "max": 0.3,
+          "unit": "m/s",
+          "source": "operator",
+          "reason": "operator-selected example envelope at the Go1Robot Y velocity limit"
+        },
+        "angular_z": {
+          "min": -0.5,
+          "max": 0.5,
+          "unit": "rad/s",
+          "source": "operator",
+          "reason": "operator-selected example envelope at the Go1Robot yaw-rate limit"
+        }
+      }
+    },
+    "mhs://localhost/unitree-go1-sim/sim/go1-gazebo": {
+      "x-cap.atharva-05.cmd_vel.v1": {
+        "linear_x": {
+          "min": -0.4,
+          "max": 0.4,
+          "unit": "m/s",
+          "source": "operator",
+          "reason": "operator-selected example envelope at the Go1Robot X velocity limit"
+        },
+        "linear_y": {
+          "min": -0.3,
+          "max": 0.3,
+          "unit": "m/s",
+          "source": "operator",
+          "reason": "operator-selected example envelope at the Go1Robot Y velocity limit"
+        },
+        "angular_z": {
+          "min": -0.5,
+          "max": 0.5,
+          "unit": "rad/s",
+          "source": "operator",
+          "reason": "operator-selected example envelope at the Go1Robot yaw-rate limit"
+        }
+      }
+    }
+  }
+}

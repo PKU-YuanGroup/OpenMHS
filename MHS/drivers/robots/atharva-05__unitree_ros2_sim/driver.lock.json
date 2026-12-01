@@ -15,12 +15,13 @@
     },
     {
       "package_id": "gh.ros-controls/gazebo_ros2_control",
-      "commit": "42d875b482f0b254d9032950a91b2c5cbd7d1c3d",
-      "lock": "ros-controls__gazebo_ros2_control@0.4.12"
+      "commit": "0eaad23f7ffec4f86efaaacc8f4f775b061f3d94",
+      "lock": "ros-controls__gazebo_ros2_control@0.4.10"
     },
     {
       "package_id": "gh.gazebosim/gazebo-classic",
-      "commit": "b22c6e15e52299865b31093b8feebc9ca19e26e8"
+      "commit": "7299152b769720d840e0483b837e856cd36b8535",
+      "lock": "gazebosim__gazebo-classic@gazebo11_11.10.2"
     }
   ],
   "install": {

@@ -1,6 +1,6 @@
 # Facts and tags for gh.evronix/quadruped_sim2sim
 
-Facts about the package's own surface cite the pinned clone at commit `99040173a6ec16efb56e236d57fd088fdd61484a` (`path/in/clone:LINE`). Facts about the stop cite the reviewed companion sources that `task.json` declares (user decision of 2026-11-05; the user's authorisation of 2026-11-05 for the clones fetched under `work/companions`, listed in its `LOCK.json`), written `companion:<alias>/<path>:<LINE>`: `gazebo_ros_pkgs` (gh.ros-simulation/gazebo_ros_pkgs, fetched under work/companions as `ros-simulation__gazebo_ros_pkgs@3.9.0` at `ae6e5793a31f5927df89cb58007d2a5eb567baa8`), `gazebo_ros2_control` (gh.ros-controls/gazebo_ros2_control, fetched under work/companions as `ros-controls__gazebo_ros2_control@0.4.12` at `42d875b482f0b254d9032950a91b2c5cbd7d1c3d`) and `gazebo_classic` (gh.gazebosim/gazebo-classic, the corpus clone at `b22c6e15e52299865b31093b8feebc9ca19e26e8`). The version evidence that ties this package's stack to those pins is in `task.json` `companions[].version_evidence`; gate G1 re-checks it, and for a fetched companion also its LOCK.json entry, untracked files and write bits. The same facts are written into `driver.py` (`facts = [...]`); the reference file is generated from the driver, not from this page.
+Facts about the package's own surface cite the pinned clone at commit `99040173a6ec16efb56e236d57fd088fdd61484a` (`path/in/clone:LINE`). Facts about the stop cite the reviewed companion sources that `task.json` declares (user decision of 2026-11-05; the user's authorisations of 2026-11-05 and 2026-12-01 for the clones fetched under `work/companions`, listed in its `LOCK.json`), written `companion:<alias>/<path>:<LINE>`: `gazebo_ros_pkgs` (gh.ros-simulation/gazebo_ros_pkgs, fetched under work/companions as `ros-simulation__gazebo_ros_pkgs@3.9.0` at `ae6e5793a31f5927df89cb58007d2a5eb567baa8`), `gazebo_ros2_control` (gh.ros-controls/gazebo_ros2_control, fetched under work/companions as `ros-controls__gazebo_ros2_control@0.4.10` at `0eaad23f7ffec4f86efaaacc8f4f775b061f3d94`) and `gazebo_classic` (gh.gazebosim/gazebo-classic, fetched under work/companions as `gazebosim__gazebo-classic@gazebo11_11.10.2` at `7299152b769720d840e0483b837e856cd36b8535`). The version evidence that ties this package's stack to those pins is in `task.json` `companions[].version_evidence`; gate G1 re-checks it, and for a fetched companion also its LOCK.json entry, untracked files and write bits. The same facts are written into `driver.py` (`facts = [...]`); the reference file is generated from the driver, not from this page.
 
 ## Scope recon
 
@@ -15,6 +15,9 @@ interface:
 | in | subscribe | `/joint_states` | `sensor_msgs/msg/JointState` | `robot_controller/robot_controller/load_dreamwaq_policy.py:179-181`, import at `:8` |
 | out | publish | `/joint_effort_controller/commands` | `std_msgs/msg/Float64MultiArray` | `robot_controller/robot_controller/load_dreamwaq_policy.py:171-173`, import at `:9` |
 | out | publish | `/policy` (DreamWaQ only) | `std_msgs/msg/Float64MultiArray` | `robot_controller/robot_controller/load_dreamwaq_policy.py:174`, import at `:9` |
+
+The recorded graph has no subscriber on `/robot_velocity_command` (`sim.lock.json:200-236`). The receipt reports
+the setpoints transmitted (`driver.py:522-540`), and those setpoints do not drive the model.
 
 The velocity callback copies `pose.position.x`, `pose.position.y` and `pose.position.z` into the command vector
 (`load_dreamwaq_policy.py:185-189`). HIM's callback comment names the same three values x, y and yaw
@@ -50,7 +53,7 @@ gazebo_ros has no service that reports the paused flag, so the stop is confirmed
 `/get_model_list` answers at least 250 ms apart whose `header.stamp`, the world's simulation time
 (`GetModelList` sets it from `world_->SimTime()`), did not change, each with `success` true. A pause that is not
 answered, a failed read-back, a missing stamp or a stamp that advanced is `MHS.SAFETY.SAFE_STATE_UNREACHED` with the
-latch held and a background retry. `World::Step` of Gazebo 11.15.1 advances simulation time and runs the world
+latch held and a background retry. `World::Step` of Gazebo 11.10.2 advances simulation time and runs the world
 update only while the world is not paused, a step increment is pending or a reset is due. A frozen stamp is also what
 a hung but unpaused server shows (nothing advances then either), and a GUI step or a WorldControl multi_step between
 the samples fails the check (fails closed). The worst case (pause 400 ms, two read-backs of 300 ms, 250 ms apart)
@@ -58,10 +61,14 @@ exceeds the default 1000 ms e-stop budget, so the package declares `estop_latenc
 arithmetic). It is a frozen simulation time, not a measured standstill: any ROS 2 client of `/unpause_physics`, the
 Gazebo GUI or a WorldControl message can advance or unpause the world, and MHS does not watch it after the e-stop.
 While paused, the topics published from world updates (and `/clock`) are silent, so their reads fail `NOT_READY`
-after their timeouts; the device resource reads no topic. The deployment's gazebo_ros, Gazebo, gazebo_ros2_control 0.4.12 and Gazebo 11.15.1 must be the
-pinned releases the companion citations name; rosbridge cannot read their versions. The pause also
-freezes the legs: gazebo_ros2_control updates the controllers and writes their commands only from the world update
-(`gazebo_ros2_control_plugin.cpp:409-414, 419-437`).
+after their timeouts; the device resource reads no topic. The record requests the Humble Debian packages by
+name. The companion citations are for `gazebo_ros` 3.9.0
+(`companion:gazebo_ros_pkgs/gazebo_ros/package.xml:5`), `gazebo_ros2_control` 0.4.10
+(`companion:gazebo_ros2_control/gazebo_ros2_control/package.xml:4`) and Gazebo Classic 11.10.2
+(`companion:gazebo_classic/Changelog.md:3`). Installed Debian versions are unrecorded. The operator must verify
+that the running `gazebo_ros`, `gazebo_ros2_control`, and Gazebo Classic match the cited releases, 3.9.0, 0.4.10,
+and 11.10.2. The pause also freezes the legs: gazebo_ros2_control updates the controllers and writes their commands only from the world update
+(`gazebo_ros2_control_plugin.cpp:423-428, 433-451`).
 
 No unpause is offered (the orchestrator's SAFE-042 condition). The policy node keeps its last setpoint, which starts
 at a non-zero 0.15 (`load_dreamwaq_policy.py:167`), and publishes joint efforts every 5 ms
@@ -95,7 +102,15 @@ claimed.
 | HIM clips the computed torque command to -80 and 80. | upstream_code | robot_controller/robot_controller/load_him_policy.py:321-322 |
 | The Gazebo controller manager runs at 1000 Hz and declares a joint_state_broadcaster plus an effort_controllers/JointGroupEffortController. | upstream_code | robot_gazebo/config/go1_ros_control.yaml:1-10 |
 | The effort controller lists the FL, FR, RL and RR hip, thigh and calf joints and uses the effort command interface. | upstream_code | robot_gazebo/config/go1_ros_control.yaml:31-53 |
-| The Gazebo launch enables use_sim_time and spawns entity go1 at z 0.4. | upstream_code | robot_gazebo/launch/go1_gazebo.launch.py:65-78 |
+| go1_gazebo.launch.py starts robot_state_publisher, a joint_effort_controller spawner and a joint_states_controller spawner, includes gazebo_ros's gazebo.launch.py with use_sim_time true and go1_world.world, and starts spawn_entity.py for entity go1 at z 0.4. | upstream_code | robot_gazebo/launch/go1_gazebo.launch.py:36-79 |
+| go1_world.world contains a go1 model. | upstream_code | robot_gazebo/worlds/go1_world.world:93 |
+| The go1 model in go1_world.world loads gazebo_ros2_control with a parameter path under /home/kjh/quadruped_sim2sim/.... | upstream_code | robot_gazebo/worlds/go1_world.world:1138-1141 |
+| go1_empty.world includes model://sun and model://ground_plane and declares no physics block. | upstream_code | robot_gazebo/worlds/go1_empty.world:1-13 |
+| go1_world.world sets the ODE physics step to 0.001 s, real_time_factor 1 and real_time_update_rate 1000. | upstream_code | robot_gazebo/worlds/go1_world.world:72-76 |
+| The go1 xacro attaches a gazebo_ros IMU sensor plugin named imu_plugin to imu_link with topicName trunk_imu and frameName imu_link. | upstream_code | robot_description/urdf/go1/go1.urdf.xacro:597-613 |
+| DreamWaQ resolves its checkpoint from the absolute path /home/kjh/quadruped_sim2sim/policy_model/dreamwaq/model_5000.pt and exits when that file is absent. | upstream_code | robot_controller/robot_controller/load_dreamwaq_policy.py:273-278 |
+| HIM resolves its checkpoint from the absolute path /home/kjh/quadruped_sim2sim/policy_model/him/model_10000.pt and exits when that file is absent. | upstream_code | robot_controller/robot_controller/load_him_policy.py:330-336 |
+| Walk-These-Ways resolves its policy directory from the absolute path /home/kjh/sim2sim_quadruped/src/policy_model/walk-these-ways/025417.456545. | upstream_code | robot_controller/robot_controller/load_wtw_policy.py:45-50 |
 | The URDF declares the FR hip joint as revolute with effort 23.7, lower -0.863, upper 0.863 and velocity 30.1. | upstream_code | robot_description/urdf/go1/go1.urdf.xacro:100-106 |
 | The URDF declares the FR calf joint as revolute with effort 35.55, lower -2.818, upper -0.888 and velocity 20.06. | upstream_code | robot_description/urdf/go1/go1.urdf.xacro:170-176 |
 | README's Real Robot Integration section is still 'Coming soon...'. | vendor_doc | README.md:113-115 |
@@ -115,16 +130,17 @@ claimed.
 | The factory plugin creates the get_model_list service with the gazebo_msgs::srv::GetModelList type. | upstream_code | companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp:139-143 |
 | GetModelList sets header.stamp to the world's simulation time, lists the model names and sets success true. | upstream_code | companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp:164-174 |
 | The GetModelList response documents header.stamp as the simulation time when the data was collected. | upstream_code | companion:gazebo_ros_pkgs/gazebo_msgs/srv/GetModelList.srv:2-5 |
-| World::Step advances simulation time and calls Update only when the world is not paused, a step increment is pending or a reset is due; otherwise it adds the step to the pause time. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:835-854 |
-| World::Step holds worldUpdateMutex while it steps the world. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:824-827 |
-| World::SetPaused stores the paused flag under worldUpdateMutex. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:1585-1593 |
-| World::IsPaused returns the stored paused flag. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:1579-1582 |
-| World::Update fires the worldUpdateBegin event and then updates every model. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:920-929 |
-| World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed on every step, paused or not. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:835-863 |
-| A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the number of steps to run while paused. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:1630-1640 |
-| gazebo_ros2_control spins its controller manager's executor on a thread of its own. | upstream_code | companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:400-407 |
-| gazebo_ros2_control connects its Update to the world-update begin event. | upstream_code | companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:409-414 |
-| gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their commands to the joints. | upstream_code | companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:419-437 |
+| World::Step advances simulation time and calls Update only when the world is not paused, a step increment is pending or a reset is due; otherwise it adds the step to the pause time. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:809-828 |
+| World::Step holds worldUpdateMutex while it steps the world. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:798-801 |
+| World::SetPaused stores the paused flag under worldUpdateMutex. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:1553-1561 |
+| World::IsPaused returns the stored paused flag. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:1547-1550 |
+| World::Update fires the worldUpdateBegin event and then updates every model. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:894-903 |
+| World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed on every step, paused or not. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:809-837 |
+| A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the number of steps to run while paused. | upstream_code | companion:gazebo_classic/gazebo/physics/World.cc:1592-1602 |
+| gazebo_ros2_control spins its controller manager's executor on a thread of its own. | upstream_code | companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:414-421 |
+| gazebo_ros2_control connects its Update to the world-update begin event. | upstream_code | companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:423-428 |
+| gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their commands to the joints. | upstream_code | companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:433-451 |
+| gazebo_ros_imu_sensor creates its publisher on ~/out, so the plugin named imu_plugin publishes /imu_plugin/out. | upstream_code | companion:gazebo_ros_pkgs/gazebo_plugins/src/gazebo_ros_imu_sensor.cpp:95-96 |
 
 ## Tags
 

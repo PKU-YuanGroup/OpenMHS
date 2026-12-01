@@ -32,9 +32,9 @@ confirmed by a stall read-back (E1): two ``/get_model_list`` answers 250 ms
 apart whose ``header.stamp``, the world's sim time, did not advance.  That
 pair is the whole confirmation window.  While paused, ``World::Step`` still
 advances sim time and calls ``Update`` when a step is pending or a reset is
-due (``World.cc:835-841``); a WorldControl step or multi_step can schedule
-that (``World.cc:1630-1639``), and gazebo_ros2_control writes joint commands
-on each such update (``gazebo_ros2_control_plugin.cpp:433-436``).
+due (``World.cc:809-815``); a WorldControl step or multi_step can schedule
+that (``World.cc:1592-1601``), and gazebo_ros2_control writes joint commands
+on each such update (``gazebo_ros2_control_plugin.cpp:447-450``).
 ``safety_status`` returns the cached confirmation from that window and does
 not call ``/get_model_list`` again.  It is a frozen sim time for those two
 samples, not a measured standstill.
@@ -69,9 +69,9 @@ _INIT = "companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_init.cpp"
 _FACTORY = "companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp"
 _GZSERVER = "companion:gazebo_ros_pkgs/gazebo_ros/launch/gzserver.launch.py"
 _GAZEBO_LAUNCH = "companion:gazebo_ros_pkgs/gazebo_ros/launch/gazebo.launch.py"
-#: Gazebo classic 11.15.1 at b22c6e15 (the corpus clone): the world step the pause gates.
+#: Gazebo classic 11.10.2 at 7299152b, fetched under work/companions: the world step the pause gates.
 _WORLD = "companion:gazebo_classic/gazebo/physics/World.cc"
-#: gazebo_ros2_control 0.4.12 (Humble) at 42d875b4, fetched under work/companions: the controller update.
+#: gazebo_ros2_control 0.4.10 (Humble) at 0eaad23f, fetched under work/companions: the controller update.
 _GZ_ROS2_CONTROL = "companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp"
 _GAZEBO_SYSTEM = "companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_system.cpp"
 
@@ -132,28 +132,28 @@ _COMPANION_FACTS = [
          source="upstream_code", ref="companion:gazebo_ros_pkgs/gazebo_msgs/srv/GetModelList.srv:2-5"),
     Fact("World::Step advances simulation time and calls Update only when the world is not paused, a step increment "
          "is pending or a reset is due; otherwise it adds the step to the pause time.", source="upstream_code",
-         ref=_WORLD + ":835-854"),
+         ref=_WORLD + ":809-828"),
     Fact("World::Step holds worldUpdateMutex while it steps the world.", source="upstream_code",
-         ref=_WORLD + ":824-827"),
+         ref=_WORLD + ":798-801"),
     Fact("World::SetPaused stores the paused flag under worldUpdateMutex.", source="upstream_code",
-         ref=_WORLD + ":1585-1593"),
-    Fact("World::IsPaused returns the stored paused flag.", source="upstream_code", ref=_WORLD + ":1579-1582"),
+         ref=_WORLD + ":1553-1561"),
+    Fact("World::IsPaused returns the stored paused flag.", source="upstream_code", ref=_WORLD + ":1547-1550"),
     Fact("World::Update fires the worldUpdateBegin event and then updates every model.", source="upstream_code",
-         ref=_WORLD + ":920-929"),
+         ref=_WORLD + ":894-903"),
     Fact("World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed "
-         "on every step, paused or not.", source="upstream_code", ref=_WORLD + ":835-863"),
+         "on every step, paused or not.", source="upstream_code", ref=_WORLD + ":809-837"),
     Fact("A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the "
-         "number of steps to run while paused.", source="upstream_code", ref=_WORLD + ":1630-1640"),
+         "number of steps to run while paused.", source="upstream_code", ref=_WORLD + ":1592-1602"),
     Fact("The gazebo_ros2_control plugin creates its controller manager node with the name controller_manager.",
-         source="upstream_code", ref=_GZ_ROS2_CONTROL + ":362-370"),
+         source="upstream_code", ref=_GZ_ROS2_CONTROL + ":376-384"),
     Fact("The gazebo_ros2_control plugin calls GazeboSystem::initSim with the model the plugin is loaded for.",
-         source="upstream_code", ref=_GZ_ROS2_CONTROL + ":337-346"),
+         source="upstream_code", ref=_GZ_ROS2_CONTROL + ":351-360"),
     Fact("gazebo_ros2_control spins its controller manager's executor on a thread of its own.",
-         source="upstream_code", ref=_GZ_ROS2_CONTROL + ":400-407"),
+         source="upstream_code", ref=_GZ_ROS2_CONTROL + ":414-421"),
     Fact("gazebo_ros2_control connects its Update to the world-update begin event.", source="upstream_code",
-         ref=_GZ_ROS2_CONTROL + ":409-414"),
+         ref=_GZ_ROS2_CONTROL + ":423-428"),
     Fact("gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their "
-         "commands to the joints.", source="upstream_code", ref=_GZ_ROS2_CONTROL + ":419-437"),
+         "commands to the joints.", source="upstream_code", ref=_GZ_ROS2_CONTROL + ":433-451"),
     Fact("GazeboSystem::initSim creates the system's private data and stores the parent model.",
          source="upstream_code", ref=_GAZEBO_SYSTEM + ":134-144"),
     Fact("GazeboSystem::write reads the simulation time from the parent model's world.", source="upstream_code",
@@ -646,8 +646,8 @@ class ScaraRobotRos2(RosDriver):
     safe_state = (
         "Two /get_model_list answers 250 ms apart share header.stamp in that confirmation window: a frozen "
         "sim time, not a measured standstill. A paused World::Step still updates when a step is pending or a "
-        "reset is due (World.cc:835-841; WorldControl :1630-1639), and gazebo_ros2_control writes joint "
-        "commands (gazebo_ros2_control_plugin.cpp:433-436). safety_status returns that cached confirmation. "
+        "reset is due (World.cc:809-815; WorldControl :1592-1601), and gazebo_ros2_control writes joint "
+        "commands (gazebo_ros2_control_plugin.cpp:447-450). safety_status returns that cached confirmation. "
         "No unpause is offered: stop traj_follow and control_velocity, decide the effort, and unpause outside MHS."
     )
 
@@ -705,7 +705,7 @@ class ScaraRobotRos2(RosDriver):
             "rrbot_world.launch.py starts a standalone controller_manager ros2_control_node "
             "(rrbot_world.launch.py:69-75) beside the controller manager that the gazebo_ros2_control "
             "plugin creates inside gzserver under the same name; only the plugin gives a GazeboSystem a "
-            "model (gazebo_ros2_control_plugin.cpp:337-346, gazebo_system.cpp:134-144, 818-825), so the "
+            "model (gazebo_ros2_control_plugin.cpp:351-360, gazebo_system.cpp:134-144, 818-825), so the "
             "standalone node cannot act on the Gazebo world, but whether it runs, fails or publishes "
             "/joint_states on the system clock while the world is paused is not settled by the source; "
             "the device resource therefore reads no topic, and the explicit joint-state read may still "
@@ -714,14 +714,14 @@ class ScaraRobotRos2(RosDriver):
             "from world updates; the fake silences /joint_states while paused unless its "
             "wall_clock_joint_states switch is set",
             "a live world can be unpaused or stepped by the Gazebo GUI, a WorldControl message "
-            "(World.cc:1630-1639) or any ROS 2 client of /unpause_physics, and World::Step still advances "
+            "(World.cc:1592-1601) or any ROS 2 client of /unpause_physics, and World::Step still advances "
             "sim time and calls Update while paused when a step is pending or a reset is due "
-            "(World.cc:835-841), which makes gazebo_ros2_control write joint commands "
-            "(gazebo_ros2_control_plugin.cpp:433-436); the two-sample stall is the whole confirmation "
+            "(World.cc:809-815), which makes gazebo_ros2_control write joint commands "
+            "(gazebo_ros2_control_plugin.cpp:447-450); the two-sample stall is the whole confirmation "
             "window, and safety_status returns that cached confirmation and does not call /get_model_list "
             "again (RosBridge.safety_status, mhs/bridge/ros.py:2227-2232)",
-            "the deployment's gazebo_ros, gazebo_ros2_control and Gazebo must be the pinned 3.9.0, 0.4.12 and "
-            "11.15.1 releases the companion citations name; the clone's Humble and Gazebo 11 evidence is its "
+            "the deployment's gazebo_ros, gazebo_ros2_control and Gazebo must be the pinned 3.9.0, 0.4.10 and "
+            "11.10.2 releases the companion citations name; the clone's Humble and Gazebo 11 evidence is its "
             "committed colcon artifacts (install/setup.bash:22, "
             "build/rrbot_description/colcon_command_prefix_build.sh.env:13, 37), and rosbridge cannot read "
             "the deployed versions",

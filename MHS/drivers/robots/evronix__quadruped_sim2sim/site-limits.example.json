@@ -26,6 +26,28 @@
           "reason": "example only; operator supplies the installed yaw-rate envelope"
         }
       }
+    },
+    "mhs://localhost/evronix-quadruped-sim/sim/go1-sim2sim": {
+      "x-cap.evronix.velocity_command.v1": {
+        "forward_velocity": {
+          "min": -0.5,
+          "max": 0.5,
+          "source": "operator",
+          "reason": "example only; operator supplies the installed forward-velocity envelope"
+        },
+        "lateral_velocity": {
+          "min": -0.3,
+          "max": 0.3,
+          "source": "operator",
+          "reason": "example only; operator supplies the installed lateral-velocity envelope"
+        },
+        "yaw_rate": {
+          "min": -0.5,
+          "max": 0.5,
+          "source": "operator",
+          "reason": "example only; operator supplies the installed yaw-rate envelope"
+        }
+      }
     }
   }
 }

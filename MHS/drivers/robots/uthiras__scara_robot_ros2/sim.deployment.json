@@ -1,0 +1,69 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "scara-rrbot-gazebo",
+  "fidelity": {
+    "engine": "Gazebo Classic 11 rigid-body physics via gazebo_ros2_control, configured to spawn joint_state_broadcaster and forward_effort_controller",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "Gazebo Classic 11's default solver and wall-clock stepping; the world sets no seed and the clone exposes no seed control"
+    },
+    "timestep_ms": 1,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The physics step is Gazebo Classic 11's default 1 ms: the upstream world file sets no <physics> block (src/rrbot_simulation_files/rrbot_simulation_files/rrbot_gazebo/worlds/rrbot.world:1-24), and the Gazebo Classic default maximum step is 0.001 s (companion:gazebo_classic/gazebo/physics/PhysicsEngine_TEST.cc:195-216). The controller manager's control period is 10 ms (100 Hz, src/rrbot_simulation_files/rrbot_simulation_files/rrbot_gazebo/config/gazebo_controllers.yaml:3; companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:392-408). The physics step and the control period differ; the clone states the control period but not the physics step.",
+      "The 1.0 real-time factor is Gazebo Classic's nominal default target (companion:gazebo_classic/gazebo/physics/PhysicsEngine_TEST.cc:211-216); achieved pacing on the recorded host is unverified and load-dependent, and World::Step paces updates against wall time (companion:gazebo_classic/gazebo/physics/World.cc:772-799).",
+      "The deployment starts the gazebo_ros2_control plugin's controller manager inside gzserver, not the standalone ros2_control_node that rrbot_world.launch.py starts (src/rrbot_simulation_files/rrbot_simulation_files/rrbot_gazebo/launch/rrbot_world.launch.py:69-75): GazeboSystem creates its private data only in initSim (companion gazebo_ros2_control at 42d875b4, gazebo_ros2_control/src/gazebo_system.cpp:134-144), so a controller manager outside gzserver has no Gazebo model. The upstream launch starts both under the same name and the source does not settle which one a spawner answers; this deployment starts only the plugin's manager, and the device resource reads no topic.",
+      "During an idle pause the broadcaster emits no fresh joint-state updates. A pending step or reset can still run world updates. E-stop confirmation uses the two simulation-time samples (companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:423-450; companion:gazebo_classic/gazebo/physics/World.cc:807-820).",
+      "The configured controller targets three effort interfaces. Gazebo applies the resulting torque or force directly at the simulated joints, with no separate motor or transmission dynamics in that path. The receipt reports the transmitted command (src/rrbot_simulation_files/rrbot_simulation_files/rrbot_gazebo/config/gazebo_controllers.yaml:11-12, 45-54; src/Foundation_Project/py_srvcli/py_srvcli/control_velocity.py:60-63; companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_system.cpp:851-860; driver.py:177-183, 219-226).",
+      "traj_follow (q_ref, PD), forward_position_controller and forward_velocity_controller are not started; the q_ref, Ivel and Inverse_Kinematics services are not bound or used. /tf, /clock and Gazebo sensors are not exposed by the package, and /h_mat is the FK node's computed four-line text matrix (src/FK/FK/end_pose.py:18, 40-46), not a measured pose.",
+      "The deployment starts py_srvcli control (Forward_Velocity_Kinematics and the PID effort publisher, src/Foundation_Project/py_srvcli/py_srvcli/control_velocity.py:60-63, 108-164) and FK listener. control_velocity appends to npi.txt in its working directory /tmp; FK writes no file. control_velocity publishes a new effort on every joint state, so it competes with the driver's effort publication.",
+      "An external step or multi-step can advance a paused world. Continuous running can be restored separately through /unpause_physics (companion:gazebo_classic/gazebo/physics/World.cc:809-820, 1489-1492, 1587-1602; companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_init.cpp:335-339). The e-stop pauses the Gazebo world through pause_physics: a frozen sim time, not a measured standstill. No unpause is offered; after mhs.safety.reset the world stays paused and the operator recovers outside MHS.",
+      "This record targets linux/amd64. Timing can differ when the runtime emulates that platform (sim.lock.json:12; MHS/sdk/docs/sim-environments.md:217). The FK and control_velocity nodes also run on the container's Python, not on a real arm controller."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "operator_required",
+        "reason": "the engine family is Gazebo Classic 11, named by the build artifact's gazebo-11 paths (build/rrbot_description/colcon_command_prefix_build.sh.env:11-13); the plugin wiring is rrbot.gazebo.xacro:11-15; the recorded spawn requests name joint_state_broadcaster and forward_effort_controller (sim.lock.json:231-235); the installed release is operator-confirmed"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "F1 is the rigid-body level: Gazebo Classic 11 steps the URDF collision geometry and the joint3 limit (src/rrbot_simulation_files/rrbot_simulation_files/rrbot_description/urdf/rrbot_description.urdf.xacro:24-47, :119-125); the clone names no fidelity level"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "the world file sets no <physics> block, seed or real-time update rate (src/rrbot_simulation_files/rrbot_simulation_files/rrbot_gazebo/worlds/rrbot.world:1-24); Gazebo Classic 11's default solver and wall clock apply, so no determinism is claimed"
+      },
+      "timestep_ms": {
+        "source": "operator_required",
+        "reason": "the world sets no <physics> block (rrbot.world:1-24), so the Gazebo Classic 11 default maximum step is 1 ms (companion:gazebo_classic/gazebo/physics/PhysicsEngine_TEST.cc:195-216); the controller manager runs at 100 Hz (10 ms, gazebo_controllers.yaml:3), and the plugin compares that control period with the simulation period (companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:392-408); the periods differ and the clone states only the control period"
+      },
+      "realtime_factor": {
+        "source": "operator_required",
+        "reason": "the clone states no realtime factor; Gazebo Classic's default target is 1.0 with a 1000 Hz update rate (companion:gazebo_classic/gazebo/physics/PhysicsEngine_TEST.cc:211-216), and World::Step throttles updates against wall time (companion:gazebo_classic/gazebo/physics/World.cc:772-799); 1.0 is the nominal default target, and achieved pacing on the recorded host is unverified and load-dependent"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "While unpaused, Gazebo advances simulated time autonomously in physics increments and publishes it on /clock (companion:gazebo_classic/gazebo/physics/World.cc:772-815; companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_init.cpp:183-185, 206-207, 291-299); the record starts no lockstep scheduler, and the clone sets no clock mode"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "MHS exposes no simulator reset. mhs.safety.reset releases the latch, and the native Gazebo reset services are outside the MHS bindings (driver.py:803-807); the init plugin registers reset_simulation and reset_world (companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_init.cpp:253-264, 314-325)"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the pinned clone has no snapshot or restore path for the Gazebo world; false records that absence"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the pinned world, launch, control and node lines: no <physics> block (rrbot.world:1-24), the 10 ms control period (gazebo_controllers.yaml:3), the standalone controller_manager (rrbot_world.launch.py:69-75), the paused world's broadcaster, the direct effort path, the nominal 1.0 real-time target, the /unpause_physics recovery, and the linux/amd64 runtime with emulated timing"
+      }
+    }
+  }
+}

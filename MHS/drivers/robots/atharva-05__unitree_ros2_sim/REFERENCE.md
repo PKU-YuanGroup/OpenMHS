@@ -45,7 +45,7 @@ Outputs:
 
 ## Safety
 
-- E-stop: software, latching, native stop `/pause_physics`, latency 1500 ms.
+- E-stop: software, latching, native stop `/pause_physics`, latency 3500 ms.
 - Safe state: The Gazebo world is paused: two get_model_list answers 250 ms apart carried the same sim time, so no world update runs and gazebo_ros2_control writes no leg command; it is a frozen sim time, not a measured standstill. No unpause is offered: an operator puts junior_ctrl in fixed_stand (key 2) or stops it, then unpauses outside MHS. (achieved by nothing declared).
 - OpenMHS is not a safety certification and not a safety-rated channel; the physical e-stop stays authoritative.
 
@@ -80,6 +80,13 @@ Outputs:
 - For ROBOT_TYPE_Go1 the IOSDK constructor builds its unitree_legged_sdk safety object as LeggedType::Aliengo and its UDP object with LOWLEVEL, 8090, 192.168.123.10 and 8007. (upstream_code: unitree_guide2/src/interface/IOSDK.cpp:10-14)
 - navigation.launch.py starts Nav2's controller_server with cmd_vel remapped to cmd_vel. (upstream_code: go1_sim/go1_navigation/launch/navigation.launch.py:118-127)
 - start_world.launch.py includes gazebo_ros's gazebo.launch.py. (upstream_code: go1_sim/go1_gazebo/launch/start_world.launch.py:44-50)
+- The test_latest.world selects ODE physics with max_step_size 0.001, real_time_factor 1 and real_time_update_rate 1000. (upstream_code: go1_sim/go1_gazebo/worlds/test_latest.world:71-75)
+- spawn_go1.launch.py spawns GO1 at x=0, y=0, z=0.6 from the absolute /robot_description topic. (upstream_code: go1_sim/go1_gazebo/launch/spawn_go1.launch.py:33-60)
+- spawn_go1.launch.py includes controllers_go1.launch.py and go1_visualize.launch.py and starts the nav_tf_publisher node. (upstream_code: go1_sim/go1_gazebo/launch/spawn_go1.launch.py:108-146)
+- go1_visualize.launch.py expands robot.xacro and creates robot_state_publisher_node. (upstream_code: go1_sim/go1_description/launch/go1_visualize.launch.py:24-44)
+- go1_visualize.launch.py creates an rviz2 node unconditionally. (upstream_code: go1_sim/go1_description/launch/go1_visualize.launch.py:54-68)
+- The xacro attaches gazebo_ros2_control with robot_param robot_description, robot_param_node robot_state_publisher_node and config/jtc.yaml. (upstream_code: go1_sim/go1_description/xacro/ros2_control.xacro:347-354)
+- The controller_manager update_rate is 1000 Hz and use_sim_time is true. (upstream_code: go1_sim/go1_description/config/jtc.yaml:1-5)
 - junior_ctrl's main loop calls ControlFrame::run until SIGINT clears the running flag. (upstream_code: unitree_guide2/src/main.cpp:106-110)
 - FSM::run exchanges commands and states, runs the estimator and the current state, and waits for the rest of its period on the system clock. (upstream_code: unitree_guide2/src/FSM/FSM.cpp:38-66)
 - State_move_base is a State_Trotting whose checkChange goes to PASSIVE on L2_B and to FIXEDSTAND on L2_A. (upstream_code: unitree_guide2/src/FSM/State_move_base.cpp:49-75)
@@ -98,17 +105,17 @@ Outputs:
 - The factory plugin creates the get_model_list service with the gazebo_msgs::srv::GetModelList type. (upstream_code: companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp:139-143)
 - GetModelList sets header.stamp to the world's simulation time, lists the model names and sets success true. (upstream_code: companion:gazebo_ros_pkgs/gazebo_ros/src/gazebo_ros_factory.cpp:164-174)
 - The GetModelList response documents header.stamp as the simulation time when the data was collected. (upstream_code: companion:gazebo_ros_pkgs/gazebo_msgs/srv/GetModelList.srv:2-5)
-- World::Step advances simulation time and calls Update only when the world is not paused, a step increment is pending or a reset is due; otherwise it adds the step to the pause time. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:835-854)
-- World::Step holds worldUpdateMutex while it steps the world. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:824-827)
-- World::SetPaused stores the paused flag under worldUpdateMutex. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1585-1593)
-- World::IsPaused returns the stored paused flag. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1579-1582)
-- World::Update fires the worldUpdateBegin event and then updates every model. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:920-929)
-- World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed on every step, paused or not. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:835-863)
-- A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the number of steps to run while paused. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1630-1640)
-- gazebo_ros2_control spins its controller manager's executor on a thread of its own. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:400-407)
-- gazebo_ros2_control connects its Update to the world-update begin event. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:409-414)
-- gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their commands to the joints. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:419-437)
+- World::Step advances simulation time and calls Update only when the world is not paused, a step increment is pending or a reset is due; otherwise it adds the step to the pause time. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:809-828)
+- World::Step holds worldUpdateMutex while it steps the world. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:798-801)
+- World::SetPaused stores the paused flag under worldUpdateMutex. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1553-1561)
+- World::IsPaused returns the stored paused flag. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1547-1550)
+- World::Update fires the worldUpdateBegin event and then updates every model. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:894-903)
+- World::Step calls ProcessMessages after the paused or unpaused branch, so pending messages are processed on every step, paused or not. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:809-837)
+- A WorldControl message with step calls OnStep, and one with multi_step pauses the world and sets the number of steps to run while paused. (upstream_code: companion:gazebo_classic/gazebo/physics/World.cc:1592-1602)
+- gazebo_ros2_control spins its controller manager's executor on a thread of its own. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:414-421)
+- gazebo_ros2_control connects its Update to the world-update begin event. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:423-428)
+- gazebo_ros2_control's Update reads the simulation time, updates the controllers and writes their commands to the joints. (upstream_code: companion:gazebo_ros2_control/gazebo_ros2_control/src/gazebo_ros2_control_plugin.cpp:433-451)
 
 Tags: ros, ros2, gazebo, simulation, mobile-base, cmd-vel, odometry, laser-scan, unitree, go1.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:892cc1144449c7fcce87bd42b1bd9c4e8ac0d417c338015d2aa098039babe881`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:8f633720dab8dbb53528fe92c15b8c88b30fd62ef4f949711c307d356d7cd906`.

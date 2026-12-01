@@ -1,0 +1,116 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/amd64",
+    "base_image": "ros:humble-ros-base",
+    "python": "3.10",
+    "system_packages": [
+      "ros-humble-ament-cmake",
+      "ros-humble-ament-index-python",
+      "ros-humble-launch-ros",
+      "ros-humble-urdf",
+      "ros-humble-xacro",
+      "ros-humble-robot-state-publisher",
+      "ros-humble-joint-state-publisher",
+      "ros-humble-gazebo-ros-pkgs",
+      "ros-humble-gazebo-ros",
+      "ros-humble-gazebo-plugins",
+      "ros-humble-gazebo-msgs",
+      "ros-humble-gazebo-dev",
+      "ros-humble-ros2-control",
+      "ros-humble-ros2-controllers",
+      "ros-humble-gazebo-ros2-control",
+      "ros-humble-controller-manager",
+      "ros-humble-controller-manager-msgs",
+      "ros-humble-joint-state-broadcaster",
+      "ros-humble-effort-controllers",
+      "ros-humble-joint-trajectory-controller",
+      "ros-humble-pluginlib",
+      "ros-humble-rclpy",
+      "ros-humble-rclcpp",
+      "ros-humble-geometry-msgs",
+      "ros-humble-sensor-msgs",
+      "ros-humble-std-msgs",
+      "ros-humble-std-srvs",
+      "ros-humble-tf2",
+      "ros-humble-tf2-ros",
+      "ros-humble-tf2-msgs",
+      "gazebo",
+      "libgazebo-dev",
+      "build-essential",
+      "cmake",
+      "pkg-config",
+      "python3-lxml",
+      "python3-yaml"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "ros": {
+      "distro": "humble",
+      "packages": [
+        "robot_description",
+        "robot_gazebo"
+      ],
+      "processes": [
+        [
+          "gzserver",
+          "--verbose",
+          "-s",
+          "libgazebo_ros_init.so",
+          "-s",
+          "libgazebo_ros_factory.so",
+          "{src}/robot_gazebo/worlds/go1_empty.world"
+        ],
+        [
+          "python3",
+          "-c",
+          "import sys,xacro,json,os\nd=xacro.process_file(sys.argv[1]).toxml()\nopen('/tmp/rsp.yaml','w').write('robot_state_publisher:\\n  ros__parameters:\\n    robot_description: '+json.dumps(d)+'\\n')\nos.execvp('ros2',['ros2','run','robot_state_publisher','robot_state_publisher','--ros-args','--params-file','/tmp/rsp.yaml'])",
+          "{src}/robot_description/urdf/go1/go1.urdf.xacro"
+        ],
+        [
+          "ros2",
+          "run",
+          "gazebo_ros",
+          "spawn_entity.py",
+          "-topic",
+          "robot_description",
+          "-entity",
+          "go1",
+          "-z",
+          "0.4",
+          "-timeout",
+          "120",
+          "-b"
+        ],
+        [
+          "python3",
+          "-c",
+          "import subprocess,time\n[subprocess.Popen(('ros2','run','controller_manager','spawner',k,'--controller-manager','/controller_manager','--controller-manager-timeout','120')) for k in ('joint_states_controller','joint_effort_controller')]\ntime.sleep(10**9)"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/joint_states",
+          "/imu_plugin/out"
+        ],
+        "timeout_s": 300
+      }
+    },
+    "run_env": {
+      "GAZEBO_PLUGIN_PATH": "/opt/ros/humble/lib:/env/ws/lib",
+      "GAZEBO_RESOURCE_PATH": "/usr/share/gazebo-11:/opt/ros/humble/share:/env/ws/share",
+      "GAZEBO_MODEL_PATH": "/usr/share/gazebo-11/models:/env/ws/share:/opt/ros/humble/share"
+    }
+  },
+  "upstream": {
+    "commit": "99040173a6ec16efb56e236d57fd088fdd61484a"
+  },
+  "notes": "Humble because README.md:41 tests the stack on ROS 2 Humble and Ubuntu 22.04 and README.md:46-49 installs ros-humble-* packages. The recorded run selected linux/amd64 and explicitly requested gazebo, libgazebo-dev, and the Humble Gazebo ROS packages. On another architecture, the container runtime must support running linux/amd64. Packages: robot_description and robot_gazebo, the two ament_cmake packages that install the xacro, meshes and the controller/world files; robot_controller is not built because no policy node is started. The recipe does not provision the policies' hard-coded checkpoint paths (load_dreamwaq_policy.py:273-278, load_him_policy.py:330-336, load_wtw_policy.py:45-50) and starts no policy process, so /robot_velocity_command has no subscriber in the recorded graph. Processes: (1) headless gzserver on the upstream go1_empty.world with the gazebo_ros init and factory system plugins, which create the /pause_physics and /get_model_list services the driver's e-stop and read-back call; (2) a one-argv helper that expands go1.urdf.xacro, writes robot_description into /tmp and execs robot_state_publisher for gazebo_ros2_control's parameter lookup; (3) spawn_entity.py -topic robot_description -entity go1 -z 0.4 -b, which stays alive after the spawn; (4) a one-argv helper that starts the two controller_manager spawner children (joint_states_controller and joint_effort_controller) and stays alive. The upstream go1_gazebo.launch.py is not started: it includes gazebo.launch.py with go1_world.world, a saved world that already contains go1 and a machine-specific absolute gazebo_ros2_control parameter path (go1_world.world:1138-1140), and it spawns go1 again (go1_gazebo.launch.py:65-79), so the factory refuses the duplicate entity. The helpers add no sensor data. RViz and the two Hector dependencies are outside the selected launch path (robot_description/package.xml:19-22; sim.lock.draft.json:58-94; go1.urdf.xacro:597-614, 789-834). The xacro also contains legacy init, factory, and state tags (go1.urdf.xacro:789-834). Gazebo rejects non-model plugins at model scope (companion:gazebo_classic/gazebo/physics/Model.cc:1141-1149), and the record loads init and factory as server plugins (sim.lock.json:202-208). The record requests the Humble Debian packages by name (sim.lock.json:253-291). The companion citations are for gazebo_ros 3.9.0, gazebo_ros2_control 0.4.10, and Gazebo Classic 11.10.2 (gazebo_ros/package.xml:5, gazebo_ros2_control/package.xml:4, gazebo_classic/Changelog.md:3), the releases the image installs: gazebo 11.10.2+dfsg-1, ros-humble-gazebo-ros 3.9.0 and ros-humble-gazebo-ros2-control 0.4.10 (dpkg-query in the image built from this record); the record does not pin these versions. The workspace builds with networking disabled (sim-environments.md:108-114). Dependencies come from the ROS base image, the launcher's additions, the listed Debian packages and their dependencies, and the recorded pip install (sim.lock.json:7-10, 244-246, 253-291). mhs sim record builds and gates this recipe and writes sim.lock.json after a passing gate (sim.lock.json:4-5, 293-302; sim-environments.md:26-30). Authorship: deepseek-v4.1-flash:1017 (a model) wrote sim.deployment.json, the environment recorded here and the overlay entry of the deployed device on 2026-11-30; gpt-6.2-sol (a model, through Codex) reviewed the fidelity values and their citations; deepseek-v4.1-flash:1017 and Claude Fable 5.2 (a model) applied its corrections. No human reviewed it: reviewed_by is null."
+}
