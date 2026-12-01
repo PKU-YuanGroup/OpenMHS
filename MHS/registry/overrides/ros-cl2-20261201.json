@@ -2,7 +2,7 @@
   "$schema": "../schema/overrides.schema.json",
   "overrides_version": "0.9",
   "title": "Reviewed capability classes of a read-only ROS 2 package (2026-12-01)",
-  "description": "A capability-class correction from a model review (claude-opus-5-5, a model and not a human) of a recorded ROS 2 package whose card listed a scan-derived candidate class the package found no endpoint for. The card's risk floor follows the reviewed classes. It does not change source pins, strategy, family, role, package status, signatures or publication.",
+  "description": "A capability-class correction from a model review (claude-opus-5-5, a model and not a human) of a recorded ROS 2 package whose card listed a scan-derived candidate class that the node offers no runtime endpoint for. The card's risk floor follows the reviewed classes. It does not change source pins, strategy, family, role, package status, signatures or publication.",
   "overrides": [
     {
       "package_id": "gh.toppers/hakoniwa-digital-twin",
@@ -13,7 +13,7 @@
       "capability_classes": [
         "cap.sensing.read.v1"
       ],
-      "justification": "Model review of 2026-12-01 (claude-opus-5-5, a model): the package binds only the node's published Twist (lidar_subscriber.py:78,121-142); no configure endpoint exists (set_scan_mode only assigns, :144-146): reads only, R0."
+      "justification": "Model review of 2026-12-01 (claude-opus-5-5, a model): the package binds only the node's published Twist (lidar_subscriber.py:78,121-142); act_mode is read once at start (:66-73), set_scan_mode only sets a flag (:144-146): reads only, R0."
     }
   ]
 }

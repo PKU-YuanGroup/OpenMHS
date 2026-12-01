@@ -31,19 +31,23 @@ on the node clock and keeps publishing.  A zero Twist cannot be held while that
 queue is still running, and the arm targets cannot be cleared from here, so
 the operator recovers outside MHS (see ``safe_state`` and ``facts.md``).
 
-The MoveRobot binding is declared ``cancellable=False``: an MHS cancel could
-never end ``cancelled`` on this device.  The SDK's ROS bridge answers a
-cancelled goal ``cancelled`` only when the device's declared safe state is
-confirmed again within its 200 ms interruption budget, and ``unknown``
-otherwise (``MHS/sdk/src/mhs/bridge/ros.py:1276-1350`` at OpenMHS main
-b84e505a).  The only confirmed safe state here is the paused world: a goal
+The MoveRobot binding is declared ``cancellable=False``: an MHS cancel of a
+running goal could never end ``cancelled`` on this device.  The SDK's ROS
+bridge answers a cancelled goal ``cancelled`` only when the device's declared
+safe state is confirmed again within its 200 ms interruption budget, and
+``unknown`` otherwise (``MHS/sdk/src/mhs/bridge/ros.py:1276-1350`` at OpenMHS
+main b84e505a).  The only confirmed safe state here is the paused world: a goal
 cancel does not pause it, and its read-back needs a discarded statistics sample
 and two more, from a topic gz-sim limits to ten messages a second.  The node's
-own cancel ends only the running goal, seen once per 100 ms loop, while queued
-goals still run (``move_robot.cpp:95-115``, ``:127-150``).  So
-``mhs.operations.cancel`` refuses the binding
-(``MHS.OPERATION.NOT_CANCELLABLE``), and a running goal is stopped by the
-e-stop, which pauses the world and confirms the pause.
+own cancel ends only the goal it names, checked once per 100 ms loop after the
+duration check (a queued goal only when the queue reaches it), and leaves the
+other queued goals to run (``move_robot.cpp:79-84``, ``:95-115``,
+``:127-150``).  So ``mhs.operations.cancel`` refuses the binding
+(``MHS.OPERATION.NOT_CANCELLABLE``).  An e-stop during a goal still interrupts
+the MHS operation and requests the world pause, but it need not end the ROS
+goal, which may keep running to its duration on the node clock; while that
+goal has no terminal result the bridge does not confirm the stop, so the e-stop
+stays latched and its background retry confirms the pause after the goal ends.
 
 Every endpoint, type and fact of the package's own surface cites the pinned
 clone at 6f49e8f3b306a864d8d139d2dc270afebecea819.  The fake transport is
@@ -477,11 +481,13 @@ class Ros2MobileManipulator(RosDriver):
             "limits or a motion envelope",
             "the action cancel path publishes a zero Twist and cancels the running goal, but queued "
             "goals remain; the fake models that queue so cancellation is not claimed as a stop",
-            "move_robot is not cancellable through MHS (operations.cancel answers MHS.OPERATION.NOT_CANCELLABLE): "
-            "the SDK's ROS bridge reports a cancelled goal cancelled only after the device's safe state is confirmed "
-            "again within its 200 ms interruption budget, a goal cancel does not pause the world, and the paused-world "
-            "read-back needs three statistics samples at gz-sim's ten per second (SimulationRunner.cc:806-808), so "
-            "every MHS cancel would end unknown; the e-stop stops a running goal",
+            "move_robot is not cancellable through MHS (operations.cancel answers MHS.OPERATION.NOT_CANCELLABLE for a "
+            "running goal): the SDK's ROS bridge reports a cancelled goal cancelled only after the device's safe state "
+            "is confirmed again within its 200 ms interruption budget, a goal cancel does not pause the world, and the "
+            "paused-world read-back needs three statistics samples at gz-sim's ten per second "
+            "(SimulationRunner.cc:806-808), so a cancel of a running goal could end only unknown, or completed when "
+            "the goal finished first; an e-stop during a goal interrupts the MHS operation and requests the pause but "
+            "need not end the ROS goal, and the stop is confirmed only after that goal has a terminal result",
             "a cancel request for a queued goal is accepted at once, but the goal ends "
             "canceled only when the queue thread pops it after every goal ahead of it, so a cancel "
             "waits for other clients' goals (move_robot.cpp:79-84, :95-115, :141-150); any client, "

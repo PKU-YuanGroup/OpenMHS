@@ -29,8 +29,10 @@ stands in for its declared publication.
 The device is R0: its only bound class, ``cap.sensing.read.v1``, is R0 in the
 capability catalogue, and a read has no physical effect (SAFE-007).  The card's
 earlier floor R1 came from a scan-derived candidate, ``cap.device.configure.v1``,
-for which the node has no endpoint (``set_scan_mode`` only assigns a flag); the
-registry override ``ros-cl2-20261201.json`` lists the reviewed class.
+for which the node offers no runtime configuration: ``act_mode`` is read once at
+start, and ``set_scan_mode``, reached only from the keyboard monitor, only
+assigns a flag.  The registry override ``ros-cl2-20261201.json`` lists the
+reviewed class.
 
 Every endpoint, type and fact cites the pinned clone at
 1a2c15b8aade01696a81207c8f28a77013497384.  The fake transport is ROS-free; no

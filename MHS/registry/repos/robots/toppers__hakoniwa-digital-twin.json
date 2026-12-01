@@ -210,12 +210,12 @@
     },
     "triage": {
       "evidence": [
-        "override (ros-cl2-20261201.json): Model review of 2026-12-01 (claude-opus-5-5, a model): the package binds only the node's published Twist (lidar_subscriber.py:78,121-142); no configure endpoint exists (set_scan_mode only assigns, :144-146): reads only, R0.",
+        "override (ros-cl2-20261201.json): Model review of 2026-12-01 (claude-opus-5-5, a model): the package binds only the node's published Twist (lidar_subscriber.py:78,121-142); act_mode is read once at start (:66-73), set_scan_mode only sets a flag (:144-146): reads only, R0.",
         "rules alone: family-config (family:ros, rule 9)"
       ],
       "family": "ros",
       "helper": "RosDriver",
-      "justification": "Model review of 2026-12-01 (claude-opus-5-5, a model): the package binds only the node's published Twist (lidar_subscriber.py:78,121-142); no configure endpoint exists (set_scan_mode only assigns, :144-146): reads only, R0.",
+      "justification": "Model review of 2026-12-01 (claude-opus-5-5, a model): the package binds only the node's published Twist (lidar_subscriber.py:78,121-142); act_mode is read once at start (:66-73), set_scan_mode only sets a flag (:144-146): reads only, R0.",
       "reason_code": "family:ros",
       "rule": "override",
       "version": "0.9.4"

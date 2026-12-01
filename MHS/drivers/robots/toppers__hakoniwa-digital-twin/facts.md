@@ -143,9 +143,10 @@ and no hardware backend is declared.
 The device is R0. Its only bound class, `cap.sensing.read.v1`, is R0 in the capability catalogue
 (`MHS/spec/appendix-a-capabilities.md:72` at OpenMHS main `b84e505a`), and a read has no physical effect; a device's
 risk class is the highest class risk of what it binds (SAFE-007). The card's earlier floor R1 came from the
-scan-derived candidate `cap.device.configure.v1`, for which the node has no endpoint: it creates one publisher and two
-subscriptions (`lidar_subscriber.py:78-92`), and `set_scan_mode` only assigns a flag under a lock (`:144-146`). The
-registry override `ros-cl2-20261201.json` lists the reviewed class, and the card's floor follows it. At R0 the
+scan-derived candidate `cap.device.configure.v1`, for which the node offers no runtime configuration: `act_mode` is a
+startup parameter read once in the constructor (`lidar_subscriber.py:66-73`), the node creates one publisher and two
+subscriptions (`:78-92`), and `set_scan_mode`, reached only from the keyboard monitor (`:173-176`), only assigns a flag
+under a lock (`:144-146`). The registry override `ros-cl2-20261201.json` lists the reviewed class, and the card's floor follows it. At R0 the
 conformance suite does not require the e-stop to reach the device (SAFE-028): the package serves no effect for it to
 stop.
 
