@@ -1,0 +1,107 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:jazzy-ros-base",
+    "python": "3.12",
+    "system_packages": [
+      "ros-jazzy-ament-cmake",
+      "ros-jazzy-ament-cmake-python",
+      "ros-jazzy-ament-index-python",
+      "ros-jazzy-launch",
+      "ros-jazzy-launch-ros",
+      "ros-jazzy-rclcpp",
+      "ros-jazzy-rclpy",
+      "ros-jazzy-std-msgs",
+      "ros-jazzy-geometry-msgs",
+      "ros-jazzy-rosgraph-msgs",
+      "ros-jazzy-sensor-msgs",
+      "ros-jazzy-tf2",
+      "ros-jazzy-tf2-msgs",
+      "ros-jazzy-tf2-ros",
+      "ros-jazzy-ros-gz-sim",
+      "ros-jazzy-ros-gz-bridge",
+      "ros-jazzy-ros-gz-interfaces",
+      "ros-jazzy-xacro",
+      "ros-jazzy-gz-sim-vendor",
+      "ros-jazzy-gz-common-vendor",
+      "ros-jazzy-gz-fuel-tools-vendor",
+      "ros-jazzy-gz-math-vendor",
+      "ros-jazzy-gz-msgs-vendor",
+      "ros-jazzy-gz-physics-vendor",
+      "ros-jazzy-gz-plugin-vendor",
+      "ros-jazzy-gz-rendering-vendor",
+      "ros-jazzy-gz-sensors-vendor",
+      "ros-jazzy-gz-tools-vendor",
+      "ros-jazzy-gz-transport-vendor",
+      "ros-jazzy-gz-utils-vendor",
+      "ros-jazzy-sdformat-vendor",
+      "libeigen3-dev",
+      "ruby"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "ros": {
+      "distro": "jazzy",
+      "packages": [
+        "vrx_gz",
+        "vrx_ros",
+        "vrx_gazebo",
+        "wamv_description",
+        "wamv_gazebo"
+      ],
+      "processes": [
+        [
+          "python3",
+          "-c",
+          "import re,os;t=open('/src/vrx_gz/worlds/navigation_task.sdf').read();t=re.sub('<include[^>]*>.*?</include>',lambda m:''if ('https://' in m.group() or 'short_navigation_course_0' in m.group()) else m.group(),t,flags=16);open('/tmp/world.sdf','w').write(t);os.execvp('gz',['gz','sim','-s','-r','-v','4','/tmp/world.sdf'])"
+        ],
+        [
+          "python3",
+          "-c",
+          "import subprocess as s,time;x=s.check_output(['xacro','/env/ws/share/wamv_gazebo/urdf/wamv_gazebo.urdf.xacro','namespace:=wamv','locked:=true','vrx_sensors_enabled:=false']);open('/tmp/w.urdf','wb').write(x);open('/tmp/w.sdf','wb').write(s.check_output(['gz','sdf','-p','/tmp/w.urdf']));s.check_call(['ros2','run','ros_gz_sim','create','-file','/tmp/w.sdf','-name','wamv','-x','-532','-y','162','-Y','1']);open('/tmp/wamv.spawned','w').close();time.sleep(10**9)"
+        ],
+        [
+          "python3",
+          "-c",
+          "import os,time,subprocess as s;exec(\"while not os.path.exists('/tmp/wamv.spawned') or b'/world/sydney_regatta/stats' not in s.run(['gz','topic','-l'],capture_output=True).stdout: time.sleep(1)\");os.execvp('ros2',['ros2','run','ros_gz_bridge','parameter_bridge','/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock','/vrx/task/info@ros_gz_interfaces/msg/ParamVec[gz.msgs.Param'])"
+        ],
+        [
+          "python3",
+          "-c",
+          "import os,time,subprocess as s;exec(\"while not os.path.exists('/tmp/wamv.spawned') or b'/world/sydney_regatta/stats' not in s.run(['gz','topic','-l'],capture_output=True).stdout: time.sleep(1)\");os.execvp('ros2',['ros2','run','ros_gz_bridge','parameter_bridge','/world/sydney_regatta/control@ros_gz_interfaces/srv/ControlWorld','/world/sydney_regatta/stats@ros_gz_interfaces/msg/WorldStatistics[gz.msgs.WorldStatistics'])"
+        ],
+        [
+          "python3",
+          "-c",
+          "import os;os.execvp('ros2',['ros2','run','ros_gz_bridge','parameter_bridge','/wamv/thrusters/left/thrust@std_msgs/msg/Float64]gz.msgs.Double','/wamv/thrusters/right/thrust@std_msgs/msg/Float64]gz.msgs.Double','/wamv/thrusters/left/pos@std_msgs/msg/Float64]gz.msgs.Double','/wamv/thrusters/right/pos@std_msgs/msg/Float64]gz.msgs.Double'])"
+        ],
+        [
+          "python3",
+          "-c",
+          "import rclpy,time\nfrom ros_gz_interfaces.msg import WorldStatistics as W\nfrom std_msgs.msg import Empty as E\nrclpy.init()\nn=rclpy.create_node('mhs_stats_steady')\ns=[None,None,None]\ndef cb(m):\n t=time.monotonic()\n if m.paused:s[1]=None\n elif s[1] is None or t-s[0]>0.5:s[1]=t\n s[0]=t\n if s[2] is None and s[1] is not None and t-s[1]>=3:\n  s[2]=n.create_publisher(E,'/mhs_record/stats_steady',1)\n  s[2].publish(E())\nn.create_subscription(W,'/world/sydney_regatta/stats',cb,10)\nrclpy.spin(n)"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/clock",
+          "/vrx/task/info",
+          "/world/sydney_regatta/stats",
+          "/mhs_record/stats_steady"
+        ],
+        "timeout_s": 300
+      }
+    }
+  },
+  "upstream": {
+    "commit": "7609d1bd90ce7edb29d040a082f949e8b089c864"
+  },
+  "notes": "ROS 2 Jazzy is the upstream's stated target: README.md:14-16 says the repository is ported to Gazebo Harmonic and ROS 2 Jazzy, docker/Dockerfile.base:2 is FROM ros:jazzy-ros-base and vrx_gz/CMakeLists.txt:16 requires gz-sim8. The recorded container platform is `linux/arm64` (sim.lock.json:12). Colcon builds the five listed VRX packages from the pin (sim.lock.json:197-203). The image uses the listed apt packages, and the gate environment installs `websocket-client` with pip (sim.lock.json:9-10,249-282; MHS/sdk/docs/sim-environments.md:108-114). The gz server is started directly with the upstream navigation_task world (world name sydney_regatta, navigation_task.sdf:4) and -s: the launch file's headless argument passes -s and starts no GUI (vrx_gz/src/vrx_gz/launch.py:214-230). task_info needs a scoring plugin, which the default sydney_regatta world does not carry; navigation_task.sdf:430-436 installs the NavigationScoringPlugin on /vrx/task/info and keeps the world name sydney_regatta, so the driver's /world/sydney_regatta endpoints match. The WAM-V is spawned from the upstream xacro with locked true and the default aft thruster layout. Optional WAM-V payload sensors are disabled. The hull retains its Gazebo contact sensor, with no ROS sensor bridge (vrx_urdf/wamv_description/urdf/wamv_base.urdf.xacro:146-160; sim.lock.json:213-228). The driver binds the clock, the task info, the four thruster command topics, and the world control and statistics endpoints of the e-stop (/world/sydney_regatta/control, /world/sydney_regatta/stats) (driver.py:124-151; sim.lock.json:223), so no sensor, TF or robot_state_publisher process is needed. Three parameter_bridge processes supply the upstream clock, task-info and thruster bridges (bridges.py:88-102, payload_bridges.py:152-172) and the two operator bridges of the e-stop (driver.py operator_bridges: /world/sydney_regatta/control and /world/sydney_regatta/stats). The world's https fuel includes and the short_navigation_course_0 include are removed at start because the gate and serve containers have no network; the local platform and coast_waves models remain. The spawn wrapper writes the xacro and gz sdf output to /tmp and keeps the process alive. The clock/task and control/stats wrappers wait for a successful `create` exit and for Gazebo to list the stats topic. These checks do not confirm model insertion or thruster subscriber readiness (sim.lock.json:213-223). The last process is not an upstream node: it creates /mhs_record/stats_steady, the last ready topic, the first time /world/sydney_regatta/stats has arrived unpaused and without a gap above 0.5 s for 3 s. If no qualifying three-second interval occurs within ready.timeout_s, the readiness marker stays absent. Once created, the marker remains advertised if statistics later stall. No other process of the record uses that topic name. Authorship: deepseek-v4.1-flash:1017 (a model) wrote sim.deployment.json, the environment recorded here and the overlay entry of the deployed device on 2026-11-30; gpt-6.2-sol (a model, through Codex) reviewed the fidelity values and their citations; deepseek-v4.1-flash:1017 and Claude Fable 5.2 (a model) applied its corrections. No human reviewed it: reviewed_by is null."
+}

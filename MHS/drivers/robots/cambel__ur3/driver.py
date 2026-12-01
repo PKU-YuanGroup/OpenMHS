@@ -23,7 +23,7 @@ operation.  The e-stop is the gz-sim 8.15.0 WorldControl pause on
 ``ros_gz_interfaces/srv/ControlWorld``.  The reply is true when gz-sim queues
 the request.  The stop is confirmed by a fresh-sample read-back (E2):
 ``WorldStatistics.paused`` on ``/world/empty/stats`` must be true in two samples
-that arrived at least 40 ms apart, after a discarded first one, within 600 ms.
+that arrived at least 40 ms apart, after a discarded first one, within 1000 ms.
 That flag holds only for the sampled window.  Neither endpoint exists unless
 the operator runs ``parameter_bridge`` with the two arguments in
 ``operator_bridges`` (E3).
@@ -115,7 +115,7 @@ _READBACK = {
     "state_ref": _RUN + ":534",
     "description": "Read WorldStatistics.paused from fresh samples; two samples after the request must report paused true",
     "success": {"path": "paused", "equals": True},
-    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 600,
+    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 1000,
               "min_interval_ms": 40},
 }
 
@@ -342,7 +342,7 @@ class UrGripperGz(RosDriver):
     ]
     safe_state = (
         "World empty reports paused true only inside the confirmation window of two fresh stats samples 40 ms apart "
-        "within 600 ms after the WorldControl pause; it is the paused flag, not a measured standstill, and it needs "
+        "within 1000 ms after the WorldControl pause; it is the paused flag, not a measured standstill, and it needs "
         "the operator bridges; the pause retains trajectory targets; UserCommands executes queued world edits; a "
         "multi_step control, the GUI or another client can resume the world; this package offers no unpause; "
         "recovery outside MHS follows after pending motion is cleared."
@@ -384,7 +384,7 @@ class UrGripperGz(RosDriver):
             "the e-stop endpoints exist only while the operator runs ros_gz parameter_bridge with the two arguments "
             "of operator_bridges; the served launch's only parameter_bridge argument is the clock "
             "(ur_gz_control.launch.py:65-68), which this package does not subscribe to; estop_latency_ms 1500 covers "
-            "the control call (400 ms) and the read-back bound (600 ms)",
+            "the control call (400 ms) and the read-back bound (1000 ms); Gazebo caps its /world/empty/stats publisher at 10 messages per second, so three publications from that publisher span at least 200 ms. (SimulationRunner.cc:249-264,796-808,830-836; Node.cc:90-120,304-310)",
             "freshness is arrival time; the bridged header is the gz header (ros_gz_interfaces.cpp:840); without a "
             "QoS profile the publisher QoS is KeepLast (bridge_config.cpp:274-279), so durability stays the default "
             "volatile and a late subscriber sees no history; the first sample is discarded and a burst restarts the "
@@ -396,7 +396,7 @@ class UrGripperGz(RosDriver):
             "and defaults ur_type to ur5e (line 105) and is not served; ur_gz_control defaults ur_type to ur3e "
             "(line 174), and ur3 is an argument; the spawn name is ur_type (line 102) and the world name stays empty",
             "the paused flag holds only for the confirmation window of two fresh samples at least 40 ms apart within "
-            "600 ms; it is not a lasting measured standstill",
+            "1000 ms; it is not a lasting measured standstill",
             "empty.sdf's plugin block is physics, user-commands, scene-broadcaster and contact (lines 68-83), then "
             "the sun light (line 85) and ground_plane (line 99); this package cites no WorldControl GUI plugin in "
             "that file; the GUI note is the statistics-publisher comment (SimulationRunner.cc:800-805)",

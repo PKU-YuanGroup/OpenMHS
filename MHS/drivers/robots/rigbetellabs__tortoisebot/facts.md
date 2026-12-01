@@ -83,8 +83,10 @@ loop), bridged by ros_gz 0.244.27 (Humble) as `ros_gz_interfaces/srv/ControlWorl
 false for a failed request). The reply is true for any request the simulator queued, so it confirms nothing. The stop
 is confirmed by a fresh-sample topic read-back (E2): after the request returned, a new subscription to `/world/default/stats`
 discards its first sample and needs two samples in a row, each arriving at least 40 ms after the one before it, whose
-`paused` is true, within 600 ms (`PublishStats` copies `currentInfo.paused` into `WorldStatistics`, and the statistics
-are throttled to 10 per second). A request that is not answered, a reply `success` false, a world that keeps running
+`paused` is true, within 1000 ms (`PublishStats` copies `currentInfo.paused` into `WorldStatistics`, and the statistics
+are throttled to 10 per second). The 40 ms minimum interval and the 1000 ms window are client execution bounds in
+`driver.py`, chosen against that 10 per second rate; the upstream source states the rate and the paused flag, not
+the bounds. A request that is not answered, a reply `success` false, a world that keeps running
 (another client), no statistics (no bridge) or a burst of samples (a history replayed on subscribe) leaves the e-stop
 `MHS.SAFETY.SAFE_STATE_UNREACHED` with the latch held and a background retry. While paused the simulator does not
 advance its simulation time or step the physics, and DiffDrive returns early from its updates.
@@ -101,7 +103,7 @@ any client of the control service can unpause or step the world, and MHS does no
 Neither endpoint exists unless the operator runs ros_gz's `parameter_bridge` with the two arguments of
 `operator_bridges` (`REFERENCE.md`, "Operator must run"); the clone's own bridge carries topics only. Without them the
 control call is not answered and the read-back sees no sample, so the e-stop fails closed. The control call (400 ms)
-and the read-back bound (600 ms) add up to the default 1000 ms budget and leave no margin for the bridge, so the
+and the read-back bound (1000 ms) add up to 1400 ms, more than the default 1000 ms budget, so the
 package declares `estop_latency_ms = 1500` (gate G3 checks the arithmetic). The deployment's simulator and ros_gz must be the pinned
 releases; rosbridge cannot read their versions.
 
@@ -132,6 +134,33 @@ fresh subscription per observation with placeholders (an 8-element scan while th
 records the velocity publication. It keeps a paused flag that the world control request sets after its next
 statistics sample, publishes the world statistics every 100 ms (placeholder) while subscribed, and silences `/odom`
 and `/scan` while paused.
+
+## Volatile state
+
+The device resource declares no parameter and no state read (`driver.py`), so `volatile_fields = ()` and there is no
+continuously sampled state field to exclude from the state hash. `/odom`, `/clock` and `/scan` are explicit read
+capabilities, not resource state: the DiffDrive system publishes `/odom` at 50 Hz (`tortoisebot_ignition.gazebo:51`),
+the gpu_lidar publishes `/scan` at 10 Hz (`:86-90`) and the bridge carries `/clock`
+(`ignition_sim.launch.py:76`), but a paused world stops all three. Making the resource wait on them would make a
+reset device unreadable after every e-stop and delay every command by a read timeout; the driver instead keeps them
+as fresh observations, and the velocity receipt reports the values the command sent.
+
+## Simulation deployment
+
+`sim.deployment.json` records the live contract (level F1: Ignition Gazebo 6 with its default DART physics, sensor
+rendering, no calibration against the real robot) and `sim.lock.draft.json` records the environment: `ros:humble-ros-base`, the two ament_cmake packages
+`tortoisebot_gazebo` and `tortoisebot_description`, and five processes: the upstream `ign gazebo -r -s` headless
+server with Fortress's `--headless-rendering` option (`companion:gz_sim/src/cmd/cmdgazebo.rb.in:114`) because the gate container has no
+display; `robot_state_publisher` with the xacro output; `ros_gz_sim create`; a ros_gz bridge for `/cmd_vel`, `/odom`,
+`/clock` and `/scan`; and a second bridge for the two operator endpoints `/world/default/control` and
+`/world/default/stats`. The launch file is not used because it also starts the EKF, the joint-state bridge, the TF and
+camera bridges and a GUI branch (`ignition_sim.launch.py:95-149`), none of which the driver binds. The direct bridge
+does not take the launch's `best_effort` `/scan` override (`:89`), so the rosbridge default reliable subscription can
+match it. The spawner wrapper starts the bridges only after ignition advertises `/odom` and `/scan`, so the ready
+topics appear only after the robot exists. `run_env` forces Mesa software rendering for the headless `ogre2` sensor
+path. The upstream README installs `ignition-fortress` from `packages.osrfoundation.org` (`README.md:41-49`); the
+`ros:humble-ros-base` image does not configure that source, so the draft's apt install is the first thing a run must
+prove. The record is a draft until `mhs sim record` writes `sim.lock.json` after a passing gate.
 
 ## Tags
 

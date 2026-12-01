@@ -26,7 +26,7 @@ with ``lock``): gz-sim 8.15.0 (Harmonic) serves the WorldControl service
 gz-sim queued, so it confirms nothing; the stop is confirmed by a fresh-sample
 topic read-back (E2): ``WorldStatistics.paused`` on
 ``/world/sydney_regatta/stats`` must be true in two samples that arrived at
-least 40 ms apart, after a discarded first one, within 600 ms.  Neither
+least 40 ms apart, after a discarded first one, within 1000 ms.  Neither
 endpoint exists unless the operator runs ros_gz's ``parameter_bridge`` with the
 two arguments in ``operator_bridges`` (E3); without them the e-stop fails
 closed.
@@ -147,7 +147,7 @@ _READBACK = {
     "description": "Read the world's paused flag from fresh statistics samples; the e-stop is confirmed only when two "
                    "samples that arrived after the request report paused true",
     "success": {"path": "paused", "equals": True},
-    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 600,
+    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 1000,
               "min_interval_ms": 40},
 }
 
@@ -429,7 +429,7 @@ class Vrx(RosDriver):
     ]
     safe_state = (
         "The world sydney_regatta is paused: after the WorldControl pause two fresh stats samples, 40 ms or more "
-        "apart within 600 ms, reported paused true, so the world does not step and the thrusters apply no thrust; it "
+        "apart within 1000 ms, reported paused true, so the world does not step and the thrusters apply no thrust; it "
         "is the paused flag in that window, not a measured standstill, it needs the operator-run ros_gz bridges, and "
         "no unpause is offered: stored thrust and angle targets, waves and wind act when the operator resumes it."
     )
@@ -470,7 +470,7 @@ class Vrx(RosDriver):
             "arguments of operator_bridges (competition_bridges and spawn bridge topics only, launch.py:255-259, "
             "311-318, 346-363); without them the control call is not answered and the read-back sees no sample, so "
             "the e-stop fails closed; the declared estop_latency_ms 1500 covers the control call (400 ms) and the "
-            "read-back bound (600 ms)",
+            "read-back bound (1000 ms); Gazebo caps its /world/sydney_regatta/stats publisher at 10 messages per second (SimulationRunner.cc:806), so three publications from that publisher span at least 200 ms",
             "the read-back's freshness is the arrival time only: the bridged WorldStatistics header is the gz header, "
             "which PublishStats does not stamp (ros_gz convert copies it, ros_gz_interfaces.cpp:840); the bridge's "
             "default publisher QoS sets only KeepLast with the queue size (bridge_config.cpp:274-279), so its "

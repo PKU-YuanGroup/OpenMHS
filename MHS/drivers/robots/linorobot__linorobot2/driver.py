@@ -23,7 +23,7 @@ true for any request gz-sim queued, so it confirms nothing; the stop is
 confirmed by a fresh-sample topic read-back (E2): after the request returned,
 ``WorldStatistics.paused`` on ``/world/turtlebot3_world/stats`` must be true in
 two samples that arrived at least 40 ms apart, after a discarded first one,
-within 600 ms.  Neither endpoint exists unless the operator runs ros_gz's
+within 1000 ms.  Neither endpoint exists unless the operator runs ros_gz's
 ``parameter_bridge`` with the two arguments in ``operator_bridges`` (E3): the
 clone's own bridge carries topics only.  Without them the e-stop fails closed.
 
@@ -128,7 +128,7 @@ _READBACK = {
     "description": "Read the world's paused flag from fresh statistics samples; the e-stop is confirmed only when two "
                    "samples that arrived after the request report paused true",
     "success": {"path": "paused", "equals": True},
-    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 600,
+    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 1000,
               "min_interval_ms": 40},
 }
 #: The declared re-enable after a reset (CORE-086): a WorldControl request with pause false.
@@ -512,7 +512,7 @@ class Linorobot2(RosDriver):
     ]
     safe_state = (
         "The world turtlebot3_world is paused: after the WorldControl pause two fresh stats samples, 40 ms or more "
-        "apart within 600 ms, reported paused true, so the world does not step and the drive plugins apply no "
+        "apart within 1000 ms, reported paused true, so the world does not step and the drive plugins apply no "
         "velocity; it is the paused flag in that window, not a measured standstill, it needs the operator-run ros_gz "
         "bridges, and the GUI, a WorldControl client or a step request can unpause or step the world."
     )
@@ -550,7 +550,8 @@ class Linorobot2(RosDriver):
             "arguments of operator_bridges (the clone's bridge carries topics only, gazebo.launch.py:136-157); "
             "without them the control call is not answered and the read-back sees no sample, so the e-stop fails "
             "closed; the declared estop_latency_ms 1500 covers the control call (400 ms) and the read-back bound "
-            "(600 ms)",
+            "(1000 ms); Gazebo caps its /world/turtlebot3_world/stats publisher at 10 messages per second "
+            "(SimulationRunner.cc:806), so three publications from that publisher span at least 200 ms",
             "the read-back's freshness is the arrival time only: the bridged WorldStatistics header is the gz header, "
             "which PublishStats does not stamp (ros_gz convert copies it, ros_gz_interfaces.cpp:840); the bridge's "
             "default publisher QoS sets only KeepLast with the queue size (bridge_config.cpp:274-279), so its "
@@ -591,6 +592,11 @@ class Linorobot2(RosDriver):
     # The device resource reads no topic: /odom/unfiltered, /imu/data and /scan are published from world updates, so
     # they are silent while the e-stop holds the world paused; a resource that waited for them would fail NOT_READY
     # after every reset and delay every command by its timeout.  They stay explicit read capabilities below.
+    # The continuously published topics are those explicit reads, not state fields: the launch bridge publishes
+    # /clock (gazebo.launch.py:140), DiffDrive publishes /odom/unfiltered (diff_drive.urdf.xacro:10), and the IMU and
+    # lidar systems publish /imu/data and /scan (imu.urdf.xacro:17-20, generic_laser.urdf.xacro:6-14).  There is no
+    # free-running state field in the main resource, so nothing is excluded from the state hash.
+    volatile_fields = ()
     estop_latency_ms = 1500
     commands = {
         _CMD_VEL_ID: _CMD_VEL,

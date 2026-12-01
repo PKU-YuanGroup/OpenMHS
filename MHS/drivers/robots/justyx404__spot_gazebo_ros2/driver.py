@@ -18,7 +18,7 @@ WorldControl service ``/world/simple_tunnel/control``, and ros_gz 0.244.27
 for any request the simulator queued, so it confirms nothing; the stop is
 confirmed by a fresh-sample topic read-back (E2): ``WorldStatistics.paused`` on
 ``/world/simple_tunnel/stats`` must be true in two samples that arrived at least
-40 ms apart, after a discarded first one, within 600 ms.  Neither endpoint
+40 ms apart, after a discarded first one, within 1000 ms.  Neither endpoint
 exists unless the operator runs ros_gz's ``parameter_bridge`` with the two
 arguments in ``operator_bridges`` (E3); without them the e-stop fails closed.
 The clone's own ``spot_bridge.yaml`` does not bridge those two endpoints.
@@ -136,7 +136,7 @@ _READBACK = {
     "description": "Read the world's paused flag from fresh statistics samples; the e-stop is confirmed only when two "
                    "samples that arrived after the request report paused true",
     "success": {"path": "paused", "equals": True},
-    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 600,
+    "fresh": {"after_request": True, "discard_first": True, "consecutive": 2, "within_ms": 1000,
               "min_interval_ms": 40},
 }
 _VEL_ID = "x-cap.justyx404.cmd_vel.v1"
@@ -484,7 +484,7 @@ class SpotGazeboRos2(RosDriver):
 
     safe_state = (
         "The world simple_tunnel is paused: after the WorldControl pause two fresh stats samples, 40 ms or more "
-        "apart within 600 ms, reported paused true, so the world does not step; it is the paused flag in that "
+        "apart within 1000 ms, reported paused true, so the world does not step; it is the paused flag in that "
         "window, not a measured standstill, it needs the operator-run ros_gz bridges, and no unpause is offered "
         "because CHAMP keeps req_vel_ and the JointTrajectoryController keeps its targets, so the operator zeros "
         "/cmd_vel and unpauses outside MHS."
@@ -528,7 +528,7 @@ class SpotGazeboRos2(RosDriver):
             "arguments of operator_bridges (the clone's spot_bridge.yaml:3-16 and 76-80 bridge topics only, not the "
             "control service or the stats topic); without them the control call is not answered and the read-back "
             "sees no sample, so the e-stop fails closed; the declared estop_latency_ms 1500 covers the control call "
-            "(400 ms) and the read-back bound (600 ms)",
+            "(400 ms) and the read-back bound (1000 ms); Gazebo caps its /world/simple_tunnel/stats publisher at 10 messages per second (SimulationRunner.cc:649), so three publications from that publisher span at least 200 ms",
             "the read-back's freshness is the arrival time only: PublishStats sets sim time, real time, iterations "
             "and paused and the only header write in that range is the optional step key (SimulationRunner.cc:420-436); "
             "the WorldStatistics conversion copies that header (ros_gz_interfaces.cpp:823-827); the bridge's publisher "

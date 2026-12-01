@@ -2,8 +2,10 @@
   "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
   "openmhs": "0.9",
   "site": "Example bench (cambel/ur3)",
-  "issued_by": {"id": "operator:example"},
-  "notes": "Example overlay only. The numbers are illustrative site configuration, not device facts or catalogue defaults; replace them with the installed robot's measured joint travel and motion envelope. They fill the driver's operator_required bounds so the example site can run.",
+  "issued_by": {
+    "id": "operator:example"
+  },
+  "notes": "Example overlay only. The numbers are illustrative site configuration, not device facts or catalogue defaults; replace them with the installed robot's measured joint travel and motion envelope. The rules are an illustrative hardware envelope unused by this package: the simulated deployment binds only x-cap.cambel.joint-states.v1, a read with no input, so an overlay rule for that live device cannot resolve and no rule is added for it. The package's class ID is mhs://localhost/ur-gripper-gz (REFERENCE.md:3), and its only bound capability is the input-free x-cap.cambel.joint-states.v1 read (driver.py:428-435).",
   "devices": {
     "mhs://localhost/ur3/fake": {
       "cap.motion.joint_position.v1": {
