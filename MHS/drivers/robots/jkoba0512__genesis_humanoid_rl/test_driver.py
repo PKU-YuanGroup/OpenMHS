@@ -1,9 +1,10 @@
 """Acceptance run of the Genesis humanoid package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): the upstream environment
-needs Python 3.10 and genesis-world/torch/stable-baselines3, which are not installed where the gate runs, so nothing
-here compares the fake with the upstream simulator.  The fake's joint count is test data; the cases derive it from
-the length of the reset observation instead of hard-coding it.
+Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py); the sim backend is the
+real environment in the SDK isolated simulator host (driver.py ``backends['sim']``, host.py) and is the
+orchestrator's execution.  Nothing here imports the upstream package, so the cases compare the fake only with the
+driver's published contract.  The fake's joint count is test data; the cases derive it from the length of the reset
+observation instead of hard-coding it.
 """
 
 import unittest
@@ -115,7 +116,8 @@ class GenesisHumanoidCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("genesis", "F1"))
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
+                         ("analytic:pure Python kinematic stand-in (no Genesis)", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),
                          (50.0, 0, "lockstep"))
