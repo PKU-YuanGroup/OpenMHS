@@ -279,6 +279,24 @@ class Discrete:
     n = 2
 
 
+class CameraWorld:
+    """One RGB camera with the same pixels in either native layout."""
+
+    def __init__(self, channel_first=False):
+        import numpy as np
+
+        image = np.arange(480 * 640 * 3, dtype="uint32").astype("uint8").reshape(480, 640, 3)
+        self.image = image.transpose(2, 0, 1) if channel_first else image
+        self.observation_space = ArrayBox(np.zeros_like(self.image), np.full_like(self.image, 255))
+        self.action_space = Discrete()
+
+    def reset(self, seed=None, options=None):
+        return self.image, {}
+
+    def step(self, action):
+        return self.image, 0.0, False, False, {}
+
+
 class _ReservedKey(str):
     __hash__ = str.__hash__
 

@@ -75,18 +75,22 @@ The profile resolves declared methods on the supplied environment and exposes
 its bounded native checkpoint in the served world state. Method presence or
 profile configuration alone never establishes exact determinism.
 
-A uint8 image ``Box`` (low 0, high 255, shape ``(H, W)`` or ``(H, W, C)`` with
-``C`` in 1, 3, 4) of at least ``frame_min_samples`` elements is a frame when it
-sits within two containers of the observation root: the observation itself, a
-field of a top-level ``Dict``, an item of a top-level ``Tuple``, or one
-container below those. ``frame_min_samples`` defaults to 16384 and is a
+A uint8 image ``Box`` with low 0 and high 255 accepts shapes ``(H, W)``,
+``(H, W, C)``, and ``(C, H, W)``, with ``C`` in 1, 3, 4. The last axis takes
+precedence when it is 1, 3, or 4. A four-plane stack shaped ``(4, 84, 84)``
+qualifies as a channel-first frame. A frame must have at least
+``frame_min_samples`` elements and sit within two containers of the observation
+root: the observation itself, a field of a top-level ``Dict``, an item of a
+top-level ``Tuple``, or one container below those.
+``frame_min_samples`` defaults to 16384 and is a
 positive integer not above 16384. :func:`descriptorize` then replaces main's
 encoding of a well-formed frame, the ``{"values": ...}`` node whose nested
 lists have that shape and whose leaves are integers 0 to 255, with
-``{"frame": {"shape", "dtype", "digest"}}``. The digest is the SHA-256 of the
-C-order bytes. A NumPy ``uint8`` array of the declared shape may be read with
-``tobytes(order="C")`` when that digest equals :func:`descriptorize` of the
-JSON main's encoder would publish for the same value. A frame descriptor is a
+``{"frame": {"shape", "dtype", "digest"}}``. The descriptor preserves the native
+shape and the SHA-256 of the native C-order bytes. A NumPy ``uint8`` array of
+the declared shape may be read with ``tobytes(order="C")`` when that digest
+equals :func:`descriptorize` of the JSON main's encoder would publish for
+the same value. A frame descriptor is a
 size reduction for a well-formed frame; a malformed value stays the JSON the
 main branch published. A smaller image,
 including a symbolic grid, and a uint8 image nested deeper than two containers,
@@ -101,10 +105,12 @@ and every document is the main branch's. A camera name longer than 64
 characters, or a side outside 1..8192, is still a descriptor and is not a
 render camera. ``cap.world.render.v1`` is bound when a publishable frame is
 recognised. The call reads the observation the bridge holds at that moment
-and publishes a lossless PNG of a well-formed frame. It does not call
-``env.render()``. With no
-artifact store the call is ``MHS.CAPABILITY.NOT_BOUND``. Before the first
-observation it is a rejected ``MHS.DEVICE.PRECONDITION_UNMET``.
+and publishes a lossless PNG of a well-formed frame. It encodes channel-first
+frames in ``(H, W, C)`` order using grayscale for a single channel and RGBA for
+four channels. The call uses the held observation without invoking
+``env.render()``. With no artifact store the call is
+``MHS.CAPABILITY.NOT_BOUND``. Before the first observation it is a rejected
+``MHS.DEVICE.PRECONDITION_UNMET``.
 
 Whether a space has a recognised frame is decided once, when the environment
 first exists. A recognised frame drops the checkpoint profile: no
@@ -132,7 +138,7 @@ import math
 import sys
 from itertools import chain, islice, starmap
 import time
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 from mhs import canonical, signals
 from mhs import limits as _limits
@@ -528,15 +534,26 @@ def _element_count(shape: tuple[int, ...]) -> int:
     return count
 
 
-def _frame_shape(shape: tuple[int, ...]) -> tuple[int, ...] | None:
-    """``(H, W)`` or ``(H, W, C)`` with ``C`` in 1, 3, 4 and every axis at least 1."""
+def _channel_first(shape: tuple[int, ...]) -> bool:
+    # Last-axis channels keep their existing interpretation.
+    return len(shape) == 3 and shape[-1] not in _FRAME_CHANNELS and shape[0] in _FRAME_CHANNELS
 
-    if len(shape) == 2 and all(type(item) is int and item >= 1 for item in shape):
-        return shape
-    if (len(shape) == 3 and all(type(item) is int and item >= 1 for item in shape)
-            and shape[2] in _FRAME_CHANNELS):
+
+def _frame_shape(shape: tuple[int, ...]) -> tuple[int, ...] | None:
+    """The native shape of a positive-sized HW, HWC or CHW frame."""
+
+    if len(shape) not in (2, 3) or not all(type(item) is int and item >= 1 for item in shape):
+        return None
+    if len(shape) == 2 or shape[-1] in _FRAME_CHANNELS or _channel_first(shape):
         return shape
     return None
+
+
+def _png_shape(shape: tuple[int, ...]) -> tuple[int, ...]:
+    if _channel_first(shape):
+        channels, height, width = shape
+        return height, width, channels
+    return shape
 
 
 def _bound_is(values: list[float], expected: float, count: int) -> bool:
@@ -581,7 +598,7 @@ class _FrameField:
 
 
 def _publishable_camera(name: str, shape: tuple[int, ...]) -> bool:
-    height, width = int(shape[0]), int(shape[1])
+    height, width = _png_shape(shape)[:2]
     return (len(name) <= _MAX_CAMERA_NAME and 1 <= width <= _MAX_FRAME_AXIS
             and 1 <= height <= _MAX_FRAME_AXIS)
 
@@ -1184,10 +1201,9 @@ def descriptorize(encoded: Any, fields: Sequence[_FrameField], *, info: bool = F
 
     ``encoded`` is JSON the main branch already produced: the observation
     encoder's document, or with ``info`` an observation copy as ``jsonable``
-    publishes it. A node that is not that context's encoding of a well-formed
-    frame is left as published. This is a size reduction for a well-formed
-    frame; a malformed value stays the main branch's publication, and nothing
-    else in the document changes.
+    publishes it. The descriptor uses the field's native shape and C-order
+    bytes for every layout. This reduces the size of a well-formed frame.
+    A malformed value stays as published by the main branch.
     """
 
     current = encoded
@@ -1280,21 +1296,37 @@ def native_frame_bytes(value: Any, shape: tuple[int, ...]) -> bytes | None:
     return raw
 
 
-def _png_bound(nbytes: int, shape: tuple[int, ...]) -> int:
+def _png_bound(nbytes: int, height: int) -> int:
     """zlib compressBound of the filtered rows plus the fixed PNG framing."""
 
-    raw = int(nbytes) + int(shape[0])
+    raw = nbytes + height
     return raw + (raw >> 12) + (raw >> 14) + (raw >> 25) + 13 + 57
 
 
-def _png_bytes(data: bytes, shape: tuple[int, ...], max_bytes: int) -> tuple[bytes, int, int]:
-    """Lossless PNG of ``data``. ``(H, W)`` and ``(H, W, 1)`` are greyscale."""
+def _interleaved_rows(data: bytes, height: int, width: int, channels: int) -> Iterator[bytes]:
+    """Read the transposed HWC pixels one row at a time from C-order CHW bytes."""
 
-    height, width = shape[0], shape[1]
-    channels = 1 if len(shape) == 2 else shape[2]
+    plane_size = height * width
+    for row_start in range(0, plane_size, width):
+        row = bytearray(width * channels)
+        for channel in range(channels):
+            start = channel * plane_size + row_start
+            row[channel::channels] = data[start:start + width]
+        yield bytes(row)
+
+
+def _png_bytes(data: bytes, shape: tuple[int, ...], max_bytes: int) -> tuple[bytes, int, int]:
+    """Lossless PNG from native C-order bytes. Single-channel frames are greyscale."""
+
+    png_shape = _png_shape(shape)
+    height, width = png_shape[:2]
+    channels = 1 if len(png_shape) == 2 else png_shape[2]
     color = 0 if channels == 1 else _PNG_COLOR[channels]
-    stride = width * channels
-    rows = (data[index:index + stride] for index in range(0, height * stride, stride))
+    if channels > 1 and png_shape != shape:
+        rows = _interleaved_rows(data, height, width, channels)
+    else:
+        stride = width * channels
+        rows = (data[index:index + stride] for index in range(0, height * stride, stride))
     encoded = encode_png_rows(width, height, 8, color, rows, max_bytes=max_bytes)
     return encoded, width, height
 
@@ -3098,7 +3130,7 @@ class GymnasiumBridge(Bridge):
             shape = field.shape
             data = raw
             publisher.preflight(1)
-        frame_height, frame_width = int(shape[0]), int(shape[1])
+        frame_height, frame_width = _png_shape(shape)[:2]
         if width != frame_width or height != frame_height:
             raise make_mhs_error(
                 "MHS.CAPABILITY.INPUT_INVALID",
@@ -3106,7 +3138,7 @@ class GymnasiumBridge(Bridge):
                 f"the frame is {frame_height} by {frame_width} and this bridge does not resample",
                 {"retryable": False, "details": {"width": frame_width, "height": frame_height}},
             )
-        bound = _png_bound(len(data), shape)
+        bound = _png_bound(len(data), frame_height)
         if bound > publisher.max_bytes:
             raise make_mhs_error("MHS.CAPABILITY.OUTPUT_INVALID", "encoded image exceeds artifact limit",
                                  {"retryable": False})

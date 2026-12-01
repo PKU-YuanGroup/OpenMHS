@@ -30,7 +30,7 @@ from mhs.driver.check import TOOL_LIMIT_BYTES, Gate, _g3_frame_checkpoint
 from mhs.errors import MHSError
 from mhs.evidence import verify_bundle
 from mhs.mcp import MCPPolicy, MCPProjection
-from tests.bridges.sim_host_fixture import ArrayWorld
+from tests.bridges.sim_host_fixture import ArrayWorld, CameraWorld
 from tests.bridges.test_gym_frames import (
     RESET, RENDER, STEP, Box, Dict, Discrete, FrameEnv, Screen, Tuple, code, digest_of,
     frame_box, grid, png_matches, publisher_context, serve,
@@ -312,6 +312,40 @@ class IsolatedHostLimitTests(unittest.TestCase):
         observation = hosted.call(RESET, malformed)["observation"]
         self.assertEqual(observation, direct.call(RESET, malformed)["observation"])
         self.assertEqual(observation["front"], {"values": [[0] * 64 for _ in range(64)]})
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_channel_first_camera_publishes_and_renders_in_process_and_hosted(self) -> None:
+        camera = CameraWorld(channel_first=True)
+        equivalent = CameraWorld()
+        host = process_host(self, entry=".sim_host_fixture:CameraWorld", profile=ARRAY_PROFILE,
+                            start=False, channel_first=True)
+        cases = (
+            ("direct-hwc", bridge_for(self, equivalent), equivalent.image),
+            ("direct-chw", bridge_for(self, camera), camera.image),
+            ("hosted-chw", bridge_for(self, host, process=ARRAY_PROFILE, host=host), camera.image),
+        )
+        store = LocalArtifactStore()
+        self.addCleanup(store.close)
+        store.bind("mhs://localhost/frames")
+        expected_png = None
+        for name, bridge, pixels in cases:
+            with self.subTest(name=name):
+                frame = {"shape": list(pixels.shape), "dtype": "uint8",
+                         "digest": digest_of(pixels.tobytes(order="C"))}
+                observation = bridge.call(RESET, {})["observation"]
+                self.assertEqual(set(observation), {"frame"})
+                self.assertEqual(observation["frame"], frame)
+                step = bridge.call(STEP, {"ticks": 1, "action": {"index": 0}})
+                self.assertEqual(step["observation"], {"frame": frame})
+                self.assertEqual(bridge.world_state()["observation"], {"frame": frame})
+                result = bridge.call(RENDER, {"width": 640, "height": 480}, publisher_context(store, name))
+                self.assertEqual((result["width"], result["height"]), (640, 480))
+                png = _staged_png(store, result["image_ref"])
+                if name == "direct-hwc":
+                    self.assertTrue(png_matches(png, pixels.tobytes(), (480, 640, 3)))
+                    expected_png = png
+                else:
+                    self.assertEqual(png, expected_png)
 
 
 class InfoAndRestoreTests(unittest.TestCase):

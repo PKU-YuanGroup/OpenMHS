@@ -287,16 +287,19 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
 
 - `Discrete(n)` is `{"index": i}`. `Box` is `{"values": [...]}`, with per-element limits from `low`/`high`.
   `MultiDiscrete` and `MultiBinary` are `{"values": [ints]}` with element limits.
-- A frame space is a `uint8` `Box` with `low` 0 and `high` 255 and shape `(H, W)` or `(H, W, C)` for `C` in
-  1, 3, 4. The bridge recognises it when it is the observation itself, a field of a top-level `Dict`, an item
+- A frame space is a `uint8` `Box` with `low` 0 and `high` 255 and shape `(H, W)`, `(H, W, C)`, or
+  `(C, H, W)` for `C` in 1, 3, 4. A last axis of 1, 3, or 4 takes precedence as the channel axis.
+  A `(4, 84, 84)` stack meets the rule as a four-channel frame. The bridge recognises a frame when it
+  is the observation itself, a field of a top-level `Dict`, an item
   of a top-level `Tuple` (`observation.items.<n>`), or one container below those (a `Dict` inside a `Dict`, as
   `{"pixels": {"top": frame}}`, and the same nesting with the containers swapped). Served names are the
   observation JSON keys (`str` of each native key). When two recognised fields share a served name, the space
   has no recognised frame and every document is the main branch's. At or above `frame_min_samples` elements
   (default 16384, a positive integer not above 16384; a `GymnasiumBridge` argument and a `GymnasiumDriver`
   class attribute), `descriptorize` replaces main's encoding of a well-formed frame with
-  `{"frame": {"shape", "dtype": "uint8", "digest"}}`. `digest` is `sha256:` plus the SHA-256 of the C-order
-  bytes. A NumPy `uint8` array of the declared shape may be read with `tobytes(order="C")` when that digest
+  `{"frame": {"shape", "dtype": "uint8", "digest"}}`. The descriptor keeps the native shape. `digest` is
+  `sha256:` plus the SHA-256 of the native C-order bytes. A NumPy `uint8` array of the declared shape
+  may be read with `tobytes(order="C")` when that digest
   equals `descriptorize` of the JSON the main branch's encoder would publish for the same value. A frame
   descriptor is a size reduction for a well-formed frame; a malformed value stays the JSON the main branch
   published. The function runs inside `observation_json`, so a reset receipt, a step receipt, the
@@ -311,7 +314,8 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   functions for every world. Whether a space has a recognised frame is decided once, when the environment
   first exists. An isolated process host follows the same frame rules using its reconstructed observation space.
 - `cap.world.render.v1` is bound when a publishable frame is recognised. At call time the bridge reads the
-  observation it holds and publishes a lossless PNG of a well-formed frame. The call does not call
+  observation it holds and publishes a lossless PNG of a well-formed frame. It encodes channel-first pixels
+  in `(H, W, C)` order, using grayscale for a single channel and RGBA for four channels. The call does not call
   `env.render()`, and it keeps no copy of the pixels. The endpoint reads state around every invocation as for
   any other capability. Cameras are `observation`, `observation.<field>` and `observation.items.<n>`. The
   published camera input is a plain string with no enum. It defaults to the first camera, and the call checks
