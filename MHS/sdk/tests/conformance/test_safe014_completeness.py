@@ -313,6 +313,47 @@ class ApplicabilityTests(unittest.TestCase):
                          {("speed", _synth._REFUSED)})
 
 
+class UnboundedSideTests(unittest.TestCase):
+    """A side at the largest representable float has no out-of-limit value: it is reported, not probed.
+
+    A Gymnasium bridge publishes an infinite Box bound as +/-DBL_MAX, and ``DBL_MAX + 1 == DBL_MAX``: the probe
+    used to carry the limit itself, which an endpoint rightly accepts, so SAFE-014 could never pass
+    (robotcontrolstack/duobench, an action quaternion left at [-inf, inf]).
+    """
+
+    def test_outside_uses_the_next_float_and_gives_up_only_at_the_largest_one(self):
+        import math
+        import sys
+        big = sys.float_info.max
+        self.assertIsNone(_synth._outside(big, "max", {}, integer=False))
+        self.assertIsNone(_synth._outside(-big, "min", {}, integer=False))
+        beyond = _synth._outside(1e308, "max", {}, integer=False)
+        self.assertTrue(math.isfinite(beyond) and beyond > 1e308, beyond)
+        below = _synth._outside(-1e308, "min", {}, integer=False)
+        self.assertTrue(math.isfinite(below) and below < -1e308, below)
+        self.assertEqual(_synth._outside(1.5, "max", {}, integer=False), 2.5)
+        self.assertEqual(_synth._outside(3, "min", {}, integer=True), 2)
+
+    def test_an_unbounded_side_is_listed_and_the_bounded_sides_are_probed(self):
+        import sys
+        big = sys.float_info.max
+        manifest = {
+            "device_id": "mhs://localhost/test/tool", "mode": "simulated",
+            "resources": [{"resource_id": "arm", "kind": "robot.arm"}],
+            "capabilities": [{"capability_id": support.TOOL_CAPABILITY, "resource": "arm",
+                              "input_schema": {"type": "object", "required": ["a", "b"], "additionalProperties": False,
+                                               "properties": {"a": {"type": "number"}, "b": {"type": "number"}}}}],
+            "safety": {"risk_class": "R2", "envelope": {support.TOOL_CAPABILITY: {
+                "a": {"min": -big, "max": big, "unit": "1", "reason": "an infinite bound as published"},
+                "b": {"min": 0, "max": 10, "unit": "1", "reason": "a finite bound"}}}},
+        }
+        binding = bindings_for(manifest)[0]
+        plan = envelope_probe_plan(binding, valid_input(binding)[0])
+        self.assertEqual(plan.gaps, [])
+        self.assertEqual(plan.unbounded, ["a (max)", "a (min)"])
+        self.assertEqual({(probe.path, probe.kind) for probe in plan.probes}, {("b", "max"), ("b", "min")})
+
+
 class ExtensionReadRevisionTests(unittest.TestCase):
     """k_ext_read.py: extension bindings that declare the read verb are held to the read revision rule."""
 

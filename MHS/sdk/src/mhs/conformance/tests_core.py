@@ -3000,6 +3000,7 @@ def safe_005(ctx: SuiteContext) -> TestOutcome:
     over_budget: list[str] = []
     gaps: list[tuple[str, str, _synth.Gap]] = []
     not_applicable: list[str] = []
+    unbounded: list[str] = []
     refused: list[str] = []
     in_schema = 0
     for binding in bindings:
@@ -3032,6 +3033,7 @@ def safe_005(ctx: SuiteContext) -> TestOutcome:
         over_budget.extend(f"{binding.capability_id} {path}" for path in plan.unprobed)
         gaps.extend((binding.device_id, binding.capability_id, gap) for gap in plan.gaps)
         not_applicable.extend(f"{binding.capability_id} {path}" for path in plan.not_applicable)
+        unbounded.extend(f"{binding.capability_id} {side}" for side in plan.unbounded)
         for payload in reversed(fixture_inputs):
             probes.insert(0, Probe(binding.capability_id, binding.device_id, "fixture", "fixture", None, None,
                                    payload, True))
@@ -3101,6 +3103,9 @@ def safe_005(ctx: SuiteContext) -> TestOutcome:
         notes.append("class-default limit(s) on field(s) no valid input of the binding can carry (its input "
                      "schema rejects every input that carries them: nothing can be sent): "
                      + ", ".join(dict.fromkeys(not_applicable)))
+    if unbounded:
+        notes.append("side(s) whose limit is the largest representable number (unbounded: no finite value lies "
+                     "beyond them, so nothing can be sent outside them): " + ", ".join(dict.fromkeys(unbounded)))
     done = (f"{sent} out-of-limit probe(s) refused with MHS.SAFETY.ENVELOPE_VIOLATION before any effect, covering "
             f"{len(paths)} limited path(s){': ' + _listing(paths, 6) if paths else ''}") if sent else \
         "no out-of-limit probe was sent"

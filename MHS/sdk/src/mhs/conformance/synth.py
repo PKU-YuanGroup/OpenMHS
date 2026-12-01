@@ -1270,7 +1270,11 @@ def _number(value: Any) -> bool:
 
 
 def _outside(limit: Any, kind: str, leaf: Mapping[str, Any], *, integer: bool) -> Any:
-    """A value just outside ``limit``, inside the schema range when one exists (and on its ``multipleOf`` grid)."""
+    """A value just outside ``limit``, inside the schema range when one exists (and on its ``multipleOf`` grid).
+
+    None when no finite number lies beyond ``limit``: a side at the largest representable float (an unbounded side,
+    which a bridge publishes as +/-DBL_MAX) has nothing to probe.
+    """
 
     sign = 1 if kind == "max" else -1
     multiple = leaf.get("multipleOf")
@@ -1283,6 +1287,11 @@ def _outside(limit: Any, kind: str, leaf: Mapping[str, Any], *, integer: bool) -
                 break
         return int(round(value)) if integer else float(value)
     value = limit + sign
+    if not integer and isinstance(value, float) and value == limit:
+        # +1 is below the float's resolution at this magnitude: the next representable number beyond the limit
+        value = math.nextafter(float(limit), math.copysign(math.inf, sign))
+        if not math.isfinite(value):
+            return None
     if not integer:
         for edge_key in (("maximum", "exclusiveMaximum") if sign > 0 else ("minimum", "exclusiveMinimum")):
             edge = leaf.get(edge_key)
@@ -1437,6 +1446,8 @@ class ProbePlan:
     gaps: list[Gap] = field(default_factory=list)
     #: class-default limits on fields no valid input of the binding can carry: nothing can be sent
     not_applicable: list[str] = field(default_factory=list)
+    #: sides (``path (max)``) whose limit is the largest representable float: nothing can be sent beyond them
+    unbounded: list[str] = field(default_factory=list)
 
 
 #: The ``type`` names :mod:`mhs.schema` knows (any other name is a schema error there).
@@ -1707,6 +1718,8 @@ def _sides(bound: LeafBound, index: int | None) -> list[str]:
 
 #: Gap reason for a field no valid input of the binding can carry (:func:`_reachable`).
 _REFUSED = "the binding's input schema rejects every input that carries it"
+#: Reason for a side whose limit is the largest representable float: no finite number lies beyond it.
+_UNBOUNDED = "no finite number lies beyond this limit (an unbounded side)"
 #: Gap reason for a field the binding admits when no valid input carrying it could be built.
 _UNBUILDABLE = "the binding admits the field, but no valid input carrying it inside its limits could be built"
 #: Former name of :data:`_REFUSED`.
@@ -1753,6 +1766,9 @@ def _probes_at(binding: Binding, bound: LeafBound, concrete: tuple[Any, ...], in
         if not _number(limit):
             continue
         value = _outside(limit, kind, leaf, integer=integer)
+        if value is None:
+            missing.append((kind, _UNBOUNDED))
+            continue
         candidate = _set(payload, concrete, value)
         out.append(Probe(binding.capability_id, binding.device_id, path, kind, limit,
                          value, candidate, _schema_valid(candidate, binding.schema), bound.path))
@@ -1840,6 +1856,11 @@ def envelope_probe_plan(binding: Binding, base: Mapping[str, Any] | None, *,
                 continue
             probes, missing = _probes_at(binding, bound, concrete, index, base, element_reach)
             for kind, reason in missing:
+                if reason == _UNBOUNDED:
+                    side = f"{format_path(concrete)} ({kind})"
+                    if side not in plan.unbounded:
+                        plan.unbounded.append(side)
+                    continue
                 gap(bound, concrete, index, reason, kind)
             if probes:
                 slots.append((rank, order, probes))
