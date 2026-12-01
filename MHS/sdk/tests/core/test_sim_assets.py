@@ -294,37 +294,23 @@ class PlannerTests(_Case):
         for bad in ("../x", "a/b", "", ".hidden", "x" * 101):
             self.assertTrue(STORE.validate(self._lock(checkout_name=bad), SCHEMA), repr(bad))
 
-    def test_an_editable_install_with_a_writable_environment_gets_a_writable_source_mount(self) -> None:
+    def test_a_writable_environment_with_the_source_on_path_gets_a_writable_source_mount(self) -> None:
         # etaoxing/kitchen-shift: setup.py lists no package data, so only `pip install -e .` has the models, and the
         # constructor writes a generated MJCF into its own package directory, which is then the export at /src.
+        # nplan/gym-line-follower: the editable install cannot build, so the record keeps the source on PYTHONPATH
+        # and installs only the dependencies; every reset writes generated track files into the package at /src.
         src = "/src"
-        def mode(**environment: object) -> list[str]:
+        def modes(**environment: object) -> list[bool]:
             planned = plan(self.pkg, self._lock(**environment), home=self.home)
-            return [item for argv in (planned["gate"]["argv"], planned["serve"]["argv"])
-                    for item in _mounts(argv) if item.split(":")[1] == src]
-        both = mode(install=["pip install -e ."], source_on_path=True, writable_env=True)
-        self.assertEqual(len(both), 2)
-        self.assertTrue(all(not item.endswith(":ro") for item in both), both)
-        for environment in (
-            {"install": ["pip install -e ."], "source_on_path": True},                       # not writable
-            {"install": ["pip install ."], "source_on_path": True, "writable_env": True},     # not editable
-        ):
-            mounts = mode(**environment)
-            self.assertEqual(len(mounts), 2)
-            self.assertTrue(all(item.endswith(":ro") for item in mounts), (environment, mounts))
-        # nplan/gym-line-follower: the editable install fails, so the record keeps the source on PYTHONPATH and its
-        # install commands only install dependencies; every reset writes generated track files into the package
-        # directory, which is then /src.
-        deps_only = mode(install=["pip install gym==0.17.2 numpy==1.23.5"], source_on_path=True, writable_env=True)
-        self.assertEqual(len(deps_only), 2)
-        self.assertTrue(all(not item.endswith(":ro") for item in deps_only), deps_only)
-        for environment in (
-            {"install": ["pip install gym==0.17.2"], "source_on_path": True},                  # not writable
-            {"install": ["pip install ./sub"], "source_on_path": True, "writable_env": True},  # the tree, not editable
-            {"install": ["pip install --no-deps ."], "source_on_path": True, "writable_env": True},
-        ):
-            mounts = mode(**environment)
-            self.assertTrue(all(item.endswith(":ro") for item in mounts), (environment, mounts))
+            out = []
+            for argv in (planned["gate"]["argv"], planned["serve"]["argv"]):
+                found = [item for item in _mounts(argv) if item.split(":")[1] == src]
+                self.assertEqual(len(found), 1, (environment, found))   # exactly one export mount per container
+                out.append(not found[0].endswith(":ro"))
+            return out
+        for install in (["pip install -e ."], ["pip install gym==0.17.2 numpy==1.23.5"], ["pip install ."]):
+            self.assertEqual(modes(install=install, source_on_path=True, writable_env=True), [True, True], install)
+            self.assertEqual(modes(install=install, source_on_path=True), [False, False], install)
 
     def test_assets_mount_and_run_env_stay_off_the_install_container(self) -> None:
         cases = (

@@ -408,6 +408,16 @@ class RosPlanTests(_Case):
         lock["deployment_digest"] = "sha256:" + "d" * 64
         return plan(self.pkg, lock, home=self.home)
 
+    def test_a_writable_environment_keeps_a_ros_record_source_read_only(self) -> None:
+        # colcon builds the workspace into /env/ws; the export at /src stays read-only whatever writable_env says.
+        planned = self._planned(source_on_path=True, writable_env=True)
+        for name in ("gate", "serve"):
+            argv = [str(item) for item in planned[name]["argv"]]
+            volumes = [argv[i + 1] for i, item in enumerate(argv[:-1]) if item in ("-v", "--volume")]
+            found = [item for item in volumes if item.split(":")[1:2] == ["/src"]]
+            self.assertEqual(len(found), 1, (name, found))
+            self.assertTrue(found[0].endswith(":ro"), (name, found))
+
     def test_the_image_the_three_steps_and_the_entry_script(self) -> None:
         planned = self._planned()
         dockerfile = planned["image"]["dockerfile"]
