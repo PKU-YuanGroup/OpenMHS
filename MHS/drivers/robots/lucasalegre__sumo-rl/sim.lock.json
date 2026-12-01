@@ -1,0 +1,78 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg",
+   "sumo",
+   "sumo-tools"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install ."
+  ],
+  "constraints": [
+   "gymnasium==1.4.0",
+   "pettingzoo==1.27.0",
+   "numpy==2.2.6",
+   "pandas==2.3.3",
+   "pillow==12.3.0",
+   "sumolib==1.15.0",
+   "traci==1.15.0"
+  ],
+  "resolved": [
+   "cloudpickle==3.1.3",
+   "farama-notifications==0.0.6",
+   "gymnasium==1.4.0",
+   "numpy==2.2.6",
+   "pandas==2.3.3",
+   "pettingzoo==1.27.0",
+   "pillow==12.3.0",
+   "python-dateutil==3.0.0",
+   "pytz==2026.6",
+   "six==1.17.0",
+   "sumolib==1.15.0",
+   "traci==1.15.0",
+   "typing-extensions==4.16.0",
+   "tzdata==2026.6"
+  ],
+  "run_env": {
+   "SUMO_HOME": "/usr/share/sumo"
+  }
+ },
+ "upstream": {
+  "commit": "86f0fc41401eeca724b2e8878f5020dc6d70c9b4"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:3c9d6c19be32bc9ba39667ebd0366b61400e312283b1b99ee15f0bdd519b4051",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NOT_RECORDED",
+   "G7.UPSTREAM_BACKEND",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:2d82d75386d161e10d4569399d4905f6477bfb8235fd7087a92f62d71d47c951",
+ "checked_at": "2026-12-01"
+}
