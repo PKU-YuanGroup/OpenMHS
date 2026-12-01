@@ -1,0 +1,19 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
+  "openmhs": "0.9",
+  "site": "example",
+  "issued_by": {"id": "operator:example"},
+  "devices": {
+    "mhs://localhost/vab": {
+      "cap.world.step.v1": {
+        "action.values": {
+          "min": -1.0,
+          "max": 1.0,
+          "unit": "1",
+          "source": "operator",
+          "reason": "example only: OSC_POSE input_min -1 and input_max 1"
+        }
+      }
+    }
+  }
+}
