@@ -47,6 +47,34 @@ class SchemaTests(unittest.TestCase):
     def test_the_record_validates(self) -> None:
         self.assertEqual(default_store().validate(RECORD, "sim-lock.schema.json"), [])
 
+    def test_resource_memory_validates_against_the_schema_and_checker(self) -> None:
+        store = default_store()
+        self.assertEqual(check_record(RECORD), [])
+        for resources, valid in (
+            ({"memory_mb": 512}, True),
+            ({"memory_mb": 8192}, True),
+            ({"memory_mb": 8192.0}, True),
+            ({"memory_mb": 65536}, True),
+            ({"memory_mb": 511}, False),
+            ({"memory_mb": 65537}, False),
+            ({"memory_mb": 8192.5}, False),
+            ({"memory_mb": "8192"}, False),
+            ({"memory_mb": True}, False),
+            ({"memory_mb": None}, False),
+            ({"memory_mb": 8192, "cpus": 2}, False),
+            ({}, False),
+            ([], False),
+            (None, False),
+        ):
+            with self.subTest(resources=resources):
+                record = copy.deepcopy(RECORD)
+                record["environment"]["resources"] = resources
+                self.assertEqual(not store.validate(record, "sim-lock.schema.json"), valid)
+                problems = check_record(record)
+                self.assertEqual(not problems, valid)
+                if problems:
+                    self.assertIn("environment.resources", problems[0])
+
     def test_a_non_ros_install_keeps_any_non_empty_command(self) -> None:
         """The parent schema accepts these. The pip rules apply to a ROS record only."""
         store = default_store()
@@ -191,6 +219,14 @@ class GateAndMarketTests(unittest.TestCase):
         (self.pkg / SIM_LOCK_FILE).write_text(json.dumps(record))
         self.assertEqual(staleness(self.pkg), [])
         self.assertEqual(market.build_entry(self.pkg, root)["sim"]["platform"], "linux/arm64")
+        self.assertNotIn("resources", market.build_entry(self.pkg, root)["sim"])
+        record["environment"]["resources"] = {"memory_mb": 8192}
+        (self.pkg / SIM_LOCK_FILE).write_text(json.dumps(record))
+        self.assertEqual(market.build_entry(self.pkg, root)["sim"]["resources"], {"memory_mb": 8192})
+        record["environment"]["resources"]["memory_mb"] = 65537
+        (self.pkg / SIM_LOCK_FILE).write_text(json.dumps(record))
+        self.assertNotIn("resources", market.build_entry(self.pkg, root)["sim"])
+        record["environment"]["resources"]["memory_mb"] = 8192
         record["fake_gate_digest"] = DIGEST   # the driver changed after the run
         (self.pkg / SIM_LOCK_FILE).write_text(json.dumps(record))
         self.assertNotIn("sim", market.build_entry(self.pkg, root))

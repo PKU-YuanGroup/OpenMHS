@@ -1690,7 +1690,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--site-limits", default=None, metavar="FILE",
                     help="operator overlay, mounted read-only and passed to the endpoint")
     sp.add_argument("--cpus", default="2", help="container CPU limit (default 2)")
-    sp.add_argument("--memory", default="2500m", help="container memory limit (default 2500m)")
+    sp.add_argument("--memory", help="override the record's container memory limit (default without a record limit: 2500m)")
 
     sim_sub.add_parser("list", parents=[sim_common, sim_json],
                        help="list built environments and whether they still match the record")

@@ -159,11 +159,15 @@ def market_sim(package_dir: Path) -> dict[str, Any] | None:
     if lock is None or staleness(package_dir, lock):
         return None
     gate = lock.get("gate") or {}
-    environment = lock.get("environment") or {}
+    environment = _environment(lock)
     if gate.get("evidence_state") != "contract_checked":
         return None
-    return {"status": "contract_checked", "platform": environment.get("platform"),
-            "python": environment.get("python"), "checked_at": lock.get("checked_at")}
+    sim = {"status": "contract_checked", "platform": environment.get("platform"),
+           "python": environment.get("python"), "checked_at": lock.get("checked_at")}
+    resources = environment.get("resources")
+    if "resources" in environment and not _check_resources(resources):
+        sim["resources"] = {"memory_mb": int(resources["memory_mb"])}
+    return sim
 
 
 def _environment(lock: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -306,7 +310,7 @@ def _run_env_settings(environment: Mapping[str, Any]) -> dict[str, str]:
 
 
 def check_record(lock: Mapping[str, Any]) -> list[str]:
-    """Why ``environment``'s fetch fields cannot be built, as sentences. Empty means they can.
+    """Why the recorded environment cannot be built, as sentences. Empty means no problems were found.
 
     The schema rejects the same records. This check is what ``mhs sim`` prints, and it is the place that says a
     ``graphics: vulkan`` record on a bookworm ``base_image`` is invalid. It also rejects an asset ``path`` that
@@ -322,6 +326,8 @@ def check_record(lock: Mapping[str, Any]) -> list[str]:
     _check_lfs(environment, _upstream(lock), problems)
     _check_assets(environment, problems)
     _check_run_env(environment, problems)
+    if "resources" in environment:
+        problems.extend(_check_resources(environment["resources"]))
     if "ros" in environment:
         # The extra pip rules apply to a ROS record. A record without environment.ros keeps the
         # install entries the schema had before this feature: any non-empty string.
@@ -334,6 +340,20 @@ def check_record(lock: Mapping[str, Any]) -> list[str]:
                     "a completed ROS record needs deployment_digest (sha256 of the sim.deployment.json the gate ran)"
                 )
     return problems
+
+
+def _check_resources(resources: Any) -> list[str]:
+    if not isinstance(resources, Mapping):
+        return ["environment.resources is not an object"]
+    for key in resources:
+        if key != "memory_mb":
+            return [f"environment.resources has an unknown member {key!r}"]
+    memory = resources.get("memory_mb")
+    # JSON Schema also treats a number with a zero fractional part as an integer.
+    integer = type(memory) is int or (isinstance(memory, float) and memory.is_integer())
+    if not integer or not 512 <= memory <= 65536:
+        return ["environment.resources.memory_mb must be an integer from 512 to 65536"]
+    return []
 
 
 def _check_graphics(environment: Mapping[str, Any], problems: list[str]) -> None:
