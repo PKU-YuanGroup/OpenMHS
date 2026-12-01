@@ -1,0 +1,68 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "auna-multiplexer",
+  "fidelity": {
+    "engine": "none: the real auna_control cmd_vel_multiplexer_node command router only; this deployment starts no physics engine, Gazebo server, world or vehicle model",
+    "fidelity_level": "F0",
+    "determinism": {
+      "kind": "none",
+      "notes": "The node schedules command publication on a wall timer configured for 20 Hz (auna_common/config/control/params.yaml:1-5; cmd_vel_multiplexer_node.cpp:62,85-86,540-551). The deployment supplies no seed or replay contract (sim.lock.json:192-215)."
+    },
+    "timestep_ms": 0,
+    "realtime_factor": 0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The real process is the auna_control cmd_vel_multiplexer_node command router: the constructor calls the publisher and subscriber setup, creates the services and configures the wall timer (packages/src/auna_control/src/cmd_vel_multiplexer/cmd_vel_multiplexer_node.cpp:125-163), the setup functions create the configured publisher and subscriber endpoints (cpp:202-249), and the timer is created in updatePublishTimer (cpp:540-551); it contains no physics step. auna_gazebo/package.xml:17-20 names gazebo_msgs, gazebo, gazebo_ros and gazebo_ros_pkgs; sim.lock.json:188-205 records the two built packages and the single multiplexer process, so this deployment builds and starts neither the Gazebo package nor its processes, and no world, vehicle, odometry, scan or camera exists in the graph.",
+      "The timer republishes the cached teleop command while `teleop` is selected and the upstream e-stop flag is clear. Switching sources or activating that flag does not erase the cache (cmd_vel_multiplexer_node.cpp:278-293,308-357,359-417).",
+      "The source-OFF stop sets current_source_ to OFF (cmd_vel_multiplexer_node.cpp:314-317) and the timer then publishes createZeroAckermann (cpp:377-389, :503-508); the service acknowledgement reports the source change and is not sensed vehicle quiescence, and no vehicle is connected.",
+      "A rosbridge publication on /robot1/cmd_vel/teleop confirms transmission only (ros-driver.md:96-100). The callback caches the input on receipt. The timer forwards it when `teleop` is selected and the upstream e-stop flag is clear (cmd_vel_multiplexer_node.cpp:278-293,359-411).",
+      "Any client of the namespaced toggle_cmd_vel_source service can re-select a source while the MHS latch is held; the upstream RViz control panel creates that client (packages/src/auna_control/src/control_panel/control_panel_ros_interface.cpp:83-92).",
+      "The ackermann drive plugin's absolute clamps of 10.0 m/s and 0.6458 rad (packages/src/auna_gazebo/models/race_car/model.urdf:395-417) belong to a simulator this deployment does not start; this graph applies no speed, steering, collision, tyre or terrain model.",
+      "The configured 20 Hz wall timer has a nominal 50 ms command-publication period. The deployment starts no simulation clock and integrates no physics (auna_common/config/control/params.yaml:1-5; packages/src/auna_control/src/cmd_vel_multiplexer/cmd_vel_multiplexer_node.cpp:359-417,540-551; sim.lock.json:192-215).",
+      "The multiplexer configures four command inputs and three command outputs (auna_common/config/control/topics.yaml:2-24). This deployment supplies no odometry, joint-state, scan or image data. The driver binds no resource-state reads and exposes source status through a separate capability (packages/src/auna_control/src/cmd_vel_multiplexer/cmd_vel_multiplexer_node.cpp:202-249; driver.py:96-107,296-301,342-346; sim.lock.json:192-215)."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "upstream_code",
+        "ref": "packages/src/auna_control/src/cmd_vel_multiplexer/cmd_vel_multiplexer_node.cpp:52-166"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the clone states no fidelity level; F0 records that the deployment runs the real command router with no dynamics: no Gazebo world, physics step or vehicle"
+      },
+      "determinism": {
+        "source": "upstream_code",
+        "ref": "packages/src/auna_control/src/cmd_vel_multiplexer/cmd_vel_multiplexer_node.cpp:540-551"
+      },
+      "timestep_ms": {
+        "source": "operator_required",
+        "reason": "the graph runs only the command router with a 20 Hz wall timer and integrates no physics; 0 records that absence (cmd_vel_multiplexer_node.cpp:359-417,540-551; sim.lock.json:192-205)"
+      },
+      "realtime_factor": {
+        "source": "operator_required",
+        "reason": "the deployment runs no simulated clock and no physics; 0 records that absence"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "Command publication is scheduled by a wall timer. The recorded process runs directly and starts no simulation-clock publisher (cmd_vel_multiplexer_node.cpp:540-551; sim.lock.json:192-215)."
+      },
+      "reset": {
+        "source": "upstream_code",
+        "ref": "packages/src/auna_control/src/cmd_vel_multiplexer/cmd_vel_multiplexer_node.cpp:128-163"
+      },
+      "snapshot_restore": {
+        "source": "upstream_code",
+        "ref": "packages/src/auna_control/src/cmd_vel_multiplexer/cmd_vel_multiplexer_node.cpp:128-163"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the record starts the multiplexer and rosbridge and builds auna_msgs and auna_control (sim.lock.json:188-215); auna_gazebo declares the Gazebo dependencies (auna_gazebo/package.xml:17-20); the stop is the source-OFF branch (cpp:314-317, :377-389); callbacks cache each input (cpp:251-305); the timer forwards the selected source while the e-stop flag is clear (cpp:359-417); the RViz panel can re-select a source (control_panel_ros_interface.cpp:83-92); the ackermann clamps are model.urdf:395-417"
+      }
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "rbot-small-warehouse",
+  "fidelity": {
+    "engine": "Gazebo Harmonic headless server with the small_warehouse world's gz-sim physics and OGRE2 sensor rendering; the robot's gpu_lidar is bridged to ROS 2 as sensor_msgs/LaserScan",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "No explicit seed is set in the world or recorded argv. The deployment runs continuously and makes no repeatability or state-replay claim."
+    },
+    "timestep_ms": 1,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The server is the upstream's headless Gazebo Sim on the launch's default small_warehouse world (src/simulation/rlai_gazebo/launch/gazebo.launch.py:129-132; src/simulation/rlai_gazebo/worlds/small_warehouse.sdf:15). The world loads the physics and sensors systems with OGRE2 and sets a 1 ms step and realtime factor 1.0 (small_warehouse.sdf:17-28); this deployment starts that server with --headless-rendering and Mesa's surfaceless software EGL, while the launch command adds only -s and no --headless-rendering (gazebo.launch.py:95-101).",
+      "The configured LiDAR rate is 15 Hz, nominally about 66.7 ms of simulation time per scan. The physics step is configured at 1 ms. The robot loads `controller_manager` with a configured 100 Hz update rate, and the record starts no controller spawners (src/simulation/rlai_gazebo/worlds/small_warehouse.sdf:17-20; src/robot/rlai_description/urdf/gazebo/gazebo_sensors.urdf.xacro:25-33,39-63; src/control/rlai_control/config/controllers.yaml:4-13; sim.lock.json:232-266).",
+      "The world does not select a solver. The robot description supplies explicit wheel and caster surface parameters. The effective solver and its treatment of those parameters are unverified (src/simulation/rlai_gazebo/worlds/small_warehouse.sdf:17-20; src/robot/rlai_description/urdf/gazebo/gazebo_sensors.urdf.xacro:347-369,380-386).",
+      "The record starts the launch's nodes directly because the launch's gz command cannot add --headless-rendering (gazebo.launch.py:95-101). It expands robot.urdf.xacro with the xacro Python API, writes the description into a generated parameter file under the /** wildcard, and execs robot_state_publisher with --params-file (the launch sets the same parameter at gazebo.launch.py:170-213); the expanded XML is not a YAML parameter-override literal. The sensor toggles are lidar_2d true and lidar_3d, depth_camera, stereo_camera, imu and gps false; the launch defaults depth_camera_enabled and imu_enabled to true (gazebo.launch.py:147-152), so those sensors are not simulated in this deployment.",
+      "The robot is spawned from the robot_description topic with ros_gz_sim create at x=0, y=0, z=0.1 and yaw=0 (gazebo.launch.py:133-140,215-233), and the bridge is the upstream parameter_bridge with config/ros_gz_bridge.yaml (gazebo.launch.py:235-246). After `create` exits successfully, the wrapper writes a sentinel. The bridge wrapper waits for it and then waits ten seconds. Readiness checks for `/scan` in the topic list (sim.lock.json:256-272; MHS/sdk/docs/sim-environments.md:117).",
+      "The enclosed warehouse provides nearby walls and obstacles within the configured scan range at the nominal spawn. If a non-finite range reaches the driver, the observation fails without substituting a value (src/simulation/rlai_gazebo/worlds/small_warehouse.sdf:119-213; src/robot/rlai_description/urdf/gazebo/gazebo_sensors.urdf.xacro:55-63; sim.lock.json:259; test_driver.py:72-83).",
+      "The robot model includes the gz_ros2_control plugin that loads controller_manager from rlai_control/config/controllers.yaml (gazebo_sensors.urdf.xacro:25-33), but this record starts no controller spawner (src/control/rlai_control/launch/control.launch.py:49-69) and publishes no command. The base is not driven, no controller is loaded or activated, and /joint_states is not part of this record.",
+      "The bridge loads the full upstream topic configuration, including `/clock`, ground-truth odometry and mappings for disabled sensors. The driver subscribes only to `/scan` (src/simulation/rlai_gazebo/config/ros_gz_bridge.yaml:4-91; sim.lock.json:249-265; driver.py:48-55,178).",
+      "No reset, pause, snapshot or world-control service is exposed by this record. The driver has no stop or safe-state binding (it is a passive range sensor); the upstream /e_stop service is a std_srvs/Trigger toggle that publishes zero TwistStamped while engaged and releases on a second call (src/control/rlai_teleop/rlai_teleop/estop_node.py:7-14 and :42-60), so it is not an idempotent stop and is not exposed.",
+      "The endpoint is loopback-only and no hardware is attached. /scan is a Gazebo simulation topic here; the same ROS topic name on a real robot would carry a hardware scan, which this deployment does not observe.",
+      "Each observation opens a fresh subscription to the free-running `/scan` stream. The record makes no synchronized-snapshot, QoS, or replay guarantee (driver.py:48-55; test_driver.py:45-54)."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "operator_required",
+        "reason": "the README names ROS 2 Jazzy and Gazebo Harmonic (README.md:8); the world loads physics and OGRE2 (small_warehouse.sdf:22-28); the description defines the gpu_lidar (gazebo_sensors.urdf.xacro:39-45); the bridge maps /scan (ros_gz_bridge.yaml:18-22); the record's argv runs the server headless (sim.lock.json:232-241)"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the clone names no fidelity level; the deployment runs Gazebo Harmonic rigid-body physics and an OGRE2 raycast lidar, so F1 records an engine-level simulation that is not validated against a device"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "No explicit seed is set in the world (small_warehouse.sdf:14-40) or recorded argv (sim.lock.json:232-241). The deployment runs continuously and makes no repeatability or state-replay claim."
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "src/simulation/rlai_gazebo/worlds/small_warehouse.sdf:17-20"
+      },
+      "realtime_factor": {
+        "source": "upstream_code",
+        "ref": "src/simulation/rlai_gazebo/worlds/small_warehouse.sdf:17-20"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "Gazebo runs continuously with a configured realtime-factor target of 1.0. The ROS-Gazebo bridge maps `/clock` (small_warehouse.sdf:17-20; sim.lock.json:232-241,264-265; ros_gz_bridge.yaml:4-8)."
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "the world loads physics, sensors, scene broadcaster, user commands, imu and navsat systems (small_warehouse.sdf:22-40), the pinned launch starts no reset service, and this record starts none; recovery is a container restart"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the pinned world and launch declare no snapshot or restore service and this record starts none"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the headless server choice (gazebo.launch.py:95-101), the 1 ms world step and 15 Hz lidar (small_warehouse.sdf:17-28; gazebo_sensors.urdf.xacro:39-63), the sensor toggles (gazebo.launch.py:147-152), the direct xacro and spawn wrappers (gazebo.launch.py:170-233), the unbound /e_stop toggle (estop_node.py:7-14 and :42-60) and the single /scan binding"
+      }
+    }
+  }
+}

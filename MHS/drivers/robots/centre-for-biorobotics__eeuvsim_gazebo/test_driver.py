@@ -97,7 +97,8 @@ class EeuvSimUcatCases(unittest.TestCase):
         receipt = client.invoke("x-cap.centre-for-biorobotics.fin_oscillation.v1",
                                 _fin_payload(amplitude=0.4), **ids)
         self.assertEqual(receipt["status"], "completed", receipt)
-        self.assertEqual(receipt["output"], {"published": True, "confirmed": False})
+        self.assertEqual(receipt["output"], {"published": True, "confirmed": False,
+                                             "sent_flippers": _fin_payload(amplitude=0.4)["flippers"]})
         self.assertEqual(len(driver.native.fin_commands), 1)
         flippers = driver.native.fin_commands[0]["flippers"]
         self.assertEqual(len(flippers), 4)

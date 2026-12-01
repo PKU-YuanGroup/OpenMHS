@@ -1,0 +1,122 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:jazzy-ros-base",
+    "python": "3.12",
+    "system_packages": [
+      "ros-jazzy-ament-cmake",
+      "ros-jazzy-controller-manager",
+      "ros-jazzy-diff-drive-controller",
+      "ros-jazzy-gz-common-vendor",
+      "ros-jazzy-gz-fuel-tools-vendor",
+      "ros-jazzy-gz-math-vendor",
+      "ros-jazzy-gz-msgs-vendor",
+      "ros-jazzy-gz-physics-vendor",
+      "ros-jazzy-gz-plugin-vendor",
+      "ros-jazzy-gz-rendering-vendor",
+      "ros-jazzy-gz-ros2-control",
+      "ros-jazzy-gz-sensors-vendor",
+      "ros-jazzy-gz-sim-vendor",
+      "ros-jazzy-gz-tools-vendor",
+      "ros-jazzy-gz-transport-vendor",
+      "ros-jazzy-gz-utils-vendor",
+      "ros-jazzy-geometry-msgs",
+      "ros-jazzy-joint-state-broadcaster",
+      "ros-jazzy-joint-state-publisher",
+      "ros-jazzy-joint-state-publisher-gui",
+      "ros-jazzy-nav-msgs",
+      "ros-jazzy-nav2-velocity-smoother",
+      "ros-jazzy-robot-state-publisher",
+      "ros-jazzy-ros-gz-bridge",
+      "ros-jazzy-ros-gz-interfaces",
+      "ros-jazzy-ros-gz-sim",
+      "ros-jazzy-ros2-control",
+      "ros-jazzy-ros2-controllers",
+      "ros-jazzy-rosgraph-msgs",
+      "ros-jazzy-rviz2",
+      "ros-jazzy-sensor-msgs",
+      "ros-jazzy-std-msgs",
+      "ros-jazzy-tf2-msgs",
+      "ros-jazzy-tf2-ros",
+      "ros-jazzy-xacro",
+      "libegl-mesa0",
+      "libegl1",
+      "libgbm1",
+      "libgl1",
+      "libgl1-mesa-dri",
+      "libgles2",
+      "libglu1-mesa",
+      "python3-yaml"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "run_env": {
+      "EGL_PLATFORM": "surfaceless",
+      "GZ_SIM_RESOURCE_PATH": "/env/ws/share/rlai_gazebo:/env/ws/share/rlai_gazebo/models:/env/ws/share/rlai_meshes",
+      "LIBGL_ALWAYS_SOFTWARE": "1"
+    },
+    "ros": {
+      "distro": "jazzy",
+      "packages": [
+        "rlai_control",
+        "rlai_description",
+        "rlai_gazebo",
+        "rlai_meshes"
+      ],
+      "processes": [
+        [
+          "gz",
+          "sim",
+          "-r",
+          "-s",
+          "--headless-rendering",
+          "-v",
+          "4",
+          "{src}/src/simulation/rlai_gazebo/worlds/small_warehouse.sdf"
+        ],
+        [
+          "python3",
+          "-c",
+          "import json,os,sys,xacro\nm=dict(a.split(':=',1) for a in sys.argv[2:]);u=xacro.process_file(sys.argv[1],mappings=m).toxml()\nwith open('/tmp/mhs_rbot_rsp.yaml','w') as f: f.write('/**:\\n  ros__parameters:\\n    robot_description: '+json.dumps(u)+'\\n    use_sim_time: true\\n')\nos.execvp('ros2',['ros2','run','robot_state_publisher','robot_state_publisher','--ros-args','--params-file','/tmp/mhs_rbot_rsp.yaml'])",
+          "{src}/src/robot/rlai_description/urdf/robot.urdf.xacro",
+          "sim_mode:=gazebo",
+          "lidar_2d_enabled:=true",
+          "lidar_3d_enabled:=false",
+          "depth_camera_enabled:=false",
+          "stereo_camera_enabled:=false",
+          "imu_enabled:=false",
+          "gps_enabled:=false"
+        ],
+        [
+          "python3",
+          "-c",
+          "import subprocess,time;subprocess.run(['ros2','run','ros_gz_sim','create','-topic','/robot_description','-name','rlai_bot','-x','0.0','-y','0.0','-z','0.1','-Y','0.0'],check=True);open('/tmp/mhs_rbot_spawned','w').close();time.sleep(10**9)"
+        ],
+        [
+          "python3",
+          "-c",
+          "import os,sys,time\np='/tmp/mhs_rbot_spawned'\nwhile not os.path.exists(p): time.sleep(0.5)\ntime.sleep(10)\nos.execvp('ros2',['ros2','run','ros_gz_bridge','parameter_bridge','--ros-args','-p','config_file:='+sys.argv[1],'-p','use_sim_time:=true'])",
+          "{src}/src/simulation/rlai_gazebo/config/ros_gz_bridge.yaml"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/scan"
+        ],
+        "timeout_s": 180
+      }
+    }
+  },
+  "upstream": {
+    "commit": "47af3fc3780bd582837f48ce3785d3d68834a1b7"
+  },
+  "notes": "ROS 2 Jazzy is the upstream's stated target: README.md:8 names a ROS 2 Jazzy and Gazebo Harmonic stack, and the world is SDF 1.11 with gz-sim system plugins (src/simulation/rlai_gazebo/worlds/small_warehouse.sdf:14-28). The passing deployment was recorded as `linux/arm64` with the packages listed in `environment.system_packages` (sim.lock.draft.json:6,9-53; sim.lock.json:12,283-327,330-337). The colcon workspace builds rlai_control, rlai_description, rlai_gazebo and rlai_meshes: rlai_gazebo supplies the world and the bridge configuration, rlai_description supplies the xacro tree, rlai_control supplies the controllers.yaml that the URDF's gz_ros2_control plugin names (src/robot/rlai_description/urdf/gazebo/gazebo_sensors.urdf.xacro:25-33), and rlai_meshes supplies the STL meshes the description refers to. The four recorded processes start the upstream's own nodes: a headless Gazebo Harmonic server on the launch's default small_warehouse world with --headless-rendering, robot_state_publisher fed by a one-argv wrapper that expands robot.urdf.xacro and writes robot_description into a generated parameter file (the /** wildcard) for --params-file (the expanded XML is not a YAML parameter-override literal); ros_gz_sim create -topic /robot_description through a one-argv spawn wrapper, and the upstream ros_gz_bridge parameter_bridge with config/ros_gz_bridge.yaml through a one-argv bridge wrapper. The launch file is not used because its gz command adds only -s and cannot add --headless-rendering (src/simulation/rlai_gazebo/launch/gazebo.launch.py:95-101), and because it starts the controller stack (gazebo.launch.py:249-261) that this passive scan device does not use. The wrapper expands the same Xacro with `sim_mode:=gazebo`, enables 2-D LiDAR, and disables the other optional sensors, including the depth camera and IMU that the launch defaults to on (sim.lock.json:246-254; gazebo.launch.py:147-152,170-182). The wrapper execs `ros2 run robot_state_publisher robot_state_publisher` with the generated parameter file (`sim.lock.draft.json:85`). The upstream launch declares the corresponding node at `gazebo.launch.py:204-213`. The spawn wrapper stays alive after ros_gz_sim create because the entry script treats an early exit as a failure. After `create` exits successfully, the wrapper writes a sentinel. The bridge wrapper waits for it and then waits ten seconds. Readiness checks for `/scan` in the topic list (sim.lock.json:256-272; MHS/sdk/docs/sim-environments.md:117). No GUI client, rviz2 or joint_state_publisher_gui is started (rviz_enabled defaults false, gazebo.launch.py:153-157; the record's argv starts no GUI process, sim.lock.json:232-266). ready.topics is /scan, the only topic the driver reads (driver.py _SCAN). `mhs sim record` writes the completed lock after the gate passes (MHS/sdk/docs/sim-environments.md:28; sim.lock.json:4-5,329-337)."
+}

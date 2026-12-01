@@ -1,0 +1,106 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:jazzy-ros-base",
+    "python": "3.12",
+    "system_packages": [
+      "ros-jazzy-ament-cmake",
+      "ros-jazzy-ament-cmake-auto",
+      "ros-jazzy-ament-lint-auto",
+      "ros-jazzy-ament-lint-common",
+      "ros-jazzy-rclcpp",
+      "ros-jazzy-rclpy",
+      "ros-jazzy-std-msgs",
+      "ros-jazzy-sensor-msgs",
+      "ros-jazzy-tf2-msgs",
+      "ros-jazzy-cv-bridge",
+      "ros-jazzy-vision-opencv",
+      "python3-opencv",
+      "python3-numpy",
+      "python3-setuptools",
+      "ros-jazzy-ros-gz-sim",
+      "ros-jazzy-ros-gz-bridge",
+      "ros-jazzy-ros-gz-interfaces",
+      "ros-jazzy-gz-sim-vendor",
+      "ros-jazzy-gz-rendering-vendor",
+      "ros-jazzy-gz-sensors-vendor",
+      "ros-jazzy-gz-physics-vendor",
+      "ros-jazzy-gz-transport-vendor",
+      "ros-jazzy-gz-msgs-vendor",
+      "ros-jazzy-gz-common-vendor",
+      "ros-jazzy-gz-plugin-vendor",
+      "ros-jazzy-gz-math-vendor",
+      "ros-jazzy-gz-tools-vendor",
+      "ros-jazzy-gz-utils-vendor",
+      "ros-jazzy-gz-fuel-tools-vendor",
+      "ros-jazzy-sdformat-vendor",
+      "libegl1",
+      "libegl-mesa0",
+      "libgl1",
+      "libgl1-mesa-dri",
+      "libgles2",
+      "libgbm1"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "run_env": {
+      "EGL_PLATFORM": "surfaceless",
+      "GZ_SIM_RESOURCE_PATH": "/env/ws/share/Easys_description/model:/env/ws/share/uw_robocon_sim/model",
+      "LIBGL_ALWAYS_SOFTWARE": "1"
+    },
+    "ros": {
+      "distro": "jazzy",
+      "packages": [
+        "Easys_description",
+        "uw_robocon_sim",
+        "balloon_detect"
+      ],
+      "processes": [
+        [
+          "gz",
+          "sim",
+          "-r",
+          "-s",
+          "--headless-rendering",
+          "-v",
+          "4",
+          "{src}/uw_robocon_sim/world/ai_challenge.sdf"
+        ],
+        [
+          "ros2",
+          "run",
+          "ros_gz_bridge",
+          "parameter_bridge",
+          "--ros-args",
+          "-p",
+          "config_file:=/env/ws/share/Easys_description/config/ros_gz_bridge/bridge_topic.yaml"
+        ],
+        [
+          "ros2",
+          "run",
+          "balloon_detect",
+          "balloon_detect"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/camera",
+          "/image_processed"
+        ],
+        "timeout_s": 240
+      }
+    }
+  },
+  "upstream": {
+    "commit": "65f5daeb8fb82970ea03b5a0cc7a24509ea8c5c5"
+  },
+  "notes": "The upstream documents Ubuntu 22.04, ROS 2 Humble and Gazebo Garden (README.md:4-7). The recorded deployment uses ros:jazzy-ros-base, Gazebo Harmonic and linux/arm64, with the listed deployment dependencies. This distro and engine difference is a deployment gap in sim.deployment.json. Colcon builds and installs the two resource packages and the Python detector. The record runs the pinned detector and uses the pinned world, models and YAML with the deployment's installed Gazebo and ros_gz_bridge executables. The record explicitly starts gz sim -r -s --headless-rendering on the Robocon default world and skips the upstream launch and its auxiliary nodes. The warehouse default world references a Fuel Warehouse URL that the no-network gate cannot fetch. ai_challenge.sdf is self-contained: its pool, balloon and robot includes are local (ai_challenge.sdf:61-84). The packages install resource-path hook files. The deployment sets `GZ_SIM_RESOURCE_PATH` to the two installed model directories in `run_env`. The record requests headless EGL and software rendering through EGL_PLATFORM=surfaceless and LIBGL_ALWAYS_SOFTWARE=1. /camera comes from the Gazebo camera sensor through the bridge (easys_a1.sdf:268-283, bridge_topic.yaml:38-42); /image_processed comes from balloon_detect, which subscribes /camera and publishes the relative image_processed (balloon_detect.py:12-17). ready.topics lists both; the operator-selected readiness budget is 240 seconds for the bridge and the two required topic names. cap.sensing.image.v1's only input is its closed camera selector (camera or detected), so the operator overlay repeats that selector and declares no numeric bound. The driver has no sensed-stop binding and the deployment declares no estop_confirmation; the R0 camera profile is passive. `mhs sim record` writes a completed lock after the acceptance gate passes. Authorship: deepseek-v4.1-flash:1017 (a model) wrote sim.deployment.json, the environment recorded here and the overlay entry of the deployed device on 2026-11-30; gpt-6.2-sol (a model, through Codex) reviewed the fidelity values and their citations; deepseek-v4.1-flash:1017 and Claude Fable 5.2 (a model) applied its corrections. No human reviewed it: reviewed_by is null."
+}
