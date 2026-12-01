@@ -29,8 +29,10 @@ from mhs.bridge import sim_host
 from mhs.bridge.gymnasium import GymnasiumBridge
 from mhs.bridge.sim_host import (ChildCallError, HostAfterEffect, HostBusy, HostFenced, HostTimeout,
                                  HostUnavailable, ProcessHost, ProcessProfile, ProcessProfileError)
+from mhs.client import MHSClient
+from mhs.driver import GymnasiumDriver, build_server, close_server
 from mhs.schema import validate
-from tests.bridges.sim_host_fixture import ArrayWorld, PromptCameraWorld
+from tests.bridges.sim_host_fixture import ArrayWorld, PromptCameraWorld, TextWorld
 
 HERE = Path(__file__).resolve().parent
 STEP, RESET = "cap.world.step.v1", "cap.world.reset.v1"
@@ -449,12 +451,69 @@ class TextHostTests(unittest.TestCase):
         self.assertEqual((empty.max_length, empty.character_set), (0, frozenset()))
         for change in ({"min_length": True}, {"max_length": 2.5}, {"min_length": -1},
                        {"max_length": -1}, {"min_length": 16}, {"min_length": None},
-                       {"charset": ["a"]}, {"charset": "ba"}, {"charset": "aa"}, {"shape": [1]}):
+                       {"charset": ["a"]}, {"charset": "ba"}, {"charset": "aa"}, {"charset": "\ud800"},
+                       {"shape": [1]}):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "invalid Text description"):
                 sim_host.space_from({**valid, **change})
         for missing in ("min_length", "max_length", "charset"):
             with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "invalid Text description"):
                 sim_host.space_from({key: value for key, value in valid.items() if key != missing})
+
+    def test_child_refuses_noninteger_text_bounds(self):
+        for options in ({"min_length": 1.5}, {"max_length": 2.0}, {"min_length": True}):
+            with self.subTest(options=options):
+                created = host(self, entry=".sim_host_fixture:TextWorld", start=False, **options)
+                with self.assertRaisesRegex(HostUnavailable, "Text length bounds must be integers"):
+                    created.start()
+
+    def check_text_actions(self, *, native_spaces=False):
+        class TextDriver(GymnasiumDriver):
+            device_id = "text-world"
+            backends = {"fake": TextWorld, "sim": ".sim_host_fixture:TextWorld"}
+            process_by_backend = {"sim": PROFILE}
+            safe_state = "The world does not advance without a step"
+
+        for backend in ("fake", "sim"):
+            for charset, minimum, accepted, rejected in (
+                ("aé🧪-]", 1, ("é", "🧪", "🧪a", "-]"), ("", "a\n", "a🛰", "aaa")),
+                ("", 0, ("",), ("a", "🧪")),
+            ):
+                with self.subTest(backend=backend, charset=charset):
+                    options = dict(charset=charset, min_length=minimum, native_spaces=native_spaces)
+                    driver = TextDriver(backend=backend, options=options)
+                    server = build_server(driver)
+                    try:
+                        client = MHSClient(server)
+                        device_id = client.hello()["devices"][0]["device_id"]
+                        client.open_session([device_id], mode="simulated")
+                        published = client.inspect(device_id)
+                        step = next(cap for cap in published["capabilities"] if cap["capability_id"] == STEP)
+                        schema = step["input_schema"]
+                        value_schema = schema["properties"]["action"]["properties"]["value"]
+                        self.assertEqual({k: value_schema[k] for k in ("type", "minLength", "maxLength")},
+                                         {"type": "string", "minLength": minimum, "maxLength": 2})
+                        for value in accepted:
+                            payload = {"ticks": 1, "action": {"value": value}}
+                            self.assertFalse(validate(payload, schema), value)
+                            receipt = client.invoke(STEP, payload, device_id=device_id, wait=True)
+                            self.assertEqual(receipt["status"], "completed", receipt)
+                            self.assertEqual(receipt["output"]["observation"], {"value": value})
+                        invalid_actions = [{"value": value} for value in rejected] + ["é", {}, {"value": 1}]
+                        for action in invalid_actions:
+                            payload = {"ticks": 1, "action": action}
+                            self.assertTrue(validate(payload, schema), action)
+                            receipt = client.invoke(STEP, payload, device_id=device_id, wait=True)
+                            self.assertEqual(receipt["status"], "rejected", receipt)
+                            self.assertEqual(receipt["error"]["mhs_code"], "MHS.CAPABILITY.INPUT_INVALID")
+                    finally:
+                        close_server(server)
+
+    def test_served_text_actions_work_in_process_and_in_the_host(self):
+        self.check_text_actions()
+
+    @unittest.skipUnless(importlib.util.find_spec("gymnasium"), "gymnasium is required")
+    def test_served_native_gymnasium_text_actions_work_in_process_and_in_the_host(self):
+        self.check_text_actions(native_spaces=True)
 
     def compare_prompt_camera(self, native_spaces):
         created = host(self, entry=".sim_host_fixture:PromptCameraWorld", profile=ARRAY_PROFILE,
@@ -466,16 +525,6 @@ class TextHostTests(unittest.TestCase):
         prompt = created.observation_space.spaces["prompt"]
         self.assertEqual((prompt.min_length, prompt.max_length, prompt.character_set),
                          (0, 15, frozenset("go stép-]")))
-        schema, expected_schema = [
-            bridge._field_schema(bridge.observation_space)["properties"]["prompt"] for bridge in (hosted, local)
-        ]
-        self.assertEqual(schema, expected_schema)
-        self.assertEqual({k: schema[k] for k in ("type", "minLength", "maxLength")},
-                         {"type": "string", "minLength": 0, "maxLength": 15})
-        for value in ("", "go stép-]"):
-            self.assertFalse(validate(value, schema), value)
-        for value in ("invalid", "go\n", "g" * 16):
-            self.assertTrue(validate(value, schema), value)
         for capability, args, value in ((RESET, {"seed": 7}, "go"),
                                         (STEP, {"ticks": 1, "action": {"index": 1}}, "stép")):
             result = hosted.call(capability, args)

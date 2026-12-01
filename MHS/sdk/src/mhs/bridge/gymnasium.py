@@ -2444,6 +2444,9 @@ class GymnasiumBridge(Bridge):
             low, high = _discrete_range(space)
             properties = {"index": {"type": "integer", "minimum": low, "maximum": high}}
             return {"type": "object", "properties": properties, "required": ["index"], "additionalProperties": False}
+        if kind == "text":
+            return {"type": "object", "properties": {"value": self._field_schema(space)},
+                    "required": ["value"], "additionalProperties": False}
         if kind in ("box", "multidiscrete", "multibinary"):
             return {"type": "object", "properties": {"values": self._field_schema(space)},
                     "required": ["values"], "additionalProperties": False}
@@ -3000,6 +3003,8 @@ class GymnasiumBridge(Bridge):
         main = _needs_main_publication(space)
         if kind == "discrete":
             return int(action["index"])
+        if kind == "text":
+            return action["value"]
         if kind in ("box", "multidiscrete", "multibinary"):
             return self._native_array(action["values"], space)
         if kind == "dict" and main:
@@ -3145,6 +3150,15 @@ class GymnasiumBridge(Bridge):
         """Cameras a call may name. The published schema has no enum."""
 
         return list(self._render_camera_names())
+
+    def _render_frame_size(self, camera: str | None) -> dict[str, int]:
+        """The native render dimensions of a discovered camera."""
+
+        for field in self._frozen_fields():
+            if field.publishable and (camera is None or field.name == camera):
+                height, width = _png_shape(field.shape)[:2]
+                return {"width": width, "height": height}
+        return {}
 
     @staticmethod
     def _checked_render_args(args: Mapping[str, Any], names: list[str]) -> tuple[str | None, int, int]:

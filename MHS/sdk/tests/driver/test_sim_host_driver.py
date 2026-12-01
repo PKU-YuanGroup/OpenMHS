@@ -109,7 +109,7 @@ HOST = {"mode": "isolated_process_v1", "reset_kwargs": ["seed", "options"], "sta
 
 
 def driver_source(host=None, extra=""):
-    return ("from mhs.driver import GymnasiumDriver\n\n"
+    return ("from mhs.driver import Action, Field, GymnasiumDriver, Limit\n\n"
             f"HOST = {repr(host or HOST)}\n\n\n"
             "class Hosted(GymnasiumDriver):\n"
             "    device_id = 'hosted'\n"
@@ -146,7 +146,15 @@ def serve(test, directory, **options):
 class HostedGateTests(unittest.TestCase):
     @unittest.skipUnless(NUMPY, "numpy is not installed")
     def test_g6_renders_a_frame_on_the_sim_backend(self):
-        directory = package(self)
+        actions = """
+    actions = {
+        "cap.world.render.v1": Action(limits={"width": Limit(min=32, max=160, unit="1",
+             source="upstream_code", ref="thermo/hosted.py:12")}),
+        "cap.world.reset.v1": Action(requires_permit=True,
+             input={"seed": Field("integer", required=True, description="Initial seed")}),
+    }
+"""
+        directory = package(self, extra=actions, fake=CAMERA_WORLD)
         (directory / "sim.py").write_text(CAMERA_WORLD, encoding="utf-8")
         backends = {"fake": ".fake:FakeWorld", "sim": ".sim:CameraWorld"}
         gs.edit(directory, "driver.py", "{'fake': '.fake:FakeWorld'}", repr(backends))
@@ -156,28 +164,50 @@ class HostedGateTests(unittest.TestCase):
         (directory / "site-limits.example.json").unlink()
         fixtures = directory / "fixtures" / "conformance.json"
         fixtures.parent.mkdir(exist_ok=True)
-        render_receipts = []
+        calls = []
         command = Session.command
 
         def observe(session, capability_id, payload, **options):
             receipt = command(session, capability_id, payload, **options)
-            if capability_id == RENDER:
-                render_receipts.append(receipt)
+            if capability_id in (RESET, RENDER):
+                calls.append((session.session_id, capability_id, payload, options, receipt))
             return receipt
 
-        for document in ({}, {RENDER: {"valid": {"width": 128, "height": 96}}}):
-            with self.subTest(fixtures=document):
+        for minimum, render_fixture in ((32, {}), (32, {RENDER: {"valid": {"width": 40, "height": 40}}}),
+                                        (150, {})):
+            with self.subTest(minimum=minimum, render_fixture=render_fixture):
+                if minimum != 32:
+                    gs.edit(directory, "driver.py", "Limit(min=32,", f"Limit(min={minimum},")
+                document = {RESET: {"valid": {"seed": 7}}, **render_fixture}
                 fixtures.write_text(json.dumps(document), encoding="utf-8")
-                render_receipts.clear()
+                calls.clear()
                 with patch.object(Session, "command", observe):
                     report = gs.check(directory, backend="sim", gates=("G3", "G6"))
-                self.assertEqual(report["failed"], [], report)
                 self.assertNotIn(("G6.NOT_EXERCISED", RENDER), gs.coded(report, "G6"))
-                completed = [receipt for receipt in render_receipts if receipt["status"] == "completed"]
-                self.assertEqual(len(completed), 1, render_receipts)
-                receipt = completed[0]
-                self.assertEqual(receipt["output"]["image_ref"], receipt["artifacts"][0]["uri"])
-                self.assertEqual(receipt["output"]["media_type"], "image/png")
+                render_calls = [call for call in calls if call[1] == RENDER]
+                self.assertEqual([call[4]["error"]["mhs_code"] for call in render_calls
+                                  if (call[4].get("error") or {}).get("mhs_code") == "MHS.SAFETY.ESTOP_ENGAGED"],
+                                 ["MHS.SAFETY.ESTOP_ENGAGED"])
+                resets = {session: (payload, options, receipt) for session, cap, payload, options, receipt in calls
+                          if cap == RESET and receipt["status"] == "completed"}
+                prepared = [call for call in render_calls if call[0] in resets]
+                self.assertEqual(len(prepared), 1, (report, render_calls))
+                session, _, request, _, receipt = prepared[0]
+                reset_input, reset_options, reset_receipt = resets[session]
+                self.assertEqual(reset_input, {"seed": 7})
+                self.assertTrue(reset_options["test_permit"])
+                self.assertEqual(reset_receipt["output"]["seed"], 7)
+                if minimum == 32:
+                    self.assertEqual(report["failed"], [], report)
+                    self.assertEqual(request, {"width": 128, "height": 96})
+                    self.assertEqual(receipt["status"], "completed", receipt)
+                    self.assertEqual(receipt["output"]["image_ref"], receipt["artifacts"][0]["uri"])
+                    self.assertEqual(receipt["output"]["media_type"], "image/png")
+                else:
+                    self.assertLessEqual(150, request["width"])
+                    self.assertLessEqual(request["width"], 160)
+                    self.assertEqual(receipt["error"]["mhs_code"], "MHS.CAPABILITY.INPUT_INVALID")
+                    self.assertIn(("G6.NOT_COMPLETED", RENDER), gs.coded(report, "G6"))
 
     def test_a_hosted_package_passes_g1_to_g8_with_its_fake_in_a_child_process(self):
         directory = package(self)

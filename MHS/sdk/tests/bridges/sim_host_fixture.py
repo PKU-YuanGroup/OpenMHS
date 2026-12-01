@@ -328,6 +328,27 @@ class Text:
         self.character_set = frozenset(charset)
 
 
+class TextWorld:
+    def __init__(self, min_length=1, max_length=2, charset="aé🧪", native_spaces=False):
+        text = Text
+        if native_spaces:
+            from gymnasium.spaces import Text as GymText
+
+            text = GymText
+        self.action_space = self.observation_space = text(max_length, min_length=min_length, charset=charset)
+        self.conn = Conn(self)
+
+    def reset(self, seed=None, options=None):
+        return "a" * self.action_space.min_length, {}
+
+    def step(self, action):
+        assert type(action) is str, action
+        return action, 0.0, False, False, {}
+
+    def close(self):
+        pass
+
+
 class PromptCameraWorld:
     def __init__(self, native_spaces=False):
         import numpy as np
