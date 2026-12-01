@@ -85,8 +85,16 @@ class SettleTests(unittest.TestCase):
         attempt = _EstopAttempt()
         attempt.started = time.monotonic() - 30.0          # the first run started long ago
         budgets: list[float] = []
-        with mock.patch.object(server_module, "_settle_native_work",
-                               side_effect=lambda bridge, timeout: budgets.append(timeout)):
+        original = server_module._settle_native_work
+
+        def observed(bridge, timeout):
+            # Another test's bounded background stop may still be running and calls the
+            # same module function; count only this device's settle (as s10_3 does).
+            if bridge is not device.bridge:
+                return original(bridge, timeout)
+            budgets.append(timeout)
+
+        with mock.patch.object(server_module, "_settle_native_work", side_effect=observed):
             server._run_estop_attempt(device, "s10-2", attempt)
         self.assertEqual(len(budgets), 1)
         self.assertGreater(budgets[0], 0.5 * server._estop_budget_ms(device) / 1000.0, budgets)
