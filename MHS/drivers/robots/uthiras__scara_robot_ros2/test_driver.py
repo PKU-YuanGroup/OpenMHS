@@ -211,7 +211,7 @@ class ScaraRobotCases(unittest.TestCase):
         self.assertEqual(type(driver).device_kind, "robot.arm")
         self.assertEqual(type(driver).backends, {"fake": ".fake:FakeScaraRobotRos2"})
         self.assertEqual(type(driver).fidelity["fidelity_level"], "F0")
-        self.assertEqual(type(driver).estop_latency_ms, 1500)
+        self.assertEqual(type(driver).estop_latency_ms, 3500)
         self.assertEqual(sorted(type(driver).safety_bindings), ["estop", "safe_state"])
         self.assertEqual(type(driver).safety_bindings["estop"]["service"], "/pause_physics")
         self.assertEqual(type(driver).safety_bindings["safe_state"]["stall"]["samples"], 2)

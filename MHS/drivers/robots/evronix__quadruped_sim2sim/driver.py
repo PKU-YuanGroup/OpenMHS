@@ -64,7 +64,7 @@ _PAUSE = {
     "description": "Pause the Gazebo world (gazebo_ros pause_physics: World::SetPaused(true))",
     "request": {},
     "success": {"path": "$", "equals": {}},
-    "timeout_ms": 400,
+    "timeout_ms": 1000,
 }
 #: The stall read-back that confirms it: get_model_list stamps its answer with the world's sim time, which advances
 #: only while the world steps; the e-stop is confirmed only when two answers 250 ms apart carry the same stamp.
@@ -79,7 +79,7 @@ _READBACK = {
     "request": {},
     "success": {"path": "success", "equals": True},
     "stall": {"path": "header.stamp", "samples": 2, "interval_ms": 250, "unchanged": True},
-    "timeout_ms": 300,
+    "timeout_ms": 1000,
 }
 
 #: Facts about the companions, each one clause on its cited range.
@@ -434,7 +434,7 @@ class EvronixQuadrupedSim2sim(RosDriver):
             "answer unless paused; it runs no Gazebo World::Step",
             "a frozen get_model_list stamp is also what a hung but unpaused gzserver shows (nothing advances then "
             "either); a GUI step or a WorldControl multi_step between the two samples fails the check (fails "
-            "closed); the e-stop declares estop_latency_ms 1500 because the pause (400 ms), two read-backs (300 ms "
+            "closed); the e-stop declares estop_latency_ms 3500 because the pause (1000 ms), two read-backs (1000 ms "
             "each) and the 250 ms interval exceed the default 1000 ms budget",
             "no unpause is offered: the policy node stores the last setpoint (initially 0.15, "
             "load_dreamwaq_policy.py:167) and publishes joint efforts every 5 ms (lines 182, 230-270); started with "
@@ -517,7 +517,7 @@ class EvronixQuadrupedSim2sim(RosDriver):
     # The e-stop pauses the Gazebo world and confirms it by a sim time that no longer advances (companion gazebo_ros,
     # E1 stall read-back); anything else leaves the e-stop unconfirmed with the latch held and a background retry.
     # No reset binding and no re-enable: mhs.safety.reset releases the latch only and the world stays paused.
-    estop_latency_ms = 1500
+    estop_latency_ms = 3500
     safety_bindings = {"estop": _PAUSE, "safe_state": _READBACK}
 
     def call(self, capability_id, args=None, ctx=None):

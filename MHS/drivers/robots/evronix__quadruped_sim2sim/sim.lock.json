@@ -2,7 +2,7 @@
   "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
   "backend": "sim",
   "checked_at": "2026-12-01",
-  "deployment_digest": "sha256:5c6aa19551a46cfb899c593eb00ee7b64fba715b601bb041ac2de2362fe98d1f",
+  "deployment_digest": "sha256:0456bcd5bdac0e89453b6c80db79a1a5e64b12e0e9a0dea00587b5331c1f737a",
   "environment": {
     "base_image": "ros:humble-ros-base",
     "constraints": [],

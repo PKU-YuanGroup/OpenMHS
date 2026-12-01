@@ -86,7 +86,7 @@ _PAUSE = {
     "description": "Pause the Gazebo world (gazebo_ros pause_physics: World::SetPaused(true))",
     "request": {},
     "success": {"path": "$", "equals": {}},
-    "timeout_ms": 400,
+    "timeout_ms": 1000,
 }
 #: The stall read-back that confirms it: get_model_list stamps its answer with the world's sim time, which advances
 #: only while the world steps; the e-stop is confirmed only when two answers 250 ms apart carry the same stamp.
@@ -101,7 +101,7 @@ _READBACK = {
     "request": {},
     "success": {"path": "success", "equals": True},
     "stall": {"path": "header.stamp", "samples": 2, "interval_ms": 250, "unchanged": True},
-    "timeout_ms": 300,
+    "timeout_ms": 1000,
 }
 
 #: Facts about the companions, each one clause on its cited range.
@@ -692,8 +692,8 @@ class ScaraRobotRos2(RosDriver):
             "no Gazebo World::Step",
             "a frozen get_model_list stamp is also what a hung but unpaused gzserver shows (nothing "
             "advances then either); a GUI step or a WorldControl multi_step between the two samples "
-            "fails the check (fails closed); the e-stop declares estop_latency_ms 1500 because the pause "
-            "(400 ms), two read-backs (300 ms each) and the 250 ms interval exceed the default 1000 ms "
+            "fails the check (fails closed); the e-stop declares estop_latency_ms 3500 because the pause "
+            "(1000 ms), two read-backs (1000 ms each) and the 250 ms interval exceed the default 1000 ms "
             "budget",
             "no unpause is offered: traj_follow and control_velocity publish a new effort on every "
             "joint_states message and add a constant -9.8 to the joint3 effort (traj_follow.py:25-66, "
@@ -735,7 +735,7 @@ class ScaraRobotRos2(RosDriver):
     # is not settled by the source (the launch's standalone ros2_control_node beside the gzserver controller
     # manager), and a resource that waited for it would fail NOT_READY after a reset when the Gazebo broadcaster is
     # silent.  The joint states stay the explicit read x-cap.uthiras.joint_states.v1.
-    estop_latency_ms = 1500
+    estop_latency_ms = 3500
     commands = {
         "x-cap.uthiras.effort_command.v1": _EFFORT_COMMAND,
         "x-cap.uthiras.joint_states.v1": _JOINT_STATES_COMMAND,

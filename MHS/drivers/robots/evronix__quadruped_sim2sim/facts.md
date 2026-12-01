@@ -56,9 +56,9 @@ answered, a failed read-back, a missing stamp or a stamp that advanced is `MHS.S
 latch held and a background retry. `World::Step` of Gazebo 11.10.2 advances simulation time and runs the world
 update only while the world is not paused, a step increment is pending or a reset is due. A frozen stamp is also what
 a hung but unpaused server shows (nothing advances then either), and a GUI step or a WorldControl multi_step between
-the samples fails the check (fails closed). The worst case (pause 400 ms, two read-backs of 300 ms, 250 ms apart)
-exceeds the default 1000 ms e-stop budget, so the package declares `estop_latency_ms = 1500` (gate G3 checks the
-arithmetic). It is a frozen simulation time, not a measured standstill: any ROS 2 client of `/unpause_physics`, the
+the samples fails the check (fails closed). The worst case (pause 1000 ms, two read-backs of 1000 ms, 250 ms apart)
+exceeds the default 1000 ms e-stop budget, so the package declares `estop_latency_ms = 3500` (gate G3 checks the
+arithmetic). The bounds leave room for rosbridge: inside the serve container one pause in 25 took 287 ms (the others under 2 ms) and get_model_list answered in under 4 ms, while the whole stop through rosbridge took 377 to 542 ms on the recorded linux/amd64 image; the former bounds were 400 and 300 ms. It is a frozen simulation time, not a measured standstill: any ROS 2 client of `/unpause_physics`, the
 Gazebo GUI or a WorldControl message can advance or unpause the world, and MHS does not watch it after the e-stop.
 While paused, the topics published from world updates (and `/clock`) are silent, so their reads fail `NOT_READY`
 after their timeouts; the device resource reads no topic. The record requests the Humble Debian packages by
