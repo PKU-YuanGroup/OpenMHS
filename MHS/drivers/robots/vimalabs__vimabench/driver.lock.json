@@ -20,7 +20,7 @@
   },
   "backends": {
     "fake": ".fake:FakeVIMAEnv",
-    "sim": "vima_bench:make"
+    "sim": ".host:make_env"
   },
   "sdk_version": "0.9.0.dev0",
   "authored_by": {
