@@ -14,25 +14,28 @@ import threading
 import time
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any, Mapping
+from unittest.mock import PropertyMock, patch
 
 from mhs import canonical
 from mhs.artifacts import CONTEXT_KEY, ArtifactPublisher, ArtifactScope, LocalArtifactStore
 from mhs.bridge.base import BridgeContext
 from mhs.bridge.gymnasium import GymnasiumBridge, is_frame_render_binding
-from mhs.bridge.sim_host import ProcessHost
+from mhs.bridge.sim_host import HostUnavailable, ProcessHost
 from mhs.client import MHSClient
 from mhs.driver import DriverDefinitionError, GymnasiumDriver, build_manifest, build_server, close_server
 from mhs.driver.check import TOOL_LIMIT_BYTES, Gate, _g3_frame_checkpoint
 from mhs.errors import MHSError
 from mhs.evidence import verify_bundle
 from mhs.mcp import MCPPolicy, MCPProjection
+from tests.bridges.sim_host_fixture import ArrayWorld
 from tests.bridges.test_gym_frames import (
     RESET, RENDER, STEP, Box, Dict, Discrete, FrameEnv, Screen, Tuple, code, digest_of,
     frame_box, grid, png_matches, publisher_context, serve,
 )
-from tests.bridges.test_sim_host import PROFILE as HOST_PROFILE
+from tests.bridges.test_sim_host import ARRAY_PROFILE, NUMPY, PROFILE as HOST_PROFILE, host as process_host
 
 
 def bridge_for(test: unittest.TestCase, env: Any, **kwargs: Any) -> GymnasiumBridge:
@@ -211,25 +214,104 @@ class ObservationFaultTests(unittest.TestCase):
 
 
 class IsolatedHostLimitTests(unittest.TestCase):
-    def test_a_process_host_publishes_values_and_binds_no_render(self) -> None:
-        """An isolated host keeps the main branch's observation path.
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_constructing_a_bridge_during_host_startup_defers_frame_discovery(self) -> None:
+        host = process_host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE, start=False)
+        starting, resume = threading.Event(), threading.Event()
+        spawn = host._spawn
 
-        The same box in-process is a descriptor.  Through the host it is
-        ``{"values": ...}`` and ``cap.world.render.v1`` is not bound.
-        """
+        def held_spawn() -> None:
+            starting.set()
+            if not resume.wait(10):
+                raise RuntimeError("test did not release host startup")
+            spawn()
 
+        with patch.object(host, "_spawn", side_effect=held_spawn), ThreadPoolExecutor(max_workers=1) as pool:
+            worker = pool.submit(host.start)
+            try:
+                self.assertTrue(starting.wait(5))
+                self.assertEqual(host.state()["state"], "starting")
+                bridge = bridge_for(self, host, process=ARRAY_PROFILE, host=host)
+                self.assertIsNone(bridge._frame_world)
+            finally:
+                resume.set()
+            worker.result(timeout=ARRAY_PROFILE["start_timeout_s"] + 5)
+        self.assertTrue(bridge.serves_frames())
+
+    def test_a_hosted_space_read_failure_leaves_frame_discovery_pending(self) -> None:
         shape = (4, 4, 3)
-        values = grid(shape, fill=4)
-        direct = bridge_for(self, FrameEnv(frame_box(shape), [Screen(shape, fill=4)]), frame_min_samples=1)
+        host = _StubHost(frame_box(shape), Screen(shape, fill=4).tolist())
+        host.start()
+        with patch.object(_StubHost, "observation_space", new_callable=PropertyMock,
+                          side_effect=HostUnavailable("space temporarily unreadable")) as space:
+            bridge = bridge_for(self, host, process=HOST_PROFILE, host=host, frame_min_samples=1)
+            space.assert_not_called()
+            self.assertFalse(bridge.serves_frames())
+            self.assertIsNone(bridge._frame_world)
+        self.assertTrue(bridge.serves_frames())
+
+    def test_reentrant_frame_discovery_does_not_start_a_host(self) -> None:
+        host = process_host(self, start=False)
+        bridge = bridge_for(self, host, process=HOST_PROFILE, host=host)
+        with bridge._frames_lock:
+            self.assertFalse(bridge.serves_frames())
+            self.assertIsNone(bridge._frame_world)
+            self.assertEqual(host.state()["state"], "new")
+        self.assertFalse(bridge.serves_frames())
+        self.assertEqual(host.state()["state"], "ready")
+
+    def test_a_process_host_classifies_a_small_camera_by_the_configured_threshold(self) -> None:
+        shape = (4, 4, 3)
+        screen = Screen(shape, fill=4)
+        direct = bridge_for(self, FrameEnv(frame_box(shape), [screen]), frame_min_samples=1)
         self.assertTrue(direct.serves_frames())
         self.assertIn(RENDER, [item["capability_id"] for item in direct.capabilities()])
-        host = _StubHost(frame_box(shape), values)
+        host = _StubHost(frame_box(shape), screen.tolist())
         bridge = bridge_for(self, host, process=dict(HOST_PROFILE), host=host, frame_min_samples=1)
-        self.assertFalse(bridge.serves_frames())
-        self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
-        observation = bridge.call(RESET, {})["observation"]
-        self.assertEqual(observation, {"values": values})
-        self.assertNotIn("frame", observation)
+        self.assertFalse(host.started)
+        self.assertTrue(bridge.serves_frames())
+        self.assertIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+        self.assertEqual(bridge.call(RESET, {})["observation"], direct.call(RESET, {})["observation"])
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_hosted_cameras_and_depth_match_in_process_publication_and_render(self) -> None:
+        host = process_host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE,
+                            start=False, three_cameras=True)
+        hosted = bridge_for(self, host, process=ARRAY_PROFILE, host=host)
+        direct = bridge_for(self, ArrayWorld(three_cameras=True))
+        self.assertFalse(host.started)
+        self.assertIsNone(hosted._frame_world)
+        for bridge in (hosted, direct):
+            self.assertIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+            self.assertTrue(bridge.serves_frames())
+            self.assertFalse(bridge.snapshot_supported)
+
+        store = LocalArtifactStore(max_artifact_bytes=4 * 1024 * 1024)
+        self.addCleanup(store.close)
+        store.bind("mhs://localhost/frames")
+        for cap, args in ((RESET, {"seed": 11}), (STEP, {"ticks": 1, "action": {"index": 0}})):
+            got, expected = hosted.call(cap, args), direct.call(cap, args)
+            self.assertEqual(got, expected)
+            self.assertEqual(hosted.world_state(), direct.world_state())
+            observation = got["observation"]
+            self.assertEqual(observation["depth"]["values"][0][0], 2.75 if cap == RESET else 3.0)
+            del got, expected
+            for camera in ("front", "left", "right"):
+                with self.subTest(cap=cap, camera=camera):
+                    self.assertEqual(observation[camera]["frame"]["shape"], [720, 1280, 3])
+                    self.assertEqual(observation[camera]["frame"]["dtype"], "uint8")
+                    render = {"camera": f"observation.{camera}", "width": 1280, "height": 720}
+                    images = []
+                    for tag, bridge in (("hosted", hosted), ("direct", direct)):
+                        result = bridge.call(RENDER, render, publisher_context(store, f"{cap}-{tag}-{camera}"))
+                        images.append(_staged_png(store, result["image_ref"]))
+                    self.assertEqual(images[0], images[1])
+                    self.assertTrue(images[0].startswith(b"\x89PNG\r\n\x1a\n"))
+
+        malformed = {"seed": 11, "options": {"invalid": "wrong_shape"}}
+        observation = hosted.call(RESET, malformed)["observation"]
+        self.assertEqual(observation, direct.call(RESET, malformed)["observation"])
+        self.assertEqual(observation["front"], {"values": [[0] * 64 for _ in range(64)]})
 
 
 class InfoAndRestoreTests(unittest.TestCase):
@@ -3090,21 +3172,19 @@ class RoundThirtyOneReviewTests(unittest.TestCase):
         self.assertIsNone(alive())
         self.assertIsNone(module._REPLACED.env)             # the mark itself never names an environment
 
-    def test_a_process_host_decision_names_no_environment(self) -> None:
-        import mhs.bridge.gymnasium as module
-
-        env = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
-        bridge = bridge_for(self, env, frame_min_samples=1)
-        with bridge._frames_lock:
-            bridge._frames = None
-        bridge._process = object()                          # as a bridge that serves through a process host
-        try:
-            self.assertFalse(bridge._decide_frame_world())
-            self.assertIs(bridge._frames, module._REPLACED)
-            self.assertIsNone(bridge._frames.env)
-            self.assertFalse(bridge.serves_frames())
-        finally:
-            bridge._process = None
+    def test_a_process_host_without_frames_releases_its_decision_at_close(self) -> None:
+        host = process_host(self, start=False)
+        bridge = bridge_for(self, host, process=HOST_PROFILE, host=host)
+        self.assertIsNone(bridge._frames)
+        self.assertEqual(bridge.observation_json(), {})
+        self.assertFalse(host.started)
+        self.assertFalse(bridge.serves_frames())
+        self.assertIs(bridge._frames.env, host)
+        self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+        self.assertEqual(bridge.call(RESET, {})["observation"], {"values": [0.0, 0.0, 0.0]})
+        bridge.close()
+        self.assertIsNone(bridge._frames)
+        self.assertFalse(bridge.serves_frames())
 
     def test_a_publication_reads_the_observation_and_the_space_once_each(self) -> None:
         try:

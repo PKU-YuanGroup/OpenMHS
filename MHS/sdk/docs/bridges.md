@@ -309,8 +309,7 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   still that descriptor and is not a render camera. Step, reset, reward and flag conversion, the order of
   assignments, tick and episode accounting, the world document and the state hash are the main branch's
   functions for every world. Whether a space has a recognised frame is decided once, when the environment
-  first exists. An environment served through the isolated process host is not a frame world. Its observations
-  stay the main branch's, and `cap.world.render.v1` is not bound for it.
+  first exists. An isolated process host follows the same frame rules using its reconstructed observation space.
 - `cap.world.render.v1` is bound when a publishable frame is recognised. At call time the bridge reads the
   observation it holds and publishes a lossless PNG of a well-formed frame. The call does not call
   `env.render()`, and it keeps no copy of the pixels. The endpoint reads state around every invocation as for

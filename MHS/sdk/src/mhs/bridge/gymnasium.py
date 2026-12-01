@@ -111,9 +111,9 @@ first exists. A recognised frame drops the checkpoint profile: no
 ``native_checkpoint``, ``snapshot_supported`` false, and
 ``fidelity.snapshot_restore`` false, the same publication as a Gymnasium
 driver that declares no checkpoint. The gate warns ``G3.FRAME_CHECKPOINT``
-for the backend it opened. An environment served through the isolated process
-host is not a frame world: its observations stay the main branch's, and
-``cap.world.render.v1`` is not bound. Step, reset, reward and flag conversion,
+for the backend it opened. An isolated process host is classified by the
+same rules, using the observation space reconstructed from the child's
+description. Step, reset, reward and flag conversion,
 tick accounting and snapshot of every world are the main branch's functions.
 
 The module is import-safe without gymnasium; pass a pre-built ``env=`` (tests
@@ -1572,13 +1572,9 @@ class GymnasiumBridge(Bridge):
                 raise make_mhs_error("MHS.ADAPTER.MANIFEST_INVALID", f"invalid dm_env environment: {exc}",
                                      {"retryable": False}) from exc
             self._reset_kwargs = ()
-        # Once. A process host is never a frame world. A pre-built environment
-        # is classified now, after dm_env has wrapped it, so a recognised frame
-        # drops its checkpoint profile before ``_checkpoint_access``. A lazy
-        # environment is classified at the end of ``_ensure_env``.
-        if self._process is not None:
-            self._frames = _REPLACED            # never a frame world; the mark names no environment
-        elif self._env is not None:
+        # A pre-built in-process environment is classified after dm_env wrapping, before
+        # ``_checkpoint_access``. A hosted environment is classified in ``_ensure_env`` after startup.
+        if self._env is not None and self._host is None:
             self._decide_frame_world()
         self._gym: Any = None
         self._step_limits: _limits.EffectiveLimits | None = None
@@ -2563,8 +2559,8 @@ class GymnasiumBridge(Bridge):
 
         Only what opens the environment calls this (the constructor for a
         pre-built one, ``_ensure_env``, ``serves_frames``): a reader takes the
-        decision as it finds it and never makes one. A process host is never a
-        frame world. A recognised frame drops the checkpoint profile, so
+        decision as it finds it and never makes one. A process host provides
+        the observation space reconstructed at startup. A recognised frame drops the checkpoint profile, so
         publication matches a driver that declared none. The space is read
         from the environment directly: the ``observation_space`` property
         admits native work. The decision, the fields and their plan are stored
@@ -2602,11 +2598,6 @@ class GymnasiumBridge(Bridge):
                     if frames.env is env:
                         return frames.plan is not None
                     other = frames                      # a decision for another object than the sample
-                elif self._process is not None:
-                    self._frames = _REPLACED            # a process host: main's documents
-                    if self._frames_released:           # released by a finaliser at this very point
-                        self._frames = None
-                    return False
             if other is None:
                 break
             held = self._env
@@ -2626,6 +2617,8 @@ class GymnasiumBridge(Bridge):
         try:
             fields = self._classify_space(getattr(env, "observation_space", None))
         except Exception:  # noqa: BLE001 - frame discovery never decides whether a world opens
+            if self._host is not None:
+                return False  # retry discovery when the hosted space is readable
             # The space cannot be read or classified now (an environment that
             # builds it on its first reset): this is not a frame world, and
             # everything it publishes is the main branch's.
@@ -2642,7 +2635,7 @@ class GymnasiumBridge(Bridge):
             if self._frames_released:                   # released by a finaliser at this very point
                 self._frames = None
                 return plan is not None
-        if plan is not None:
+        if plan is not None and self._host is None:
             self._checkpoint = None
             self._checkpoint_opt_out = None
         return plan is not None
@@ -2653,10 +2646,12 @@ class GymnasiumBridge(Bridge):
         if self._frames_released:
             return self._served_frames
         world = self._frame_world
+        if self._frames_reentered():
+            return bool(world)
         if world is None:
             if self._closed:
                 return self._served_frames
-            if self._env is None and self._process is None:
+            if self._env is None or self._host is not None:
                 self._ensure_env()
             else:
                 self._decide_frame_world()
@@ -2850,8 +2845,10 @@ class GymnasiumBridge(Bridge):
                          for index, (item, sub) in enumerate(zip(value, space.spaces)))
         return value
 
-    @staticmethod
-    def _native_array(values: Any, space: Any) -> Any:
+    def _native_array(self, values: Any, space: Any) -> Any:
+        if self._host is not None:
+            # The child converts JSON actions using its own native space.
+            return list(values)
         low = getattr(space, "low", None)
         if low is not None and type(low).__module__.startswith("numpy"):
             numpy = importlib.import_module("numpy")

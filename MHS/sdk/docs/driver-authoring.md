@@ -411,9 +411,9 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
   a served name, the space has no recognised frame. A frame whose camera name is longer than 64 characters, or
   whose width or height is outside 1..8192, is still a descriptor and is not a camera. Tuple item cameras are
   `observation.items.<n>`. The published camera input is a plain string with no enum. `cap.world.render.v1` is
-  bound when that observation has a publishable frame. An environment served through the isolated process host
-  is not a frame world: that host publishes observations as the main branch does, and the capability is not
-  bound. At call time the bridge reads the observation it holds and publishes a lossless PNG. The call does
+  bound when that observation has a publishable frame. The same rules apply to an isolated process host using
+  the observation space reconstructed from its description. At call time the bridge reads the observation
+  it holds and publishes a lossless PNG. The call does
   not call `env.render()`. The endpoint reads state around every invocation as for any other capability. The
   MCP projection treats the render tool like every other tool of the device. A world whose observation contains
   a recognised frame does not use a checkpoint profile. The gate warns `G3.FRAME_CHECKPOINT` when

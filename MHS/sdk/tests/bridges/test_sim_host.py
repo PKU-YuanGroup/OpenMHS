@@ -6,7 +6,10 @@ other simulator.
 from __future__ import annotations
 
 import ast
+import base64
 import copy
+import importlib.util
+import json
 import os
 import shutil
 import signal
@@ -18,12 +21,15 @@ import time
 import unittest
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from mhs import signals
 from mhs.bridge import sim_host
 from mhs.bridge.gymnasium import GymnasiumBridge
 from mhs.bridge.sim_host import (ChildCallError, HostAfterEffect, HostBusy, HostFenced, HostTimeout,
                                  HostUnavailable, ProcessHost, ProcessProfile, ProcessProfileError)
+from tests.bridges.sim_host_fixture import ArrayWorld
 
 HERE = Path(__file__).resolve().parent
 STEP, RESET = "cap.world.step.v1", "cap.world.reset.v1"
@@ -33,6 +39,8 @@ PROFILE = {
     "stop": "conn.pause", "readback": {"path": "conn.properties", "field": "paused", "equals": True},
     "stop_timeout_s": 1.0, "settle_timeout_s": 2.0, "source_refs": ["synthetic.py:1"],
 }
+ARRAY_PROFILE = {**PROFILE, "step_timeout_s": 20.0, "reset_timeout_s": 20.0}
+NUMPY = importlib.util.find_spec("numpy") is not None
 
 
 def host(test, entry=".sim_host_fixture:make", profile=None, start=True, **options):
@@ -348,6 +356,161 @@ class HostTests(unittest.TestCase):
                 os.environ[sim_host.PYTHON_ENV] = previous
 
 
+@unittest.skipUnless(NUMPY, "numpy is not installed")
+class ArrayHostTests(unittest.TestCase):
+    def test_array_observations_round_trip_on_reset_and_step(self):
+        import numpy as np
+
+        created = host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE)
+        native = ArrayWorld()
+        first, _ = created.reset(seed=7)
+        second, *_ = created.step(1)
+        expected_first, _ = native.reset(seed=7)
+        expected_second, *_ = native.step(1)
+        for actual, expected in ((first, expected_first), (second, expected_second)):
+            self.assertEqual(actual.keys(), expected.keys())
+            for key in ("front", "depth", "flags", "index"):
+                with self.subTest(key=key):
+                    array, reference = actual[key], expected[key]
+                    self.assertIs(type(array), np.ndarray)
+                    self.assertEqual((array.dtype.str, array.shape), (reference.dtype.str, reference.shape))
+                    self.assertTrue(array.flags.c_contiguous and array.flags.writeable)
+                    self.assertEqual(array.tobytes(), reference.tobytes(order="C"))
+            self.assertEqual(actual["small"], [0.25, 0.5, 0.75])
+            self.assertIs(type(actual["small"]), list)
+
+    def test_large_box_descriptions_keep_exact_bounds(self):
+        created = host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE)
+        expected = ArrayWorld().observation_space.spaces
+        for key in ("front", "nonuniform", "index"):
+            box = created.observation_space.spaces[key]
+            reference = expected[key]
+            self.assertEqual((box.shape, box.dtype), (reference.shape, str(reference.dtype)))
+            for got, want in ((box.low, reference.low), (box.high, reference.high)):
+                self.assertEqual((got.shape, got.dtype.str, got.tobytes()),
+                                 (want.shape, want.dtype.str, want.tobytes()))
+
+    def test_box_with_flat_numpy_bounds_keeps_its_declared_shape(self):
+        created = host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE, flat_bounds=True)
+        box = created.action_space
+        self.assertEqual(box.shape, (64, 128))
+        self.assertEqual(box.low, [0.0] * 8192)
+        self.assertEqual(box.high, [1.0] * 8192)
+
+    def test_masked_array_keeps_null_samples(self):
+        created = host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE)
+        observation, _ = created.reset(options={"invalid": "masked"})
+        self.assertEqual(observation, [1, None] + [1] * 4094)
+
+    def test_array_step_flag_leaves_the_published_world_unchanged(self):
+        created = host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE, invalid="terminated")
+        made = GymnasiumBridge(env=created, process=ARRAY_PROFILE, host=created)
+        self.addCleanup(made.close)
+        made.call(RESET, {"seed": 7})
+        before = made.world_state()
+        with self.assertRaises(Exception) as caught:
+            made.call(STEP, {"ticks": 1, "action": {"index": 0}})
+        self.assertEqual(code(caught.exception), "MHS.OUTCOME.UNKNOWN")
+        self.assertEqual(made.world_state(), before)
+
+    def test_child_refuses_object_values_and_reserved_keys(self):
+        reserved = "TypeError: the mapping key .* is reserved"
+        for invalid, message in (("object", "TypeError: object cannot be sent"), ("reserved", reserved),
+                                 ("reserved_subclass", reserved)):
+            with self.subTest(invalid=invalid):
+                created = host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE, invalid=invalid)
+                with self.assertRaisesRegex(HostAfterEffect, message):
+                    created.reset(options={"invalid": invalid})
+                with self.assertRaisesRegex(HostAfterEffect, message):
+                    created.step(0)
+                self.assertEqual(created.state()["state"], "ready")
+                self.assertIsNone(created.world_owned())
+
+    def test_a_reply_at_the_byte_budget_fits_and_a_combined_reply_over_it_is_refused(self):
+        created = host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE, invalid="budget")
+        observation, _ = created.reset(options={"invalid": "at_budget"})
+        self.assertEqual(observation.nbytes, 64 * 1024 * 1024)
+        self.assertFalse(observation.any())
+        del observation
+        with self.assertRaisesRegex(HostAfterEffect, "67108864 bytes of raw arrays"):
+            created.reset(options={"invalid": "budget"})
+        with self.assertRaisesRegex(HostAfterEffect, "67108864 bytes of raw arrays"):
+            created.step(0)
+        self.assertEqual(created.state()["state"], "ready")
+
+
+class ArrayReplyValidationTests(unittest.TestCase):
+    @staticmethod
+    def marker(size=4096):
+        return {"dtype": "|u1", "shape": [size], "data": base64.b64encode(bytes(size)).decode("ascii")}
+
+    def test_bad_markers_break_the_reply_without_delivering_a_partial_result(self):
+        valid = self.marker()
+        rejected = [
+            {**valid, "dtype": dtype} for dtype in ("|O", "|S1", "<U1", "|V1", "<c8", "<M8[ns]", "float32", [])
+        ] + [
+            {**valid, "shape": shape} for shape in ("1", [-4096], [True, 4096], [4096.0], [4096, "1"])
+        ] + [
+            {**valid, "data": data} for data in ("AAAA", "!" + valid["data"][1:], "é" + valid["data"][1:], 0)
+        ] + [
+            self.marker(8192), self.marker(4095),
+            {"dtype": "|u1", "shape": [4096, 0], "data": ""},
+            {**valid, "shape": [1] * 32 + [4096]},
+            {"dtype": "|u1", "shape": [4096]}, None,
+        ]
+        for op in ("step", "reset"):
+            for marker in rejected:
+                with self.subTest(op=op, marker=str(marker)[:80]):
+                    created = host(self, start=False)
+                    request = sim_host._Request(1, op, "world")
+                    created._pending[request.rid] = created._lanes["world"] = request
+                    line = json.dumps({"id": request.rid, "ok": True,
+                                       "result": {"good": [1, 2], "bad": {sim_host.ARRAY_MARKER: marker}}}).encode()
+                    with patch.object(sim_host, "MAX_ARRAY_BYTES", 8191):
+                        problem = created._on_line(line)
+                    self.assertIn("invalid array reply", problem)
+                    self.assertFalse(request.done)
+                    self.assertIsNone(request.result)
+                    created._on_eof(SimpleNamespace(wait=lambda timeout: None, returncode=1), problem)
+                    self.assertTrue(request.done)
+                    self.assertIsInstance(request.error, HostAfterEffect)
+                    self.assertIsNone(request.result)
+                    self.assertEqual(created.state()["state"], "broken")
+
+    def test_parent_checks_all_metadata_and_the_combined_budget_before_decoding(self):
+        created = host(self, start=False)
+        marker = self.marker()
+        good = {sim_host.ARRAY_MARKER: marker}
+        for other, budget in ((good, 8191), ({sim_host.ARRAY_MARKER: {**marker, "dtype": "|O"}}, 8192)):
+            with self.subTest(budget=budget), patch.object(sim_host, "MAX_ARRAY_BYTES", budget):
+                request = sim_host._Request(1, "step", "world")
+                created._pending[request.rid] = created._lanes["world"] = request
+                line = json.dumps({"id": request.rid, "ok": True, "result": [good, {"other": other}]}).encode()
+                with patch.object(sim_host, "_decode_array") as decode:
+                    self.assertEqual(created._on_line(line), sim_host._INVALID_ARRAY_REPLY)
+                    decode.assert_not_called()
+                self.assertFalse(request.done)
+                self.assertIsNone(request.result)
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_parent_decodes_valid_markers_in_bounded_chunks(self):
+        created = host(self, start=False)
+        marker = self.marker()
+        marker["shape"] = [1] * 31 + [4096]
+        request = sim_host._Request(1, "reset", "world")
+        created._pending[request.rid] = created._lanes["world"] = request
+        line = json.dumps({"id": request.rid, "ok": True, "result": {sim_host.ARRAY_MARKER: marker}}).encode()
+        with patch.object(sim_host, "_BASE64_CHUNK", 1024), patch.object(
+                sim_host.base64, "b64decode", wraps=base64.b64decode) as decode:
+            self.assertIsNone(created._on_line(line))
+        self.assertGreater(decode.call_count, 1)
+        self.assertTrue(all(len(call.args[0]) <= 1024 for call in decode.call_args_list))
+        self.assertEqual(request.result.shape, tuple(marker["shape"]))
+        self.assertEqual(request.result.tobytes(), bytes(4096))
+        request.result.flat[0] = 42
+        self.assertEqual(request.result.flat[0], 42)
+
+
 # -- the Gymnasium bridge over a host ------------------------------------------------------------------------------
 def bridge(test, profile=None, **options):
     created = host(test, profile=profile, start=False, **options)
@@ -358,6 +521,18 @@ def bridge(test, profile=None, **options):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_host_rejects_list_and_dict_step_rewards_and_flags(self):
+        created = host(self, start=False)
+        for original in ([0, 0.0, False, {}], [0, 0.0, False, False, {}]):
+            for index in range(1, len(original) - 1):
+                for malformed in ([], {}):
+                    with self.subTest(arity=len(original), index=index, malformed=malformed):
+                        items = original.copy()
+                        items[index] = malformed
+                        with patch.object(created, "_roundtrip", return_value={"result": items}):
+                            with self.assertRaises(HostAfterEffect):
+                                created.step(0)
+
     def test_capabilities_and_notes_name_the_host(self):
         made, _created = bridge(self)
         natives = {item["capability_id"]: item["native"] for item in made.capabilities()}
