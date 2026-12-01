@@ -47,6 +47,32 @@ class SchemaTests(unittest.TestCase):
     def test_the_record_validates(self) -> None:
         self.assertEqual(default_store().validate(RECORD, "sim-lock.schema.json"), [])
 
+    def test_run_env_accepts_exact_egl_overrides(self) -> None:
+        store = default_store()
+        for run_env in (
+            {"MUJOCO_GL": "egl"},
+            {"PYOPENGL_PLATFORM": "egl"},
+            {"MUJOCO_GL": "egl", "PYOPENGL_PLATFORM": "egl", "EGL_PLATFORM": "surfaceless",
+             "LIBGL_ALWAYS_SOFTWARE": "1"},
+        ):
+            with self.subTest(run_env=run_env):
+                record = copy.deepcopy(RECORD)
+                record["environment"]["run_env"] = run_env
+                self.assertEqual(store.validate(record, "sim-lock.schema.json"), [])
+                self.assertEqual(check_record(record), [])
+
+    def test_run_env_refuses_other_gl_values_and_similar_names(self) -> None:
+        store = default_store()
+        for name in ("MUJOCO_GL", "PYOPENGL_PLATFORM"):
+            cases = [(name, value) for value in ("osmesa", "glfw", "EGL", "egl ", "egl\n", "", 1, None)]
+            cases.extend(((name + "_EXTRA", "egl"), (name + "\n", "egl")))
+            for key, value in cases:
+                with self.subTest(name=key, value=value):
+                    record = copy.deepcopy(RECORD)
+                    record["environment"]["run_env"] = {key: value}
+                    self.assertTrue(store.validate(record, "sim-lock.schema.json"))
+                    self.assertTrue(check_record(record))
+
     def test_a_non_ros_install_keeps_any_non_empty_command(self) -> None:
         """The parent schema accepts these. The pip rules apply to a ROS record only."""
         store = default_store()
