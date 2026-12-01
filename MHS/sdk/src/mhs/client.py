@@ -48,6 +48,13 @@ from .errors import MHSError, error_from_json
 from .protocol import Method
 
 DEFAULT_TIMEOUT_S = 60.0
+#: How long a stdio transport waits for its endpoint's first reply when the caller left ``timeout`` unset. Starting
+#: an endpoint can mean starting a simulator (an isolated host child, a scene, compiled kernels), and a request's
+#: ``deadline_ms`` is measured from its receipt (spec 02-wire-protocol.md), which comes after that start.
+#: ``MHS_STDIO_STARTUP_TIMEOUT_S`` replaces the value; a caller that sets ``timeout`` gets that bound for every
+#: request, the first one included, unless it also passes ``startup_timeout``.
+DEFAULT_STARTUP_TIMEOUT_S = 600.0
+STARTUP_TIMEOUT_ENV = "MHS_STDIO_STARTUP_TIMEOUT_S"
 #: Hard bound on one framed JSON message read from an endpoint (bytes).
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 #: Stderr lines, and stdout lines that are not frames, kept for ``stderr_tail``.
@@ -230,16 +237,36 @@ def _lost_response(code: str, text: str, message: Any) -> MHSError:
 # ---------------------------------------------------------------------------
 
 
+def _startup_timeout(given: float | None, timeout: float | None) -> float:
+    """The first-reply wait of a stdio transport: ``given``; else, when the caller left ``timeout`` unset, the
+    environment's value or the default; else nothing beyond ``timeout``."""
+
+    if given is not None:
+        return max(0.0, float(given))
+    if timeout is not None:
+        return 0.0
+    text = os.environ.get(STARTUP_TIMEOUT_ENV, "").strip()
+    if text:
+        try:
+            return max(0.0, float(text))
+        except ValueError:
+            pass
+    return DEFAULT_STARTUP_TIMEOUT_S
+
+
 class StdioTransport:
     """Newline-delimited JSON-RPC over a child process's stdin/stdout."""
 
     kind = "stdio"
 
     def __init__(self, argv: Sequence[str], *, env: Mapping[str, str] | None = None,
-                 cwd: str | None = None, timeout: float = DEFAULT_TIMEOUT_S,
-                 inherit_env: bool = True) -> None:
+                 cwd: str | None = None, timeout: float | None = None,
+                 inherit_env: bool = True, startup_timeout: float | None = None) -> None:
         self.argv = [str(part) for part in argv]
-        self.timeout = float(timeout)
+        self.timeout = DEFAULT_TIMEOUT_S if timeout is None else float(timeout)
+        #: The least wait for a reply until the endpoint has answered once (DEFAULT_STARTUP_TIMEOUT_S explains why).
+        self.startup_timeout = _startup_timeout(startup_timeout, timeout)
+        self._answered = False
         self._process: subprocess.Popen[bytes] | None = None
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
@@ -320,6 +347,7 @@ class StdioTransport:
         if "id" in message and ("result" in message or "error" in message):
             with self._condition:
                 self._responses[message.get("id")] = dict(message)
+                self._answered = True
                 self._condition.notify_all()
             return True
         if message.get("method"):
@@ -357,14 +385,21 @@ class StdioTransport:
                 raise TransportError("MHS.TRANSPORT.CLOSED", f"cannot write to endpoint: {exc}",
                                      {"may_have_effect": False}) from exc
 
+    def _wait(self, timeout: float | None) -> float:
+        """Seconds to wait for a reply (call with the condition held). Until the endpoint has answered once it may
+        still be starting, and the request's deadline has not begun."""
+
+        wait = float(timeout or self.timeout)
+        return wait if self._answered else max(wait, self.startup_timeout)
+
     def request(self, message: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         if self._closed:
             raise TransportError("MHS.TRANSPORT.CLOSED", "transport is closed", {"may_have_effect": False})
         request_id = message.get("id")
         payload = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
         self._write(payload)
-        deadline = time.time() + float(timeout or self.timeout)
         with self._condition:
+            deadline = time.time() + self._wait(timeout)
             while request_id not in self._responses:
                 remaining = deadline - time.time()
                 if remaining <= 0:
@@ -389,8 +424,8 @@ class StdioTransport:
         payload = json.dumps(list(messages), separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
         self._write(payload)
         ids = [message.get("id") for message in messages]
-        deadline = time.time() + float(timeout or self.timeout)
         with self._condition:
+            deadline = time.time() + self._wait(timeout)
             while any(request_id not in self._responses for request_id in ids):
                 remaining = deadline - time.time()
                 if remaining <= 0:
@@ -1722,7 +1757,7 @@ def connect(
         transport = StdioTransport([str(part) for part in target],
                                    env=kwargs.get("env"), cwd=kwargs.get("cwd"),
                                    inherit_env=kwargs.get("inherit_env", True),
-                                   timeout=kwargs.get("timeout", DEFAULT_TIMEOUT_S))
+                                   timeout=kwargs.get("timeout"), startup_timeout=kwargs.get("startup_timeout"))
         client = MHSClient(transport)
         try:
             client.hello()
