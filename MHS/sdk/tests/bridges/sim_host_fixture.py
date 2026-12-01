@@ -279,6 +279,48 @@ class Discrete:
     n = 2
 
 
+class CameraWorld:
+    """One RGB camera with the same pixels in either native layout."""
+
+    def __init__(self, channel_first=False):
+        import numpy as np
+
+        image = np.arange(480 * 640 * 3, dtype="uint32").astype("uint8").reshape(480, 640, 3)
+        self.image = image.transpose(2, 0, 1) if channel_first else image
+        self.observation_space = ArrayBox(np.zeros_like(self.image), np.full_like(self.image, 255))
+        self.action_space = Discrete()
+
+    def reset(self, seed=None, options=None):
+        return self.image, {}
+
+    def step(self, action):
+        return self.image, 0.0, False, False, {}
+
+
+class RCSCameraWorld:
+    """Three full-size cameras under the RCS observation keys."""
+
+    def __init__(self):
+        import numpy as np
+
+        shape = (720, 1280, 3)
+        camera = ArrayBox(np.zeros(shape, "uint8"), np.full(shape, 255, "uint8"))
+        state = ArrayBox(np.full(2, -1, "float32"), np.ones(2, "float32"))
+        names = ("bird_eye", "left_wrist", "right_wrist")
+        spaces = {name: Dict({"rgb": Dict({"data": camera})}) for name in names}
+        frames = {name: {"rgb": {"data": np.full(shape, fill, "uint8")}}
+                  for name, fill in zip(names, (17, 41, 85))}
+        self.observation_space = Dict({"frames": Dict(spaces), "state": state})
+        self.action_space = Discrete()
+        self.observation = {"frames": frames, "state": np.array([0.25, -0.5], "float32")}
+
+    def reset(self, seed=None, options=None):
+        return self.observation, {}
+
+    def step(self, action):
+        return self.observation, 0.0, False, False, {}
+
+
 class _ReservedKey(str):
     __hash__ = str.__hash__
 

@@ -208,6 +208,7 @@ class DescriptorTests(unittest.TestCase):
             (frame_box(below_shape), [below], False),
             (frame_box((2, 2, 3)), [tiny], False),
             (frame_box((7, 7, 3)), [grid((7, 7, 3), fill=9)], False),
+            (frame_box((3, 64, 64)), [grid((3, 64, 64))], False),
         )
         for space, frames, described in cases:
             with self.subTest(shape=space.shape):
@@ -369,6 +370,13 @@ class DescriptorTests(unittest.TestCase):
         self.assertNotIn(image.data[:8], encoded)
         self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
 
+    def test_channel_first_width_beyond_png_limit_is_still_described(self) -> None:
+        shape = (1, 2, 8193)
+        bridge = self.bridge(FrameEnv(frame_box(shape), [grid(shape)]))
+        observation = bridge.call(RESET, {})["observation"]
+        self.assertEqual(observation["frame"]["shape"], list(shape))
+        self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+
     def cameras(self, bridge: GymnasiumBridge) -> dict[str, Any]:
         entry = next(item for item in bridge.capabilities() if item["capability_id"] == RENDER)
         camera = entry["input_schema"]["properties"]["camera"]
@@ -378,7 +386,8 @@ class DescriptorTests(unittest.TestCase):
 
 class RenderTests(unittest.TestCase):
     def test_render_png_matches_each_channel_count(self) -> None:
-        for shape in ((2, 3), (2, 3, 1), (2, 4, 3), (2, 3, 4)):
+        # Last-axis channels take precedence even when the first axis could also be channels.
+        for shape in ((2, 3), (2, 3, 1), (2, 4, 3), (2, 3, 4), (3, 5, 1), (4, 5, 3), (3, 5, 4)):
             with self.subTest(shape=shape):
                 screen = Screen(shape)
                 env = FrameEnv(frame_box(shape), [screen], render_mode="rgb_array")
@@ -397,6 +406,29 @@ class RenderTests(unittest.TestCase):
                 world = client.read("world", device_id=device)
                 self.assertEqual(world["state"]["observation"]["frame"]["digest"], digest_of(screen.data))
                 self.assertEqual(env.renders, 0)
+
+    def test_channel_first_grayscale_and_four_plane_stack_render_from_lists(self) -> None:
+        for shape, color in (((1, 128, 129), 0), ((4, 84, 84), 6)):
+            with self.subTest(shape=shape):
+                channels, height, width = shape
+                planes = grid(shape)
+                native = bytes(sample for plane in planes for row in plane for sample in row)
+                interleaved = bytes(sample for rows in zip(*planes) for pixel in zip(*rows) for sample in pixel)
+                driver, server, client, device = serve(FrameEnv(frame_box(shape), [planes]), samples=16384)
+                self.addCleanup(close_server, server)
+                self.addCleanup(driver.close)
+                reset = client.invoke(RESET, {}, device_id=device)
+                self.assertEqual(reset["status"], "completed", reset)
+                observation = reset["output"]["observation"]
+                self.assertEqual(set(observation), {"frame"})
+                self.assertEqual(observation["frame"],
+                                 {"shape": list(shape), "dtype": "uint8", "digest": digest_of(native)})
+                receipt = client.invoke(RENDER, {"width": width, "height": height}, device_id=device)
+                self.assertEqual(receipt["status"], "completed", receipt)
+                output = receipt["output"]
+                blob = client.read_artifact(output["image_ref"], session_id=client.session_id)["data"]
+                self.assertEqual(blob[25], color)  # IHDR colour type: grayscale 0, RGBA 6
+                self.assertTrue(png_matches(blob, interleaved, (height, width, channels)))
 
     def test_render_does_not_advance_the_world(self) -> None:
         shape = (6, 5, 3)

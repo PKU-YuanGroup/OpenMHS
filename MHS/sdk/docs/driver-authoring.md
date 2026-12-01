@@ -398,22 +398,31 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
 - Numbers in a fake (start positions, canned replies) are test data, not facts: mark each `# placeholder`, and never copy one
   into a `Fact`, a `Limit` or the reference. The one exception is the action space of a Gymnasium fake: the reference shows
   the bounds derived from it, marked as the fake's (section 5); when they are placeholders, say so in `RESULT.json` notes and
-  the fidelity `gaps`. A uint8 image `Box` (low 0, high 255, shape `(H, W)` or `(H, W, C)` with `C` in 1, 3, 4)
-  of at least `frame_min_samples` elements (default 16384; a positive integer not above 16384) is a recognised
-  frame when it sits within two containers of the observation root: the space itself, a field of a top-level
-  `Dict`, an item of a top-level `Tuple`, or one container below those. `descriptorize` replaces the main
-  branch's encoding of a well-formed frame with `{"frame": {"shape", "dtype", "digest"}}`. A frame descriptor
+  the fidelity `gaps`. A uint8 image `Box` with low 0 and high 255 can have shape `(H, W)`, `(H, W, C)`,
+  or `(C, H, W)` with `C` in 1, 3, 4. When the last axis is 1, 3, or 4, the bridge treats it as the channel
+  axis. A `(4, 84, 84)` stack qualifies as a channel-first frame. A qualifying Box of at least
+  `frame_min_samples` elements (default 16384, a positive integer not above 16384) is a recognised
+  frame at the observation root or within four nested `Dict` or `Tuple` containers. The same depth applies
+  to observation copies inside `info`. `descriptorize` replaces the main branch's encoding
+  of a well-formed frame with `{"frame": {"shape", "dtype", "digest"}}` using the native
+  shape and the SHA-256 of the native C-order bytes. A frame descriptor
   is a size reduction for a well-formed frame; a malformed value stays the JSON the main branch published. The
   fake uses the upstream shape, dtype and bounds; shrinking it changes the served contract. Return that frame
   as a NumPy `uint8` array of the declared shape: `tolist` is the nested ints main's encoder would publish,
   and `tobytes(order="C")` is the digest input. A smaller symbolic
-  grid, and a uint8 image deeper than two containers, stay `{"values": [...]}`. When two recognised fields share
-  a served name, the space has no recognised frame. A frame whose camera name is longer than 64 characters, or
-  whose width or height is outside 1..8192, is still a descriptor and is not a camera. Tuple item cameras are
-  `observation.items.<n>`. The published camera input is a plain string with no enum. `cap.world.render.v1` is
-  bound when that observation has a publishable frame. The same rules apply to an isolated process host using
+  grid and a uint8 image deeper than four containers stay `{"values": [...]}`. Through depth two, served
+  names start with `observation` and append dot-separated Dict keys or `items.<n>` for Tuple indices. At
+  depths three and four, the name joins Dict keys and Tuple indices with `/`, as in
+  `frames/bird_eye/rgb/data`. Dict keys use `str` of each native key. The original HW and HWC fields through
+  depth two keep their names and order. If those fields have duplicate names, the original fields stay inline.
+  A channel-first or deeper field is appended only when its name is unique among the new fields and unused
+  by the original fields. A frame name longer than 64 characters or an image side outside
+  1..8192 limits that frame to descriptor publication. The published camera input is a plain string with no
+  enum. `cap.world.render.v1` is bound when that observation has a publishable frame. The same rules apply
+  to an isolated process host using
   the observation space reconstructed from its description. At call time the bridge reads the observation
-  it holds and publishes a lossless PNG. The call does
+  it holds and publishes a lossless PNG. It encodes channel-first pixels in `(H, W, C)` order, using
+  grayscale for a single channel and RGBA for four channels. The call does
   not call `env.render()`. The endpoint reads state around every invocation as for any other capability. The
   MCP projection treats the render tool like every other tool of the device. A world whose observation contains
   a recognised frame does not use a checkpoint profile. The gate warns `G3.FRAME_CHECKPOINT` when

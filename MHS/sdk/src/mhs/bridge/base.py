@@ -423,6 +423,8 @@ def _convert_value(value: Any, unit: Mapping[str, Any]) -> float:
 # JSON-safe conversion
 # ---------------------------------------------------------------------------
 
+_JSONABLE_MAX_DEPTH = 12
+
 
 def jsonable(value: Any, *, depth: int = 0) -> Any:
     """Convert a native value into a JSON-serialisable one, strictly.
@@ -432,7 +434,7 @@ def jsonable(value: Any, *, depth: int = 0) -> Any:
     JSON data is refused rather than silently stringified.
     """
 
-    if depth > 12:
+    if depth > _JSONABLE_MAX_DEPTH:
         raise MappingError("value nesting is too deep to serialise")
     if value is None or isinstance(value, (bool, str)):
         return value
