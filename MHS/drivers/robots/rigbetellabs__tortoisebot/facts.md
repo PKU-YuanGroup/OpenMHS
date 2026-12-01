@@ -102,7 +102,10 @@ any client of the control service can unpause or step the world, and MHS does no
 
 Neither endpoint exists unless the operator runs ros_gz's `parameter_bridge` with the two arguments of
 `operator_bridges` (`REFERENCE.md`, "Operator must run"); the clone's own bridge carries topics only. Without them the
-control call is not answered and the read-back sees no sample, so the e-stop fails closed. The control call (400 ms)
+control call is not answered and the read-back sees no sample, so the e-stop fails closed. The record also starts one
+process that is not an upstream node: it creates `/mhs_record/stats_steady`, the record's last ready topic. The
+readiness marker appears after the helper observes three seconds of unpaused statistics with no callback gap above
+0.5 s (`sim.lock.draft.json`, `environment.ros.processes` and `ready.topics`). The control call (400 ms)
 and the read-back bound (1000 ms) add up to 1400 ms, more than the default 1000 ms budget, so the
 package declares `estop_latency_ms = 1500` (gate G3 checks the arithmetic). The deployment's simulator and ros_gz must be the pinned
 releases; rosbridge cannot read their versions.
