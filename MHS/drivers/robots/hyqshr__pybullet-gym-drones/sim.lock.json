@@ -1,0 +1,102 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg",
+   "xvfb",
+   "xauth",
+   "libgl1-mesa-dri",
+   "libglu1-mesa",
+   "libxrandr2",
+   "libxinerama1",
+   "libxcursor1",
+   "libxi6",
+   "libglut3.12",
+   "libtk8.6",
+   "libglx-mesa0"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install gym==0.17.2 pybullet==3.2.7 matplotlib==3.10.9 torch==2.3.1"
+  ],
+  "constraints": [
+   "gym==0.17.2",
+   "numpy<2",
+   "pybullet==3.2.7",
+   "matplotlib==3.10.9",
+   "torch==2.3.1"
+  ],
+  "resolved": [
+   "cloudpickle==1.3.0",
+   "contourpy==1.3.2",
+   "cycler==0.12.1",
+   "filelock==4.1.0",
+   "fonttools==4.65.0",
+   "fsspec==2026.9.0",
+   "future==1.0.0",
+   "gym==0.17.2",
+   "jinja2==3.1.6",
+   "kiwisolver==1.5.1",
+   "markupsafe==3.0.4",
+   "matplotlib==3.10.9",
+   "mpmath==1.3.0",
+   "networkx==3.4.2",
+   "numpy==1.26.4",
+   "packaging==26.4",
+   "pillow==12.3.0",
+   "pybullet==3.2.7",
+   "pyglet==1.5.0",
+   "pyparsing==3.3.3",
+   "python-dateutil==3.0.0",
+   "scipy==1.15.3",
+   "six==1.17.0",
+   "sympy==1.14.0",
+   "torch==2.3.1",
+   "typing-extensions==4.16.0",
+   "tzdata==2026.6"
+  ],
+  "display": "xvfb",
+  "source_on_path": true,
+  "run_env": {
+   "GALLIUM_DRIVER": "llvmpipe",
+   "LIBGL_ALWAYS_SOFTWARE": "1",
+   "LP_NUM_THREADS": "6",
+   "MESA_SHADER_CACHE_DIR": "/tmp/mesa_shader_cache"
+  }
+ },
+ "upstream": {
+  "commit": "19a318c92914402d57a4dc9d1cb28cb72db268b3"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:f482401a72a00d197bd1e5ff23a1675e02118f14f9978a46a61a59a7852250ab",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:3de7013d44dac538d274df3d468934d8aba1ab2a9acfccdf5f156718a78a52b2",
+ "checked_at": "2026-11-30",
+ "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); the gate ran under Xvfb, a virtual X display with Mesa software OpenGL, because the upstream opens a window (nothing was shown on a screen)"
+}

@@ -123,7 +123,9 @@ class PandaCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("pybullet:panda-v0", "F1"))
+        # The class-level contract is the checked fake's: a kinematic stand-in, so F0.  The real PyBullet
+        # contract is fidelity_by_backend["sim"] and is not opened on the fake backend.
+        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("fake:gym-panda-kinematic", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 240.0)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))

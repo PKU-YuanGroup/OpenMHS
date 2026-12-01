@@ -1,0 +1,77 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg",
+   "xvfb",
+   "xauth",
+   "libgl1-mesa-dri",
+   "libglu1-mesa",
+   "libxrandr2",
+   "libxinerama1",
+   "libxcursor1",
+   "libxi6",
+   "libglut3.12",
+   "libtk8.6",
+   "libglx-mesa0"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install ."
+  ],
+  "constraints": [
+   "gym==0.23.1",
+   "numpy<2",
+   "pybullet==3.2.7"
+  ],
+  "resolved": [
+   "cloudpickle==3.1.3",
+   "gym==0.23.1",
+   "gym-notices==0.1.0",
+   "numpy==1.26.4",
+   "pybullet==3.2.7"
+  ],
+  "display": "xvfb",
+  "run_env": {
+   "GALLIUM_DRIVER": "llvmpipe",
+   "LIBGL_ALWAYS_SOFTWARE": "1",
+   "LP_NUM_THREADS": "6",
+   "MESA_SHADER_CACHE_DIR": "/tmp/mesa_shader_cache"
+  }
+ },
+ "upstream": {
+  "commit": "92c769fcd4d910b5913f99f96aa7cb1231a9d069"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:da6c225dca171cb54fac30e329b4c58ce521a442b149ac470ce4d9d7f40ba395",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:d70fb07f5a0640045a5b1f2fe4b9fcdbd69adf80412bbff8503ab96684d1d9a8",
+ "checked_at": "2026-11-30",
+ "notes": "the gate ran under Xvfb, a virtual X display with Mesa software OpenGL, because the upstream opens a window (nothing was shown on a screen)"
+}

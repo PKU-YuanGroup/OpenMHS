@@ -17,7 +17,8 @@
     "platform": "any"
   },
   "backends": {
-    "fake": ".fake:FakePandaEnv"
+    "fake": ".fake:FakePandaEnv",
+    "sim": ".host:make_env"
   },
   "sdk_version": "0.9.0.dev0",
   "authored_by": {
