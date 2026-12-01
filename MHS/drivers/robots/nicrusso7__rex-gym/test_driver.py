@@ -3,7 +3,8 @@
 The cases run on the fake backend (fake.py).  pybullet, gym and rex-gym are not installed where the gate runs, so
 nothing here compares the fake with the upstream environment.  The numbers asserted are the clone's action and
 observation bounds and the registered episode limit; the fake's dynamics are placeholders and only their structure is
-checked.
+checked.  The fake publishes the F0 contract; the real pybullet F1 contract, the registration import and the
+terrain_id argument are read from the class declarations without importing the upstream.
 """
 
 import math
@@ -103,13 +104,40 @@ class RexWalkCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]), ("pybullet:RexWalk-v0", "F1"))
-        self.assertEqual(fidelity["determinism"]["kind"], "statistical")
+        # The fake backend publishes the fake's contract; the real pybullet contract is fidelity_by_backend["sim"].
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertTrue(fidelity["engine"].startswith("analytic:"))
+        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
         self.assertEqual(fidelity["timestep_ms"], 1.0)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
-        self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+        self.assertGreaterEqual(len(fidelity["gaps"]), 5)
+
+    def test_the_sim_backend_declares_the_registered_environment(self) -> None:
+        # The driver module imports only mhs.driver, so this reads the declaration without importing gym, pybullet
+        # or rex_gym; the fake gate never opens the real simulator.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("nicrusso7_rex_gym_driver", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        driver = module.RexWalk
+        # Importing rex_gym.playground runs the registration at rex_gym/playground/__init__.py:1-29.
+        self.assertEqual(driver.env_module, "rex_gym.playground")
+        # Rex's constructor indexes terrain.ROBOT_INIT_POSITION with terrain_id (rex_gym/model/rex.py:149); the
+        # class default None is not a key, and plane is Rex's own default (rex_gym/model/rex.py:66).
+        self.assertEqual(driver.env_kwargs, {"terrain_id": "plane"})
+        # The upstream registration passes no constructor arguments; the sim backend still goes through gym.make.
+        self.assertEqual(driver.backends, {"fake": ".fake:FakeRexWalkEnv"})
+        sim = driver.fidelity_by_backend["sim"]
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("pybullet:RexWalk-v0", "F1"))
+        self.assertEqual(sim["determinism"]["kind"], "none")
+        self.assertEqual(sim["determinism"]["seed_control"], "none")
+        self.assertEqual((sim["timestep_ms"], sim["realtime_factor"], sim["clock"]), (5.0, 0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("partial", False))
+        self.assertTrue(any("terrain_id='plane'" in gap for gap in sim["gaps"]))
+        self.assertGreaterEqual(len(sim["gaps"]), 5)
 
     def test_the_observation_stays_inside_its_space(self) -> None:
         client = self.serve()
