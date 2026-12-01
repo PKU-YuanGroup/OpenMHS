@@ -26,6 +26,14 @@ input scan and IMU streams are not bound and the estimator is not stepped by
 this package.  A deployment must run the upstream node; the canned fake only
 stands in for its declared publication.
 
+The device is R0: its only bound class, ``cap.sensing.read.v1``, is R0 in the
+capability catalogue, and a read has no physical effect (SAFE-007).  The card's
+earlier floor R1 came from a scan-derived candidate, ``cap.device.configure.v1``,
+for which the node offers no runtime configuration: ``act_mode`` is read once at
+start, and ``set_scan_mode``, reached only from the keyboard monitor, only
+assigns a flag.  The registry override ``ros-cl2-20261201.json`` lists the
+reviewed class.
+
 Every endpoint, type and fact cites the pinned clone at
 1a2c15b8aade01696a81207c8f28a77013497384.  The fake transport is ROS-free; no
 ROS graph, LiDAR, Unity simulator or hardware is contacted.
@@ -114,7 +122,7 @@ class HakoniwaInfraSensor(RosDriver):
     device_id = "hakoniwa_infra_sensor"
     device_kind = "sensor"
     mode = "simulated"
-    risk = "R1"
+    risk = "R0"
     ros_version = 2
     backends = {"fake": ".fake:FakeHakoniwaInfraSensor"}
     tags = ["ros", "ros2", "lidar", "position", "sensor", "hakoniwa", "simulation"]
@@ -249,11 +257,15 @@ class HakoniwaInfraSensor(RosDriver):
             "the topic is also the position input of the clone's tb3_controller_node, which the README "
             "runs with act_mode:=real against a TurtleBot3; this package only subscribes and never "
             "publishes on it",
-            "the operator must run the pinned ROS 2 node and rosbridge; no ROS graph, simulator or hardware "
-            "was started or validated here",
+            "the operator must run the pinned ROS 2 node and rosbridge for a live deployment; the fake "
+            "itself starts no ROS graph, simulator or hardware",
         ],
     }
 
+    #: The main resource declares no state field: /TB3RoboAvatar_cmd_pos is sampled by the read command
+    #: (commands[_POSE_CAP]) and nothing from it is projected into resource state. The continuous
+    #: publisher therefore has no state field to exclude, and no volatile field applies.
+    volatile_fields = ()
     commands = {
         _POSE_CAP: {
             "topic": _POSE_TOPIC,
