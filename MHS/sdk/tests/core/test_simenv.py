@@ -253,6 +253,7 @@ class PlannerTests(_Case):
         self.assertTrue(_has(served, "--cpus", "2"))
         self.assertTrue(_has(served, "--memory", "2500m"))
         self.assertFalse(_has(gate, "--cpus"))
+        self.assertNotIn("--memory", gate)
         self.assertEqual(_command(served)[:3], ["/env/bin/python", "-m", "mhs"])
         self.assertIn("--stdio", _command(served))
         self.assertIn("--state-dir", _command(served))
@@ -373,6 +374,14 @@ class PlannerTests(_Case):
         self.assertIn(mounted, _mounts(planned["serve"]["argv"]))
         self.assertIn("--site-limits", command)
         self.assertIn(str(limits.resolve()), command)
+
+    def test_record_memory_limits_the_gate_and_endpoint(self) -> None:
+        planned = self._plan(resources={"memory_mb": 8192.0})
+        for step in ("gate", "serve"):
+            argv = planned[step]["argv"]
+            self.assertEqual(argv.count("--memory"), 1)
+            self.assertTrue(_has(argv, "--memory", "8192m"))
+        self.assertNotIn("--memory", planned["install"]["argv"])
 
     def test_artifacts_appends_to_the_serve_command_and_the_default_plan_is_unchanged(self) -> None:
         # The tail is the in-container argv, written out so a change of every plan cannot compare equal.
@@ -1121,6 +1130,21 @@ class ServeTests(_Case):
                 serve(self.pkg, home=self.home)
         self.assertIn("failed", str(caught.exception))
         self.assertIn("install exploded", str(caught.exception))
+
+    def test_cli_serve_uses_record_memory_unless_explicitly_overridden(self) -> None:
+        self._write(self._lock(resources={"memory_mb": 8192}))
+        self._record()
+        interpreter = self.home / "env" / "pkg" / "bin" / "python"
+        interpreter.parent.mkdir(parents=True)
+        interpreter.write_text("#!/bin/sh\n", encoding="utf-8")
+        argv = ["sim", "serve", str(self.pkg), "--home", str(self.home)]
+        for flags, expected in (([], "8192m"), (["--memory", "2500m"], "2500m")):
+            with self.subTest(flags=flags):
+                runner = _Runner()
+                with patch("mhs.simenv.shutil.which", return_value="/usr/bin/docker"), \
+                     patch("mhs.simenv.start_process", runner):
+                    self.assertEqual(main([*argv, *flags]), 0)
+                self.assertTrue(_has(runner.replaced or [], "--memory", expected))
 
     def test_serve_replaces_the_process_with_the_container_and_writes_nothing(self) -> None:
         self._record()

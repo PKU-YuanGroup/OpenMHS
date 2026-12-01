@@ -1587,7 +1587,7 @@ def _refuse_artifact_temp_env(document: Mapping[str, Any]) -> None:
 def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
          home: str | Path | None = None, runtime: str | None = None, mode: str = "stdio",
          state_dir: str | Path | None = None, site_limits: str | Path | None = None,
-         cpus: str = "2", memory: str = "2500m", source: str | Path | None = None,
+         cpus: str = "2", memory: str | None = None, source: str | Path | None = None,
          deployment_digest: str | None = None,
          companions_root: str | Path | None = None, artifacts: bool = False) -> dict[str, Any]:
     """The image, install script and container arguments. No process is started and nothing is written.
@@ -1598,6 +1598,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     command. The default leaves that command unchanged. A record whose ``environment.run_env`` sets ``TMPDIR``,
     ``TEMP`` or ``TMP`` is refused when ``artifacts`` is set, so that the record cannot move the store off the serve
     container's ``/tmp`` (the usual choice of Python's temporary directory there, not a guarantee).
+    ``memory`` overrides the endpoint limit from the record or its ``2500m`` default.
     A ROS plan names ``build/inputs/<sha256>.json`` and ``build/inputs/<sha256>.sh`` and does not create them.
     """
     if mode not in ("stdio", "mcp"):
@@ -1607,6 +1608,9 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     environment = document.get("environment") if isinstance(document.get("environment"), Mapping) else {}
     if not isinstance(environment, Mapping):
         raise SimUsage("sim.lock.json environment is not an object")
+    resources = environment.get("resources")
+    gate_memory = f"{int(resources['memory_mb'])}m" if resources is not None else None
+    serve_memory = memory if memory is not None else (gate_memory or "2500m")
     platform = environment.get("platform")
     if platform not in ("linux/arm64", "linux/amd64"):
         raise SimUsage(f"environment.platform {platform!r} is not linux/arm64 or linux/amd64")
@@ -1743,6 +1747,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         runtime_name, str(platform), tag, gate_command,
         network_none=True, read_only=True, interactive=False, workdir="/tmp",
         mounts=[*gate_mounts, *companion_mounts], env=gate_env, display=display,
+        memory=gate_memory,
     )
     serve_mounts = list(gate_mounts)
     serve_mounts.append(_mount(state, "/state", read_only=False))
@@ -1758,7 +1763,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     serve_argv = _run_argv(
         runtime_name, str(platform), tag, serve_command,
         network_none=True, read_only=True, interactive=True, workdir="/tmp",
-        mounts=serve_mounts, env=gate_env, display=display, cpus=str(cpus), memory=str(memory),
+        mounts=serve_mounts, env=gate_env, display=display, cpus=str(cpus), memory=serve_memory,
     )
     workspace_plan: dict[str, Any] | None = None
     ros_plan: dict[str, Any] | None = None
@@ -1824,12 +1829,13 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
             runtime_name, str(platform), tag, ["sh", "/mhs-ros-gate.sh"],
             network_none=True, read_only=True, interactive=False, workdir="/tmp",
             mounts=gate_mounts, env=gate_env, display=False, init=True,
+            memory=gate_memory,
         )
         serve_argv = _run_argv(
             runtime_name, str(platform), tag, ["sh", "/mhs-ros-serve.sh"],
             network_none=True, read_only=True, interactive=True, workdir="/tmp",
             mounts=serve_mounts, env=gate_env, display=False, init=True,
-            cpus=str(cpus), memory=str(memory),
+            cpus=str(cpus), memory=serve_memory,
         )
         workspace_plan = {
             "script": ros_workspace_script(distro_name, package_names),
@@ -2887,7 +2893,7 @@ def _built_for_serve(planned: Mapping[str, Any], lock: Mapping[str, Any] | None 
 
 def serve(package_dir: str | Path, *, home: str | Path | None = None, runtime: str | None = None,
           mode: str = "stdio", state_dir: str | Path | None = None, site_limits: str | Path | None = None,
-          cpus: str = "2", memory: str = "2500m", artifacts: bool = False) -> int:
+          cpus: str = "2", memory: str | None = None, artifacts: bool = False) -> int:
     """Start the serve container. Refuses a stale record or a build that is not current.
 
     This process is replaced by the container, for a ROS record and for every other record. stdin, stdout
@@ -3436,5 +3442,5 @@ def execute(args: Any) -> int:
         raise SimUsage("choose one of --stdio and --mcp")
     return serve(package, home=home, runtime=runtime, mode="mcp" if mcp else "stdio",
                  state_dir=getattr(args, "state_dir", None), site_limits=getattr(args, "site_limits", None),
-                 cpus=str(getattr(args, "cpus", None) or "2"), memory=str(getattr(args, "memory", None) or "2500m"),
+                 cpus=str(getattr(args, "cpus", None) or "2"), memory=getattr(args, "memory", None) or None,
                  artifacts=bool(getattr(args, "artifacts", False)))
