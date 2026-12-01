@@ -4,6 +4,8 @@ Every fact cites its source at commit `26663048bd3c3da307714da4458b1a2a9dc81824`
 clone such as README.md) or `upstream_code` (`path/in/clone.py:LINE`). The same facts are written into `driver.py`
 (`facts = [...]`); the reference file is generated from the driver, not from this page.
 
+OpenMHS paths and line numbers under `MHS/` refer to commit `6accc1ab`.
+
 | fact | source | ref |
 |---|---|---|
 | RexWalk-v0 is registered with entry point rex_gym.envs.gym.walk_env:RexWalkEnv and max_episode_steps=2500 | upstream_code | rex_gym/playground/__init__.py:24-29 |
@@ -26,18 +28,76 @@ clone such as README.md) or `upstream_code` (`path/in/clone.py:LINE`). The same 
 | The base reward is the sum of the weighted forward, energy, drift and shake terms | upstream_code | rex_gym/envs/rex_gym_env.py:538-542 |
 | RexWalkEnv declares the render modes human and rgb_array at 66 frames per second | upstream_code | rex_gym/envs/gym/walk_env.py:27 |
 | The clone pins numpy 1.17.3, pybullet 2.8.3, gym 0.17.1, tensorflow 1.15.5 and tensorflow-probability 0.8 in requirements.txt | upstream_code | requirements.txt:1-7 |
+| Importing rex_gym.playground runs the module-level register(...) calls, including RexWalk-v0 | upstream_code | rex_gym/playground/__init__.py:1-29 |
+| RexWalkEnv's terrain_id defaults to None and is forwarded to RexGymEnv | upstream_code | rex_gym/envs/gym/walk_env.py:49-100 |
+| The base environment stores terrain_id and passes it to Rex during its construction-time hard reset | upstream_code | rex_gym/envs/rex_gym_env.py:268-284,304-342 |
+| Rex indexes terrain.ROBOT_INIT_POSITION with terrain_id before it loads the URDF | upstream_code | rex_gym/model/rex.py:149-153,274-287 |
+| The ROBOT_INIT_POSITION keys are mounts, plane, hills, maze and random, so None is not a terrain | upstream_code | rex_gym/model/terrain.py:14-19 |
+| Rex's terrain_id parameter defaults to plane | upstream_code | rex_gym/model/rex.py:66 |
+| The policy command defaults --terrain to plane | upstream_code | rex_gym/cli/entry_point.py:19 |
+| The README calls plane the default terrain | vendor_doc | README.md:162 |
+| The walk environment imports gym, numpy, pybullet and pybullet_data | upstream_code | rex_gym/envs/rex_gym_env.py:4-17 |
+| The registration imports Gym and registers the walk entry point. The walk import path does not reach the TensorFlow imports in the trainer or policy player | upstream_code | rex_gym/playground/__init__.py:1-2,24-29; rex_gym/envs/gym/walk_env.py:4-12; rex_gym/envs/rex_gym_env.py:4-17; rex_gym/playground/trainer.py:9; rex_gym/playground/policy_player.py:7 |
+| The trainer imports tensorflow.compat.v1 | upstream_code | rex_gym/playground/trainer.py:9 |
+| With render false the base constructor creates a BulletClient without a GUI | upstream_code | rex_gym/envs/rex_gym_env.py:228-231 |
+| The base reset's hard-reset branch resets the simulation, loads plane.urdf and constructs Rex | upstream_code | rex_gym/envs/rex_gym_env.py:305-321 |
+| Rex loads its URDF through the vendored pybullet_data path | upstream_code | rex_gym/model/rex.py:9,274-287; rex_gym/util/pybullet_data/__init__.py:4-6 |
+| Rex.Step applies the action and calls stepSimulation action_repeat times | upstream_code | rex_gym/model/rex.py:158-163 |
+| The default IK controller computes motor targets from a gait phase derived from time.time(), so command cadence can affect those targets | upstream_code | rex_gym/envs/gym/walk_env.py:276-290,317-324; rex_gym/model/gait_planner.py:108-112 |
+| The environment sleeps for real time only when render is true | upstream_code | rex_gym/envs/rex_gym_env.py:387-394 |
+| close only calls rex.Terminate() | upstream_code | rex_gym/envs/rex_gym_env.py:287-291 |
+| Rex.Terminate is an empty method | upstream_code | rex_gym/model/rex.py:165-166 |
 | The README instructs users to create a Python 3.7 environment | vendor_doc | README.md:22-26 |
 | The README documents Rex as a 12-joint robot with 3 motors for each leg and imports the model into pyBullet | vendor_doc | README.md:87-89 |
+
+Install for the sim backend: the source install specified by the card cannot resolve on Python 3.10 because setup
+requires `tensorflow==1.15.5` (`setup.py:14-29`, `requirements.txt:4`). The editable fallback exposes the pinned
+export at `/src` on `PYTHONPATH` and installs the walk dependencies recorded in `sim.lock.json`
+(`environment.source_on_path`, `environment.install`, `environment.constraints`, and `environment.resolved`). The
+registered walk path (`rex_gym/playground/__init__.py:5-9,24-29`) uses Gym 0.23.1, NumPy 1.26.4 and PyBullet 3.2.7
+(`sim.lock.json`, `environment.resolved`); upstream pins `gym==0.17.1`, `numpy==1.17.3` and `pybullet==2.8.3`
+(`requirements.txt:1-3`). Gym 0.23.1 preserves the observation-only reset and the four-value step exercised by the
+gate (`rex_gym/envs/gym/walk_env.py:125-154`, `rex_gym/envs/rex_gym_env.py:403-414`). The upstream code stores
+Gym's RNG without using it on the walk path (`rex_gym/envs/rex_gym_env.py:359-361`), and the gait calls
+`np.math.factorial` (`rex_gym/model/gait_planner.py:22-28`). PyBullet supplies both the solver and `plane.urdf`
+(`rex_gym/envs/rex_gym_env.py:54,305-314`), while the robot URDF comes from the clone
+(`rex_gym/model/rex.py:9,274-287`). The passing gate establishes compatibility; numerical, contact and trajectory
+equivalence to the original stack is unverified. The registration imports Gym and registers the walk entry point
+(`rex_gym/playground/__init__.py:1-2,24-29`); the walk import path does not reach the TensorFlow imports in the
+trainer (`rex_gym/playground/trainer.py:9`) or policy player (`rex_gym/playground/policy_player.py:7`).
+
+The passing run used `linux/arm64`, headless, with no added system packages or run-environment overrides
+(`sim.lock.json`, `environment.platform`, `environment.system_packages`, `environment.run_env`; no
+`environment.display`; headless client: `rex_gym/envs/gym/walk_env.py:41`,
+`rex_gym/envs/rex_gym_env.py:228-231`, `rex_gym/util/bullet_client.py:25-31`). Python 3.10 and ARM64 are recorded
+deployment choices; upstream documents Python 3.7 (`README.md:22-26`).
+
+The sim backend imports
+`env_module = "rex_gym.playground"` (the module whose import runs the registration) and makes `RexWalk-v0` with
+`env_kwargs = {"terrain_id": "plane"}`: `RexWalkEnv` forwards its `terrain_id` default None to `Rex`, whose
+constructor indexes `terrain.ROBOT_INIT_POSITION[terrain_id]` (`rex_gym/model/rex.py:149`), and the keys are
+`mounts`, `plane`, `hills`, `maze` and `random` (`rex_gym/model/terrain.py:14-19`), so None raises KeyError. `plane`
+is Rex's own default (`rex_gym/model/rex.py:66`), the policy command's `--terrain` default
+(`rex_gym/cli/entry_point.py:19`) and the README's default terrain (`README.md:162`); it is the package's published
+scene, not a substitute task.
 
 Limits: the driver declares none. The only bound is the action space, which the bridge derives from the environment
 (`Box(-0.4, 0.4)` of two elements, `action.values`) and `ticks` (1 to `max_ticks`, 10000 by default). The device is
 simulated (R0), so no limit is `operator_required` and the package needs no `site-limits.example.json`.
 
-Fidelity contract (`driver.py`, `fidelity = {...}`): engine `pybullet:RexWalk-v0`, level F1 (rigid-body dynamics with
-contacts, not validated), determinism `statistical` with `seed_control` `parameter` because reset draws the backwards
-flag and target from Python's global `random` module, `timestep_ms` 1 ms (the physics step; one environment step
-applies five of them, a 5 ms control period), `realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and
-restore. The gaps say what the fake omits and that it was not compared with the pybullet environment.
+Fidelity contracts (`driver.py`): the class-level `fidelity` is the fake's F0 contract (an analytic placeholder that
+does not integrate the upstream pybullet model), with `determinism` `seeded`/`parameter`, `timestep_ms` 1 ms,
+`realtime_factor` 0, clock `lockstep`, reset `full`, no snapshot and restore; its gaps list what the fake omits.
+`fidelity_by_backend["sim"]` is the real pybullet contract: engine `pybullet:RexWalk-v0` on PyBullet 3.2.7
+(`sim.lock.json`, `environment.resolved`; upstream pins 2.8.3, `requirements.txt:2`), level F1 (rigid-body dynamics
+with contacts, not validated against hardware), determinism `none`/`none` because `seed(seed)` replaces the numpy
+generator but reset draws the backwards flag and target from Python's global `random` module. `timestep_ms` 5 ms
+names the served control tick, which advances five 1 ms physics steps. `realtime_factor` 0, clock `lockstep`, reset
+`partial` (later resets reposition the existing robot and retain the gait planner), no snapshot and restore. Its gaps
+cite the PyBullet version, the seed split, the partial reset and retained gait planner, the wall-clock gait phase
+(`rex_gym/model/gait_planner.py:109-110`), the absent camera capability, the 2500-step TimeLimit, the legacy reset
+signature, the empty `rex.Terminate()` (the sim stop is the runtime's software latch) and the absence of physical
+validation.
 
 Safety: simulated R0 device. The e-stop is the runtime's software latch (no native stop exists); after it no step or
 reset is accepted until `mhs.safety.reset` clears the latch, and the last world state stays readable.
