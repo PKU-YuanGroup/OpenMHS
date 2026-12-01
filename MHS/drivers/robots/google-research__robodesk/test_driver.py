@@ -4,6 +4,7 @@ Add cases, never remove the check_driver call.  The cases run on the fake backen
 environment cannot be imported where the gate runs, so nothing here compares the fake with MuJoCo.
 """
 
+import importlib.util
 import unittest
 from pathlib import Path
 
@@ -118,3 +119,45 @@ class RoboDeskCases(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HostClose(unittest.TestCase):
+    """host.py's close on a stand-in of the upstream class (the upstream package is not importable here)."""
+
+    def environment(self, upstream_close=None):
+        events = []
+
+        class Physics:
+            def __init__(self, name):
+                self.name = name
+
+            def free(self):
+                events.append("free " + self.name)
+
+        class StandIn:
+            def __init__(self):
+                self.physics = Physics("physics")
+                self.physics_copy = Physics("physics_copy")
+
+            def close(self):
+                events.append("upstream close")
+                if upstream_close is not None:
+                    raise upstream_close
+
+        spec = importlib.util.spec_from_file_location("robodesk_host_close_case", HERE / "host.py")
+        host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(host)
+        return host.closing(StandIn)(), events
+
+    def test_close_frees_both_physics_after_the_upstream_close(self) -> None:
+        env, events = self.environment()
+        env.close()
+        self.assertEqual(events, ["upstream close", "free physics", "free physics_copy"])
+        env.close()
+        self.assertEqual(events[3:], ["upstream close"], "a second close frees nothing again")
+
+    def test_the_physics_are_freed_when_the_upstream_close_raises(self) -> None:
+        env, events = self.environment(upstream_close=RuntimeError("controlled"))
+        with self.assertRaises(RuntimeError):
+            env.close()
+        self.assertEqual(events, ["upstream close", "free physics", "free physics_copy"])
