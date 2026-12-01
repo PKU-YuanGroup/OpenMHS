@@ -1,8 +1,7 @@
 """Acceptance run of the gym-aloha package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): gym_aloha itself is not
-installed where the gate runs (it needs MuJoCo and a GL context), so nothing here compares the fake with the upstream
-environment.  The fake models the interface and the start state of the environment and no physics, so these cases
+Add cases, never remove the check_driver call.  These tests exercise the fake backend (fake.py).  A separate sim
+acceptance gate checked the registered upstream simulator (sim.lock.json).  The fake models the interface and the start state of the environment and no physics, so these cases
 check the contract, the joint-target effect, the seed, the 300-step truncation and the e-stop; they do not check a
 reward, because the upstream reward is a contact predicate the fake cannot evaluate.
 """
@@ -118,7 +117,7 @@ class AlohaCases(unittest.TestCase):
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("gymnasium:gym_aloha/AlohaInsertion-v0", "F1"))
+                         ("analytic:gym_aloha fake stand-in", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]),

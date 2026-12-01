@@ -1,8 +1,8 @@
 """Acceptance run of the gym-line-follower package: the gate, plus cases for this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py): gym, pybullet,
-opencv-python, shapely and numpy are not installed where the gate runs, so nothing here compares the fake
-with the upstream environment.  The fake is a kinematic model, not the upstream PyBullet simulation.
+Add cases, never remove the check_driver call.  The package tests select `fake`; the cases run on the fake backend
+(fake.py), which is pure Python and imports nothing of the upstream environment.  The fake is a kinematic model, not
+the upstream PyBullet simulation.  Selecting `sim` builds upstream `LineFollower-v0` in the SDK's isolated host.
 """
 
 import unittest

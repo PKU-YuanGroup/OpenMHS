@@ -1,10 +1,11 @@
 """Acceptance run of the Gym Aloha package: the gate, plus cases for what is specific to this driver.
 
 The cases run on the fake backend (fake.py): gymnasium, dm_control and MuJoCo are not installed where the gate runs,
-so nothing here compares the fake with the upstream MuJoCo environment.  The fake's success rule and its 4 x 4 x 3
-stand-in image are test data, not facts about the clone.
+so nothing here compares the fake with the upstream MuJoCo environment.  The fake's success rule and its placeholder
+image in the upstream 480 x 640 x 3 shape are test data, not facts about the clone.
 """
 
+import importlib.util
 import unittest
 from pathlib import Path
 
@@ -127,12 +128,36 @@ class AlohaCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual(fidelity["engine"], "gym_aloha:AlohaInsertion-v0 (dm_control MuJoCo)")
-        self.assertEqual(fidelity["fidelity_level"], "F1")
-        self.assertEqual(fidelity["determinism"]["kind"], "statistical")
+        self.assertEqual(fidelity["engine"], "gym_aloha:AlohaInsertion-v0 (package fake: kinematic, no physics)")
+        self.assertEqual(fidelity["fidelity_level"], "F0")
+        self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual((fidelity["timestep_ms"], fidelity["realtime_factor"], fidelity["clock"]), (20.0, 0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 6)
+
+    def test_the_sim_backend_declares_the_upstream_fidelity(self) -> None:
+        # This test reads the class declaration. sim.lock.json records the separate --backend sim gate run.
+        spec = importlib.util.spec_from_file_location("aloha_driver", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        loader = spec.loader
+        self.assertIsNotNone(loader)
+        loader.exec_module(module)
+        contract = module.Aloha.fidelity_by_backend["sim"]
+        self.assertEqual((contract["engine"], contract["fidelity_level"]),
+                         ("gym_aloha:AlohaInsertion-v0 (MuJoCo 2.3.7 via dm-control 1.0.14)", "F1"))
+        self.assertEqual((contract["timestep_ms"], contract["realtime_factor"], contract["clock"]),
+                         (20.0, 0, "lockstep"))
+        self.assertEqual((contract["reset"], contract["snapshot_restore"]), ("full", False))
+        gaps = " ".join(contract["gaps"])
+        self.assertIn("50,000 ms", gaps)
+        self.assertIn("fences new world calls", gaps)
+        # The sim path is the registration, not a package factory or a process host: the bridge imports env_module
+        # and calls gymnasium.make on the registered id.
+        self.assertEqual(module.Aloha.env_module, "gym_aloha")
+        self.assertNotIn("sim", module.Aloha.backends)
+        self.assertNotIn("sim", module.Aloha.process_by_backend)
+        self.assertEqual(module.Aloha.actions["cap.world.step.v1"].max_duration_ms,
+                         module.STEP_MAX_DURATION_MS)
 
     def test_the_estop_latches_the_simulation(self) -> None:
         client = self.serve()

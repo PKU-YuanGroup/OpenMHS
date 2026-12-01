@@ -1,7 +1,7 @@
 """Acceptance run of the Yertle package: the gate, plus cases for what is specific to this driver.
 
-The cases run on the fake backend (fake.py): the upstream environment needs pybullet and the read-only clone, so
-nothing here compares the fake with a PyBullet run.
+The cases exercise the fake backend. The real backend uses the pinned checkout on ``PYTHONPATH``
+(``sim.lock.json:54``).
 """
 
 import math
@@ -112,8 +112,8 @@ class YertleCases(unittest.TestCase):
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
-        self.assertEqual(fidelity["engine"], "gymnasium:learning.yertle_env:YertleEnv")
-        self.assertEqual(fidelity["fidelity_level"], "F1")
+        self.assertEqual(fidelity["engine"], "analytic:yertle-interface-stand-in")
+        self.assertEqual(fidelity["fidelity_level"], "F0")
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 60.0, places=6)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))

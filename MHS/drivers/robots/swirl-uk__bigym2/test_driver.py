@@ -2,7 +2,7 @@
 
 Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py); the upstream package is
 not installed where the gate runs and package code never imports the clone, so nothing here compares the fake with
-the upstream environment.
+the upstream environment.  The declaration case reads driver.py only and does not import the upstream package.
 """
 
 import unittest
@@ -22,6 +22,27 @@ class DriverGate(unittest.TestCase):
     def test_gate(self) -> None:
         report = check_driver(HERE, backend="fake")
         self.assertEqual(report["failed"], [], report)
+
+
+class SimDeclaration(unittest.TestCase):
+    def test_the_sim_backend_is_the_isolated_host_with_a_long_step_budget(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("bigym2_driver_for_test", HERE / "driver.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        BiGym2 = module.BiGym2
+
+        self.assertEqual(BiGym2.backends["sim"], ".host:make_env")
+        profile = BiGym2.process_by_backend["sim"]
+        self.assertEqual((profile["mode"], profile["reset_kwargs"]),
+                         ("isolated_process_v1", ["seed", "options"]))
+        self.assertEqual((profile["stop"], profile["readback"]),
+                         ({"builtin": "halt"}, {"builtin": "halt"}))
+        action = BiGym2.actions["cap.world.step.v1"]
+        self.assertTrue(action.long_running)
+        self.assertFalse(action.cancellable)
+        self.assertEqual(action.max_duration_ms, module.STEP_MAX_DURATION_MS)
 
 
 class BiGym2Cases(unittest.TestCase):

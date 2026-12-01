@@ -22,7 +22,7 @@ sets that display to ``p.GUI`` (drone_envs/config.py:4) and the class has no hea
 
 Every step runs synchronously in that child, and the bridge implicitly resets on the first step only if the endpoint
 has not already reset the world (mhs/bridge/gymnasium.py:3255-3258); the reset reloads the plane, drone and goal in
-the GUI client (drone_envs/envs/drone_env_v0.py:82-97).  The binding declares a 600,000 ms endpoint execution budget
+the GUI client (drone_envs/envs/drone_env_v0.py:82-97).  The binding declares a 50,000 ms endpoint execution budget
 (CORE-100, MHS/spec/core.md:231-235).  The host waits up to 120 seconds per reset RPC and 60 seconds per step RPC
 (``process_by_backend``; MHS/sdk/src/mhs/bridge/sim_host.py:834-846).  A response deadline can return ``running``,
 and a world call that outlives its host wait remains owned (MHS/sdk/docs/sim-host.md:69-73).  The budget is not a
@@ -51,11 +51,12 @@ REGISTER = "drone_envs/__init__.py"
 #: ``cap.world.step.v1`` execution budget (CORE-100, MHS/spec/core.md:231).  The bridge implicitly resets on the first
 #: step only if the endpoint has not already reset the world (MHS/sdk/src/mhs/bridge/gymnasium.py:3255-3258), and
 #: the reset reloads the plane, drone and goal in the GUI client (drone_envs/envs/drone_env_v0.py:82-97).  The
-#: binding declares a 600,000 ms endpoint budget.  Host RPCs have separate reset and step timeouts
+#: binding declares a 50,000 ms endpoint budget, ten times the 5,000 ms class bound that a gate run without it
+#: exceeded.  Host RPCs have separate reset and step timeouts
 #: (MHS/sdk/src/mhs/bridge/sim_host.py:834-846).  A response deadline can return ``running``, and a native call that
 #: exceeds its host wait remains owned (MHS/sdk/docs/sim-host.md:69-73).  The budget is not a duration the simulator
 #: states and not a safety limit; the caller's response deadline stays the request's ``deadline_ms`` (CORE-103).
-STEP_MAX_DURATION_MS = 600_000
+STEP_MAX_DURATION_MS = 50_000
 
 #: Sim-host bounds are package choices, not upstream numbers.  ``reset()`` takes neither ``seed`` nor ``options``
 #: (drone_envs/envs/drone_env_v0.py:82), so ``reset_kwargs`` is empty.  The environment publishes no pause or stop:
@@ -215,7 +216,7 @@ class DroneNavigationV0(GymnasiumDriver):
                 "The bridge implicitly resets on the first step only if the endpoint has not already reset the world "
                 "(MHS/sdk/src/mhs/bridge/gymnasium.py:3255-3258). When the bridge performs its initial implicit reset, "
                 "the step includes loading the plane, drone and goal (drone_envs/envs/drone_env_v0.py:82-97,135-145). "
-                "The binding declares 600,000 ms (STEP_MAX_DURATION_MS in this driver); the catalogue default is "
+                "The binding declares 50,000 ms (STEP_MAX_DURATION_MS in this driver), ten times the catalogue default "
                 "5,000 ms (MHS/spec/capabilities.json:421-423). The budget changes no simulation result.",
                 "The v0 observation exposes simulator base position and linear velocity plus goal coordinates, with "
                 "no sensor or observation-noise model (drone_envs/resources/drone.py:38-49, "

@@ -18,7 +18,8 @@
     "platform": "any"
   },
   "backends": {
-    "fake": ".fake:FakeReconArena"
+    "fake": ".fake:FakeReconArena",
+    "sim": ".host:make_env"
   },
   "sdk_version": "0.9.0.dev0",
   "authored_by": {

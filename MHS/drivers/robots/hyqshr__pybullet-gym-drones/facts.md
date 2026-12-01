@@ -34,16 +34,17 @@ the environment (`Box` low `[-0.1, -0.1, -0.1]` and high `[0.1, 0.1, 0.1]`, so `
 and the bridge's `ticks` input (1 to `max_ticks`, 10000 by default). The device is simulated (R0), so no limit is
 `operator_required` and there is no operator overlay (`site-limits.example.json` is not needed).
 
-`cap.world.step.v1` is declared long-running. The binding declares 600,000 ms (`STEP_MAX_DURATION_MS` and
-`actions` in `driver.py`; CORE-100 at `MHS/spec/core.md:231-235`); the catalogue default is 5,000 ms at
-`MHS/spec/capabilities.json:421-423`. The budget is the binding's execution bound, not a safety `Limit` and not a
-duration the upstream states. The bridge implicitly resets on the first step only if the endpoint has not already
-reset the world (`MHS/sdk/src/mhs/bridge/gymnasium.py:3255-3258`). When the bridge performs its initial implicit
-reset, the step includes loading the plane, drone and goal (`drone_envs/envs/drone_env_v0.py:82-97,135-145`). The
-host waits up to 120 seconds per reset RPC and 60 seconds per step RPC (`process_by_backend` in `driver.py`;
-`MHS/sdk/src/mhs/bridge/sim_host.py:834-846`). A response deadline can return `running`, and a world call that
-outlives its host wait remains owned (`MHS/sdk/docs/sim-host.md:69-73`). The caller's response
-deadline is still `deadline_ms` (CORE-103), and the declaration changes no physics, observation, reward or action.
+`cap.world.step.v1` is declared long-running. The binding declares 50,000 ms (`STEP_MAX_DURATION_MS` and `actions` in
+`driver.py`; CORE-100 at `MHS/spec/core.md:231-235`), ten times the catalogue default of 5,000 ms at
+`MHS/spec/capabilities.json:421-423`, which a gate run without the declaration exceeded. The budget is the binding's
+execution bound, not a safety `Limit` and not a duration the upstream states. The bridge implicitly resets on the first
+step only if the endpoint has not already reset the world (`MHS/sdk/src/mhs/bridge/gymnasium.py:3255-3258`). When the
+bridge performs its initial implicit reset, the step includes loading the plane, drone and goal
+(`drone_envs/envs/drone_env_v0.py:82-97,135-145`). The host waits up to 120 seconds per reset RPC and 60 seconds per
+step RPC (`process_by_backend` in `driver.py`; `MHS/sdk/src/mhs/bridge/sim_host.py:834-846`). A response deadline can
+return `running`, and a world call that outlives its host wait remains owned (`MHS/sdk/docs/sim-host.md:69-73`). The
+caller's response deadline is still `deadline_ms` (CORE-103), and the declaration changes no physics, observation,
+reward or action.
 
 Fidelity contract (`driver.py`, `fidelity = {...}`): engine `analytic`, level F0 (a kinematic point-mass stand-in with
 no rigid-body dynamics, contacts, gravity, drag, actuator, sensor or noise model), determinism `seeded` with
@@ -68,7 +69,7 @@ exposes simulator base position and linear velocity plus goal coordinates, with 
 (`drone.py:38-49`, `drone_env_v0.py:64-76`). The upstream v0 GUI is active (`drone_env_v0.py:51,99-119`;
 `config.py:4`). The hosted endpoint exposes no render capability (`MHS/sdk/docs/sim-host.md:95-98`). Its gaps name
 the unmodelled actuator/contact detail, the unseeded goal, the bridge's implicit reset with the package-selected
-600,000 ms budget (`drone_env_v0.py:82-97,135-145`; the catalogue default is 5,000 ms at
+50,000 ms budget (`drone_env_v0.py:82-97,135-145`; the catalogue default is 5,000 ms at
 `MHS/spec/capabilities.json:421-423`), the host's built-in halt (`MHS/sdk/docs/sim-host.md:100-108`) and the absence
 of hardware validation.
 
