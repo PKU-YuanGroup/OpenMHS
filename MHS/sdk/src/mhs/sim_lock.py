@@ -49,7 +49,7 @@ _NOTE_WRITABLE = "the installed environment was writable during the gate"
 _NOTE_SOURCE = "the source tree of the pinned commit is on PYTHONPATH"
 
 #: A run variable may not be, or start with, any of these. ``PYTHON`` covers ``PYTHONPATH`` and ``PYTHONHOME``.
-#: ``LD_`` has one exception, ``LD_LIBRARY_PATH``, whose value is checked apart (:data:`_LIBRARY_PATH`).
+#: Exact exceptions are ``LD_LIBRARY_PATH`` (:data:`_LIBRARY_PATH`) and the two EGL variables.
 _RUN_ENV_FORBIDDEN = (
     "PATH", "HOME", "PYTHON", "LD_", "DYLD_", "MHS_", "DOCKER_", "UV_", "PIP_",
     "MUJOCO_GL", "PYOPENGL_PLATFORM", "SDL_", "XDG_RUNTIME_DIR", "VK_", "DISPLAY",
@@ -59,6 +59,7 @@ _RUN_ENV_NAME = re.compile(
     r"(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)"
     r"[A-Z][A-Z0-9_]{1,63}$"
 )
+_RUN_ENV_EGL_NAMES = ("MUJOCO_GL", "PYOPENGL_PLATFORM")
 #: ``LD_LIBRARY_PATH`` names where an upstream's own native libraries are (a simulator binary that came as an asset,
 #: a library its package builds into itself): one to eight absolute directories under ``/assets`` or ``/env``,
 #: separated by ``:``. Never a system directory, a relative path, an empty entry (the current directory) or a
@@ -443,6 +444,10 @@ def _check_run_env(environment: Mapping[str, Any], problems: list[str]) -> None:
     if len(raw) > 16:
         problems.append(f"environment.run_env has {len(raw)} variables; the maximum is 16")
     for key, value in raw.items():
+        if key in _RUN_ENV_EGL_NAMES:
+            if not isinstance(value, str) or value != "egl":
+                problems.append(f"environment.run_env {key} must be 'egl'")
+            continue
         if not isinstance(key, str) or not _RUN_ENV_NAME.fullmatch(key):
             why = _run_env_name_why(key)
             problems.append(f"environment.run_env name {key!r} is not allowed ({why})")

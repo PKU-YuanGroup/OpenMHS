@@ -22,7 +22,7 @@
         "install": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "The install commands run in the source tree of the pinned commit." },
         "constraints": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Version pins chosen by the package author (requirement specifiers), applied to every install command." },
         "resolved": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Every installed distribution as name==version, as the installer reported it after the install." },
-        "display": { "const": "xvfb", "description": "The gate and the endpoint ran under Xvfb. The only value is xvfb. It may be combined with graphics vulkan." },
+        "display": { "const": "xvfb", "description": "The gate and the endpoint ran under Xvfb. The only value is xvfb. It may be combined with graphics vulkan. With Xvfb, the SDK unsets PYOPENGL_PLATFORM unless run_env explicitly sets it to egl." },
         "writable_env": { "type": "boolean", "description": "The installed environment was writable during the gate and while serving, because the upstream writes into its own installed package." },
         "source_on_path": { "type": "boolean", "description": "The exported source of the pinned commit was on PYTHONPATH, because the upstream is not an installable package." },
         "build_env": {
@@ -145,13 +145,18 @@
         },
         "run_env": {
           "type": "object",
-          "description": "Variables set in the gate and serve containers, not in the install container, for an upstream that finds its files through a variable. At most 16. A name matches ^[A-Z][A-Z0-9_]{1,63}$ and is not, and does not start with, PATH, HOME, PYTHON, LD_ (except LD_LIBRARY_PATH, whose value is a list of directories under /assets or /env), DYLD_, MHS_, DOCKER_, UV_, PIP_, MUJOCO_GL, PYOPENGL_PLATFORM, SDL_, XDG_RUNTIME_DIR, VK_ or DISPLAY. A value is at most 256 printable ASCII characters, may contain spaces, and contains no $, backtick or other whitespace. Passed as -e NAME=VALUE arguments, never through a shell.",
+          "description": "Variables set in the gate and serve containers, not in the install container. At most 16. A name matches ^[A-Z][A-Z0-9_]{1,63}$ and is not, and does not start with, PATH, HOME, PYTHON, LD_ (except LD_LIBRARY_PATH, whose value is a list of directories under /assets or /env), DYLD_, MHS_, DOCKER_, UV_, PIP_, MUJOCO_GL, PYOPENGL_PLATFORM, SDL_, XDG_RUNTIME_DIR, VK_ or DISPLAY. The exact names MUJOCO_GL and PYOPENGL_PLATFORM are allowed only with the value egl. For Mesa surfaceless EGL, set both to egl and set EGL_PLATFORM to surfaceless. A value is at most 256 printable ASCII characters, may contain spaces, and contains no $, backtick or other whitespace. Passed as -e NAME=VALUE arguments, never through a shell.",
           "maxProperties": 16,
           "additionalProperties": false,
           "propertyNames": {
-            "pattern": "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH(?![\\s\\S])))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}(?![\\s\\S])"
+            "anyOf": [
+              { "enum": ["MUJOCO_GL", "PYOPENGL_PLATFORM"] },
+              { "pattern": "^(?!PATH)(?!HOME)(?!PYTHON)(?!LD_(?!LIBRARY_PATH(?![\\s\\S])))(?!DYLD_)(?!MHS_)(?!DOCKER_)(?!UV_)(?!PIP_)(?!MUJOCO_GL)(?!PYOPENGL_PLATFORM)(?!SDL_)(?!XDG_RUNTIME_DIR)(?!VK_)(?!DISPLAY)[A-Z][A-Z0-9_]{1,63}(?![\\s\\S])" }
+            ]
           },
           "properties": {
+            "MUJOCO_GL": { "const": "egl" },
+            "PYOPENGL_PLATFORM": { "const": "egl" },
             "LD_LIBRARY_PATH": {
               "type": "string",
               "pattern": "^(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|(?![\\s\\S])))[A-Za-z0-9._+-]+)*(?::(?:/assets|/env)(?:/(?!\\.{1,2}(?:[/:]|(?![\\s\\S])))[A-Za-z0-9._+-]+)*){0,7}(?![\\s\\S])",

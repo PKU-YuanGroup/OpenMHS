@@ -82,7 +82,7 @@ The runtime is `docker`, or `--runtime NAME`, or `$MHS_SIM_RUNTIME` (for example
 
 | Field | Effect |
 |---|---|
-| `display` | `"xvfb"` only. The gate and the endpoint run under `xvfb-run -a -s "-screen 0 1280x1024x24"`, and `PYOPENGL_PLATFORM` is unset so the virtual display's GL is used. The container gets `--init` and a 16 MiB tmpfs on `/var/lib/xkb`. The image adds `xvfb`, `xauth`, `libgl1-mesa-dri`, `libglu1-mesa`, `libxrandr2`, `libxinerama1`, `libxcursor1`, `libxi6`, `libglut3.12` and `libtk8.6`. |
+| `display` | `"xvfb"` only. The gate and the endpoint run under `xvfb-run -a -s "-screen 0 1280x1024x24"`. `PYOPENGL_PLATFORM` is unset so the virtual display's GL is used, unless `run_env` explicitly sets it to `egl`. The container gets `--init` and a 16 MiB tmpfs on `/var/lib/xkb`. The image adds `xvfb`, `xauth`, `libgl1-mesa-dri`, `libglu1-mesa`, `libxrandr2`, `libxinerama1`, `libxcursor1`, `libxi6`, `libglut3.12` and `libtk8.6`. |
 | `writable_env` | `/env` is read-write during the gate and while serving, because the upstream writes into its own installed package. |
 | `source_on_path` | The exported source is mounted read-only at `/src` and `/src` is appended to `PYTHONPATH`, for an upstream that is not an installable package. |
 | `build_env` | Variables of the install, for a tree versioned by setuptools-scm, hatch-vcs or pbr. A key is `SETUPTOOLS_SCM_PRETEND_VERSION`, `SETUPTOOLS_SCM_PRETEND_VERSION_FOR_<DISTRIBUTION>` or `PBR_VERSION`. A value is a version string with no whitespace, at most 64 characters. `mhs sim` passes the field through and does not run `git describe` to invent one. |
@@ -141,11 +141,25 @@ Some upstreams need more than pip. The record can name three cases. `build` fetc
 | `lfs` | `{"objects": N, "bytes": M}`, both integers of at least 1. The pinned tree has N git-lfs pointer files whose objects total M bytes. After the export, `build` reads each pointer (`version https://git-lfs.github.com/spec/v1`, `oid sha256:<64 hex>`, `size <N>`, at most 1024 bytes), asks `POST <repo_url>.git/info/lfs/objects/batch` (batches of at most 100), and replaces the pointer with a copy of the object. The copy is not a link. `upstream.repo_url` is the https URL the batch call uses. The totals have to match the record. A record without `lfs` never calls the batch API; pointer files in its export are left as pointers and counted in a warning. |
 | `assets` | One to 64 files. Each is `url` (https), `sha256`, `bytes` and `path`. `path` is relative to the asset root, unique, with no leading slash and no `..`. `unpack` of `zip` or `tar` extracts into the directory `<asset root>/<path>/` and does not keep the archive there. A member that would land outside that directory (an absolute name, `..`, a link that leaves) is refused, and so is a device node. Links are not followed while writing. |
 | `asset_mount` | Where the asset root appears, read-only, in the gate and serve containers. An absolute path under `/assets` (the default is `/assets`) or a path that starts with `~/`. Only allowed together with `assets`. |
-| `run_env` | At most 16 variables, set in the gate and serve containers and not in the install container. A name matches `^[A-Z][A-Z0-9_]{1,63}$` and is not, and does not start with, `PATH`, `HOME`, `PYTHON`, `LD_`, `DYLD_`, `MHS_`, `DOCKER_`, `UV_`, `PIP_`, `MUJOCO_GL`, `PYOPENGL_PLATFORM`, `SDL_`, `XDG_RUNTIME_DIR`, `VK_` or `DISPLAY`. A value is at most 256 printable ASCII characters. The only whitespace it may contain is a space. `$`, a backtick and a newline are refused. Each variable is one `-e NAME=VALUE` argument. |
+| `run_env` | At most 16 variables, set in the gate and serve containers and not in the install container. A name matches `^[A-Z][A-Z0-9_]{1,63}$` and is not, and does not start with, `PATH`, `HOME`, `PYTHON`, `LD_`, `DYLD_`, `MHS_`, `DOCKER_`, `UV_`, `PIP_`, `MUJOCO_GL`, `PYOPENGL_PLATFORM`, `SDL_`, `XDG_RUNTIME_DIR`, `VK_` or `DISPLAY`. The exact names `MUJOCO_GL` and `PYOPENGL_PLATFORM` are allowed only with the value `egl`. `LD_LIBRARY_PATH` is allowed for upstream native libraries with the directory limits above. A value is at most 256 printable ASCII characters. The only whitespace it may contain is a space. `$`, a backtick and a newline are refused. Each variable is one `-e NAME=VALUE` argument. |
 
 Objects are cached at `cache/lfs/<oid[:2]>/<oid>` and assets at `cache/assets/<sha256>`. A file already there with the right size and digest is not downloaded again. `<home>/assets/<slug>/` is rebuilt from that cache when the asset list changes. `--max-lfs-bytes` (default 4 GiB) and `--max-asset-bytes` (default 8 GiB) refuse a larger declared total before any download.
 
 `mhs sim plan` prints the graphics mode, the lfs and asset totals, the asset mount and the `run_env` variables when the record has them. The same code (`dockerfile_text`, `fetch_lfs`, `fetch_assets`, `fetch_url`) is what a later build runs, so a record is made by the code that rebuilds it.
+
+## Mesa surfaceless EGL
+
+For off-screen rendering without a display, omit `display` and set these entries in `environment.run_env`.
+
+```json
+{
+  "MUJOCO_GL": "egl",
+  "PYOPENGL_PLATFORM": "egl",
+  "EGL_PLATFORM": "surfaceless"
+}
+```
+
+The gate and `mhs sim serve` apply these values over the image defaults. Add `"LIBGL_ALWAYS_SOFTWARE": "1"` to `run_env` to request Mesa software rendering. Declare any Mesa libraries the upstream needs in `environment.system_packages`. The install container uses the image defaults, including `MUJOCO_GL=osmesa` and `PYOPENGL_PLATFORM=osmesa` on Python images.
 
 ## Files on disk
 

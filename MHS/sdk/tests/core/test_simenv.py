@@ -231,6 +231,10 @@ class PlannerTests(_Case):
         self.assertIn("uv venv --python 3.10 /env", planned["install"]["script"])
         self.assertIn("uv pip install --python /env/bin/python -c /constraints.txt .", planned["install"]["script"])
         install, gate, served = planned["install"]["argv"], planned["gate"]["argv"], planned["serve"]["argv"]
+        self.assertNotIn("run_env", planned)
+        for argv in (install, gate, served):
+            self.assertFalse(any(item.startswith(("MUJOCO_GL=", "PYOPENGL_PLATFORM=", "EGL_PLATFORM="))
+                                 for item in _envs(argv)))
         self.assertFalse(_has(install, "--network"))
         self.assertFalse(_has(install, "--read-only"))
         self.assertEqual(_command(install), ["sh", "/src/.mhs-sim-install.sh"])
@@ -258,6 +262,32 @@ class PlannerTests(_Case):
         self.assertIn("--state-dir", _command(served))
         self.assertIn("/state", _command(served))
         self.assertTrue(any(item.endswith(":/state") for item in _mounts(served)))
+
+    def test_surfaceless_egl_reaches_gate_and_serve_through_run_env(self) -> None:
+        run_env = {
+            "MUJOCO_GL": "egl", "PYOPENGL_PLATFORM": "egl", "EGL_PLATFORM": "surfaceless",
+            "LIBGL_ALWAYS_SOFTWARE": "1",
+        }
+        self._write(self._lock(run_env=run_env))
+        plain = self._plan()
+        overrides = [f"{name}={value}" for name, value in run_env.items()]
+        for mode in ("stdio", "mcp"):
+            with self.subTest(mode=mode):
+                planned = plan(self.pkg, home=self.home, mode=mode)
+                self.assertEqual(planned["run_env"], run_env)
+                self.assertEqual(planned["image"], plain["image"])
+                self.assertEqual(planned["install"], plain["install"])
+                for step in ("gate", "serve"):
+                    env = _envs(planned[step]["argv"])
+                    self.assertEqual([item for item in env if item.split("=", 1)[0] in run_env], overrides)
+
+    def test_xvfb_preserves_an_explicit_pyopengl_egl_override(self) -> None:
+        planned = self._plan(display="xvfb", run_env={"PYOPENGL_PLATFORM": "egl"})
+        for step in ("gate", "serve"):
+            argv = planned[step]["argv"]
+            self.assertIn("PYOPENGL_PLATFORM=egl", _envs(argv))
+            command = _command(argv)
+            self.assertEqual(command[:5], ["xvfb-run", "-a", "-s", "-screen 0 1280x1024x24", "/env/bin/python"])
 
     def test_gate_and_serve_have_no_network_and_install_is_the_only_one_with_one(self) -> None:
         planned = self._plan()

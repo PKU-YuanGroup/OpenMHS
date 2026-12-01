@@ -126,7 +126,7 @@ _LFS_BATCH = 100
 _LFS_POINTER_MAX = 1024
 #: Uncompressed output of one asset archive. The download itself is already capped by the declared size.
 _ARCHIVE_MEMBERS = 100_000
-#: Image environment. A display run unsets ``PYOPENGL_PLATFORM`` so Xvfb's GL is used.
+#: Image defaults. Gate and serve runs can select EGL through ``run_env``.
 _IMAGE_ENV: tuple[tuple[str, str], ...] = (
     ("PYTHONDONTWRITEBYTECODE", "1"),
     ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
@@ -141,7 +141,7 @@ _PYTHON = re.compile(r"^3\.[0-9]+(?:\.[0-9]+)?$")
 _BUILD_ENV_KEY = re.compile(r"^(?:SETUPTOOLS_SCM_PRETEND_VERSION(?:_FOR_[A-Z0-9_]+)?|PBR_VERSION)$")
 _BUILD_ENV_VALUE = re.compile(r"^\S{1,64}$")
 _MAX_SUBMODULE_DEPTH = 2
-_XVFB = ("xvfb-run", "-a", "-s", "-screen 0 1280x1024x24", "env", "-u", "PYOPENGL_PLATFORM")
+_XVFB = ("xvfb-run", "-a", "-s", "-screen 0 1280x1024x24")
 
 
 class SimUsage(Exception):
@@ -840,8 +840,12 @@ def _mount(host: Path | str, container: str, *, read_only: bool) -> str:
     return spec + ":ro" if read_only else spec
 
 
-def _command(display: bool, argv: Sequence[str]) -> list[str]:
-    return [*_XVFB, *argv] if display else list(argv)
+def _command(display: bool, argv: Sequence[str], *, pyopengl_egl: bool) -> list[str]:
+    if not display:
+        return list(argv)
+    # Let PyOpenGL use Xvfb's GL by default. An explicit EGL selection takes precedence.
+    unset = () if pyopengl_egl else ("env", "-u", "PYOPENGL_PLATFORM")
+    return [*_XVFB, *unset, *argv]
 
 
 def _run_argv(runtime: str, platform: str, image: str, command: Sequence[str], *,
@@ -1732,13 +1736,15 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
     gate_env = [f"PYTHONPATH={pythonpath}"]
     if graphics == "vulkan":
         gate_env.append("XDG_RUNTIME_DIR=/tmp")
-    # Record order, one argv element each. Never joined into a shell command.
-    gate_env.extend(f"{key}={value}" for key, value in fetched["run_env"].items())
+    run_env = fetched["run_env"]
+    # One argv element per entry, in record order. Docker or Podman applies these over the image defaults.
+    gate_env.extend(f"{key}={value}" for key, value in run_env.items())
+    pyopengl_egl = run_env.get("PYOPENGL_PLATFORM") == "egl"
     gate_command = _command(display, [
         "/env/bin/python", "-m", "mhs.driver", "check", str(package_dir),
         "--root", str(root), "--backend", "sim", "--json", "--no-report",
         *(["--companions-root", str(resolved_companions)] if resolved_companions is not None else []),
-    ])
+    ], pyopengl_egl=pyopengl_egl)
     gate_argv = _run_argv(
         runtime_name, str(platform), tag, gate_command,
         network_none=True, read_only=True, interactive=False, workdir="/tmp",
@@ -1754,7 +1760,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         "--backend", "sim", "--mcp" if mode == "mcp" else "--stdio", "--state-dir", "/state",
         *(["--site-limits", str(site)] if site is not None else []),
         *(["--artifacts"] if artifacts else []),
-    ])
+    ], pyopengl_egl=pyopengl_egl)
     serve_argv = _run_argv(
         runtime_name, str(platform), tag, serve_command,
         network_none=True, read_only=True, interactive=True, workdir="/tmp",
