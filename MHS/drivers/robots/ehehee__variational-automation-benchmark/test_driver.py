@@ -679,6 +679,17 @@ class PinnedContractCases(unittest.TestCase):
         self.assertEqual(set(module.INFO_KEYS), {"success", "language", "completion_rate"})
         self.assertEqual(module.ACTION_DIM, 7)
 
+    def test_the_sim_step_budget_is_ten_times_the_longest_measured_step(self):
+        """8049 ms was the longest step of the 2026-12-01 end-to-end run; the fake keeps the class bound."""
+
+        module = _package_driver()
+        self.assertEqual(module.STEP_MAX_DURATION_MS, 10 * max(8049, 5000))
+        driver = module.VABEnvDriver(backend="sim", native=_StubVAB(module))
+        self.addCleanup(driver.close)
+        self.assertEqual(driver._model.binding("cap.world.step.v1").constraints["max_duration_ms"], 80490)
+        fake = module.VABEnvDriver.driver_model().binding("cap.world.step.v1")
+        self.assertNotIn("max_duration_ms", fake.constraints)
+
     def test_the_constants_match_the_pinned_clone(self):
         clone = Path(os.environ.get("MHS_DRIVER_GATE_CLONE") or
                      HERE.parents[3] / "robots" / "ehehee" / "variational-automation-benchmark")

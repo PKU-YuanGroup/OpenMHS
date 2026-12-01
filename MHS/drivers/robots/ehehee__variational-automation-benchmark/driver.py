@@ -11,7 +11,8 @@ the control vector in ``action.values`` once per tick and calls the stand-in ``s
 values outside -1..1 are accepted, and the catalogue class's 5000 ms bound is left in place.  On the sim backend
 ``ticks`` counts 2 ms physics ticks: one ``VABEnv.step`` runs per 25 counted physics ticks (the 50 ms control
 period), and a request of several of those calls stops on cancellation or failure without dispatching the rest.
-The action is the seven-value OSC_POSE vector bounded by -1 and 1, and the execution bound is 30000 ms.  A reset calls
+The action is the seven-value OSC_POSE vector, bounded by the operator's site limits (the example supplies -1..1),
+and the execution bound is 80490 ms.  A reset calls
 ``VABEnv.reset(init_index=seed)`` and returns the selected initial-state index as the required ``seed`` output.
 The README calls the 50 initial states of a single-arm task "seeds" and calls ``reset(init_index=i)``
 (``README.md:42-43``), so the reset input maps the catalogue's integer ``seed`` to the environment's own
@@ -42,11 +43,14 @@ transform helpers with ``numba.jit(nopython=True, cache=True)`` (``robosuite/uti
 ``robosuite/utils/transform_utils.py:316,461``), so that first step compiles the remaining kernels; later steps
 reuse them.  The orchestrator measured the first step at 5.2 s and later steps at 1.4-1.7 s (2026-11-28,
 linux/arm64, loaded machine; reset 1.4-1.6 s), so the class's 5000 ms bound ended the first step as ``unknown``
-with ``MHS.OUTCOME.TIMEOUT`` before it finished.  The sim binding therefore declares ``max_duration_ms=30000``,
-the same execution budget the reset class declares.  It stays non-long-running, as in
-``robots/google-research__ravens``: a slow step then returns its final receipt instead of a non-terminal
-``running`` receipt that the conformance client does not poll.  That measurement is the orchestrator's, not an
-upstream duration guarantee.  The fake binding keeps the catalogue class's 5000 ms bound.
+with ``MHS.OUTCOME.TIMEOUT`` before it finished.  The strict end-to-end run through the public launcher on
+2026-12-01 (linux/arm64, a machine shared with other runs) measured 8049 ms as its longest step: the first step of a
+fresh endpoint (the first steps of its five endpoints took 5467-8049 ms, later steps 162-2925 ms).  The sim binding
+therefore declares ``max_duration_ms=80490``: ten times the larger of that longest step and the class's 5000 ms
+bound.  It stays non-long-running, as in ``robots/google-research__ravens``: a slow step then returns its final
+receipt instead of a non-terminal ``running`` receipt that the conformance client does not poll.  Those
+measurements are the orchestrator's, not an upstream duration guarantee.  The fake binding keeps the catalogue
+class's 5000 ms bound.
 
 The device is simulated (R0): there is no hardware backend and no e-stop path to a machine.  The fake backend
 (``fake.py``) is the package's own pure Python stand-in; robosuite, MuJoCo and numpy were not installed where the
@@ -123,13 +127,15 @@ PHYSICS_TIMESTEP_MS = 2.0
 #: Native control calls per physics-tick request.  ``control_freq`` 20 (env.py:56, :103) is a 50 ms period, and
 #: ``int(control_timestep / model_timestep)`` is 25 (environments/base.py:388-393).
 CONTROL_DECIMATION = 25
-#: Execution budget of the sim ``cap.world.step.v1`` binding only.  The first step compiles robosuite 1.4.0's
-#: numba-jitted OSC and transform helpers (``requirements.txt:1``); the catalogue class's 5000 ms bound cut the
-#: orchestrator's measured 5.2 s first step (2026-11-28, linux/arm64, loaded machine).  The sim binding takes the
-#: reset class's 30000 ms budget instead.  The step is not marked ``long_running``: a slow step must return its
-#: final receipt, not the non-terminal ``running`` receipt that the conformance client does not poll.  The fake
-#: binding keeps the catalogue 5000 ms bound.  This is a declared execution bound, not an upstream duration guarantee.
-STEP_MAX_DURATION_MS = 30000
+#: Execution budget of the sim ``cap.world.step.v1`` binding only: ten times the larger of the longest step an
+#: end-to-end run measured and the catalogue class's 5000 ms bound.  The first step of a fresh endpoint compiles
+#: robosuite 1.4.0's numba-jitted OSC and transform helpers (``requirements.txt:1``): the orchestrator measured it at
+#: 5.2 s on 2026-11-28 (linux/arm64, loaded machine), past the class's 5000 ms bound, and the strict end-to-end run
+#: through the public launcher on 2026-12-01 measured 8049 ms as its longest step, so 10 x 8049 = 80490 ms.  The
+#: step is not marked ``long_running``: a slow step must return its final receipt, not the non-terminal ``running``
+#: receipt that the conformance client does not poll.  The fake binding keeps the catalogue 5000 ms bound.  This is a
+#: declared execution bound, not an upstream duration guarantee.
+STEP_MAX_DURATION_MS = 80490
 #: Opt-in physics-tick accounting for the sim backend (FID-015).  A plain ``Driver`` does not apply this map; the
 #: sim instance model and ``step``/``reset`` below do.  Attribute paths are the constructed ``VABEnv`` members:
 #: ``MjSim.model`` forwards ``opt`` and ``MjSim.data`` forwards ``time`` (robosuite 1.4.0 binding_utils.py).
@@ -310,7 +316,8 @@ def _sim_timing_descriptor() -> dict:
 
 
 def _apply_sim_contract(model) -> None:
-    """Publish physics-tick accounting, the seven-value envelope and the 30000 ms budget on a sim model copy.
+    """Publish physics-tick accounting, the seven-value action with its operator_required limit and the 80490 ms step
+    budget on a sim model copy.
 
     The class model stays the fake contract: an unbounded ``action.values``, no envelope, and the catalogue
     5000 ms step bound.  This mutates ``model`` and must be called on a copy.

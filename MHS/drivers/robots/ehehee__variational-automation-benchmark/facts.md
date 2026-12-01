@@ -133,11 +133,13 @@ step therefore pays a one-time compile and later steps reuse the kernels.
 The orchestrator measured this on 2026-11-28 in the `sim.lock.json` container (linux/arm64, loaded machine): reset
 1.4-1.6 s, the first step more than 5.2 s (it ended `unknown` with `MHS.OUTCOME.TIMEOUT`, reason
 `max_duration_exceeded`, at the class's 5000 ms bound), and later steps 1.4-1.7 s, both with a zero action and with
-every value at its upper limit. Those numbers are the orchestrator's measurement of the pinned deployment, not an
-upstream duration guarantee. The sim binding therefore declares `max_duration_ms=30000`, the same execution budget
-the reset class declares; it stays non-long-running so a slow step returns its final receipt rather than a `running`
-receipt the conformance client does not poll. The fake step is instant, compiles nothing, and keeps the catalogue
-class's 5000 ms bound.
+every value at its upper limit. The strict end-to-end run through the public launcher on 2026-12-01 (linux/arm64, a
+machine shared with other runs) measured 8049 ms as its longest step, the first step of a fresh endpoint: the first
+steps of its five endpoints took 5467-8049 ms and later steps 162-2925 ms. Those numbers are the orchestrator's
+measurements of the pinned deployment, not an upstream duration guarantee. The sim binding therefore declares
+`max_duration_ms=80490`: ten times the larger of the longest measured step (8049 ms) and the class's 5000 ms bound.
+It stays non-long-running so a slow step returns its final receipt rather than a `running` receipt the conformance
+client does not poll. The fake step is instant, compiles nothing, and keeps the catalogue class's 5000 ms bound.
 
 On the sim endpoint `action.values` is a fixed seven-element array: OSC_POSE position deltas x, y and z, three
 axis-angle orientation components, then the gripper command. `env.py:282-283` only returns `robots[0].action_dim`
@@ -188,9 +190,9 @@ views (`TASK_YAML:5-8`, `env.py:54-55`, `:255-264`). OSMesa is `MUJOCO_GL=osmesa
 simulator models a Franka Panda (`_arena_table.py:82-89`, `on_the_ground_panda.py:7-20`) and has no validation
 record against a physical Panda. The sim profile and step binding declare both periods, dispatch one native call per
 25 counted physics ticks, and stop a request of several control calls on cancellation or failure without dispatching
-the remaining calls. The receipt reports completed physics ticks and duration. The sim step binding's 30000 ms
-budget covers the one-time numba compile (see "Step execution bound"); that is a declared runtime bound, not an
-upstream duration.
+the remaining calls. The receipt reports completed physics ticks and duration. The sim step binding's 80490 ms
+budget, ten times the longest step the end-to-end run measured, covers the one-time numba compile (see "Step
+execution bound"); that is a declared runtime bound, not an upstream duration.
 
 `driver.py`'s `sim` backend is the real upstream environment. `make_sim_env` imports the installed editable tree's
 `libero.vab.load_task`, loads the README quick-start YAML (`README.md:39-40`) and calls `task.make_env()`. The
@@ -224,6 +226,6 @@ in the gaps.
 
 The package is model-authored and unreviewed (`driver.lock.json` `reviewed_by` is null). No hardware was attached.
 The fake gate checks the fake backend; `sim.lock.json` is the record of the gate on the real simulator. The
-first-step numba compile and the 30000 ms budget are described above.
+first-step numba compile and the 80490 ms budget are described above.
 
 Tags: simulation, robosuite, mujoco, manipulation, robot, benchmark, reinforcement-learning
