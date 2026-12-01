@@ -1,0 +1,75 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:humble-ros-base",
+    "python": "3.10",
+    "system_packages": [
+      "ros-humble-ament-cmake",
+      "ros-humble-ament-lint-auto",
+      "ros-humble-ament-lint-common",
+      "ros-humble-ackermann-msgs",
+      "ros-humble-builtin-interfaces",
+      "ros-humble-geometry-msgs",
+      "ros-humble-nav-msgs",
+      "ros-humble-pluginlib",
+      "ros-humble-qt-gui-cpp",
+      "ros-humble-rclcpp",
+      "ros-humble-rclcpp-components",
+      "ros-humble-rosidl-default-generators",
+      "ros-humble-rosidl-default-runtime",
+      "ros-humble-rviz-common",
+      "ros-humble-rviz-default-plugins",
+      "ros-humble-rviz-rendering",
+      "ros-humble-rviz2",
+      "ros-humble-sensor-msgs",
+      "ros-humble-std-msgs",
+      "ros-humble-std-srvs",
+      "libyaml-cpp-dev",
+      "qtbase5-dev",
+      "build-essential",
+      "cmake"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "ros": {
+      "distro": "humble",
+      "packages": [
+        "auna_msgs",
+        "auna_control"
+      ],
+      "processes": [
+        [
+          "ros2",
+          "run",
+          "auna_control",
+          "cmd_vel_multiplexer_node",
+          "--ros-args",
+          "-r",
+          "__ns:=/robot1",
+          "--params-file",
+          "{src}/auna_common/config/control/params.yaml",
+          "-p",
+          "topic_file:=/src/auna_common/config/control/topics.yaml"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/robot1/cmd_vel_twist"
+        ],
+        "timeout_s": 60
+      }
+    }
+  },
+  "upstream": {
+    "commit": "1d8bb13d574deca84c42e0bc9a0ff04d470d371f"
+  },
+  "notes": "This record uses ROS 2 Humble and Python 3.10 (sim.lock.json:7,13,187; sim-environments.md:94-98). Humble is the distribution upstream documents and tests (README.md:128-140; .env:15; dockerfiles/auna.dockerfile:7,19). The recorded build and gate use `linux/arm64` (sim.lock.json:12). Building all of `auna_control` includes its RViz panel and Qt dependencies (packages/src/auna_control/CMakeLists.txt:25-34,53-98). The recorded process is the headless multiplexer (sim.lock.json:188-205). The selected package list matches the manifest and CMake dependency names, including `std_msgs` (sim.lock.json:217-242; packages/src/auna_control/package.xml:10-27; packages/src/auna_msgs/package.xml:10-18; packages/src/auna_msgs/CMakeLists.txt:22). Processes: one upstream process, the real auna_control cmd_vel_multiplexer_node under namespace /robot1. It alone provides every endpoint the driver binds: the relative toggle_cmd_vel_source service (auna_msgs/srv/SetString) and get_source_status service (std_srvs/srv/Trigger), created in the constructor at packages/src/auna_control/src/cmd_vel_multiplexer/cmd_vel_multiplexer_node.cpp:128-150, and the cmd_vel/teleop subscription (geometry_msgs/msg/TwistStamped) created from the source list at cpp:218-228 and auna_common/config/control/topics.yaml:6-8. Namespace /robot1 is the first robot of the shipped docker-compose services (docker-compose.yml:307-314 sets ROBOT_INDEX=1 and INITIAL_SOURCE=OFF); the launch file is not used because it hardcodes /home/ubuntu/workspace/auna_common (launch/cmd_vel_multiplexer.launch.py:39) and only reaches robot1 through an environment variable, while this record starts the node directly with -r __ns:=/robot1. The node shuts down without a topic_file parameter (cpp:70-79) and the shipped params.yaml has no topic_file key (auna_common/config/control/params.yaml:1-5), so the record passes -p topic_file:=/src/auna_common/config/control/topics.yaml; /src is the exported pinned tree in the gate and serve containers. --params-file carries the shipped publish_rate 20.0, wheelbase 0.32 and convert_yaw_to_steering_angle false, which are also the node defaults (cpp:62-66, auna_common/config/control/params.yaml:1-5). Packages: auna_msgs and auna_control. auna_control is built whole, so its CMakeLists also builds the RViz control-panel plugin and needs rviz/qt build packages; no GUI client is started. system_packages are the package.xml depend/build_depend/exec_depend entries of both built packages (auna_control/package.xml:10-27, auna_msgs/package.xml:10-18) plus the CMake-only finds rclcpp_components (auna_control/CMakeLists.txt:16) and std_msgs (auna_msgs/CMakeLists.txt:22), the lint test dependencies ament_lint_auto and ament_lint_common (auna_control/package.xml:30-31, auna_msgs/package.xml:20-21; both CMakeLists run lint discovery when BUILD_TESTING is enabled, at auna_control/CMakeLists.txt:128-134 and auna_msgs/CMakeLists.txt:36-40), the plain Debian libraries libyaml-cpp-dev and qtbase5-dev, and the plain build tools build-essential and cmake. The readiness probe requires `/robot1/cmd_vel_twist` to appear in `ros2 topic list` (sim.lock.json:207-215; sim-environments.md:117). The live gate checks the driver contract afterward (sim.lock.json:245-251). That is also the topic the driver's safe_state sentence names for the zero command. The deployment starts no Gazebo server, world, vehicle, odometry or sensor; the driver binds no Gazebo topic, service or action, and its stop contract is the multiplexer's zero command, not sensed vehicle quiescence."
+}

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "easys-garden",
+  "fidelity": {
+    "engine": "Headless Gazebo Harmonic (recorded environment), with the Gazebo Physics, Buoyancy and Hydrodynamics systems.",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "The recorded argv configures no seed or replay protocol. No deterministic replay is claimed."
+    },
+    "timestep_ms": 1,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The upstream documents Ubuntu 22.04, ROS 2 Humble and Gazebo Garden. The recorded deployment uses `ros:jazzy-ros-base`, Gazebo Harmonic and `linux/arm64`, with the listed deployment dependencies.",
+      "The record explicitly starts `gz sim -r -s --headless-rendering` on the Robocon default world and skips the upstream launch and its auxiliary nodes.",
+      "ai_challenge.sdf is used instead of the simulation launch's warehouse default (sim.launch.xml:3-10): the warehouse world includes a Fuel Warehouse (warehouse_world_easys.sdf:61-68), which the gate and serve containers cannot fetch with --network none; ai_challenge.sdf includes only the local pool, balloon and robot models (ai_challenge.sdf:61-84).",
+      "The configured physics step is 1 ms and the camera update rate is 30 Hz in simulation time. Delivered frame rate and latency are unmeasured.",
+      "The pinned SDF does not establish which rigid-body backend the deployed Gazebo server loads.",
+      "The record requests headless EGL and software rendering through `EGL_PLATFORM=surfaceless` and `LIBGL_ALWAYS_SOFTWARE=1`. Comparative image quality and timing were not measured.",
+      "The camera is fixed to the vehicle's `base_link` and follows whatever motion the simulation produces. The record launches no vehicle controller.",
+      "The full YAML configures mappings for `/tf`, `/imu`, the four thruster topics and `/camera`. The launch includes no controller that originates thruster commands, and the driver subscribes only to the two image topics.",
+      "The detector does not assign or propagate a header. Its published header values depend on the installed `cv_bridge`.",
+      "The detector draws boxes and color labels on qualifying image contours. A box carries no guarantee that the contour is a balloon.",
+      "Gazebo is launched in run mode with a configured 1.0 real-time target. The ROS commands set no `use_sim_time` override, and the YAML has no `/clock` mapping. The raw image stamp is read from the bridged ROS message.",
+      "This deployment exposes no driver operation or ROS bridge mapping for world reset, pause, snapshot or restore. The software e-stop leaves Gazebo and the detector running.",
+      "The SDF configures a 320×240 synthetic camera and declares no lens-distortion, sensor-noise, exposure, white-balance or motion-blur model. The detector explicitly emits `rgb8`.",
+      "ready.topics proves that /camera and /image_processed exist on the ROS graph, not that a frame has been published; the gate's capture is the evidence that a frame arrived."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "operator_required",
+        "reason": "the clone names Gazebo Garden (README.md:4-7) but not the running engine; the record runs the Gazebo Physics, Buoyancy and Hydrodynamics systems that the world and models name (ai_challenge.sdf:14-30, easys_a1_assembly.sdf:64-87) on the recorded Gazebo Harmonic environment, and the pinned SDF does not establish which rigid-body backend the deployed Gazebo server loads"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the clone names no fidelity level; the record runs rigid-body physics with buoyancy and hydrodynamics and a synthetic camera sensor, so F1 records the engine-level fidelity"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "the recorded argv configures no seed or replay protocol; no deterministic replay is claimed"
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "uw_robocon_sim/world/ai_challenge.sdf:10-13"
+      },
+      "realtime_factor": {
+        "source": "upstream_code",
+        "ref": "uw_robocon_sim/world/ai_challenge.sdf:10-13"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "Gazebo is launched in run mode with a configured 1.0 real-time target (ai_challenge.sdf:10-13); the ROS commands set no use_sim_time override and the YAML has no /clock mapping (bridge_topic.yaml:1-42), so free_running records the simulator's own clock"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "the deployment exposes no driver operation or ROS bridge mapping for world reset; recovery is a container restart"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the deployment exposes no driver operation or ROS bridge mapping for snapshot or restore"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps are: Jazzy/Harmonic instead of Humble/Garden, headless server on the Robocon default world instead of the upstream launch and its nodes, ai_challenge instead of the warehouse default, requested software rendering, 1 ms step versus the 30 Hz camera, unestablished rigid-body backend, bridged thruster and tf/imu surface, the detector's unassigned header and the absence of driver operations or ROS bridge mappings for world reset, pause, snapshot or restore, and the software-only e-stop"
+      }
+    }
+  }
+}

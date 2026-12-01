@@ -18,6 +18,20 @@
                                      "source": "operator",
                                      "reason": "example site envelope for one fin phase offset"}
       }
+    },
+    "mhs://localhost/eeuvsim-ucat/sim/ucat-gazebo11": {
+      "x-cap.centre-for-biorobotics.fin_oscillation.v1": {
+        "flippers[*].amplitude": {"min": 0.0, "max": 0.85, "unit": "rad", "source": "operator",
+                                  "reason": "example site envelope for one fin amplitude"},
+        "flippers[*].frequency": {"min": 0.0, "max": 2.0, "unit": "Hz", "source": "operator",
+                                  "reason": "example site envelope for one fin frequency"},
+        "flippers[*].zero_direction": {"min": -3.141592653589793, "max": 3.141592653589793,
+                                       "unit": "rad", "source": "operator",
+                                       "reason": "example site envelope for one fin zero direction"},
+        "flippers[*].phase_offset": {"min": 0.0, "max": 6.283185307179586, "unit": "rad",
+                                     "source": "operator",
+                                     "reason": "example site envelope for one fin phase offset"}
+      }
     }
   }
 }

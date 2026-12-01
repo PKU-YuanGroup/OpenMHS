@@ -46,11 +46,10 @@ resolved `/robot1` endpoints of the first robot of the shipped docker-compose se
 endpoints. The teleop topic is also relative in `topics.yaml` and resolves under the same
 namespace.
 
-The multiplexer's timer caches the last message per source and republishes it at `publish_rate` (20.0 Hz in the
-shipped parameters) while that source is selected. A single publication is therefore a continuous command
-until another message replaces it or the source becomes `OFF`. The source `OFF` branch calls
-`createZeroAckermann()`. The Gazebo plugin's `max_speed` (10.0 m/s) and `max_steer` (0.6458 rad) are absolute
-clamps the simulator applies to commands, not a command envelope stated by the clone, and the cited lines state
+Subscription callbacks retain the latest command per source. The timer forwards the selected source's cached
+command while the upstream e-stop flag is clear (`cmd_vel_multiplexer_node.cpp:251-305,359-417`). The source
+`OFF` branch calls `createZeroAckermann()`. The Gazebo plugin's `max_speed` (10.0 m/s) and `max_steer` (0.6458 rad) are
+absolute clamps the simulator applies to commands, not a command envelope stated by the clone, and the cited lines state
 no negative bound, so both teleop inputs are `Limit.operator_required`. The shipped `race_car.yaml`
 model-parameter file records a tighter `max_speed: 1.5`, but no launch or node in the clone reads that file; the
 example site overlay uses 1.5 m/s and 0.6458 rad as example site ranges.
@@ -66,14 +65,13 @@ The device is simulated at R2. The input-free `x-cap.harunteper.stop.v1` action 
 `estop` binding. The multiplexer timer then publishes zero speed and steering commands on its outputs. This is
 a software source change, not an independent hardware emergency stop, and its acknowledgement is not sensed
 quiescence. The timer's only branch before the source check is the absolute e-stop flag, which also publishes
-zero, and incoming messages update only the per-source cache, so no motion input clears `OFF`. The multiplexer
-retains the cached last command for each source: re-selecting a non-OFF source re-publishes that cached command
-immediately, so the operator must publish the intended command before selecting the source after a stop. The MHS
+zero, and incoming messages update only the per-source cache, so no motion input clears `OFF`. Re-selecting a
+source makes its retained command eligible at the next timer tick. A new message replaces that source's retained
+command (`cmd_vel_multiplexer_node.cpp:251-305,326-329,368-389`). The MHS
 latch fences effectful commands, but it cannot stop unrelated ROS clients from changing the multiplexer source:
 the RViz control panel is a `toggle_cmd_vel_source` client, and the shipped keyboard teleop (docker-compose
-`teleop` and `manual_control` profiles) publishes the same `cmd_vel/teleop` input at 10 Hz. The clone also ships
-an F1TENTH platform launch with a VESC motor driver; nothing in the clone connects the multiplexer output to it,
-but a deployment that remaps it would drive a real car through this package.
+`teleop` and `manual_control` profiles) publishes the same `cmd_vel/teleop` input at 10 Hz. The upstream F1TENTH
+launch declares VESC driver and Ackermann conversion nodes (`packages/src/auna_f110/launch/vesc.launch.py:41-67`).
 
 The driver assumes the shipped `convert_yaw_to_steering_angle: false` setting. With that setting the input
 `twist.angular.z` is copied directly to `drive.steering_angle`; with the parameter true, the node treats
