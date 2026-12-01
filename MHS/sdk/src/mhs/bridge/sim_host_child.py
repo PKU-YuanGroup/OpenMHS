@@ -67,6 +67,7 @@ MAX_REQUEST_LINE = 16 * 1024 * 1024
 # Wire constants shared with sim_host.py. This script runs without the SDK.
 MAX_REPLY_LINE = 104 * 1024 * 1024
 BINARY_MIN_ITEMS = 4096
+BINARY_MAX_AXES = 32
 MAX_ARRAY_BYTES = 64 * 1024 * 1024
 ARRAY_MARKER = "__mhs_ndarray__"
 ARRAY_DTYPES = frozenset(("|b1", "|i1", "|u1")) | frozenset(
@@ -138,7 +139,8 @@ def _numpy_like(value):
 
 def _binary_array(value):
     numpy = sys.modules.get("numpy")
-    return (isinstance(value, getattr(numpy, "ndarray", ())) and value.size >= BINARY_MIN_ITEMS
+    return (numpy is not None and (type(value) is numpy.ndarray or type(value) is numpy.memmap)
+            and value.size >= BINARY_MIN_ITEMS and value.ndim <= BINARY_MAX_AXES
             and value.dtype.str in ARRAY_DTYPES)
 
 
@@ -163,7 +165,9 @@ def jsonable(value, lossy=False, depth=0, budget=None):
             raise ValueError("the reply exceeds %d bytes of raw arrays" % MAX_ARRAY_BYTES)
         return {ARRAY_MARKER: {"dtype": value.dtype.str, "shape": list(value.shape),
                                "data": base64.b64encode(value.tobytes(order="C")).decode("ascii")}}
-    if _numpy_like(value) and callable(getattr(value, "tolist", None)):
+    numpy = sys.modules.get("numpy")
+    if (_numpy_like(value) or isinstance(value, getattr(numpy, "ndarray", ()))) and callable(
+            getattr(value, "tolist", None)):
         return jsonable(value.tolist(), lossy, depth + 1, budget)
     if isinstance(value, dict):
         out = {}
@@ -256,13 +260,15 @@ def describe_space(space, depth=0):
     kind = space_kind(space)
     dtype = str(getattr(space, "dtype", "") or "")
     if kind == "Box":
+        shape = _shape(space)
+
         def bound(value):
-            if _binary_array(value) and str(value.dtype) == dtype:
+            if _binary_array(value) and value.shape == tuple(shape) and str(value.dtype) == dtype:
                 return value
             return [float(item) for item in _flat(value)]
 
         return {"kind": "Box", "low": bound(space.low), "high": bound(space.high),
-                "shape": _shape(space), "dtype": dtype,
+                "shape": shape, "dtype": dtype,
                 "integer": dtype.startswith(("int", "uint", "bool"))}
     if kind == "Discrete":
         return {"kind": "Discrete", "n": int(space.n), "start": int(getattr(space, "start", 0) or 0)}

@@ -292,7 +292,7 @@ class ArrayWorld:
     camera_shape = (720, 1280, 3)
     depth_shape = (480, 640)
 
-    def __init__(self, three_cameras=False, invalid=None, large_action=False):
+    def __init__(self, three_cameras=False, invalid=None, large_action=False, flat_bounds=False):
         import numpy as np
 
         self.np = np
@@ -303,6 +303,9 @@ class ArrayWorld:
         self.cameras = ("front", "left", "right") if three_cameras else ("front",)
         self.action_space = (ArrayBox(np.full(4096, -1, "float32"), np.ones(4096, "float32"))
                              if large_action else Discrete())
+        if flat_bounds:
+            self.action_space = ArrayBox(np.zeros(8192, "float32"), np.ones(8192, "float32"))
+            self.action_space.shape = (64, 128)
         camera = ArrayBox(np.zeros(self.camera_shape, "uint8"), np.full(self.camera_shape, 255, "uint8"))
         depth = ArrayBox(np.zeros(self.depth_shape, "float32"), np.full(self.depth_shape, 255, "float32"))
         spaces = {key: camera for key in self.cameras}
@@ -330,6 +333,10 @@ class ArrayWorld:
             return np.zeros(33 * 1024 * 1024, "uint8"), {"other": np.zeros(32 * 1024 * 1024, "uint8")}
         if invalid == "at_budget":
             return np.zeros(64 * 1024 * 1024, "uint8"), {}
+        if invalid == "masked":
+            values = np.ma.array(np.ones(4096, "uint8"), mask=False, fill_value=77)
+            values.mask[1] = True
+            return values, {}
         values = {}
         for offset, key in enumerate(self.cameras):
             image = np.full(self.camera_shape, self.sample + offset, "uint8")
@@ -353,6 +360,8 @@ class ArrayWorld:
             assert type(action) is self.np.ndarray and action.shape == (4096,)
         self.sample += 1
         values, info = self.observation(self.invalid)
+        if self.invalid == "terminated":
+            return values, 1.0, self.np.zeros(4096, "bool"), False, info
         return values, 0.0, False, False, info
 
     def render(self):

@@ -14,14 +14,16 @@ import threading
 import time
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any, Mapping
+from unittest.mock import PropertyMock, patch
 
 from mhs import canonical
 from mhs.artifacts import CONTEXT_KEY, ArtifactPublisher, ArtifactScope, LocalArtifactStore
 from mhs.bridge.base import BridgeContext
 from mhs.bridge.gymnasium import GymnasiumBridge, is_frame_render_binding
-from mhs.bridge.sim_host import ProcessHost
+from mhs.bridge.sim_host import HostUnavailable, ProcessHost
 from mhs.client import MHSClient
 from mhs.driver import DriverDefinitionError, GymnasiumDriver, build_manifest, build_server, close_server
 from mhs.driver.check import TOOL_LIMIT_BYTES, Gate, _g3_frame_checkpoint
@@ -212,6 +214,52 @@ class ObservationFaultTests(unittest.TestCase):
 
 
 class IsolatedHostLimitTests(unittest.TestCase):
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_constructing_a_bridge_during_host_startup_defers_frame_discovery(self) -> None:
+        host = process_host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE, start=False)
+        starting, resume = threading.Event(), threading.Event()
+        spawn = host._spawn
+
+        def held_spawn() -> None:
+            starting.set()
+            if not resume.wait(10):
+                raise RuntimeError("test did not release host startup")
+            spawn()
+
+        with patch.object(host, "_spawn", side_effect=held_spawn), ThreadPoolExecutor(max_workers=1) as pool:
+            worker = pool.submit(host.start)
+            try:
+                self.assertTrue(starting.wait(5))
+                self.assertEqual(host.state()["state"], "starting")
+                bridge = bridge_for(self, host, process=ARRAY_PROFILE, host=host)
+                self.assertIsNone(bridge._frame_world)
+            finally:
+                resume.set()
+            worker.result(timeout=ARRAY_PROFILE["start_timeout_s"] + 5)
+        self.assertTrue(bridge.serves_frames())
+
+    def test_a_hosted_space_read_failure_leaves_frame_discovery_pending(self) -> None:
+        shape = (4, 4, 3)
+        host = _StubHost(frame_box(shape), Screen(shape, fill=4).tolist())
+        host.start()
+        with patch.object(_StubHost, "observation_space", new_callable=PropertyMock,
+                          side_effect=HostUnavailable("space temporarily unreadable")) as space:
+            bridge = bridge_for(self, host, process=HOST_PROFILE, host=host, frame_min_samples=1)
+            space.assert_not_called()
+            self.assertFalse(bridge.serves_frames())
+            self.assertIsNone(bridge._frame_world)
+        self.assertTrue(bridge.serves_frames())
+
+    def test_reentrant_frame_discovery_does_not_start_a_host(self) -> None:
+        host = process_host(self, start=False)
+        bridge = bridge_for(self, host, process=HOST_PROFILE, host=host)
+        with bridge._frames_lock:
+            self.assertFalse(bridge.serves_frames())
+            self.assertIsNone(bridge._frame_world)
+            self.assertEqual(host.state()["state"], "new")
+        self.assertFalse(bridge.serves_frames())
+        self.assertEqual(host.state()["state"], "ready")
+
     def test_a_process_host_classifies_a_small_camera_by_the_configured_threshold(self) -> None:
         shape = (4, 4, 3)
         screen = Screen(shape, fill=4)

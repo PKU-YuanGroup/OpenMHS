@@ -1572,10 +1572,9 @@ class GymnasiumBridge(Bridge):
                 raise make_mhs_error("MHS.ADAPTER.MANIFEST_INVALID", f"invalid dm_env environment: {exc}",
                                      {"retryable": False}) from exc
             self._reset_kwargs = ()
-        # A pre-built environment is classified now, after dm_env has wrapped it, so a recognised frame
-        # drops its checkpoint profile before ``_checkpoint_access``. A lazy
-        # environment is classified in ``_ensure_env``, after the host starts if present.
-        if self._env is not None and (self._host is None or self._host.started):
+        # A pre-built in-process environment is classified after dm_env wrapping, before
+        # ``_checkpoint_access``. A hosted environment is classified in ``_ensure_env`` after startup.
+        if self._env is not None and self._host is None:
             self._decide_frame_world()
         self._gym: Any = None
         self._step_limits: _limits.EffectiveLimits | None = None
@@ -2618,6 +2617,8 @@ class GymnasiumBridge(Bridge):
         try:
             fields = self._classify_space(getattr(env, "observation_space", None))
         except Exception:  # noqa: BLE001 - frame discovery never decides whether a world opens
+            if self._host is not None:
+                return False  # retry discovery when the hosted space is readable
             # The space cannot be read or classified now (an environment that
             # builds it on its first reset): this is not a frame world, and
             # everything it publishes is the main branch's.
@@ -2645,6 +2646,8 @@ class GymnasiumBridge(Bridge):
         if self._frames_released:
             return self._served_frames
         world = self._frame_world
+        if self._frames_reentered():
+            return bool(world)
         if world is None:
             if self._closed:
                 return self._served_frames

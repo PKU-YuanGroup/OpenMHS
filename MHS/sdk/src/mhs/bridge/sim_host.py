@@ -86,11 +86,14 @@ MAX_REQUEST_LINE = 16 * 1024 * 1024
 # Wire constants shared with the standalone sim_host_child.py.
 MAX_REPLY_LINE = 104 * 1024 * 1024
 MAX_ARRAY_BYTES = 64 * 1024 * 1024
+BINARY_MIN_ITEMS = 4096
+BINARY_MAX_AXES = 32
 ARRAY_MARKER = "__mhs_ndarray__"
 ARRAY_DTYPES = frozenset({"|b1", "|i1", "|u1"}) | frozenset(
     order + kind for order in "<>" for kind in ("i2", "i4", "i8", "u2", "u4", "u8", "f2", "f4", "f8")
 )
 _INVALID_ARRAY_REPLY = "the simulator host sent an invalid array reply"
+_BASE64_CHUNK = 256 * 1024  # encoded bytes, a multiple of four
 #: A request (an action, a reset) that cannot be written within this bound means the child does not read.
 WRITE_BOUND_S = 2.0
 #: After a close bound: SIGTERM, then this long, then SIGKILL of the child's process group, then this long.
@@ -437,8 +440,8 @@ def space_from(doc: Any, depth: int = 0) -> Any:
     raise ValueError(f"unsupported space kind {kind!r}")
 
 
-def _decode_arrays(value: Any, remaining: list[int]) -> Any:
-    """Decode array markers in a private reply document before publishing any of it."""
+def _validate_array_markers(value: Any, remaining: int) -> int:
+    """Check marker metadata and account for raw bytes across the entire reply."""
     if isinstance(value, dict):
         if ARRAY_MARKER in value:
             marker = value[ARRAY_MARKER]
@@ -446,23 +449,51 @@ def _decode_arrays(value: Any, remaining: list[int]) -> Any:
                 raise ValueError(_INVALID_ARRAY_REPLY)
             dtype, shape, data = marker["dtype"], marker["shape"], marker["data"]
             if (not isinstance(dtype, str) or dtype not in ARRAY_DTYPES or not isinstance(shape, list)
-                    or any(type(axis) is not int or axis < 0 for axis in shape) or not isinstance(data, str)):
+                    or len(shape) > BINARY_MAX_AXES or any(type(axis) is not int or axis <= 0 for axis in shape)
+                    or not isinstance(data, str) or not data.isascii()):
                 raise ValueError(_INVALID_ARRAY_REPLY)
-            size = math.prod(shape) * int(dtype[-1])
-            remaining[0] -= size
-            if remaining[0] < 0 or len(data) != 4 * ((size + 2) // 3):
+            count = math.prod(shape)
+            size = count * int(dtype[-1])
+            if count < BINARY_MIN_ITEMS or size > remaining or len(data) != 4 * ((size + 2) // 3):
                 raise ValueError(_INVALID_ARRAY_REPLY)
-            raw = base64.b64decode(data, validate=True)
-            if len(raw) != size:
-                raise ValueError(_INVALID_ARRAY_REPLY)
-            import numpy  # optional for hosts that only send JSON values
+            return remaining - size
+        for item in value.values():
+            remaining = _validate_array_markers(item, remaining)
+    elif isinstance(value, list):
+        for item in value:
+            remaining = _validate_array_markers(item, remaining)
+    return remaining
 
-            return numpy.frombuffer(raw, dtype=dtype).reshape(shape).copy(order="C")
+
+def _decode_array(marker: dict[str, Any]) -> Any:
+    import numpy  # optional for hosts that only send JSON values
+
+    array = numpy.empty(marker["shape"], dtype=marker["dtype"])
+    target = memoryview(array).cast("B")
+    data = marker["data"]
+    offset = 0
+    for start in range(0, len(data), _BASE64_CHUNK):
+        block = base64.b64decode(data[start:start + _BASE64_CHUNK], validate=True)
+        # A short block before the end would allow padding inside the encoded payload.
+        expected = min(_BASE64_CHUNK // 4 * 3, len(target) - offset)
+        if len(block) != expected:
+            raise ValueError(_INVALID_ARRAY_REPLY)
+        target[offset:offset + expected] = block
+        offset += expected
+        del block
+    return array
+
+
+def _decode_arrays(value: Any) -> Any:
+    """Replace validated markers in the private reply document."""
+    if isinstance(value, dict):
+        if ARRAY_MARKER in value:
+            return _decode_array(value[ARRAY_MARKER])
         for key, item in value.items():
-            value[key] = _decode_arrays(item, remaining)
+            value[key] = _decode_arrays(item)
     elif isinstance(value, list):
         for index, item in enumerate(value):
-            value[index] = _decode_arrays(item, remaining)
+            value[index] = _decode_arrays(item)
     return value
 
 
@@ -717,17 +748,18 @@ class ProcessHost:
                     if index >= MAX_REPLY_LINE:
                         problem = "the simulator host sent an oversized reply"
                         break
-                    line = bytes(buffer[:index])
+                    line = buffer[:index]
                     del buffer[:index + 1]
                     searched = 0
-                    if line.strip():
+                    if line and not line.isspace():
                         problem = self._on_line(line)
+                    del line
         except OSError:
             pass
         finally:
             self._on_eof(proc, problem)
 
-    def _on_line(self, line: bytes) -> str | None:
+    def _on_line(self, line: bytes | bytearray) -> str | None:
         try:
             document = json.loads(line.decode("utf-8"))
         except (ValueError, RecursionError):
@@ -738,7 +770,9 @@ class ProcessHost:
         ok = document.get("ok") is True
         if ok:
             try:
-                result = _decode_arrays(document.get("result"), [MAX_ARRAY_BYTES])
+                result = document.get("result")
+                _validate_array_markers(result, MAX_ARRAY_BYTES)
+                result = _decode_arrays(result)
             except (ValueError, OverflowError, ImportError, RecursionError):
                 return _INVALID_ARRAY_REPLY
         with self._cond:
@@ -904,6 +938,10 @@ class ProcessHost:
         items = result.get("result") if isinstance(result, Mapping) else None
         if not isinstance(items, list) or len(items) not in (4, 5):
             raise HostAfterEffect("the simulator host returned an invalid step result")
+        numpy = sys.modules.get("numpy")
+        containers = (list, dict) if numpy is None else (list, dict, numpy.ndarray)
+        if any(isinstance(value, containers) for value in items[1:-1]):
+            raise HostAfterEffect("the simulator host returned a non-scalar reward or step flag")
         return tuple(items)
 
     def reset(self, *, guard: Callable[[], None] | None = None, **kwargs: Any) -> Any:

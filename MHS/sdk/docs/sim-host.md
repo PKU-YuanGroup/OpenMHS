@@ -56,17 +56,26 @@ host as JSON and are converted to the real space's arrays there. The stop and re
 
 ### Array transport
 
-The child embeds a NumPy array of at least 4,096 elements in the JSON reply as
+The child embeds an exact `numpy.ndarray` or `numpy.memmap` with at least 4,096 elements and at most 32 axes
+in the JSON reply as
 `{"__mhs_ndarray__": {"dtype": "|u1", "shape": [720, 1280, 3], "data": "..."}}`.
 The fields are NumPy's `dtype.str`, a list of axis lengths, and base64 of the raw C-order bytes.
 `__mhs_ndarray__` is reserved in environment mappings, including `info`. The encoding supports bool, 8-, 16-, 32-
 and 64-bit signed and unsigned integers, and 16-, 32- and 64-bit floats, in either byte order where applicable.
-The endpoint uses NumPy to rebuild writable, C-contiguous arrays. Large NumPy `Box` bounds can use this same encoding
-so the host preserves their exact values and shape.
+The endpoint uses NumPy to rebuild writable, C-contiguous arrays. Large NumPy `Box` bounds can use this same
+encoding when their shape matches the declared space. Other bounds retain the flat-list encoding.
 
-Smaller arrays, NumPy scalars and other dtypes use the existing JSON conversion. Unsupported leaves in `info`
+Smaller arrays, other array subclasses, NumPy scalars and other dtypes use the existing JSON conversion. Unsupported leaves in `info`
 become type labels. Each world result field retains its 1,000,000-item JSON budget, and a binary array counts as one
 item. A reply has a combined budget of 64 MiB of raw array data and a 104 MiB line limit including base64 and JSON.
+The parent checks every marker's metadata and the combined budget before allocating arrays. During decoding it
+holds up to 64 MiB of array storage for the reply, plus less than 1 MiB of temporary base64 and decoded chunks.
+This is in addition to the wire line (up to 104 MiB) and the parsed JSON objects, including base64 strings.
+Line extraction can briefly hold both the receive buffer and the extracted line. JSON parsing also holds the
+decoded Unicode text alongside the wire line and parsed objects. The text takes about one byte per character for
+ASCII replies and can take up to four for replies containing Unicode. The limits bound the wire and array
+payloads. Total peak memory also depends on Python's parsed-object overhead and the JSON contents.
+
 Requests keep their 16 MiB line limit. If the result of a step or reset cannot be encoded, exceeds a budget, or
 contains a malformed array marker on receipt, the outcome is unknown and the bridge applies no part of that result.
 
