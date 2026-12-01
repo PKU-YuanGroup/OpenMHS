@@ -154,13 +154,17 @@ class ObservationFaultTests(unittest.TestCase):
         shape = (4, 4, 3)
         screen = Screen(shape, fill=5)
         pixels = screen.tolist()
-        long_key = "x" * 61  # Including /0/data puts the served name over 64 characters.
+        at_limit = "x" * 57  # Including /0/data gives exactly 64 characters.
+        over_limit = "x" * 58
         space = Dict({
             "cam": Tuple((Dict({"data": frame_box(shape)}),)),
-            long_key: Tuple((Dict({"data": frame_box(shape)}),)),
+            at_limit: Tuple((Dict({"data": frame_box(shape)}),)),
+            over_limit: Tuple((Dict({"data": frame_box(shape)}),)),
+            "four": Tuple((Dict({"rgb": Dict({"data": frame_box(shape)})}),)),
             "deep": Tuple((Dict({"rgb": Dict({"extra": Dict({"data": frame_box(shape)})})}),)),
         })
-        value = {"cam": ({"data": pixels},), long_key: ({"data": pixels},),
+        value = {"cam": ({"data": pixels},), at_limit: ({"data": pixels},),
+                 over_limit: ({"data": pixels},), "four": ({"rgb": {"data": pixels}},),
                  "deep": ({"rgb": {"extra": {"data": pixels}}},)}
 
         class CopyEnv(FrameEnv):
@@ -169,17 +173,19 @@ class ObservationFaultTests(unittest.TestCase):
                                "final_info": {"terminal_observation": value}}
 
         bridge = bridge_for(self, CopyEnv(space, [value]), frame_min_samples=1)
-        self.assertEqual(_camera_names(bridge), ["cam/0/data"])
+        self.assertEqual(_camera_names(bridge), ["cam/0/data", f"{at_limit}/0/data", "four/0/rgb/data"])
         reset = bridge.call(RESET, {})
         observation = reset["observation"]
         expected = {"frame": {"shape": list(shape), "dtype": "uint8", "digest": digest_of(screen.data)}}
-        for key in ("cam", long_key):
+        for key in ("cam", at_limit, over_limit):
             self.assertEqual(observation[key]["items"][0]["data"], expected)
+        self.assertEqual(_at(observation, ("four", "items", 0, "rgb", "data")), expected)
         self.assertEqual(_at(observation, ("deep", "items", 0, "rgb", "extra", "data")), {"values": pixels})
         info = bridge.read("world")["info"]
         for copy in (info["final_observation"], info["final_obs"], info["final_info"]["terminal_observation"]):
-            for key in ("cam", long_key):
+            for key in ("cam", at_limit, over_limit):
                 self.assertEqual(copy[key][0]["data"], expected)
+            self.assertEqual(_at(copy, ("four", 0, "rgb", "data")), expected)
             self.assertEqual(_at(copy, ("deep", 0, "rgb", "extra", "data")), pixels)
 
     def test_a_cyclic_observation_space_is_not_refused(self) -> None:
@@ -232,22 +238,49 @@ class ObservationFaultTests(unittest.TestCase):
         published = other.call(RESET, {})["observation"]
         self.assertNotIn("frame", canonical.jcs(published).decode())
 
-    def test_deep_camera_name_collisions_disable_all_frames(self) -> None:
+    def test_colliding_new_camera_names_stay_inline_without_disabling_existing_frames(self) -> None:
         box = frame_box((4, 4))
         pixels = grid((4, 4))
-        cases = (
-            (Dict({"frames": Tuple((Dict({"rgb/data": box}),)),
-                   "frames/0": Dict({"rgb": Dict({"data": box})})}),
-             {"frames": ({"rgb/data": pixels},), "frames/0": {"rgb": {"data": pixels}}}),
-            (Dict({"cam/0/data": box, "observation.cam": Tuple((Dict({"data": box}),))}),
-             {"cam/0/data": pixels, "observation.cam": ({"data": pixels},)}),
-        )
-        for space, value in cases:
-            with self.subTest(keys=tuple(value)):
-                bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
-                self.assertFalse(bridge.serves_frames())
-                self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
-                self.assertNotIn('"frame":', canonical.jcs(bridge.call(RESET, {})["observation"]).decode())
+        chw_shape = (3, 4, 5)
+        chw = Screen(chw_shape, fill=7)
+        space = Dict({
+            "frames": Tuple((Dict({"rgb/data": box}),)),
+            "frames/0": Dict({"rgb": Dict({"data": box})}),
+            "observation.cam": Tuple((Dict({"data": box}),)),
+            "a": Dict({"b": frame_box(chw_shape)}),
+            "cam/0/data": box,
+            "a.b": box,
+        })
+        value = {
+            "frames": ({"rgb/data": pixels},), "frames/0": {"rgb": {"data": pixels}},
+            "observation.cam": ({"data": pixels},), "a": {"b": chw},
+            "cam/0/data": pixels, "a.b": pixels,
+        }
+        bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
+        self.assertEqual(_camera_names(bridge), ["observation.cam/0/data", "observation.a.b"])
+        observation = bridge.call(RESET, {})["observation"]
+        for key in ("cam/0/data", "a.b"):
+            self.assertIn("frame", observation[key])
+        for path in (("frames", "items", 0, "rgb/data"), ("frames/0", "rgb", "data"),
+                     ("observation.cam", "items", 0, "data")):
+            self.assertEqual(_at(observation, path), {"values": pixels})
+        self.assertEqual(observation["a"]["b"], {"values": chw.tolist()})
+
+    def test_an_existing_camera_remains_the_default_render_target(self) -> None:
+        new_shape, existing_shape = (2, 3), (4, 4)
+        new, existing = Screen(new_shape, fill=3), Screen(existing_shape, fill=5)
+        space = Dict({"a": Dict({"b": Dict({"c": frame_box(new_shape)})}), "z": frame_box(existing_shape)})
+        env = FrameEnv(space, [{"a": {"b": {"c": new}}, "z": existing}])
+        driver, server, client, device = serve(env)
+        self.addCleanup(driver.close)
+        self.addCleanup(close_server, server)
+        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+        receipt = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        image = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
+        self.assertTrue(png_matches(image, existing.data, existing_shape))
+        receipt = client.invoke(RENDER, {"camera": "a/b/c", "width": 3, "height": 2}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
 
 
 class IsolatedHostLimitTests(unittest.TestCase):
@@ -289,9 +322,18 @@ class IsolatedHostLimitTests(unittest.TestCase):
 
     def test_reentrant_frame_discovery_does_not_start_a_host(self) -> None:
         host = process_host(self, start=False)
-        bridge = bridge_for(self, host, process=HOST_PROFILE, host=host)
+
+        class GuardedBridge(GymnasiumBridge):
+            def __getattribute__(self, name):
+                if name == "_env" and self._frames_reentered():
+                    raise AssertionError("environment accessed while holding the frame lock")
+                return super().__getattribute__(name)
+
+        bridge = GuardedBridge(env=host, process=HOST_PROFILE, host=host)
+        self.addCleanup(bridge.close)
         with bridge._frames_lock:
             self.assertFalse(bridge.serves_frames())
+            self.assertIsNone(bridge.action_space)
             self.assertIsNone(bridge._frame_world)
             self.assertEqual(host.state()["state"], "new")
         self.assertFalse(bridge.serves_frames())
@@ -416,6 +458,27 @@ class IsolatedHostLimitTests(unittest.TestCase):
 
 
 class InfoAndRestoreTests(unittest.TestCase):
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_reset_receipt_hash_includes_full_size_depth_four_info_cameras(self) -> None:
+        class CopyEnv(RCSCameraWorld):
+            def reset(self, seed=None, options=None):
+                return self.observation, {"final_info": {"terminal_observation": self.observation}}
+
+        driver, server, client, device = serve(CopyEnv(), samples=16384, store=False)
+        self.addCleanup(driver.close)
+        self.addCleanup(close_server, server)
+        receipt = client.invoke(RESET, {}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        world = client.read("world", device_id=device)
+        self.assertEqual(receipt["state_hash_after"], world["state_hash"])
+        state = world["state"]
+        frames = state["info"]["final_info"]["terminal_observation"]["frames"]
+        self.assertEqual(set(frames), {"bird_eye", "left_wrist", "right_wrist"})
+        for name, camera in frames.items():
+            descriptor = camera["rgb"]["data"]
+            self.assertEqual(descriptor["frame"]["shape"], [720, 1280, 3])
+            self.assertEqual(descriptor, state["observation"]["frames"][name]["rgb"]["data"])
+
     def test_observation_copies_in_info_are_descriptors(self) -> None:
         shape = (8, 8, 3)
         screen = Screen(shape, fill=5)

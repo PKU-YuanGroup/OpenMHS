@@ -97,12 +97,17 @@ stay ``{"values": [...]}``. The same function is applied to Gymnasium
 observation copies inside ``info`` (``final_observation``, ``final_obs``,
 ``terminal_observation``, and those keys inside ``final_info``). In that
 document the well-formed node is the nested list ``jsonable`` produced.
+An exact NumPy array in an observation copy can use the same C-order
+shortcut as the observation itself.
 
 Through depth two, served names start with ``observation``, with dot-separated
 Dict keys and ``items.<index>`` for Tuple items. At depths three and four, join
 the Dict keys and Tuple indices with ``/`` without the prefix. Dict keys use
-``str`` of each native key. When two recognised fields share a served name,
-all frames in the space stay inline. A camera name longer than 64
+``str`` of each native key. The original HW and HWC fields through depth two
+keep their names and order. If those fields have duplicate names, the
+original fields stay inline. A channel-first or deeper field is appended
+only when its name is unique among the new fields and unused by the
+original fields. A camera name longer than 64
 characters, or a side outside 1..8192, is still a descriptor and is not a
 render camera. ``cap.world.render.v1`` is bound when a publishable frame is
 recognised. The call reads the observation the bridge holds at that moment
@@ -137,6 +142,7 @@ import importlib
 import json
 import math
 import sys
+from collections import Counter
 from itertools import chain, islice, starmap
 import time
 from typing import Any, Iterator, Mapping, Sequence
@@ -144,7 +150,9 @@ from typing import Any, Iterator, Mapping, Sequence
 from mhs import canonical, signals
 from mhs import limits as _limits
 from mhs.artifacts import publisher_from_context
-from mhs.bridge.base import Bridge, BridgeBusy, BridgeContext, MappingError, jsonable, make_mhs_error, unsupported
+from mhs.bridge.base import (
+    _JSONABLE_MAX_DEPTH, Bridge, BridgeBusy, BridgeContext, MappingError, jsonable, make_mhs_error, unsupported,
+)
 from mhs.errors import MHSError
 from mhs.pixels import encode_png_rows, frame_descriptor
 from mhs.bridge.base import main as _bridge_main
@@ -491,8 +499,8 @@ _MAX_CAMERA_NAME = 64
 _MAX_FRAME_AXIS = 8192
 #: The observation itself is depth zero and each Dict or Tuple adds one level.
 _MAX_FRAME_CONTAINER_DEPTH = 4
-#: Preserve the original served names through this depth.
-_DOTTED_FRAME_CONTAINER_DEPTH = 2
+#: The original rule recognised HW and HWC frames through this depth.
+_LEGACY_FRAME_CONTAINER_DEPTH = 2
 #: Gymnasium observation copies. ``final_info`` is walked for the same keys.
 _INFO_OBSERVATION_KEYS = frozenset({"final_observation", "final_obs", "terminal_observation"})
 _INFO_NESTED_KEY = "final_info"
@@ -608,13 +616,16 @@ def _publishable_camera(name: str, shape: tuple[int, ...]) -> bool:
 def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_FrameField]:
     """Find descriptor-sized frames within four containers of the observation root.
 
-    Any duplicate served name clears the list. A cycle is skipped.
+    Keep the original frame order and collision rule, then append new frames
+    whose names are unique across both groups. A cycle is skipped.
     """
 
-    found: list[_FrameField] = []
+    existing: list[_FrameField] = []
+    added: list[_FrameField] = []
+    pending: list[tuple[Any, tuple, set[int], int]] = []
 
-    def walk(node: Any, path: tuple, stack: set[int], depth: int) -> None:
-        if node is None or depth > _MAX_FRAME_CONTAINER_DEPTH:
+    def walk(node: Any, path: tuple, stack: set[int], depth: int, *, legacy: bool) -> None:
+        if node is None:
             return
         ident = id(node)
         if ident in stack:
@@ -622,22 +633,30 @@ def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_Fram
         stack.add(ident)
         try:
             shape: tuple[int, ...] | None = None
-            if _space_kind(node) == "box" and _dtype_name(getattr(node, "dtype", None)) == "uint8":
+            kind = _space_kind(node)
+            if kind == "box" and _dtype_name(getattr(node, "dtype", None)) == "uint8":
                 candidate = _frame_shape(_shape(node))
-                if (candidate is not None and bounds_of(node)
-                        and _element_count(candidate) >= min_samples):
-                    shape = candidate
+                if candidate is not None:
+                    if legacy and _channel_first(candidate):
+                        pending.append((node, path, stack - {ident}, depth))
+                        return
+                    if bounds_of(node) and _element_count(candidate) >= min_samples:
+                        shape = candidate
             if shape is not None:
-                if depth <= _DOTTED_FRAME_CONTAINER_DEPTH:
+                if depth <= _LEGACY_FRAME_CONTAINER_DEPTH:
                     parts = [part if kind == "key" else f"items.{part}" for kind, part in path]
                     name = ".".join(("observation", *parts))
                 else:
                     name = "/".join(str(part) for _, part in path)
-                found.append(_FrameField(name, path, shape, _publishable_camera(name, shape), id(node), depth))
+                field = _FrameField(name, path, shape, _publishable_camera(name, shape), id(node), depth)
+                (existing if legacy else added).append(field)
                 return
             if depth == _MAX_FRAME_CONTAINER_DEPTH:
                 return
-            kind = _space_kind(node)
+            if legacy and depth == _LEGACY_FRAME_CONTAINER_DEPTH:
+                if kind in ("dict", "tuple"):
+                    pending.append((node, path, stack - {ident}, depth))
+                return
             if kind == "dict":
                 spaces = getattr(node, "spaces", None)
                 if isinstance(spaces, Mapping):
@@ -645,20 +664,28 @@ def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_Fram
                         # The served key: what the published document is read by. Native key objects
                         # are never compared (True equals 1 in Python and is served as "True").
                         name = _exact_str(str(key))
-                        walk(sub, path + (("key", name),), stack, depth + 1)
+                        walk(sub, path + (("key", name),), stack, depth + 1, legacy=legacy)
             elif kind == "tuple":
                 spaces = getattr(node, "spaces", ())
                 for index, sub in enumerate(spaces):
-                    walk(sub, path + (("index", index),), stack, depth + 1)
+                    walk(sub, path + (("index", index),), stack, depth + 1, legacy=legacy)
         finally:
             stack.discard(ident)
 
-    if space is not None:
-        walk(space, (), set(), 0)
-    names = [field.name for field in found]
-    if len(names) != len(set(names)):
-        return []
-    return found
+    walk(space, (), set(), 0, legacy=True)
+    existing_names = {field.name for field in existing}
+    if len(existing_names) != len(existing):
+        existing.clear()
+    try:
+        for node, path, stack, depth in pending:
+            walk(node, path, stack, depth, legacy=False)
+    except Exception:  # noqa: BLE001 - new paths may expose space attributes the original rule never read
+        if not existing:
+            raise
+        return existing
+    added_counts = Counter(field.name for field in added)
+    return existing + [field for field in added if field.name not in existing_names
+                       and added_counts[field.name] == 1]
 
 
 def _exact_str(text: str) -> str:
@@ -1114,6 +1141,9 @@ def _node_frame_bytes(node: Any, shape: tuple[int, ...], *, info: bool = False) 
     """
 
     if info:
+        carried = _carried(node)
+        if carried is not None:
+            return carried.raw if carried.shape == shape else None
         return _values_bytes(node, shape) if type(node) is list else None
     found, rows = _only_entry(node, "values")
     return _values_bytes(rows, shape) if found else None
@@ -1174,6 +1204,14 @@ def _replace_frame(node: Any, path: tuple, shape: tuple[int, ...], *, info: bool
         if raw is None:
             return node
         return frame_descriptor(raw, shape)
+    if info and path[0][0] == "index":
+        carried = _carried(node)
+        # An info array becomes a list, so an indexed path can also reach
+        # a frame within its rows if the remaining axes have the right shape.
+        if carried is not None and carried.shape[len(path):] == shape:
+            if all(kind == "index" and 0 <= index < axis
+                   for (kind, index), axis in zip(path, carried.shape)):
+                return _replace_frame(_rows(carried.raw, carried.shape), path, shape, info=True)
     kind, ident = path[0]
     found = _child_at(node, kind, ident, info=info)
     if found is None:
@@ -1254,6 +1292,57 @@ def _rewrite_info(info: Any, fields: Sequence[_FrameField], seen: set[int]) -> A
         return info if out is None else out
     finally:
         seen.discard(ident)
+
+
+def _info_json(info: dict, plan: _Plan) -> Any:
+    """Encode info, carrying possible observation frames until their served paths are known."""
+
+    direct = _Direct()
+
+    def encode(value: Any, depth: int, *, copies: bool = False, where: _Kind | None = None) -> Any:
+        if depth > _JSONABLE_MAX_DEPTH:
+            return jsonable(value, depth=depth)
+        if where is not None and where.shapes:
+            # jsonable descends once through tolist(), then once per array axis.
+            carried = _carrier(value, direct, where)
+            if carried is not None and depth + 1 + len(carried[_CARRIED].shape) <= _JSONABLE_MAX_DEPTH:
+                return carried
+        if isinstance(value, (list, tuple)):
+            if where is not None and where.indexes:
+                indexes = dict(zip(where.indexes, where.kinds))
+                return [encode(item, depth + 1, where=indexes.get(index)) for index, item in enumerate(value)]
+        elif isinstance(value, Mapping) and (copies or (where is not None and where.key is not None)):
+            return {(name := str(key)): encode_entry(name, item, depth + 1, copies, where)
+                    for key, item in value.items()}
+        return jsonable(value, depth=depth)
+
+    def encode_entry(name: str, value: Any, depth: int, copies: bool, where: _Kind | None) -> Any:
+        if copies:
+            spelling = _exact_str(name)
+            if spelling in _INFO_OBSERVATION_KEYS:
+                return encode(value, depth, where=plan.kind)
+            if spelling == _INFO_NESTED_KEY:
+                return encode(value, depth, copies=True)
+        return encode(value, depth, where=where.key if where is not None else None)
+
+    def restore_rows(node: Any) -> Any:
+        carried = _carried(node)
+        if carried is not None:
+            return _rows(carried.raw, carried.shape)
+        if type(node) is dict:
+            for key, value in node.items():
+                replacement = restore_rows(value)
+                if replacement is not value:
+                    node[key] = replacement
+        elif type(node) is list:
+            for index, value in enumerate(node):
+                node[index] = restore_rows(value)
+        return node
+
+    encoded = descriptorize_info(encode(info, 0, copies=True), plan.fields)
+    # A different key can win during JSON conversion, or a candidate may
+    # have no field at its final path. Those arrays keep their ordinary rows.
+    return restore_rows(encoded) if direct.live else encoded
 
 
 def native_frame_bytes(value: Any, shape: tuple[int, ...]) -> bytes | None:
@@ -2248,6 +2337,8 @@ class GymnasiumBridge(Bridge):
     @property
     @_owns_native
     def action_space(self) -> Any:
+        if self._frames_reentered():
+            return None
         return getattr(self._ensure_env(), "action_space", None)
 
     @property
@@ -2680,9 +2771,9 @@ class GymnasiumBridge(Bridge):
 
         if self._frames_released:
             return self._served_frames
-        world = self._frame_world
         if self._frames_reentered():
-            return bool(world)
+            return self._decide_frame_world()
+        world = self._frame_world
         if world is None:
             if self._closed:
                 return self._served_frames
@@ -3186,14 +3277,12 @@ class GymnasiumBridge(Bridge):
 
     def _public_world_state(self) -> dict[str, Any]:
         info: Any
+        plan = self._plan()
         try:
-            info = jsonable(dict(self._last_info))
+            native_info = dict(self._last_info)
+            info = _info_json(native_info, plan) if plan is not None else jsonable(native_info)
         except MappingError:
             info = {}
-        else:
-            fields = self._frozen_fields()
-            if fields:
-                info = descriptorize_info(info, fields)
         return {
             "observation": self.observation_json(),
             "reward": jsonable(self._last_reward) if self._last_reward is not None else None,

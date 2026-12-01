@@ -413,8 +413,10 @@ interface and runtime rules: [tag-bridge.md](tag-bridge.md); exemplar: `MHS/driv
   grid and a uint8 image deeper than four containers stay `{"values": [...]}`. Through depth two, served
   names start with `observation` and append dot-separated Dict keys or `items.<n>` for Tuple indices. At
   depths three and four, the name joins Dict keys and Tuple indices with `/`, as in
-  `frames/bird_eye/rgb/data`. Dict keys use `str` of each native key. When two recognised fields share a served
-  name, all frames in the space stay inline. A frame name longer than 64 characters or an image side outside
+  `frames/bird_eye/rgb/data`. Dict keys use `str` of each native key. The original HW and HWC fields through
+  depth two keep their names and order. If those fields have duplicate names, the original fields stay inline.
+  A channel-first or deeper field is appended only when its name is unique among the new fields and unused
+  by the original fields. A frame name longer than 64 characters or an image side outside
   1..8192 limits that frame to descriptor publication. The published camera input is a plain string with no
   enum. `cap.world.render.v1` is bound when that observation has a publishable frame. The same rules apply
   to an isolated process host using

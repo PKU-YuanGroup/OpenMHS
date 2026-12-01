@@ -293,8 +293,10 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   and frames reached through up to four nested `Dict` or `Tuple` containers. Through depth two, served names
   start with `observation` and append dot-separated Dict keys or `items.<n>` for Tuple indices. At depths three
   and four, the name joins Dict keys and Tuple indices with `/`, as in `frames/bird_eye/rgb/data`. Dict keys
-  use `str` of each native key. When two recognised fields share a served name, all frames in the space stay
-  inline. At or above `frame_min_samples` elements
+  use `str` of each native key. The original HW and HWC fields through depth two keep their names and
+  order. If those fields have duplicate names, the original fields stay inline. A channel-first or deeper field is
+  appended only when its name is unique among the new fields and unused by the original fields.
+  At or above `frame_min_samples` elements
   (default 16384, a positive integer not above 16384; a `GymnasiumBridge` argument and a `GymnasiumDriver`
   class attribute), `descriptorize` replaces main's encoding of a well-formed frame with
   `{"frame": {"shape", "dtype": "uint8", "digest"}}`. The descriptor keeps the native shape. `digest` is
@@ -305,7 +307,8 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   published. The function runs inside `observation_json`, so a reset receipt, a step receipt, the
   world resource and the state hash all see it through the main branch's own code. The same function runs on
   Gymnasium observation copies inside `info` (`final_observation`, `final_obs`, `terminal_observation`, and
-  those keys inside `final_info`). In `info` the well-formed node is the nested list `jsonable` produced. A
+  those keys inside `final_info`). In `info` the well-formed node is the nested list `jsonable` would produce.
+  NumPy `uint8` observation copies of the declared shape can use the same C-order array shortcut. A
   smaller frame, including a symbolic grid such as MiniGrid's 7×7×3, stays `{"values": [...]}`. A uint8 image
   `Box` deeper than four containers stays `{"values": [...]}`, and the space is accepted. A cycle is left in
   place and the bridge still opens. A camera name longer than 64 characters, or a side outside 1..8192, is
