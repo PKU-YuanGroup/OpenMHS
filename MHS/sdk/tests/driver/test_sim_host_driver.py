@@ -6,14 +6,17 @@ fake) runs its fake in a real child process; nothing here runs a simulator.
 from __future__ import annotations
 
 import copy
+import json
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from mhs.adapter import close_server, load, load_driver
 from mhs.artifacts import LocalArtifactStore
 from mhs.client import MHSClient
 from mhs.driver import DriverDefinitionError, GymnasiumDriver, build_manifest
+from mhs.driver.behaviour import Session
 from mhs.testing import client_for
 from tests.bridges.test_sim_host import NUMPY
 from tests.driver import gate_support as gs
@@ -73,6 +76,32 @@ FAKE = (
     "        return [self._x], -abs(self._x), False, False, {}\n\n"
     "    def close(self):\n"
     "        pass\n")
+CAMERA_WORLD = FAKE + """
+import numpy as np
+
+class CameraWorld(FakeWorld):
+    def __init__(self):
+        super().__init__()
+        shape = (96, 128, 3)
+        self.camera = np.full(shape, 42, dtype=np.uint8)
+        self.observation_space = Box([], [])
+        space = self.observation_space
+        space.low, space.high = np.zeros_like(self.camera), np.full_like(self.camera, 255)
+        space.shape, space.dtype = shape, self.camera.dtype
+
+    def reset(self, seed=None, options=None):
+        self._x = 0.0
+        return self.camera, {}
+
+    def step(self, action):
+        _, reward, terminated, truncated, info = super().step(action)
+        return self.camera, reward, terminated, truncated, info
+
+    def render(self):
+        raise AssertionError("render must use the held observation")
+
+FakeWorld = CameraWorld
+"""
 HOST = {"mode": "isolated_process_v1", "reset_kwargs": ["seed", "options"], "start_timeout_s": 20.0,
         "step_timeout_s": 5.0, "reset_timeout_s": 5.0, "close_timeout_s": 5.0, "stop": "link.pause",
         "readback": {"path": "link.properties", "field": "paused", "equals": True}, "stop_timeout_s": 2.0,
@@ -115,6 +144,41 @@ def serve(test, directory, **options):
 
 
 class HostedGateTests(unittest.TestCase):
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_g6_renders_a_frame_on_the_sim_backend(self):
+        directory = package(self)
+        (directory / "sim.py").write_text(CAMERA_WORLD, encoding="utf-8")
+        backends = {"fake": ".fake:FakeWorld", "sim": ".sim:CameraWorld"}
+        gs.edit(directory, "driver.py", "{'fake': '.fake:FakeWorld'}", repr(backends))
+        gs.edit(directory, "driver.py", "{'fake': HOST}", "{'fake': HOST, 'sim': HOST}")
+        gs.edit_json(directory, "driver.lock.json", backends=backends)
+        gs.regenerate(directory)
+        (directory / "site-limits.example.json").unlink()
+        fixtures = directory / "fixtures" / "conformance.json"
+        fixtures.parent.mkdir(exist_ok=True)
+        render_receipts = []
+        command = Session.command
+
+        def observe(session, capability_id, payload, **options):
+            receipt = command(session, capability_id, payload, **options)
+            if capability_id == RENDER:
+                render_receipts.append(receipt)
+            return receipt
+
+        for document in ({}, {RENDER: {"valid": {"width": 128, "height": 96}}}):
+            with self.subTest(fixtures=document):
+                fixtures.write_text(json.dumps(document), encoding="utf-8")
+                render_receipts.clear()
+                with patch.object(Session, "command", observe):
+                    report = gs.check(directory, backend="sim", gates=("G3", "G6"))
+                self.assertEqual(report["failed"], [], report)
+                self.assertNotIn(("G6.NOT_EXERCISED", RENDER), gs.coded(report, "G6"))
+                completed = [receipt for receipt in render_receipts if receipt["status"] == "completed"]
+                self.assertEqual(len(completed), 1, render_receipts)
+                receipt = completed[0]
+                self.assertEqual(receipt["output"]["image_ref"], receipt["artifacts"][0]["uri"])
+                self.assertEqual(receipt["output"]["media_type"], "image/png")
+
     def test_a_hosted_package_passes_g1_to_g8_with_its_fake_in_a_child_process(self):
         directory = package(self)
         report = gs.check(directory)
@@ -149,28 +213,7 @@ class HostedGateTests(unittest.TestCase):
 class HostedServerTests(unittest.TestCase):
     @unittest.skipUnless(NUMPY, "numpy is not installed")
     def test_a_hosted_camera_is_bound_and_renders_through_the_stock_server(self):
-        fake = FAKE + """
-import numpy as np
-
-class CameraWorld(FakeWorld):
-    def __init__(self):
-        super().__init__()
-        shape = (128, 128, 3)
-        self.camera = np.full(shape, 42, dtype=np.uint8)
-        self.observation_space = Box([], [])
-        space = self.observation_space
-        space.low, space.high = np.zeros_like(self.camera), np.full_like(self.camera, 255)
-        space.shape, space.dtype = shape, self.camera.dtype
-
-    def reset(self, seed=None, options=None):
-        return self.camera, {}
-
-    def render(self):
-        raise AssertionError("render must use the held observation")
-
-FakeWorld = CameraWorld
-"""
-        directory = package(self, fake=fake)
+        directory = package(self, fake=CAMERA_WORLD)
         server = load(directory, backend="fake", artifact_store=LocalArtifactStore())
         self.addCleanup(close_server, server)
         client = MHSClient(server)
@@ -179,8 +222,8 @@ FakeWorld = CameraWorld
         ids = {"device_id": device, "session_id": session}
         reset = client.invoke(RESET, {}, **ids)
         self.assertEqual(reset["status"], "completed", reset)
-        self.assertEqual(reset["output"]["observation"]["frame"]["shape"], [128, 128, 3])
-        result = client.invoke(RENDER, {"width": 128, "height": 128}, **ids)
+        self.assertEqual(reset["output"]["observation"]["frame"]["shape"], [96, 128, 3])
+        result = client.invoke(RENDER, {"width": 128, "height": 96}, **ids)
         self.assertEqual(result["status"], "completed", result)
         blob = client.read_artifact(result["output"]["image_ref"], session_id=session)["data"]
         self.assertTrue(blob.startswith(b"\x89PNG\r\n\x1a\n"))

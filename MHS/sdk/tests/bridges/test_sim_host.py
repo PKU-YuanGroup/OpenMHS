@@ -29,7 +29,8 @@ from mhs.bridge import sim_host
 from mhs.bridge.gymnasium import GymnasiumBridge
 from mhs.bridge.sim_host import (ChildCallError, HostAfterEffect, HostBusy, HostFenced, HostTimeout,
                                  HostUnavailable, ProcessHost, ProcessProfile, ProcessProfileError)
-from tests.bridges.sim_host_fixture import ArrayWorld
+from mhs.schema import validate
+from tests.bridges.sim_host_fixture import ArrayWorld, PromptCameraWorld
 
 HERE = Path(__file__).resolve().parent
 STEP, RESET = "cap.world.step.v1", "cap.world.reset.v1"
@@ -437,6 +438,59 @@ class ArrayHostTests(unittest.TestCase):
         with self.assertRaisesRegex(HostAfterEffect, "67108864 bytes of raw arrays"):
             created.step(0)
         self.assertEqual(created.state()["state"], "ready")
+
+
+class TextHostTests(unittest.TestCase):
+    def test_malformed_text_descriptions_are_refused(self):
+        valid = {"kind": "Text", "min_length": 0, "max_length": 15, "charset": " abé"}
+        text = sim_host.space_from(valid)
+        self.assertEqual((text.min_length, text.max_length, text.character_set), (0, 15, frozenset(" abé")))
+        empty = sim_host.space_from({**valid, "max_length": 0, "charset": ""})
+        self.assertEqual((empty.max_length, empty.character_set), (0, frozenset()))
+        for change in ({"min_length": True}, {"max_length": 2.5}, {"min_length": -1},
+                       {"max_length": -1}, {"min_length": 16}, {"min_length": None},
+                       {"charset": ["a"]}, {"charset": "ba"}, {"charset": "aa"}, {"shape": [1]}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "invalid Text description"):
+                sim_host.space_from({**valid, **change})
+        for missing in ("min_length", "max_length", "charset"):
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "invalid Text description"):
+                sim_host.space_from({key: value for key, value in valid.items() if key != missing})
+
+    def compare_prompt_camera(self, native_spaces):
+        created = host(self, entry=".sim_host_fixture:PromptCameraWorld", profile=ARRAY_PROFILE,
+                       native_spaces=native_spaces)
+        hosted = GymnasiumBridge(env=created, process=ARRAY_PROFILE, host=created, frame_min_samples=4096)
+        local = GymnasiumBridge(env=PromptCameraWorld(native_spaces), frame_min_samples=4096)
+        for bridge in (local, hosted):
+            self.addCleanup(bridge.close)
+        prompt = created.observation_space.spaces["prompt"]
+        self.assertEqual((prompt.min_length, prompt.max_length, prompt.character_set),
+                         (0, 15, frozenset("go stép-]")))
+        schema, expected_schema = [
+            bridge._field_schema(bridge.observation_space)["properties"]["prompt"] for bridge in (hosted, local)
+        ]
+        self.assertEqual(schema, expected_schema)
+        self.assertEqual({k: schema[k] for k in ("type", "minLength", "maxLength")},
+                         {"type": "string", "minLength": 0, "maxLength": 15})
+        for value in ("", "go stép-]"):
+            self.assertFalse(validate(value, schema), value)
+        for value in ("invalid", "go\n", "g" * 16):
+            self.assertTrue(validate(value, schema), value)
+        for capability, args, value in ((RESET, {"seed": 7}, "go"),
+                                        (STEP, {"ticks": 1, "action": {"index": 1}}, "stép")):
+            result = hosted.call(capability, args)
+            self.assertEqual(result, local.call(capability, args))
+            self.assertEqual(result["observation"]["prompt"], {"value": value})
+            self.assertEqual(result["observation"]["camera"]["frame"]["shape"], [64, 80, 3])
+            self.assertEqual(hosted.world_state(), local.world_state())
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_hosted_text_and_camera_publish_the_same_documents_as_in_process(self):
+        self.compare_prompt_camera(native_spaces=False)
+
+    @unittest.skipUnless(NUMPY and importlib.util.find_spec("gymnasium"), "numpy and gymnasium are required")
+    def test_hosted_native_gymnasium_text_publishes_the_same_documents_as_in_process(self):
+        self.compare_prompt_camera(native_spaces=True)
 
 
 class ArrayReplyValidationTests(unittest.TestCase):

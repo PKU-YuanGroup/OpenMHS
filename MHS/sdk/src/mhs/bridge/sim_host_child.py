@@ -78,7 +78,7 @@ MAX_ITEMS = 1000000
 #: The private package name the driver directory is imported under (never the endpoint's package name).
 PACKAGE = "_mhs_sim_host_package"
 _LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-_SPACE_NAMES = ("Discrete", "Box", "Dict", "MultiDiscrete", "MultiBinary", "Tuple")
+_SPACE_NAMES = ("Discrete", "Box", "Dict", "MultiDiscrete", "MultiBinary", "Tuple", "Text")
 #: Bound of each step the host takes on its own when the endpoint vanished (stop, the running call, close).
 ORPHAN_BOUND_S = 10.0
 
@@ -276,6 +276,12 @@ def describe_space(space, depth=0):
                 "integer": dtype.startswith(("int", "uint", "bool"))}
     if kind == "Discrete":
         return {"kind": "Discrete", "n": int(space.n), "start": int(getattr(space, "start", 0) or 0)}
+    if kind == "Text":
+        charset = space.character_set
+        if any(not isinstance(char, str) or len(char) != 1 for char in charset):
+            raise ValueError("Text character set entries must be single characters")
+        return {"kind": "Text", "min_length": int(space.min_length), "max_length": int(space.max_length),
+                "charset": "".join(sorted(charset))}
     if kind == "MultiDiscrete":
         start = getattr(space, "start", None)
         return {"kind": "MultiDiscrete", "nvec": [int(item) for item in _flat(space.nvec)],

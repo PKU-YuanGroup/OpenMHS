@@ -321,6 +321,53 @@ class RCSCameraWorld:
         return self.observation, 0.0, False, False, {}
 
 
+class Text:
+    def __init__(self, max_length, *, min_length, charset):
+        self.min_length = min_length
+        self.max_length = max_length
+        self.character_set = frozenset(charset)
+
+
+class PromptCameraWorld:
+    def __init__(self, native_spaces=False):
+        import numpy as np
+
+        self.np = np
+        self.conn = Conn(self)
+        self.options = {}
+        shape = (64, 80, 3)
+        if native_spaces:
+            from gymnasium import spaces
+
+            text, dictionary = spaces.Text, spaces.Dict
+            camera = spaces.Box(0, 255, shape=shape, dtype=np.uint8)
+            self.action_space = spaces.Discrete(2)
+        else:
+            text, dictionary = Text, Dict
+            camera = ArrayBox(np.zeros(shape, "uint8"), np.full(shape, 255, "uint8"))
+            self.action_space = Discrete()
+        self.observation_space = dictionary({
+            "camera": camera,
+            "prompt": text(15, min_length=0, charset="go stép-]"),
+        })
+        self.shape = shape
+
+    def observation(self, prompt, pixel):
+        return {"prompt": prompt, "camera": self.np.full(self.shape, pixel, "uint8")}
+
+    def reset(self, seed=None, options=None):
+        return self.observation("go", 23), {}
+
+    def step(self, action):
+        return self.observation("stép", 24), 1.0, False, False, {}
+
+    def log(self, event):
+        pass
+
+    def close(self):
+        pass
+
+
 class _ReservedKey(str):
     __hash__ = str.__hash__
 

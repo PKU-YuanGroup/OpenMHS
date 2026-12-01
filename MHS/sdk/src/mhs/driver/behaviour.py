@@ -99,6 +99,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
 from .. import canonical
+from ..bridge.gymnasium import is_frame_render_binding
 from ..conformance import synth
 from ..conformance.inprocess import Harness
 from ..schema import validate as _validate
@@ -347,6 +348,8 @@ class BehaviourRun:
     fresh: tuple[str, str, bool] | None = None
     #: the backend runs in an isolated simulator host (isolated_process_v1)
     hosted: bool = False
+    #: prepare a held frame for the render probe on the sim backend
+    prepare_frame_render: bool = False
     #: a live ROS deployment: transport filters cannot be injected, so those checks are warnings
     live: bool = False
     findings: list[tuple[str, str, str, str | None]] = field(default_factory=list)
@@ -414,7 +417,8 @@ class BehaviourRun:
 
     def _actuating(self, binding: synth.Binding, achieved_by: Sequence[str]) -> bool:
         return (binding.verb in ("write", "invoke") and binding.capability_id not in _STOP_CLASSES
-                and binding.capability_id not in achieved_by)
+                and binding.capability_id not in achieved_by
+                and not (self.prepare_frame_render and is_frame_render_binding(binding.capability)))
 
     # -- the checks ---------------------------------------------------------------
     def run(self) -> list[tuple[str, str, str, str | None]]:
@@ -641,22 +645,38 @@ class BehaviourRun:
             self.warning("NOT_EXERCISED", f"{binding.capability_id} requires a permit: its in-range call is left to "
                          "the conformance suite (G8)", binding.capability_id)
             return
-        payload = self._valid(binding)
+        frame_render = self.prepare_frame_render and is_frame_render_binding(binding.capability)
+        fixture = (self.fixtures or synth.Fixtures()).entry(binding.device_id, binding.capability_id) if frame_render else {}
+        probe_size = frame_render and not isinstance(fixture.get("valid"), Mapping)
+        payload = {"width": 1, "height": 1} if probe_size else self._valid(binding)
         if payload is None:
             return
 
         def check(endpoint: Endpoint) -> None:
+            if frame_render:
+                reset = endpoint.session.command("cap.world.reset.v1", {})
+                if reset.get("status") != "completed":
+                    self._not_completed(f"{binding.capability_id}: reset to obtain a frame", reset, binding.capability_id)
+                    return
             mark = endpoint.mark()
-            receipt = endpoint.session.command(binding.capability_id, payload)
+            request = payload
+            receipt = endpoint.session.command(binding.capability_id, request)
+            if probe_size and _code(receipt) == "MHS.CAPABILITY.INPUT_INVALID":
+                # The bridge returns the held frame's native dimensions when the requested size differs.
+                details = (receipt["error"].get("details") or {})
+                size = {axis: details.get(axis) for axis in ("width", "height")}
+                if binding.valid(size):
+                    request = size
+                    receipt = endpoint.session.command(binding.capability_id, request)
             if receipt.get("status") != "completed":
                 if _code(receipt) == _UNSET:
                     return  # operator_required: checked with an overlay below
-                self._not_completed(f"{binding.capability_id} with an in-range input {payload}", receipt,
+                self._not_completed(f"{binding.capability_id} with an in-range input {request}", receipt,
                                     binding.capability_id)
                 return
-            self._check_output(binding, receipt, f"{binding.capability_id} with {payload}")
+            self._check_output(binding, receipt, f"{binding.capability_id} with {request}")
             native, _bridge = endpoint.actuations(mark)
-            if self.recorded and not native:
+            if self.recorded and not native and not frame_render:
                 if self._live_unrecorded(endpoint, f"{binding.capability_id} with {payload}", binding.capability_id):
                     return
                 # A warning only: some actions are bookkeeping (a simulator's seed); a do-nothing driver fails
