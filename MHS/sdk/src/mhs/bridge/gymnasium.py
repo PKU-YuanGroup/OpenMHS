@@ -79,9 +79,8 @@ A uint8 image ``Box`` with low 0 and high 255 accepts shapes ``(H, W)``,
 ``(H, W, C)``, and ``(C, H, W)``, with ``C`` in 1, 3, 4. The last axis takes
 precedence when it is 1, 3, or 4. A four-plane stack shaped ``(4, 84, 84)``
 qualifies as a channel-first frame. A frame must have at least
-``frame_min_samples`` elements and sit within two containers of the observation
-root: the observation itself, a field of a top-level ``Dict``, an item of a
-top-level ``Tuple``, or one container below those.
+``frame_min_samples`` elements. The bridge recognises the observation itself
+and frames reached through up to four nested ``Dict`` or ``Tuple`` containers.
 ``frame_min_samples`` defaults to 16384 and is a
 positive integer not above 16384. :func:`descriptorize` then replaces main's
 encoding of a well-formed frame, the ``{"values": ...}`` node whose nested
@@ -93,15 +92,17 @@ equals :func:`descriptorize` of the JSON main's encoder would publish for
 the same value. A frame descriptor is a
 size reduction for a well-formed frame; a malformed value stays the JSON the
 main branch published. A smaller image,
-including a symbolic grid, and a uint8 image nested deeper than two containers,
+including a symbolic grid, and a uint8 image nested deeper than four containers,
 stay ``{"values": [...]}``. The same function is applied to Gymnasium
 observation copies inside ``info`` (``final_observation``, ``final_obs``,
 ``terminal_observation``, and those keys inside ``final_info``). In that
 document the well-formed node is the nested list ``jsonable`` produced.
 
-Served names are the observation JSON keys (``str`` of each native key). When
-two recognised fields share a served name, the space has no recognised frame
-and every document is the main branch's. A camera name longer than 64
+Through depth two, served names start with ``observation``, with dot-separated
+Dict keys and ``items.<index>`` for Tuple items. At depths three and four, join
+the Dict keys and Tuple indices with ``/`` without the prefix. Dict keys use
+``str`` of each native key. When two recognised fields share a served name,
+all frames in the space stay inline. A camera name longer than 64
 characters, or a side outside 1..8192, is still a descriptor and is not a
 render camera. ``cap.world.render.v1`` is bound when a publishable frame is
 recognised. The call reads the observation the bridge holds at that moment
@@ -488,9 +489,10 @@ _DEFAULT_FRAME_MIN_SAMPLES = 16384
 _MAX_FRAME_MIN_SAMPLES = 16384
 _MAX_CAMERA_NAME = 64
 _MAX_FRAME_AXIS = 8192
-#: 0 is the observation itself, 1 is one Dict field or Tuple item, 2 is one
-#: container below that. A uint8 image Box deeper than this stays inline.
-_MAX_FRAME_CONTAINER_DEPTH = 2
+#: The observation itself is depth zero and each Dict or Tuple adds one level.
+_MAX_FRAME_CONTAINER_DEPTH = 4
+#: Preserve the original served names through this depth.
+_DOTTED_FRAME_CONTAINER_DEPTH = 2
 #: Gymnasium observation copies. ``final_info`` is walked for the same keys.
 _INFO_OBSERVATION_KEYS = frozenset({"final_observation", "final_obs", "terminal_observation"})
 _INFO_NESTED_KEY = "final_info"
@@ -604,17 +606,14 @@ def _publishable_camera(name: str, shape: tuple[int, ...]) -> bool:
 
 
 def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_FrameField]:
-    """Descriptor-sized frames within two containers of the observation root.
+    """Find descriptor-sized frames within four containers of the observation root.
 
-    Served names are the observation JSON keys (``str(native_key)``). Two
-    fields that share a served name clear the list: the space is not a frame
-    world. A box deeper than two containers is left for the ordinary encoder.
-    A cycle is not re-entered.
+    Any duplicate served name clears the list. A cycle is skipped.
     """
 
     found: list[_FrameField] = []
 
-    def walk(node: Any, aliases: tuple[str, ...], path: tuple, stack: set[int], depth: int) -> None:
+    def walk(node: Any, path: tuple, stack: set[int], depth: int) -> None:
         if node is None or depth > _MAX_FRAME_CONTAINER_DEPTH:
             return
         ident = id(node)
@@ -629,7 +628,11 @@ def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_Fram
                         and _element_count(candidate) >= min_samples):
                     shape = candidate
             if shape is not None:
-                name = "observation" if not aliases else "observation." + ".".join(aliases)
+                if depth <= _DOTTED_FRAME_CONTAINER_DEPTH:
+                    parts = [part if kind == "key" else f"items.{part}" for kind, part in path]
+                    name = ".".join(("observation", *parts))
+                else:
+                    name = "/".join(str(part) for _, part in path)
                 found.append(_FrameField(name, path, shape, _publishable_camera(name, shape), id(node), depth))
                 return
             if depth == _MAX_FRAME_CONTAINER_DEPTH:
@@ -642,16 +645,16 @@ def _classify_frames(space: Any, min_samples: int, bounds_of: Any) -> list[_Fram
                         # The served key: what the published document is read by. Native key objects
                         # are never compared (True equals 1 in Python and is served as "True").
                         name = _exact_str(str(key))
-                        walk(sub, aliases + (name,), path + (("key", name),), stack, depth + 1)
+                        walk(sub, path + (("key", name),), stack, depth + 1)
             elif kind == "tuple":
                 spaces = getattr(node, "spaces", ())
                 for index, sub in enumerate(spaces):
-                    walk(sub, aliases + ("items", str(index)), path + (("index", index),), stack, depth + 1)
+                    walk(sub, path + (("index", index),), stack, depth + 1)
         finally:
             stack.discard(ident)
 
     if space is not None:
-        walk(space, (), (), set(), 0)
+        walk(space, (), set(), 0)
     names = [field.name for field in found]
     if len(names) != len(set(names)):
         return []

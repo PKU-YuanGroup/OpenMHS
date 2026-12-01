@@ -289,12 +289,12 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   `MultiDiscrete` and `MultiBinary` are `{"values": [ints]}` with element limits.
 - A frame space is a `uint8` `Box` with `low` 0 and `high` 255 and shape `(H, W)`, `(H, W, C)`, or
   `(C, H, W)` for `C` in 1, 3, 4. A last axis of 1, 3, or 4 takes precedence as the channel axis.
-  A `(4, 84, 84)` stack meets the rule as a four-channel frame. The bridge recognises a frame when it
-  is the observation itself, a field of a top-level `Dict`, an item
-  of a top-level `Tuple` (`observation.items.<n>`), or one container below those (a `Dict` inside a `Dict`, as
-  `{"pixels": {"top": frame}}`, and the same nesting with the containers swapped). Served names are the
-  observation JSON keys (`str` of each native key). When two recognised fields share a served name, the space
-  has no recognised frame and every document is the main branch's. At or above `frame_min_samples` elements
+  A `(4, 84, 84)` stack meets the rule as a four-channel frame. The bridge recognises the observation itself
+  and frames reached through up to four nested `Dict` or `Tuple` containers. Through depth two, served names
+  start with `observation` and append dot-separated Dict keys or `items.<n>` for Tuple indices. At depths three
+  and four, the name joins Dict keys and Tuple indices with `/`, as in `frames/bird_eye/rgb/data`. Dict keys
+  use `str` of each native key. When two recognised fields share a served name, all frames in the space stay
+  inline. At or above `frame_min_samples` elements
   (default 16384, a positive integer not above 16384; a `GymnasiumBridge` argument and a `GymnasiumDriver`
   class attribute), `descriptorize` replaces main's encoding of a well-formed frame with
   `{"frame": {"shape", "dtype": "uint8", "digest"}}`. The descriptor keeps the native shape. `digest` is
@@ -307,7 +307,7 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   Gymnasium observation copies inside `info` (`final_observation`, `final_obs`, `terminal_observation`, and
   those keys inside `final_info`). In `info` the well-formed node is the nested list `jsonable` produced. A
   smaller frame, including a symbolic grid such as MiniGrid's 7×7×3, stays `{"values": [...]}`. A uint8 image
-  `Box` deeper than two containers stays `{"values": [...]}`, and the space is accepted. A cycle is left in
+  `Box` deeper than four containers stays `{"values": [...]}`, and the space is accepted. A cycle is left in
   place and the bridge still opens. A camera name longer than 64 characters, or a side outside 1..8192, is
   still that descriptor and is not a render camera. Step, reset, reward and flag conversion, the order of
   assignments, tick and episode accounting, the world document and the state hash are the main branch's
@@ -317,7 +317,7 @@ The simulator families are configuration only. Gymnasium takes `env_id` (and `au
   observation it holds and publishes a lossless PNG of a well-formed frame. It encodes channel-first pixels
   in `(H, W, C)` order, using grayscale for a single channel and RGBA for four channels. The call does not call
   `env.render()`, and it keeps no copy of the pixels. The endpoint reads state around every invocation as for
-  any other capability. Cameras are `observation`, `observation.<field>` and `observation.items.<n>`. The
+  any other capability. Each camera uses the served name of its frame. The
   published camera input is a plain string with no enum. It defaults to the first camera, and the call checks
   the name against the field names. A name that is not a field is `MHS.CAPABILITY.INPUT_INVALID`. The PNG goes
   through the endpoint artifact store (`image_ref`, `width`, `height`, `media_type: image/png`) and the call

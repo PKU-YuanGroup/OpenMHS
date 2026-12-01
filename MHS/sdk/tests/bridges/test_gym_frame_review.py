@@ -30,7 +30,7 @@ from mhs.driver.check import TOOL_LIMIT_BYTES, Gate, _g3_frame_checkpoint
 from mhs.errors import MHSError
 from mhs.evidence import verify_bundle
 from mhs.mcp import MCPPolicy, MCPProjection
-from tests.bridges.sim_host_fixture import ArrayWorld, CameraWorld
+from tests.bridges.sim_host_fixture import ArrayWorld, CameraWorld, RCSCameraWorld
 from tests.bridges.test_gym_frames import (
     RESET, RENDER, STEP, Box, Dict, Discrete, FrameEnv, Screen, Tuple, code, digest_of,
     frame_box, grid, png_matches, publisher_context, serve,
@@ -126,41 +126,61 @@ class ObservationFaultTests(unittest.TestCase):
         self.assertEqual(after["tick"], before["tick"])
         self.assertEqual(after["reward"], before["reward"])
 
-    def test_a_frame_is_a_descriptor_only_within_two_containers(self) -> None:
+    def test_shallow_frames_keep_their_camera_names(self) -> None:
         shape = (4, 4, 3)
         screen = Screen(shape, fill=5)
-        pixels = grid(shape, fill=5)
         cases = (
-            ("top", frame_box(shape), screen, (), {"frame": {"digest": digest_of(screen.data), "shape": [4, 4, 3]}}),
-            ("dict", Dict({"image": frame_box(shape)}), {"image": screen}, ("image",),
-             {"frame": {"digest": digest_of(screen.data)}}),
-            ("tuple", Tuple((frame_box(shape), Discrete(2))), (screen, 1), ("items", 0),
-             {"frame": {"digest": digest_of(screen.data)}}),
-            ("dict-in-dict", Dict({"pixels": Dict({"top": frame_box(shape)})}),
-             {"pixels": {"top": screen}}, ("pixels", "top"),
-             {"frame": {"digest": digest_of(screen.data)}}),
-            ("tuple-in-dict", Dict({"view": Tuple((frame_box(shape),))}),
-             {"view": (screen,)}, ("view", "items", 0),
-             {"frame": {"digest": digest_of(screen.data)}}),
-            ("dict-in-tuple", Tuple((Dict({"cam": frame_box(shape)}),)),
-             ({"cam": screen},), ("items", 0, "cam"),
-             {"frame": {"digest": digest_of(screen.data)}}),
+            ("observation", frame_box(shape), screen, ()),
+            ("observation.image", Dict({"image": frame_box(shape)}), {"image": screen}, ("image",)),
+            ("observation.items.0", Tuple((frame_box(shape), Discrete(2))), (screen, 1), ("items", 0)),
+            ("observation.pixels.top", Dict({"pixels": Dict({"top": frame_box(shape)})}),
+             {"pixels": {"top": screen}}, ("pixels", "top")),
+            ("observation.view.items.0", Dict({"view": Tuple((frame_box(shape),))}),
+             {"view": (screen,)}, ("view", "items", 0)),
+            ("observation.items.0.cam", Tuple((Dict({"cam": frame_box(shape)}),)),
+             ({"cam": screen},), ("items", 0, "cam")),
+            ("observation.items.0.items.0", Tuple((Tuple((frame_box(shape),)),)),
+             ((screen,),), ("items", 0, "items", 0)),
         )
-        for name, space, value, path, expect in cases:
+        for name, space, value, path in cases:
             with self.subTest(name=name):
                 bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
-                bridge.capabilities()
+                self.assertEqual(_camera_names(bridge), [name])
                 leaf = _at(bridge.call(RESET, {})["observation"], path)
-                self.assertEqual(leaf["frame"]["digest"], expect["frame"]["digest"])
-                self.assertNotIn("values", leaf)
-        # One container past the recognised depth is the parent's inline box.
-        deep_space, deep_value = _wrapped(3, frame_box(shape), pixels)
-        bridge = bridge_for(self, FrameEnv(deep_space, [deep_value]), frame_min_samples=1)
-        listed = [item["capability_id"] for item in bridge.capabilities()]
-        self.assertNotIn(RENDER, listed)
-        leaf = _at(bridge.call(RESET, {})["observation"], _dict_path(3))
-        self.assertEqual(leaf, {"values": pixels})
-        self.assertNotIn("frame", leaf)
+                self.assertEqual(leaf, {"frame": {"digest": digest_of(screen.data),
+                                                  "dtype": "uint8", "shape": list(shape)}})
+
+    def test_deep_frame_paths_and_info_copies_use_the_same_depth_limit(self) -> None:
+        shape = (4, 4, 3)
+        screen = Screen(shape, fill=5)
+        pixels = screen.tolist()
+        long_key = "x" * 61  # Including /0/data puts the served name over 64 characters.
+        space = Dict({
+            "cam": Tuple((Dict({"data": frame_box(shape)}),)),
+            long_key: Tuple((Dict({"data": frame_box(shape)}),)),
+            "deep": Tuple((Dict({"rgb": Dict({"extra": Dict({"data": frame_box(shape)})})}),)),
+        })
+        value = {"cam": ({"data": pixels},), long_key: ({"data": pixels},),
+                 "deep": ({"rgb": {"extra": {"data": pixels}}},)}
+
+        class CopyEnv(FrameEnv):
+            def reset(self, seed=None, options=None):
+                return value, {"final_observation": value, "final_obs": value,
+                               "final_info": {"terminal_observation": value}}
+
+        bridge = bridge_for(self, CopyEnv(space, [value]), frame_min_samples=1)
+        self.assertEqual(_camera_names(bridge), ["cam/0/data"])
+        reset = bridge.call(RESET, {})
+        observation = reset["observation"]
+        expected = {"frame": {"shape": list(shape), "dtype": "uint8", "digest": digest_of(screen.data)}}
+        for key in ("cam", long_key):
+            self.assertEqual(observation[key]["items"][0]["data"], expected)
+        self.assertEqual(_at(observation, ("deep", "items", 0, "rgb", "extra", "data")), {"values": pixels})
+        info = bridge.read("world")["info"]
+        for copy in (info["final_observation"], info["final_obs"], info["final_info"]["terminal_observation"]):
+            for key in ("cam", long_key):
+                self.assertEqual(copy[key][0]["data"], expected)
+            self.assertEqual(_at(copy, ("deep", 0, "rgb", "extra", "data")), pixels)
 
     def test_a_cyclic_observation_space_is_not_refused(self) -> None:
         space = Dict({})
@@ -211,6 +231,23 @@ class ObservationFaultTests(unittest.TestCase):
         self.assertFalse(other.serves_frames())
         published = other.call(RESET, {})["observation"]
         self.assertNotIn("frame", canonical.jcs(published).decode())
+
+    def test_deep_camera_name_collisions_disable_all_frames(self) -> None:
+        box = frame_box((4, 4))
+        pixels = grid((4, 4))
+        cases = (
+            (Dict({"frames": Tuple((Dict({"rgb/data": box}),)),
+                   "frames/0": Dict({"rgb": Dict({"data": box})})}),
+             {"frames": ({"rgb/data": pixels},), "frames/0": {"rgb": {"data": pixels}}}),
+            (Dict({"cam/0/data": box, "observation.cam": Tuple((Dict({"data": box}),))}),
+             {"cam/0/data": pixels, "observation.cam": ({"data": pixels},)}),
+        )
+        for space, value in cases:
+            with self.subTest(keys=tuple(value)):
+                bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
+                self.assertFalse(bridge.serves_frames())
+                self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+                self.assertNotIn('"frame":', canonical.jcs(bridge.call(RESET, {})["observation"]).decode())
 
 
 class IsolatedHostLimitTests(unittest.TestCase):
@@ -312,6 +349,36 @@ class IsolatedHostLimitTests(unittest.TestCase):
         observation = hosted.call(RESET, malformed)["observation"]
         self.assertEqual(observation, direct.call(RESET, malformed)["observation"])
         self.assertEqual(observation["front"], {"values": [[0] * 64 for _ in range(64)]})
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_rcs_cameras_publish_and_render_in_process_and_hosted(self) -> None:
+        host = process_host(self, entry=".sim_host_fixture:RCSCameraWorld", profile=ARRAY_PROFILE, start=False)
+        env = RCSCameraWorld()
+        direct = bridge_for(self, env)
+        hosted = bridge_for(self, host, process=ARRAY_PROFILE, host=host)
+        store = LocalArtifactStore(max_artifact_bytes=4 * 1024 * 1024)
+        self.addCleanup(store.close)
+        store.bind("mhs://localhost/frames")
+        names = ("frames/bird_eye/rgb/data", "frames/left_wrist/rgb/data", "frames/right_wrist/rgb/data")
+        for mode, bridge in (("direct", direct), ("hosted", hosted)):
+            with self.subTest(mode=mode):
+                self.assertCountEqual(_camera_names(bridge), names)
+                observation = bridge.call(RESET, {})["observation"]
+                self.assertEqual(bridge.call(STEP, {"action": {"index": 0}})["observation"], observation)
+                self.assertEqual(bridge.world_state()["observation"], observation)
+                self.assertEqual(observation["state"], {"values": [0.25, -0.5]})
+                for name in names:
+                    with self.subTest(camera=name):
+                        path = name.split("/")
+                        pixels = _at(env.observation, path).tobytes(order="C")
+                        self.assertEqual(_at(observation, path), {"frame": {
+                            "shape": [720, 1280, 3], "dtype": "uint8", "digest": digest_of(pixels),
+                        }})
+                        result = bridge.call(RENDER, {"camera": name, "width": 1280, "height": 720},
+                                             publisher_context(store, f"{mode}-{path[1]}"))
+                        self.assertEqual((result["width"], result["height"]), (1280, 720))
+                        png = _staged_png(store, result["image_ref"])
+                        self.assertTrue(png_matches(png, pixels, (720, 1280, 3)))
 
     @unittest.skipUnless(NUMPY, "numpy is not installed")
     def test_channel_first_camera_publishes_and_renders_in_process_and_hosted(self) -> None:
@@ -1220,7 +1287,7 @@ class FrameWorldPublicationTests(unittest.TestCase):
 
 class DeepLeafTests(unittest.TestCase):
     def test_a_non_frame_leaf_beside_a_camera_matches_the_parent(self) -> None:
-        """A uint8 image past two containers stays the parent's leaf.
+        """Deep non-frame leaves retain the parent's publication.
 
         The camera beside it is a descriptor.  Round 4's example is a float
         ``Box`` of shape ``(1, 1, 2)`` under 14 ``Tuple`` levels, plus a
@@ -4132,18 +4199,18 @@ class ParentDocumentTests(unittest.TestCase):
                 self._compare(parent, current, fields, STEP, {"action": {"index": 0}},
                               completed=True, expect_descriptor=True)
 
-    def test_a_frame_deeper_than_two_containers_is_unchanged(self) -> None:
+    def test_a_frame_deeper_than_four_containers_is_unchanged(self) -> None:
         shape = self.shape
         pixels = grid(shape, fill=5)
-        space, value = _wrapped(3, frame_box(shape), pixels)
+        space, value = _wrapped(5, frame_box(shape), pixels)
 
         def factory() -> FrameEnv:
             return FrameEnv(space, [value])
 
-        parent, current = self._pair(factory, "depth3")
+        parent, current = self._pair(factory, "depth5")
         self._compare(parent, current, (), RESET, {}, completed=True, expect_descriptor=False)
         leaf = current[0].read("world", device_id=current[1])["state"]["observation"]
-        self.assertEqual(_at(leaf, _dict_path(3)), {"values": pixels})
+        self.assertEqual(_at(leaf, _dict_path(5)), {"values": pixels})
 
     def test_malformed_values_match_the_parent_publication(self) -> None:
         shape = self.shape

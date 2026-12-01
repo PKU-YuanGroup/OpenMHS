@@ -297,6 +297,30 @@ class CameraWorld:
         return self.image, 0.0, False, False, {}
 
 
+class RCSCameraWorld:
+    """Three full-size cameras under the RCS observation keys."""
+
+    def __init__(self):
+        import numpy as np
+
+        shape = (720, 1280, 3)
+        camera = ArrayBox(np.zeros(shape, "uint8"), np.full(shape, 255, "uint8"))
+        state = ArrayBox(np.full(2, -1, "float32"), np.ones(2, "float32"))
+        names = ("bird_eye", "left_wrist", "right_wrist")
+        spaces = {name: Dict({"rgb": Dict({"data": camera})}) for name in names}
+        frames = {name: {"rgb": {"data": np.full(shape, fill, "uint8")}}
+                  for name, fill in zip(names, (17, 41, 85))}
+        self.observation_space = Dict({"frames": Dict(spaces), "state": state})
+        self.action_space = Discrete()
+        self.observation = {"frames": frames, "state": np.array([0.25, -0.5], "float32")}
+
+    def reset(self, seed=None, options=None):
+        return self.observation, {}
+
+    def step(self, action):
+        return self.observation, 0.0, False, False, {}
+
+
 class _ReservedKey(str):
     __hash__ = str.__hash__
 
