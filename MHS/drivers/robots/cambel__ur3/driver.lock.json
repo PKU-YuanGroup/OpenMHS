@@ -30,7 +30,7 @@
     "system_deps": [],
     "gpu": false,
     "platform": "linux",
-    "notes": "Nothing to install for the fake backend. A live deployment, never run for this package, is the operator's ROS 2 Jazzy and Gazebo Harmonic launch of ur_gripper_gz ur_gz_control.launch.py plus the two parameter_bridge arguments in operator_bridges. The driver reaches the simulator only through rosbridge."
+    "notes": "Nothing to install for the fake backend. The recorded deployment starts a headless subset directly, including the parameter bridge. A manually deployed graph must supply both operator_bridges arguments. The driver connects through rosbridge."
   },
   "backends": {
     "fake": ".fake:FakeUrGripperGz"
