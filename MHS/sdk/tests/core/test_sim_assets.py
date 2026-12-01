@@ -300,17 +300,15 @@ class PlannerTests(_Case):
         # nplan/gym-line-follower: the editable install cannot build, so the record keeps the source on PYTHONPATH
         # and installs only the dependencies; every reset writes generated track files into the package at /src.
         src = "/src"
-        def modes(**environment: object) -> list[bool]:
+        def check(writable: bool, **environment: object) -> None:
             planned = plan(self.pkg, self._lock(**environment), home=self.home)
-            out = []
+            # exactly one mount at /src per container, and its source is this build's export, never the clone
+            want = [f"{planned['paths']['src']}:{src}" + ("" if writable else ":ro")]
             for argv in (planned["gate"]["argv"], planned["serve"]["argv"]):
-                found = [item for item in _mounts(argv) if item.split(":")[1] == src]
-                self.assertEqual(len(found), 1, (environment, found))   # exactly one export mount per container
-                out.append(not found[0].endswith(":ro"))
-            return out
+                self.assertEqual([item for item in _mounts(argv) if item.split(":")[1] == src], want, environment)
         for install in (["pip install -e ."], ["pip install gym==0.17.2 numpy==1.23.5"], ["pip install ."]):
-            self.assertEqual(modes(install=install, source_on_path=True, writable_env=True), [True, True], install)
-            self.assertEqual(modes(install=install, source_on_path=True), [False, False], install)
+            check(True, install=install, source_on_path=True, writable_env=True)
+            check(False, install=install, source_on_path=True)
 
     def test_assets_mount_and_run_env_stay_off_the_install_container(self) -> None:
         cases = (

@@ -415,8 +415,7 @@ class RosPlanTests(_Case):
             argv = [str(item) for item in planned[name]["argv"]]
             volumes = [argv[i + 1] for i, item in enumerate(argv[:-1]) if item in ("-v", "--volume")]
             found = [item for item in volumes if item.split(":")[1:2] == ["/src"]]
-            self.assertEqual(len(found), 1, (name, found))
-            self.assertTrue(found[0].endswith(":ro"), (name, found))
+            self.assertEqual(found, [f"{planned['paths']['src']}:/src:ro"], name)
 
     def test_the_image_the_three_steps_and_the_entry_script(self) -> None:
         planned = self._planned()
