@@ -362,6 +362,13 @@ class Discrete:
         self.n, self.start, self.shape = int(n), int(start), ()
 
 
+class Text:
+    def __init__(self, min_length: int, max_length: int, charset: str | None):
+        self.min_length, self.max_length = min_length, max_length
+        self.character_set = frozenset(charset) if charset is not None else None
+        self.dtype, self.shape = str, None
+
+
 class MultiDiscrete:
     def __init__(self, nvec: list[int], start: list[int] | None, shape: tuple[int, ...], dtype: str):
         self.nvec, self.shape, self.dtype = list(nvec), tuple(shape), dtype
@@ -420,6 +427,16 @@ def space_from(doc: Any, depth: int = 0) -> Any:
         if any(isinstance(v, bool) or not isinstance(v, int) for v in (n, start)) or n < 1:
             raise ValueError("invalid Discrete description")
         return Discrete(n, start)
+    if kind == "Text":
+        minimum, maximum, charset = doc.get("min_length"), doc.get("max_length"), doc.get("charset")
+        if (shape or type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum
+                or "charset" not in doc):
+            raise ValueError("invalid Text description")
+        if charset is not None and (
+                not isinstance(charset, str) or any("\ud800" <= char <= "\udfff" for char in charset)
+                or any(a >= b for a, b in zip(charset, charset[1:]))):
+            raise ValueError("invalid Text description")
+        return Text(minimum, maximum, charset)
     if kind == "MultiDiscrete":
         start = doc.get("start")
         return MultiDiscrete(ints(doc.get("nvec")), ints(start) if start is not None else None, shape,

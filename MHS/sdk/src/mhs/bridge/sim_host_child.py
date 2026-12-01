@@ -53,6 +53,7 @@ import gc  # noqa: E402
 import importlib  # noqa: E402
 import importlib.util  # noqa: E402
 import json  # noqa: E402
+from numbers import Integral  # noqa: E402
 import queue  # noqa: E402
 import signal  # noqa: E402
 import threading  # noqa: E402
@@ -78,7 +79,7 @@ MAX_ITEMS = 1000000
 #: The private package name the driver directory is imported under (never the endpoint's package name).
 PACKAGE = "_mhs_sim_host_package"
 _LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-_SPACE_NAMES = ("Discrete", "Box", "Dict", "MultiDiscrete", "MultiBinary", "Tuple")
+_SPACE_NAMES = ("Discrete", "Box", "Dict", "MultiDiscrete", "MultiBinary", "Tuple", "Text")
 #: Bound of each step the host takes on its own when the endpoint vanished (stop, the running call, close).
 ORPHAN_BOUND_S = 10.0
 
@@ -276,6 +277,17 @@ def describe_space(space, depth=0):
                 "integer": dtype.startswith(("int", "uint", "bool"))}
     if kind == "Discrete":
         return {"kind": "Discrete", "n": int(space.n), "start": int(getattr(space, "start", 0) or 0)}
+    if kind == "Text":
+        minimum, maximum = space.min_length, space.max_length
+        if any(isinstance(bound, bool) or not isinstance(bound, Integral) for bound in (minimum, maximum)):
+            raise ValueError("Text length bounds must be integers")
+        charset = space.character_set
+        if any(not isinstance(char, str) or len(char) != 1 for char in charset):
+            raise ValueError("Text character set entries must be single characters")
+        # A null charset requests bounds-only publication. Keep the original set in the native space.
+        wire_charset = None if any("\ud800" <= char <= "\udfff" for char in charset) else "".join(sorted(charset))
+        return {"kind": "Text", "min_length": int(minimum), "max_length": int(maximum),
+                "charset": wire_charset}
     if kind == "MultiDiscrete":
         start = getattr(space, "start", None)
         return {"kind": "MultiDiscrete", "nvec": [int(item) for item in _flat(space.nvec)],

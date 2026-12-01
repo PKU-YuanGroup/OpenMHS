@@ -6,14 +6,17 @@ fake) runs its fake in a real child process; nothing here runs a simulator.
 from __future__ import annotations
 
 import copy
+import json
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from mhs.adapter import close_server, load, load_driver
 from mhs.artifacts import LocalArtifactStore
 from mhs.client import MHSClient
 from mhs.driver import DriverDefinitionError, GymnasiumDriver, build_manifest
+from mhs.driver.behaviour import Session
 from mhs.testing import client_for
 from tests.bridges.test_sim_host import NUMPY
 from tests.driver import gate_support as gs
@@ -73,6 +76,32 @@ FAKE = (
     "        return [self._x], -abs(self._x), False, False, {}\n\n"
     "    def close(self):\n"
     "        pass\n")
+CAMERA_WORLD = FAKE + """
+import numpy as np
+
+class CameraWorld(FakeWorld):
+    def __init__(self):
+        super().__init__()
+        shape = (96, 128, 3)
+        self.camera = np.full(shape, 42, dtype=np.uint8)
+        self.observation_space = Box([], [])
+        space = self.observation_space
+        space.low, space.high = np.zeros_like(self.camera), np.full_like(self.camera, 255)
+        space.shape, space.dtype = shape, self.camera.dtype
+
+    def reset(self, seed=None, options=None):
+        self._x = 0.0
+        return self.camera, {}
+
+    def step(self, action):
+        _, reward, terminated, truncated, info = super().step(action)
+        return self.camera, reward, terminated, truncated, info
+
+    def render(self):
+        raise AssertionError("render must use the held observation")
+
+FakeWorld = CameraWorld
+"""
 HOST = {"mode": "isolated_process_v1", "reset_kwargs": ["seed", "options"], "start_timeout_s": 20.0,
         "step_timeout_s": 5.0, "reset_timeout_s": 5.0, "close_timeout_s": 5.0, "stop": "link.pause",
         "readback": {"path": "link.properties", "field": "paused", "equals": True}, "stop_timeout_s": 2.0,
@@ -80,7 +109,7 @@ HOST = {"mode": "isolated_process_v1", "reset_kwargs": ["seed", "options"], "sta
 
 
 def driver_source(host=None, extra=""):
-    return ("from mhs.driver import GymnasiumDriver\n\n"
+    return ("from mhs.driver import Action, Field, GymnasiumDriver, Limit\n\n"
             f"HOST = {repr(host or HOST)}\n\n\n"
             "class Hosted(GymnasiumDriver):\n"
             "    device_id = 'hosted'\n"
@@ -105,6 +134,18 @@ def package(test, host=None, extra="", fake=FAKE):
     return directory
 
 
+def sim_camera_package(test, actions, sim=CAMERA_WORLD):
+    directory = package(test, extra=actions, fake=CAMERA_WORLD)
+    (directory / "sim.py").write_text(sim, encoding="utf-8")
+    backends = {"fake": ".fake:FakeWorld", "sim": ".sim:CameraWorld"}
+    gs.edit(directory, "driver.py", "{'fake': '.fake:FakeWorld'}", repr(backends))
+    gs.edit(directory, "driver.py", "{'fake': HOST}", "{'fake': HOST, 'sim': HOST}")
+    gs.edit_json(directory, "driver.lock.json", backends=backends)
+    gs.regenerate(directory)
+    (directory / "site-limits.example.json").unlink()
+    return directory
+
+
 def serve(test, directory, **options):
     server = load(directory, backend="fake", options=options or None)
     test.addCleanup(close_server, server)
@@ -115,6 +156,99 @@ def serve(test, directory, **options):
 
 
 class HostedGateTests(unittest.TestCase):
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_g6_render_setup_omits_optional_reset_inputs(self):
+        sim = CAMERA_WORLD.replace("return self.camera, {}", "return (None if seed == 42 else self.camera), {}")
+        directory = sim_camera_package(self, "", sim)
+        calls = []
+        command = Session.command
+
+        def observe(session, capability_id, payload, **options):
+            receipt = command(session, capability_id, payload, **options)
+            if capability_id in (RESET, RENDER):
+                calls.append((session.session_id, capability_id, payload, options, receipt))
+            return receipt
+
+        with patch.object(Session, "command", observe):
+            report = gs.check(directory, backend="sim", gates=("G6",))
+        self.assertEqual(report["failed"], [], report)
+        self.assertNotIn(("G6.NOT_EXERCISED", RENDER), gs.coded(report, "G6"))
+        renders = [session for session, cap, _, _, receipt in calls
+                   if cap == RENDER and receipt["status"] == "completed"]
+        self.assertEqual(len(renders), 1, calls)
+        setup = [(payload, options["test_permit"]) for session, cap, payload, options, receipt in calls
+                 if cap == RESET and session == renders[0] and receipt["status"] == "completed"]
+        self.assertEqual(setup, [({}, False)])
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_g6_renders_a_frame_on_the_sim_backend(self):
+        actions = """
+    actions = {
+        "cap.world.render.v1": Action(limits={"width": Limit(min=32, max=160, unit="1",
+             source="upstream_code", ref="thermo/hosted.py:12")}),
+        "cap.world.reset.v1": Action(requires_permit=True,
+             input={"seed": Field("integer", description="Initial seed")}),
+    }
+
+    @classmethod
+    def _fill_model(cls, model, instance, problems):
+        super()._fill_model(model, instance, problems)
+        reset = model.binding("cap.world.reset.v1")
+        if reset is not None:
+            reset.input_schema["required"] = ["seed"]
+"""
+        directory = sim_camera_package(self, actions)
+        fixtures = directory / "fixtures" / "conformance.json"
+        fixtures.parent.mkdir(exist_ok=True)
+        calls = []
+        command = Session.command
+
+        def observe(session, capability_id, payload, **options):
+            receipt = command(session, capability_id, payload, **options)
+            if capability_id in (RESET, RENDER):
+                calls.append((session.session_id, capability_id, payload, options, receipt))
+            return receipt
+
+        for minimum, render_fixture, seed in ((32, {}, None),
+                                              (32, {RENDER: {"valid": {"width": 40, "height": 40}}}, 7),
+                                              (150, {}, 7)):
+            with self.subTest(minimum=minimum, render_fixture=render_fixture, seed=seed):
+                if minimum != 32:
+                    gs.edit(directory, "driver.py", "Limit(min=32,", f"Limit(min={minimum},")
+                document = dict(render_fixture)
+                if seed is not None:
+                    document[RESET] = {"valid": {"seed": seed}}
+                fixtures.write_text(json.dumps(document), encoding="utf-8")
+                calls.clear()
+                with patch.object(Session, "command", observe):
+                    report = gs.check(directory, backend="sim", gates=("G3", "G6"))
+                self.assertNotIn(("G6.NOT_EXERCISED", RENDER), gs.coded(report, "G6"))
+                render_calls = [call for call in calls if call[1] == RENDER]
+                self.assertEqual([call[4]["error"]["mhs_code"] for call in render_calls
+                                  if (call[4].get("error") or {}).get("mhs_code") == "MHS.SAFETY.ESTOP_ENGAGED"],
+                                 ["MHS.SAFETY.ESTOP_ENGAGED"])
+                resets = {session: (payload, options, receipt) for session, cap, payload, options, receipt in calls
+                          if cap == RESET and receipt["status"] == "completed"}
+                prepared = [call for call in render_calls if call[0] in resets]
+                self.assertEqual(len(prepared), 1, (report, render_calls))
+                session, _, request, _, receipt = prepared[0]
+                reset_input, reset_options, reset_receipt = resets[session]
+                expected_seed = 42 if seed is None else seed
+                self.assertEqual(reset_input, {"seed": expected_seed})
+                self.assertTrue(reset_options["test_permit"])
+                self.assertEqual(reset_receipt["output"]["seed"], expected_seed)
+                if minimum == 32:
+                    self.assertEqual(report["failed"], [], report)
+                    self.assertEqual(request, {"width": 128, "height": 96})
+                    self.assertEqual(receipt["status"], "completed", receipt)
+                    self.assertEqual(receipt["output"]["image_ref"], receipt["artifacts"][0]["uri"])
+                    self.assertEqual(receipt["output"]["media_type"], "image/png")
+                else:
+                    self.assertLessEqual(150, request["width"])
+                    self.assertLessEqual(request["width"], 160)
+                    self.assertEqual(receipt["error"]["mhs_code"], "MHS.CAPABILITY.INPUT_INVALID")
+                    self.assertIn(("G6.NOT_COMPLETED", RENDER), gs.coded(report, "G6"))
+
     def test_a_hosted_package_passes_g1_to_g8_with_its_fake_in_a_child_process(self):
         directory = package(self)
         report = gs.check(directory)
@@ -149,28 +283,7 @@ class HostedGateTests(unittest.TestCase):
 class HostedServerTests(unittest.TestCase):
     @unittest.skipUnless(NUMPY, "numpy is not installed")
     def test_a_hosted_camera_is_bound_and_renders_through_the_stock_server(self):
-        fake = FAKE + """
-import numpy as np
-
-class CameraWorld(FakeWorld):
-    def __init__(self):
-        super().__init__()
-        shape = (128, 128, 3)
-        self.camera = np.full(shape, 42, dtype=np.uint8)
-        self.observation_space = Box([], [])
-        space = self.observation_space
-        space.low, space.high = np.zeros_like(self.camera), np.full_like(self.camera, 255)
-        space.shape, space.dtype = shape, self.camera.dtype
-
-    def reset(self, seed=None, options=None):
-        return self.camera, {}
-
-    def render(self):
-        raise AssertionError("render must use the held observation")
-
-FakeWorld = CameraWorld
-"""
-        directory = package(self, fake=fake)
+        directory = package(self, fake=CAMERA_WORLD)
         server = load(directory, backend="fake", artifact_store=LocalArtifactStore())
         self.addCleanup(close_server, server)
         client = MHSClient(server)
@@ -179,8 +292,8 @@ FakeWorld = CameraWorld
         ids = {"device_id": device, "session_id": session}
         reset = client.invoke(RESET, {}, **ids)
         self.assertEqual(reset["status"], "completed", reset)
-        self.assertEqual(reset["output"]["observation"]["frame"]["shape"], [128, 128, 3])
-        result = client.invoke(RENDER, {"width": 128, "height": 128}, **ids)
+        self.assertEqual(reset["output"]["observation"]["frame"]["shape"], [96, 128, 3])
+        result = client.invoke(RENDER, {"width": 128, "height": 96}, **ids)
         self.assertEqual(result["status"], "completed", result)
         blob = client.read_artifact(result["output"]["image_ref"], session_id=session)["data"]
         self.assertTrue(blob.startswith(b"\x89PNG\r\n\x1a\n"))

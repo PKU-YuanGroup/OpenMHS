@@ -292,6 +292,8 @@ def _non_finite_path(value: Any, prefix: str = "") -> str | None:
 def _space_kind_by_name(name: str, space: Any) -> str | None:
     if name == "Discrete" and hasattr(space, "n"):
         return "discrete"
+    if name == "Text" and all(hasattr(space, attr) for attr in ("min_length", "max_length", "character_set")):
+        return "text"
     if name == "Box" and hasattr(space, "low") and hasattr(space, "high"):
         return "box"
     if name == "Dict" and isinstance(getattr(space, "spaces", None), Mapping):
@@ -439,7 +441,7 @@ def _position_describable(space: Any, depth: int, *, indexed: bool) -> bool:
     kind = _space_kind(space)
     if kind is None:
         return False
-    if kind in ("discrete", "multibinary"):
+    if kind in ("discrete", "multibinary", "text"):
         return True
     if kind in ("box", "multidiscrete"):
         if not indexed:
@@ -2368,6 +2370,19 @@ class GymnasiumBridge(Bridge):
         if kind == "discrete":
             low, high = _discrete_range(space)
             return {"type": "integer", "minimum": low, "maximum": high}
+        if kind == "text":
+            schema = {"type": "string", "minLength": space.min_length, "maxLength": space.max_length}
+            charset = space.character_set
+            # A surrogate cannot appear in canonical JSON. Leave charset validation to the environment.
+            if charset is None or any("\ud800" <= char <= "\udfff" for char in charset):
+                return schema
+            if charset:
+                # Reject a disallowed character even at the end of the string.
+                chars = "".join("\\" + char if char in "\\^-[]" else char for char in sorted(charset))
+                schema["not"] = {"pattern": f"[^{chars}]"}
+            else:
+                schema["const"] = ""
+            return schema
         if kind == "box":
             count = _box_count(space)
             # Only a space that says so (the dm_env adapter's integer-dtype specs) publishes integer items.
@@ -2433,6 +2448,9 @@ class GymnasiumBridge(Bridge):
             low, high = _discrete_range(space)
             properties = {"index": {"type": "integer", "minimum": low, "maximum": high}}
             return {"type": "object", "properties": properties, "required": ["index"], "additionalProperties": False}
+        if kind == "text":
+            return {"type": "object", "properties": {"value": self._field_schema(space)},
+                    "required": ["value"], "additionalProperties": False}
         if kind in ("box", "multidiscrete", "multibinary"):
             return {"type": "object", "properties": {"values": self._field_schema(space)},
                     "required": ["values"], "additionalProperties": False}
@@ -2843,6 +2861,8 @@ class GymnasiumBridge(Bridge):
         kind = _space_kind(space)
         if kind == "discrete":
             return {"index": int(_plain_scalar(value))}
+        if kind == "text":
+            return {"value": jsonable(value)}
         if kind in ("box", "multidiscrete", "multibinary"):
             carrier = _carrier(value, direct, where)
             if carrier is not None:
@@ -2987,6 +3007,8 @@ class GymnasiumBridge(Bridge):
         main = _needs_main_publication(space)
         if kind == "discrete":
             return int(action["index"])
+        if kind == "text":
+            return action["value"]
         if kind in ("box", "multidiscrete", "multibinary"):
             return self._native_array(action["values"], space)
         if kind == "dict" and main:
@@ -3132,6 +3154,15 @@ class GymnasiumBridge(Bridge):
         """Cameras a call may name. The published schema has no enum."""
 
         return list(self._render_camera_names())
+
+    def _render_frame_size(self, camera: str | None) -> dict[str, int]:
+        """The native render dimensions of a discovered camera."""
+
+        for field in self._frozen_fields():
+            if field.publishable and (camera is None or field.name == camera):
+                height, width = _png_shape(field.shape)[:2]
+                return {"width": width, "height": height}
+        return {}
 
     @staticmethod
     def _checked_render_args(args: Mapping[str, Any], names: list[str]) -> tuple[str | None, int, int]:
