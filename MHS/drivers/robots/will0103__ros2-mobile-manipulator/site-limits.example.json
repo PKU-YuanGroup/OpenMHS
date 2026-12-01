@@ -29,6 +29,31 @@
           "reason": "example per-goal duration envelope"
         }
       }
+    },
+    "mhs://localhost/mobile_manipulator/sim/gazebo-empty": {
+      "x-cap.will0103.move-robot.v1": {
+        "linear_vel_x": {
+          "min": -0.5,
+          "max": 0.5,
+          "unit": "m/s",
+          "source": "operator",
+          "reason": "example simulated-base speed envelope"
+        },
+        "angular_vel_z": {
+          "min": -1.0,
+          "max": 1.0,
+          "unit": "rad/s",
+          "source": "operator",
+          "reason": "example simulated-base turn-rate envelope"
+        },
+        "duration": {
+          "min": 0.0,
+          "max": 30.0,
+          "unit": "s",
+          "source": "operator",
+          "reason": "example per-goal duration envelope"
+        }
+      }
     }
   }
 }

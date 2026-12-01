@@ -1,0 +1,72 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "gazebo-empty",
+  "fidelity": {
+    "engine": "gz-sim 8 (Gazebo Harmonic) headless rigid-body physics server on the pinned empty world; the world loads the Physics, UserCommands, SceneBroadcaster, Contact and Sensors systems and sets a 1 ms maximum step at real_time_update_rate 1000; no robot model is spawned, so the differential drive, joint controllers and camera are not simulated",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "The world and the node state no seed; the action times its duration and its queue on the node wall clock (move_robot.cpp:97, :127-131), and the world targets real_time_factor 1. A run is not bit-reproducible."
+    },
+    "timestep_ms": 1,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The record starts three processes: a headless gz-sim server on the pinned world empty (gz sim -s -r --headless-rendering), a bridge supervisor, and ros2 run my_cpp_pkg move_robot. The supervisor waits for the gz statistics topic, starts a control-only ros_gz parameter_bridge for /world/empty/control, sends one pause-false ControlWorld request through that bridge to prime gz-transport service discovery, then starts a statistics-only parameter_bridge for /world/empty/stats and keeps both bridges alive. The control and statistics bridge arguments are the two operator_bridges (companion:ros_gz/ros_gz_bridge/README.md:86 and :52); the pause-false request is the same control service, whose reply is true for any request gz-sim queued (companion:gz_sim/src/SimulationRunner.cc:1375-1377) and whose pause flag SetPaused applies in the step loop (:1440-1443). The upstream launch is not used: it starts robot_state_publisher, the ros_gz_sim create spawner, parameter_bridge and RViz (project_robot_gazebo.launch.xml:6-25), and RViz is a GUI. The world name stays empty (project_world.sdf:2).",
+      "No robot model is spawned, so the DiffDrive plugin, the two joint position controllers and the camera in the robot description (mobile_base_gazebo.xacro:10-20, arm_gazebo.xacro:14-29, camera.xacro:30-55) run nowhere, and the launch's robot_state_publisher and create processes are not started. The action server is real and publishes /cmd_vel, but no bridge maps /cmd_vel to /model/my_robot/cmd_vel (gazebo_bridge.yaml:19-23), so the base does not move. The action receipt reports the transmitted goal, not base motion; the device resource reads no topic.",
+      "The world physics step is 1 ms with a target real-time factor of 1 (project_world.sdf:3-6). The move_robot execute loop publishes at 10 Hz and times the goal with this->now() (move_robot.cpp:127-131); its queue thread polls at 1000 Hz (move_robot.cpp:97). The control period, the queue period and the physics step differ, and the driver samples none of them.",
+      "The world pause is a flag, not a measured standstill. The e-stop sends ControlWorld pause true and confirms the paused flag in two fresh WorldStatistics samples 40 ms or more apart within 600 ms, after discarding the first sample. gz-sim throttles the statistics publisher to 10 messages per second (companion:gz_sim/src/SimulationRunner.cc:806-808), so two counted samples span about 100 ms. The 400 ms control timeout plus the 600 ms read-back bound fit estop_latency_ms 1500.",
+      "The ControlWorld reply is true for any request gz-sim queued (companion:gz_sim/src/SimulationRunner.cc:1375-1377); ProcessWorldControl calls SetPaused later (companion:gz_sim/src/SimulationRunner.cc:1440-1443), and PublishStats copies currentInfo.paused into WorldStatistics (companion:gz_sim/src/SimulationRunner.cc:534). Only those fresh stats samples confirm the stop. Without the control bridge the service is not answered, and without the statistics bridge no stats sample arrives, so the e-stop fails closed. The bridge supervisor's pause-false call primes the bridge's gz service discovery before the statistics bridge makes the graph ready; the e-stop's first pause request is therefore not the first gz service request.",
+      "No unpause is offered. mhs.safety.reset releases the latch and the world stays paused. This deployment spawns no robot, so no DiffDrive targetVel or joint position target is stored; an operator who wants the world running again resumes it outside MHS.",
+      "The gz-sim, ros_gz and gz-transport binaries are the ROS 2 Jazzy apt packages; their patch versions may differ from the companion pins (gz-sim 8.15.0, ros_gz 1.0.25, gz-transport 13.6.0). rosbridge cannot read versions. The citations are to the pinned companion sources, not to the installed binaries.",
+      "The server runs headless: no GUI client and no display. The world loads the Sensors system with render_engine ogre2 (project_world.sdf:12-14), but no model with a sensor is spawned; --headless-rendering with Mesa EGL is what lets the server initialize without a display. The camera image, /joint_states, /tf and /clock are not bridged and are not part of this deployment.",
+      "The upstream launch does not start move_robot (project_robot_gazebo.launch.xml:1-27), so the action server is started directly. Its /forearm_joint/cmd_pos and /hand_joint/cmd_pos startup publishers and its /cmd_vel publisher are not bridged; only the action terminal and the world pause are observed.",
+      "rosbridge is the stock rosbridge_server the Jazzy image installs, started by the sim entry script on 127.0.0.1:9090 with its default parameters; the record does not set send_action_goals_in_new_thread, so whether a concurrent e-stop is processed while a long MoveRobot goal is pending is a live-run question, not a claim of this file. The supervisor's pause-false warm-up runs before the statistics bridge exposes /world/empty/stats, so the e-stop's control service is already discovered by the bridge; it does not prove that a concurrent goal's result traffic cannot delay the e-stop. A deployment that needs the stop during a long goal configures that rosbridge parameter and tests the stop latency.",
+      "The world starts unpaused with -r (project_robot_gazebo.launch.xml:11) so the action and the stats sample exist before an e-stop. The world's dynamic objects (cone, box, cone_0) are simulated by the Physics system; the action server and the world pause are the live surface, and no robot pose, odometry or sensor value is read.",
+      "The fake backend and this deployment are separate evidence: the canned fake runs none of these processes and this deployment runs no fake. The live graph is checked only through rosbridge."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "operator_required",
+        "reason": "the pinned world declares a <physics> element with type ignored and loads the gz-sim Physics system (project_world.sdf:3-14); the clone names no engine implementation, and the Jazzy gz-sim 8 vendor server supplies the default gz-physics engine"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the clone states no MHS fidelity level; F1 records rigid-body gz-sim physics with contacts, not a hardware-validated replica"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "the world and node state no seed; the fixed 1 ms physics step (project_world.sdf:3-6) and the wall-clock action loop (move_robot.cpp:97, :127-131) do not make a run reproducible"
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "src/my_robot_bringup/worlds/project_world.sdf:4"
+      },
+      "realtime_factor": {
+        "source": "upstream_code",
+        "ref": "src/my_robot_bringup/worlds/project_world.sdf:5"
+      },
+      "clock": {
+        "source": "upstream_code",
+        "ref": "src/my_robot_bringup/worlds/project_world.sdf:3-6"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "the pinned clone declares no reset service or action; mhs.safety.reset only releases the latch and the world stays paused"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the pinned clone declares no snapshot or restore; the deployment has none"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate this deployment: the launch's RViz, robot_state_publisher and spawner are not started (project_robot_gazebo.launch.xml:6-25), no robot model is spawned, the headless empty world, the move_robot action server and a supervisor that warms the control service before it starts the statistics bridge are the live surface, and the Jazzy apt versions may differ from the companion pins"
+      }
+    }
+  }
+}

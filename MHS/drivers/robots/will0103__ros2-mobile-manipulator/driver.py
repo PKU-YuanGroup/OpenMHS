@@ -31,6 +31,20 @@ on the node clock and keeps publishing.  A zero Twist cannot be held while that
 queue is still running, and the arm targets cannot be cleared from here, so
 the operator recovers outside MHS (see ``safe_state`` and ``facts.md``).
 
+The MoveRobot binding is declared ``cancellable=False``: an MHS cancel could
+never end ``cancelled`` on this device.  The SDK's ROS bridge answers a
+cancelled goal ``cancelled`` only when the device's declared safe state is
+confirmed again within its 200 ms interruption budget, and ``unknown``
+otherwise (``MHS/sdk/src/mhs/bridge/ros.py:1276-1350`` at OpenMHS main
+b84e505a).  The only confirmed safe state here is the paused world: a goal
+cancel does not pause it, and its read-back needs a discarded statistics sample
+and two more, from a topic gz-sim limits to ten messages a second.  The node's
+own cancel ends only the running goal, seen once per 100 ms loop, while queued
+goals still run (``move_robot.cpp:95-115``, ``:127-150``).  So
+``mhs.operations.cancel`` refuses the binding
+(``MHS.OPERATION.NOT_CANCELLABLE``), and a running goal is stopped by the
+e-stop, which pauses the world and confirms the pause.
+
 Every endpoint, type and fact of the package's own surface cites the pinned
 clone at 6f49e8f3b306a864d8d139d2dc270afebecea819.  The fake transport is
 ROS-free and its numbers are placeholders.
@@ -463,8 +477,13 @@ class Ros2MobileManipulator(RosDriver):
             "limits or a motion envelope",
             "the action cancel path publishes a zero Twist and cancels the running goal, but queued "
             "goals remain; the fake models that queue so cancellation is not claimed as a stop",
+            "move_robot is not cancellable through MHS (operations.cancel answers MHS.OPERATION.NOT_CANCELLABLE): "
+            "the SDK's ROS bridge reports a cancelled goal cancelled only after the device's safe state is confirmed "
+            "again within its 200 ms interruption budget, a goal cancel does not pause the world, and the paused-world "
+            "read-back needs three statistics samples at gz-sim's ten per second (SimulationRunner.cc:806-808), so "
+            "every MHS cancel would end unknown; the e-stop stops a running goal",
             "a cancel request for a queued goal is accepted at once, but the goal ends "
-            "canceled only when the queue thread pops it after every goal ahead of it, so an MHS cancel "
+            "canceled only when the queue thread pops it after every goal ahead of it, so a cancel "
             "waits for other clients' goals (move_robot.cpp:79-84, :95-115, :141-150); any client, "
             "including the README's ros2 topic pub example, can publish /cmd_vel directly, and the "
             "bringup launch does not start move_robot, so the operator starts it separately",
@@ -512,8 +531,8 @@ class Ros2MobileManipulator(RosDriver):
             "then unpauses outside MHS (the GUI play button or a ControlWorld request with pause false)",
             "the deployment's gz-sim, ros_gz and gz-transport must be the pinned 8.15.0, 1.0.25 and 13.6.0 releases "
             "(ROS 2 Jazzy with Gazebo Harmonic; README.md:7, :86-88, :103); rosbridge cannot read the versions",
-            "no live ROS graph, rosbridge server, Gazebo world or hardware was contacted; the "
-            "package is model-authored and remains contract_checked",
+            "the fake is ROS-free and runs no Gazebo world, physics or ROS graph; the live deployment "
+            "is separate evidence described by sim.deployment.json and remains contract_checked",
         ],
     }
 
@@ -528,7 +547,7 @@ class Ros2MobileManipulator(RosDriver):
         "x-cap.will0103.move-robot.v1": Action(
             name="move_robot",
             verb="invoke",
-            cancellable=True,
+            cancellable=False,
             risk="R2",
             description="Send one MoveRobot velocity/duration goal to the ROS 2 /move_robot action server.",
             input={

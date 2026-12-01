@@ -1,6 +1,6 @@
 # Facts and tags for gh.will0103/ros2-mobile-manipulator
 
-Every fact cites the pinned clone at commit `6f49e8f3b306a864d8d139d2dc270afebecea819`, or a companion clone named in `task.json` (`companion:<alias>/path:LINE`). The same facts are written into `driver.py` (`facts = [...]`); the reference file is generated from the driver, not from this page.
+Every fact cites the pinned clone at commit `6f49e8f3b306a864d8d139d2dc270afebecea819`, or a companion clone named in `task.json` (`companion:<alias>/path:LINE`). The driver facts are also in `facts = [...]` in `driver.py`; this page additionally records the deployment facts with their source lines. The reference file is generated from the driver, not from this page.
 
 Tags: `ros`, `ros2`, `simulation`, `gazebo`, `mobile-base`, `mobile-manipulator`, `action`.
 
@@ -37,6 +37,14 @@ Tags: `ros`, `ros2`, `simulation`, `gazebo`, `mobile-base`, `mobile-manipulator`
 | The README's send_goal example targets the /move_robot action with the MoveRobot interface. | vendor_doc | README.md:122-127 |
 | my_robot_bringup depends on ament_cmake, ros_gz_sim and ros_gz_bridge. | upstream_code | src/my_robot_bringup/package.xml:10-16 |
 | my_robot_bringup's license element is a TODO license declaration. | upstream_code | src/my_robot_bringup/package.xml:8 |
+| The world sets a 1 ms maximum physics step, real_time_factor 1 and real_time_update_rate 1000, and loads the Physics, UserCommands, SceneBroadcaster, Contact and Sensors systems with render_engine ogre2. | upstream_code | src/my_robot_bringup/worlds/project_world.sdf:3-14 |
+| The bringup launch starts robot_state_publisher, the ros_gz_sim gz_sim.launch.py include with -r, the ros_gz_sim create spawner, parameter_bridge and RViz; it does not start move_robot. | upstream_code | src/my_robot_bringup/launch/project_robot_gazebo.launch.xml:6-25 |
+| The robot description loads a DiffDrive plugin. | upstream_code | src/my_robot_description/urdf/mobile_base_gazebo.xacro:10-20 |
+| The robot description loads two joint position controller plugins. | upstream_code | src/my_robot_description/urdf/arm_gazebo.xacro:14-29 |
+| The robot description loads a camera sensor. | upstream_code | src/my_robot_description/urdf/camera.xacro:30-55 |
+| my_cpp_pkg depends on ament_cmake, rclcpp, rclcpp_action, std_msgs, my_robot_interfaces and geometry_msgs. | upstream_code | src/my_cpp_pkg/package.xml:10-16 |
+| my_robot_interfaces depends on ament_cmake, rosidl_default_generators and rosidl_default_runtime. | upstream_code | src/my_robot_interfaces/package.xml:10-15 |
+| my_robot_interfaces generates the MoveRobot action. | upstream_code | src/my_robot_interfaces/CMakeLists.txt:13-19 |
 | SimulationRunner composes its transport namespace as /world/ followed by the world name. | upstream_code | companion:gz_sim/src/SimulationRunner.cc:249 |
 | SimulationRunner advertises the control service with OnWorldControl as its callback. | upstream_code | companion:gz_sim/src/SimulationRunner.cc:325 |
 | OnWorldControl copies the WorldControl request into a WorldControlState and calls OnWorldControlState. | upstream_code | companion:gz_sim/src/SimulationRunner.cc:1321-1328 |
@@ -86,6 +94,10 @@ The package binds one ROS 2 native action, `/move_robot` with type `my_robot_int
 
 The pinned source states no numeric bound for any of the three goal fields. The package uses `Limit.operator_required` for each one. Until the operator supplies a deployed envelope in `site-limits.json`, an invocation is refused with `MHS.SAFETY.LIMITS_UNSET`. `site-limits.example.json` is an example overlay, not a device fact.
 
+## Cancellation
+
+The `move_robot` binding declares `cancellable: false`: `mhs.operations.cancel` refuses it with `MHS.OPERATION.NOT_CANCELLABLE`, and a running goal is stopped by the e-stop (see Stop). An MHS cancel could never end `cancelled` on this device. The SDK's ROS bridge reports a cancelled goal `cancelled` only when the device's declared safe state is confirmed again within its 200 ms interruption budget, and `unknown` otherwise (`MHS/sdk/src/mhs/bridge/ros.py:1276-1350` at OpenMHS main `b84e505a`). This device's only confirmed safe state is the paused world. A goal cancel does not pause it, and the read-back needs a discarded first statistics sample and two more, while gz-sim publishes at most ten statistics messages a second (`SimulationRunner.cc:806-808`). The node's own cancel ends only the running goal, is seen once per 100 ms execute loop (`move_robot.cpp:127-150`), and leaves queued goals to run (`:95-115`). The upstream's native cancel stays available to ROS clients outside MHS.
+
 ## Stop
 
 The node has no stop service or stop action (`move_robot.cpp:20-34`). Action cancellation cancels only the running goal; goals already in `goal_queue_` remain (`move_robot.cpp:86-115`, `:141-150`). That is not the stop.
@@ -102,6 +114,18 @@ The bringup launch starts `parameter_bridge` with `gazebo_bridge.yaml` (`project
 - `/world/empty/stats@ros_gz_interfaces/msg/WorldStatistics[gz.msgs.WorldStatistics`
 
 Without them the e-stop fails closed. Bridging a name the launch already bridges would be a second path; these two names are not in the launch config.
+
+## Deployment processes
+
+The live record starts the smallest set that serves the driver's bindings: a headless `gz sim -s -r --headless-rendering` server on `project_world.sdf` (world `empty`, `project_world.sdf:2`), a supervisor that waits for the gz statistics topic, starts a control-only `ros_gz_bridge parameter_bridge` for `/world/empty/control`, sends one pause-false `ControlWorld` request through that bridge to prime gz-transport service discovery, then starts a statistics-only `parameter_bridge` for `/world/empty/stats` and keeps both bridges alive, and `ros2 run my_cpp_pkg move_robot`. The two bridge arguments are the `operator_bridges` above (companion:ros_gz/ros_gz_bridge/README.md:86 and :52). gz-sim answers any queued control request with true and applies the pause flag later with `SetPaused` (companion:gz_sim/src/SimulationRunner.cc:1375-1377, :1440-1443), so the warm-up's pause-false request leaves the world running and does not confirm the e-stop. The upstream launch is not used because it starts RViz, a GUI (`project_robot_gazebo.launch.xml:25`), together with `robot_state_publisher`, the `create` spawner and `parameter_bridge` (`:6-21`). The launch does not start `move_robot`, so the action server is started directly. The record builds `my_robot_interfaces` (the MoveRobot action definition) and `my_cpp_pkg` (the `move_robot` executable); `my_robot_bringup` and `my_robot_description` are not built because no launch, robot description or spawner is used, and the world file is read from the exported source.
+
+No robot model is spawned. The action server is real, the world pause is real, and the e-stop is the world pause; the DiffDrive plugin, the joint position controllers and the camera in the robot description (`mobile_base_gazebo.xacro:10-20`, `arm_gazebo.xacro:14-29`, `camera.xacro:30-55`) are not simulated. The server runs headless with Mesa EGL; the world loads the Sensors system with render_engine ogre2 (`project_world.sdf:12-14`) but no model with a sensor is spawned. The physics step is 1 ms and the target real-time factor is 1 (`project_world.sdf:3-6`); the action execute loop runs at 10 Hz and times the goal with `this->now()` (`move_robot.cpp:127-131`), and its queue thread polls at 1000 Hz (`move_robot.cpp:97`). The periods differ, and the driver samples none of them.
+
+The record uses the ROS 2 Jazzy binary packages. Their patch versions may differ from the companion pins (gz-sim 8.15.0, ros_gz 1.0.25, gz-transport 13.6.0); rosbridge cannot read versions, and the companion citations describe the pinned sources, not the installed binaries.
+
+## Volatile state
+
+The driver declares no `parameters` and no `reads`: the device resource is empty. The e-stop's `/world/empty/stats` samples are a safety read-back, not a device state field, and the `sent_linear_vel_x`, `sent_angular_vel_z` and `sent_duration` fields of the action receipt are the transmitted goal, not sampled state. There is therefore no volatile state field to declare and `volatile_fields` is absent.
 
 ## No unpause
 
@@ -121,4 +145,4 @@ The package licence element is a TODO (`package.xml:8`). `license_spdx` stays `N
 
 ## What this page does not claim
 
-No hardware was attached. No Gazebo process, ROS graph or rosbridge server was run. The fake evidence is `contract_checked` only. `reviewed_by` stays null.
+No hardware is attached. The fake evidence is `contract_checked` only. `sim.deployment.json` describes the live deployment; a `sim.lock.json` record is written only after the live gate passes. `reviewed_by` stays null.

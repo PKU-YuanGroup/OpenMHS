@@ -11,8 +11,7 @@
     "python"
   ],
   "capabilities_offered": [
-    "cap.sensing.read.v1",
-    "cap.device.configure.v1"
+    "cap.sensing.read.v1"
   ],
   "catalog_refs": [
     "repo_a0c94a77d0f7e585",
@@ -159,13 +158,12 @@
         "resources": [
           {
             "capabilities": [
-              "cap.sensing.read.v1",
-              "cap.device.configure.v1"
+              "cap.sensing.read.v1"
             ],
             "kind": "sensor"
           }
         ],
-        "risk_floor": "R1"
+        "risk_floor": "R0"
       }
     ],
     "license": {
@@ -212,13 +210,14 @@
     },
     "triage": {
       "evidence": [
-        "structural marker: ROS package.xml (16)",
-        "sim-env evidence: 1 environment class(es)"
+        "override (ros-cl2-20261201.json): Model review of 2026-12-01 (claude-opus-5-5, a model): the package binds only the node's published Twist (lidar_subscriber.py:78,121-142); no configure endpoint exists (set_scan_mode only assigns, :144-146): reads only, R0.",
+        "rules alone: family-config (family:ros, rule 9)"
       ],
       "family": "ros",
       "helper": "RosDriver",
+      "justification": "Model review of 2026-12-01 (claude-opus-5-5, a model): the package binds only the node's published Twist (lidar_subscriber.py:78,121-142); no configure endpoint exists (set_scan_mode only assigns, :144-146): reads only, R0.",
       "reason_code": "family:ros",
-      "rule": 9,
+      "rule": "override",
       "version": "0.9.4"
     }
   }

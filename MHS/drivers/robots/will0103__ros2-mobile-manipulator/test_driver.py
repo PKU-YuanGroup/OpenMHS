@@ -169,6 +169,13 @@ class MoveRobotCases(unittest.TestCase):
         self.assertEqual(receipt["output"]["sent_duration"], 1.0)
         self.assertEqual([control.get("pause") for control in driver.native.controls], [True])
 
+    def test_move_robot_is_not_offered_for_cancellation(self) -> None:
+        _driver, client = self.served()
+        capabilities = {item["capability_id"]: item for item in client.inspect(self.ids["device_id"])["capabilities"]}
+        self.assertEqual(capabilities[CAP]["constraints"], {"cancellable": False})
+        reference = json.loads((HERE / "reference.json").read_text(encoding="utf-8"))
+        self.assertEqual([action["cancellable"] for action in reference["actions"]], [False])
+
     def test_two_goals_report_different_transmitted_requests(self) -> None:
         driver, client = self.served()
         first = client.invoke(CAP, self.payload(0.1, 0.0, 1.0), **self.ids)
