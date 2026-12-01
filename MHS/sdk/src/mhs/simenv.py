@@ -1707,11 +1707,14 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         _mount(env_dir, "/env", read_only=not settings["writable_env"]),
     ]
     if settings["source_on_path"]:
-        # An editable install (`pip install -e .`) keeps the package in /src. A record that also says the upstream
-        # writes into its own installed package (writable_env) then needs that directory writable: it is the export
-        # under the simulator home, this build's own copy of the pinned commit, never the clone.
+        # The package lives in /src when the install is editable (`pip install -e .`) or when no install command
+        # installs the tree at all (the source is only on PYTHONPATH and the commands install its dependencies). A
+        # record that also says the upstream writes into its own installed package (writable_env) then needs that
+        # directory writable: it is the export under the simulator home, this build's own copy of the pinned commit,
+        # never the clone. A non-editable install of the tree (`pip install .`) puts the package in /env instead.
         editable = any(" -e " in f" {command} " for command in commands)
-        gate_mounts.append(_mount(src, "/src", read_only=not (settings["writable_env"] and editable)))
+        in_src = editable or not any(_installs_tree(command) for command in commands)
+        gate_mounts.append(_mount(src, "/src", read_only=not (settings["writable_env"] and in_src)))
         pythonpath += ":/src"
     checkout_name = fetched.get("checkout_name")
     if checkout_name and checkout_name != clone.name:
@@ -2103,6 +2106,24 @@ def _gitlinks(clone: Path, commit: str) -> list[tuple[str, str]]:
         if sep and len(parts) >= 3 and parts[0] == "160000":
             found.append((path, parts[2]))
     return found
+
+
+def _installs_tree(command: str) -> bool:
+    """Whether one recorded install command installs the exported tree itself without -e (``pip install .``,
+    ``pip install ./sub``): a bare ``.`` or ``./...`` argument outside an option that takes a value."""
+
+    words = command.split()
+    skip = False
+    for word in words[2:] if words[:2] == ["pip", "install"] else words:
+        if skip:
+            skip = False
+            continue
+        if word in _PIP_OPTIONS_WITH_VALUE:
+            skip = True
+            continue
+        if word == "." or word.startswith("./"):
+            return True
+    return False
 
 
 def _export_submodules(clone: Path, commit: str, dest: Path, depth: int) -> list[str]:

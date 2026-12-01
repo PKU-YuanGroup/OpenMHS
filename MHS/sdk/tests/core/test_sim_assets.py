@@ -312,6 +312,19 @@ class PlannerTests(_Case):
             mounts = mode(**environment)
             self.assertEqual(len(mounts), 2)
             self.assertTrue(all(item.endswith(":ro") for item in mounts), (environment, mounts))
+        # nplan/gym-line-follower: the editable install fails, so the record keeps the source on PYTHONPATH and its
+        # install commands only install dependencies; every reset writes generated track files into the package
+        # directory, which is then /src.
+        deps_only = mode(install=["pip install gym==0.17.2 numpy==1.23.5"], source_on_path=True, writable_env=True)
+        self.assertEqual(len(deps_only), 2)
+        self.assertTrue(all(not item.endswith(":ro") for item in deps_only), deps_only)
+        for environment in (
+            {"install": ["pip install gym==0.17.2"], "source_on_path": True},                  # not writable
+            {"install": ["pip install ./sub"], "source_on_path": True, "writable_env": True},  # the tree, not editable
+            {"install": ["pip install --no-deps ."], "source_on_path": True, "writable_env": True},
+        ):
+            mounts = mode(**environment)
+            self.assertTrue(all(item.endswith(":ro") for item in mounts), (environment, mounts))
 
     def test_assets_mount_and_run_env_stay_off_the_install_container(self) -> None:
         cases = (
