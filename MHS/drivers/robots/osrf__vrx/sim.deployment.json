@@ -1,0 +1,70 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "vrx-sydney-regatta",
+  "fidelity": {
+    "engine": "Gazebo Harmonic (gz-sim 8) DART physics on the trimmed navigation_task world; the WAM-V URDF is spawned as an SDF model with the gz Thruster and JointPositionController systems (README.md:14-16, vrx_gz/CMakeLists.txt:16, companion:gz_sim/src/systems/physics/Physics.cc:909-927, vrx_urdf/wamv_gazebo/urdf/thruster_layouts/wamv_gazebo_thruster_config.xacro:10-34, sim.lock.json:208-213)",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "The wind plugin has a fixed seed of 10 and zero stochastic gain. This deployment makes no replay-determinism claim. (navigation_task.sdf:420-423; vrx_gz/src/USVWind.cc:229-242,301-312; sim.lock.json:208)"
+    },
+    "timestep_ms": 4,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The world's https fuel.gazebosim.org includes (the sydney_regatta arena, posts, antenna and ground stations) and the short_navigation_course_0 include with its fuel buoys are removed at start because the gate and serve containers have no network (navigation_task.sdf:339-399); the local platform and coast_waves models remain. The navigation scoring plugin cannot load its gate markers, but its base task status is still published.",
+      "The WAM-V is the upstream xacro spawned with vrx_sensors_enabled false and the default aft thruster layout (thruster_config H, locked true): its cameras, lidar, GPS, IMU, pinger and ball shooter are not simulated and no sensor bridge is started. The driver binds none of them.",
+      "The upstream launch's robot_state_publisher, pose_tf_broadcaster, sensor bridges and model namespace group are not started; the record starts the gz server, the ros_gz_sim create spawn and three ros_gz_bridge parameter_bridge processes directly at the resolved /wamv thruster names (payload_bridges.py:152-172, wamv.yaml:80-114).",
+      "The model configures a detachable joint to the local platform. At 10 seconds of simulation time the base scoring plugin sends a one-shot release, which must reach an attached joint (vrx_urdf/wamv_gazebo/urdf/wamv_gazebo.urdf.xacro:73-82; vrx_gz/worlds/navigation_task.sdf:437-440; vrx_gz/src/ScoringPlugin.cc:279-287,388-389,652-656; companion:gz_sim/src/systems/detachable_joint/DetachableJoint.cc:386-393). The course is removed, so the navigation-specific gates and scoring never load; the WAM-V's Surface and SimpleHydrodynamics plugins still apply buoyancy and drag at fluid_level 0 without a collision water surface, and the base task status continues. The driver reads no pose or direct contact stream. Task info still carries the base collision count and score fields, but course scoring never runs because the course entity is absent (vrx_gz/src/ScoringPlugin.cc:314-323; driver.py:261-266,285-293; vrx_gz/src/NavigationScoringPlugin.cc:374-426).",
+      "The target real-time factor is 1.0. Achieved pacing is unmeasured in this record and depends on the runtime and host (navigation_task.sdf:8; companion:gz_sim/src/SimulationRunner.cc:179-184). The physics step is 4 ms (navigation_task.sdf:7); gz-sim throttles the world statistics to 10 per second, and the scoring plugin publishes task info once per second of simulation time (ScoringPlugin.cc:327-337). The driver has no control period: each thruster command is one publication, and the e-stop's fresh-sample confirmation window is 1000 ms.",
+      "The deployment uses the listed Jazzy binary packages. The resolved ros_gz version is 1.0.25. The lock does not establish the Gazebo Sim or SDFormat patch versions, apt origin or binary build commits (sim.lock.json:111-113,264-280).",
+      "The e-stop is the companion gz-sim WorldControl pause through ros_gz ControlWorld; its reply is true for any request gz-sim queued (SimulationRunner.cc:1375-1377), so only the fresh WorldStatistics paused flag confirms it. The record starts the stats bridge that the driver's operator_bridges require.",
+      "MHS exposes no world reset or unpause. The Thruster and JointPositionController systems store the last commands (Thruster.cc:517-526, JointPositionController.cc:489-492); its safety reset releases the latch without resuming Gazebo (driver.py:125-151,589-592; sim.lock.json:223; companion:gz_sim/src/SimulationRunner.cc:1344-1355,1440-1455).",
+      "The world SDF carries GUI plugins (navigation_task.sdf:14-267), but the server is started with -s and no GUI client, and the Sensors system has no rendering sensor to initialize. The GUI, cameras and rendering are not part of this deployment.",
+      "The fake backend and this deployment are separate evidence: the canned fake runs none of these processes. The live driver contract is checked through rosbridge. Startup also checks Gazebo statistics discovery, the required ROS topic names and the readiness marker (sim.lock.json:218-243; MHS/sdk/docs/sim-environments.md:117)."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "upstream_code",
+        "ref": "vrx_gz/worlds/navigation_task.sdf:6-8"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the clone states no fidelity level; the deployment runs Gazebo DART physics on the navigation task world, a simplified model of the vessel and its environment"
+      },
+      "determinism": {
+        "source": "upstream_code",
+        "ref": "vrx_gz/worlds/navigation_task.sdf:420-423"
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "vrx_gz/worlds/navigation_task.sdf:7"
+      },
+      "realtime_factor": {
+        "source": "upstream_code",
+        "ref": "vrx_gz/worlds/navigation_task.sdf:8"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "the clone states no lockstep scheduler; gz-sim advances its own simulation clock while the world is unpaused"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "MHS exposes no world reset or unpause. Its safety reset releases the latch without resuming Gazebo (driver.py:125-151,589-592; sim.lock.json:223; companion:gz_sim/src/SimulationRunner.cc:1344-1355,1440-1455)."
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the deployment does not snapshot or restore the world"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate the clone and the operator's process list: the world's fuel and course includes are removed for the no-network containers (navigation_task.sdf:339-399), the WAM-V is spawned without optional payload sensors and no ROS sensor bridge, the hull retains its contact sensor (wamv_base.urdf.xacro:146-160), only the gz server, the spawn and the bridge processes run, and the lock establishes neither the Gazebo Sim or SDFormat patch versions nor the apt origin or binary build commits"
+      }
+    }
+  }
+}

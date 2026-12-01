@@ -1,6 +1,6 @@
 # Facts and tags for gh.osrf/vrx
 
-Facts about the package's own surface cite the pinned clone at commit `7609d1bd90ce7edb29d040a082f949e8b089c864` (`path/in/clone:LINE`). Facts about the stop cite the reviewed companion sources that `task.json` declares (user decision of 2026-11-05; the user's authorisation of 2026-11-05 for the clones fetched under `work/companions`, listed in its `LOCK.json`), written `companion:<alias>/<path>:<LINE>`: `gz_sim` (gh.gazebosim/gz-sim, fetched under work/companions as `gazebosim__gz-sim@gz-sim8_8.15.0` at `446a44335a45b704b4d36dabcc5508ee34eeb3d8`), `ros_gz` (gh.gazebosim/ros_gz, fetched under work/companions as `gazebosim__ros_gz@1.0.25` at `b87d7523400a695a10d47ca7b8cb5fa86d5b8d9d`) and `gz_transport` (gh.gazebosim/gz-transport, fetched under work/companions as `gazebosim__gz-transport@gz-transport13_13.6.0` at `35fef7ea10c2e133498e9010bd2e397a0ce0c3bf`). The version evidence that ties this package's stack to those pins is in `task.json` `companions[].version_evidence`; gate G1 re-checks it, the LOCK.json entry, untracked files and write bits. The same facts are written into `driver.py` (`facts = [...]`); the reference file is generated from the driver, not from this page.
+Facts about the package's own surface cite the pinned clone at commit `7609d1bd90ce7edb29d040a082f949e8b089c864` (`path/in/clone:LINE`). Facts about the stop cite the companion sources that `task.json:72-209` declares (user decision of 2026-11-05; the user's authorisation of 2026-11-05 for the clones fetched under `work/companions`, listed in its `LOCK.json`), written `companion:<alias>/<path>:<LINE>`: `gz_sim` (gh.gazebosim/gz-sim, fetched under work/companions as `gazebosim__gz-sim@gz-sim8_8.15.0` at `446a44335a45b704b4d36dabcc5508ee34eeb3d8`), `ros_gz` (gh.gazebosim/ros_gz, fetched under work/companions as `gazebosim__ros_gz@1.0.25` at `b87d7523400a695a10d47ca7b8cb5fa86d5b8d9d`) and `gz_transport` (gh.gazebosim/gz-transport, fetched under work/companions as `gazebosim__gz-transport@gz-transport13_13.6.0` at `35fef7ea10c2e133498e9010bd2e397a0ce0c3bf`). The version evidence that ties this package's stack to those pins is in `task.json` `companions[].version_evidence`; gate G1 re-checks it, the LOCK.json entry, untracked files and write bits. The same facts are written into `driver.py` (`facts = [...]`); the reference file is generated from the driver, not from this page.
 
 ## Facts
 
@@ -78,8 +78,8 @@ The package is a configuration-only ROS 2 `RosDriver` over the competition bridg
 information (`/vrx/task/info`, `ros_gz_interfaces/msg/ParamVec`). It also declares the ROS command surface that the
 shipped WAM-V launch creates for the two aft thrusters and their joint position controllers
 (`/wamv/thrusters/{left,right}/{thrust,pos}`, `std_msgs/msg/Float64`, bridged ROS to Gazebo). Each command's receipt
-reports the value it handed to rosbridge; the device resource reads no topic (the earlier command-echo reads
-subscribed to command topics that nothing publishes on a schedule). The `/wamv` namespace assumes the default model
+reports the value it handed to rosbridge; the device resource reads no topic (`driver.py:229-247,501-511`). The `/wamv`
+namespace assumes the default model
 name. The endpoints of the stop name the default world `sydney_regatta` (navigation_task.sdf reuses the name); the
 other task worlds carry their own names, and with them the declared endpoints do not exist and the e-stop fails
 closed (a run-time world name, E5, is not implemented). The clock read reports the ROS 2 `builtin_interfaces/Time`
@@ -87,8 +87,10 @@ fields `sec` and `nanosec`.
 
 ## Limits
 
-The pinned clone states no numeric range or unit for the Float64 thruster or joint-position commands, so all four
-inputs are `Limit.operator_required`; `site-limits.example.json` is example operator data, not a device fact.
+The simulator defines a native thrust clamp and joint travel limits. MHS requires an operator-supplied command
+envelope, so all four inputs are `Limit.operator_required` (`vrx_urdf/wamv_gazebo/urdf/thruster_layouts/wamv_gazebo_thruster_config.xacro:6-21`;
+`vrx_urdf/wamv_description/urdf/thrusters/engine.xacro:47-53`; `driver.py:531-574`); `site-limits.example.json` is
+example operator data, not a device fact.
 
 ## Safety
 
@@ -99,7 +101,7 @@ loop), bridged by ros_gz 1.0.25 (Jazzy) as `ros_gz_interfaces/srv/ControlWorld` 
 false for a failed request). The reply is true for any request the simulator queued, so it confirms nothing. The stop
 is confirmed by a fresh-sample topic read-back (E2): after the request returned, a new subscription to `/world/sydney_regatta/stats`
 discards its first sample and needs two samples in a row, each arriving at least 40 ms after the one before it, whose
-`paused` is true, within 600 ms (`PublishStats` copies `currentInfo.paused` into `WorldStatistics`, and the statistics
+`paused` is true, within 1000 ms (`PublishStats` copies `currentInfo.paused` into `WorldStatistics`, and the statistics
 are throttled to 10 per second). A request that is not answered, a reply `success` false, a world that keeps running
 (another client), no statistics (no bridge) or a burst of samples (a history replayed on subscribe) leaves the e-stop
 `MHS.SAFETY.SAFE_STATE_UNREACHED` with the latch held and a background retry. While paused the simulator does not
@@ -114,21 +116,23 @@ publisher to a deeper transient-local history is not covered beyond that burst r
 window, not a measured standstill: the GUI, a WorldControl `multi_step` (which unpauses a paused world to step it) or
 any client of the control service can unpause or step the world, and MHS does not watch the flag after the e-stop.
 
-Neither endpoint exists unless the operator runs ros_gz's `parameter_bridge` with the two arguments of
-`operator_bridges` (`REFERENCE.md`, "Operator must run"); the clone's own bridge carries topics only. Without them the
-control call is not answered and the read-back sees no sample, so the e-stop fails closed. The control call (400 ms)
-and the read-back bound (600 ms) add up to the default 1000 ms budget and leave no margin for the bridge, so the
-package declares `estop_latency_ms = 1500` (gate G3 checks the arithmetic). The deployment's simulator and ros_gz must be the pinned
-releases; rosbridge cannot read their versions.
+A manually assembled graph needs both stop bridges. The recorded launcher starts both (`sim.lock.json:220-223`); the
+clone's own bridge carries topics only. Without them the control call is not answered and the read-back sees no
+sample, so the e-stop fails closed. The record also starts one process that is not an upstream node: it creates
+`/mhs_record/stats_steady`, the record's last ready topic. The readiness marker appears after the helper observes
+three seconds of unpaused statistics with no callback gap above 0.5 s (`sim.lock.draft.json`,
+`environment.ros.processes` and `ready.topics`). The control call (400 ms)
+and the read-back bound (1000 ms) add up to 1400 ms, more than the default 1000 ms budget, so the
+package declares `estop_latency_ms = 1500` (gate G3 checks the arithmetic). The stop citations refer to the pinned
+companion source trees (`task.json:72-209`). The lock resolves `ros_gz` to `1.0.25` and leaves the Gazebo Sim and
+SDFormat patch versions, the apt origin and the binary build commits unspecified (`sim.lock.json:111-113,264-280`).
 
 No unpause is offered, neither as a re-enable nor as an ordinary command (the orchestrator's SAFE-042 condition). The
 Thruster system stores the last thrust command (`Thruster.cc:517-526`) and each joint position controller the last
 angle target (`JointPositionController.cc:489-492`), and buoyancy, waves and wind act on the hull as soon as the world
 steps. A zero thrust on both sides would replace the stored thrust only unacknowledged, and a stored angle target
 cannot be cleared without a joint reading this package does not have. After `mhs.safety.reset` the world stays paused
-and commands sent then are stored for the next unpause. The operator recovers outside MHS: publish zero thrust on both
-sides (and the wanted angles), stop the joystick teleop if it runs (it publishes on the same four topics,
-`wamv.yaml:75-119`), then unpause with the GUI's play button or a ControlWorld request with `pause` false.
+and commands sent then are stored for the next unpause; the driver exposes no unpause (`driver.py:589-592`).
 
 While paused, the scoring plugin publishes no task information (it publishes once per second of simulation time), so
 the task-info read fails `NOT_READY`; `/clock` keeps the frozen time. `driver.lock.json` keeps `reviewed_by: null`;

@@ -5,9 +5,47 @@
   "issued_by": {
     "id": "operator:example"
   },
-  "notes": "Example only. The pinned clone states no numeric range or unit for the Float64 thruster and joint-position commands, so the driver declares them operator_required. An operator must replace these example bounds with the deployment envelope in site-limits.json; this file does not make the simulation controllable or safe, and it does not supply the missing acknowledged stop.",
+  "notes": "Example only. The simulator defines a native thrust clamp and joint travel limits. MHS requires an operator-supplied command envelope. An operator must replace these example bounds with the deployment envelope in site-limits.json; this file does not make the simulation controllable or safe. The e-stop is the companion gz-sim world pause, confirmed by the WorldStatistics paused flag; the overlay sets command envelopes only.",
   "devices": {
     "mhs://localhost/vrx": {
+      "x-cap.osrf.left-thrust.v1": {
+        "thrust": {
+          "min": -1000.0,
+          "max": 1000.0,
+          "unit": "1",
+          "source": "operator",
+          "reason": "example deployment envelope for the left thruster command"
+        }
+      },
+      "x-cap.osrf.right-thrust.v1": {
+        "thrust": {
+          "min": -1000.0,
+          "max": 1000.0,
+          "unit": "1",
+          "source": "operator",
+          "reason": "example deployment envelope for the right thruster command"
+        }
+      },
+      "x-cap.osrf.left-thrust-position.v1": {
+        "position": {
+          "min": -1.0,
+          "max": 1.0,
+          "unit": "1",
+          "source": "operator",
+          "reason": "example deployment envelope for the left joint-position command"
+        }
+      },
+      "x-cap.osrf.right-thrust-position.v1": {
+        "position": {
+          "min": -1.0,
+          "max": 1.0,
+          "unit": "1",
+          "source": "operator",
+          "reason": "example deployment envelope for the right joint-position command"
+        }
+      }
+    },
+    "mhs://localhost/vrx/sim/vrx-sydney-regatta": {
       "x-cap.osrf.left-thrust.v1": {
         "thrust": {
           "min": -1000.0,
