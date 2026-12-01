@@ -139,9 +139,13 @@ def _numpy_like(value):
 
 def _binary_array(value):
     numpy = sys.modules.get("numpy")
-    return (numpy is not None and (type(value) is numpy.ndarray or type(value) is numpy.memmap)
-            and value.size >= BINARY_MIN_ITEMS and value.ndim <= BINARY_MAX_AXES
-            and value.dtype.str in ARRAY_DTYPES)
+    if numpy is None or not isinstance(value, numpy.ndarray):
+        return False
+    # A masked array keeps tolist(), which publishes its masked samples as None.
+    masked = getattr(getattr(numpy, "ma", None), "MaskedArray", None)
+    if masked is not None and isinstance(value, masked):
+        return False
+    return value.size >= BINARY_MIN_ITEMS and value.ndim <= BINARY_MAX_AXES and value.dtype.str in ARRAY_DTYPES
 
 
 def jsonable(value, lossy=False, depth=0, budget=None):

@@ -94,6 +94,7 @@ ARRAY_DTYPES = frozenset({"|b1", "|i1", "|u1"}) | frozenset(
 )
 _INVALID_ARRAY_REPLY = "the simulator host sent an invalid array reply"
 _BASE64_CHUNK = 256 * 1024  # encoded bytes, a multiple of four
+_BASE64_ALPHABET = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 #: A request (an action, a reset) that cannot be written within this bound means the child does not read.
 WRITE_BOUND_S = 2.0
 #: After a close bound: SIGTERM, then this long, then SIGKILL of the child's process group, then this long.
@@ -455,6 +456,10 @@ def _validate_array_markers(value: Any, remaining: int) -> int:
             count = math.prod(shape)
             size = count * int(dtype[-1])
             if count < BINARY_MIN_ITEMS or size > remaining or len(data) != 4 * ((size + 2) // 3):
+                raise ValueError(_INVALID_ARRAY_REPLY)
+            # The alphabet and the padding are checked here, before the decoder allocates the destination.
+            body = data.rstrip("=")
+            if len(data) - len(body) > 2 or body.encode("ascii").translate(None, _BASE64_ALPHABET):
                 raise ValueError(_INVALID_ARRAY_REPLY)
             return remaining - size
         for item in value.values():

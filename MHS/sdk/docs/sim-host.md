@@ -56,7 +56,7 @@ host as JSON and are converted to the real space's arrays there. The stop and re
 
 ### Array transport
 
-The child embeds an exact `numpy.ndarray` or `numpy.memmap` with at least 4,096 elements and at most 32 axes
+The child embeds a `numpy.ndarray` (any subclass except a masked array) with at least 4,096 elements and at most 32 axes
 in the JSON reply as
 `{"__mhs_ndarray__": {"dtype": "|u1", "shape": [720, 1280, 3], "data": "..."}}`.
 The fields are NumPy's `dtype.str`, a list of axis lengths, and base64 of the raw C-order bytes.
