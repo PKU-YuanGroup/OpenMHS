@@ -1,0 +1,68 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/amd64",
+  "base_image": "python:3.11-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg",
+   "zlib1g-dev",
+   "libzip-dev",
+   "pkg-config",
+   "libbz2-dev",
+   "capnproto",
+   "libcapnp-dev",
+   "libgl1-mesa-dev",
+   "mesa-common-dev"
+  ],
+  "python": "3.11",
+  "install": [
+   "pip install .",
+   "pip install 'numpy<2'"
+  ],
+  "constraints": [
+   "numpy<2"
+  ],
+  "resolved": [
+   "cloudpickle==3.1.3",
+   "farama-notifications==0.0.6",
+   "gymnasium==1.4.0",
+   "numpy==1.26.4",
+   "pyglet==1.5.31",
+   "typing-extensions==4.16.0"
+  ]
+ },
+ "upstream": {
+  "commit": "e2fdb2a6d39f942d21d5b7f4b3b9929808739eab"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:4300eaedc24ce3096c2e9113ef9dd127f9df0e1ed041475be8cd1a922ed83c7c",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NO_NATIVE_CALL",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:e57a75592f325ab0b29f0ef33a1dc142d20a00d7b8c23c5ebea12925e376c2cc",
+ "checked_at": "2026-12-01",
+ "notes": "ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build)"
+}
