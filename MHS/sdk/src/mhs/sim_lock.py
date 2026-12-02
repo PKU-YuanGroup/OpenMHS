@@ -88,10 +88,17 @@ _COLCON_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _TOPIC_NAME = re.compile(r"^/(?:[A-Za-z_][A-Za-z0-9_]*)(?:/[A-Za-z_][A-Za-z0-9_]*)*$")
 _REL_PATH = re.compile(r"^[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*$")
 _ARG_MAX = 512
-#: ``pip install`` options a record may use. The same list as ``mhs.simenv`` (not imported: that module imports this one).
+#: ``pip install`` options shared by the record checker and the install scripts.
 _PIP_OPTIONS_WITH_VALUE = {"-r", "--requirement", "-e", "--editable", "-c", "--constraint"}
 _PIP_FLAGS = {"--no-build-isolation", "--no-deps", "--pre", "--no-binary", "--only-binary"}
 _PIP_FLAGS_WITH_VALUE = {"--no-binary", "--only-binary"}
+_DISTRIBUTION_NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+_HOST_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+_PINNED_GIT_REQUIREMENT = re.compile(
+    rf"{_DISTRIBUTION_NAME}(?:\[{_DISTRIBUTION_NAME}(?:,{_DISTRIBUTION_NAME})*\])?"
+    rf" @ git\+https://{_HOST_LABEL}(?:\.{_HOST_LABEL})*"
+    r"/(?!\.{1,2}/)[A-Za-z0-9._-]+/(?!\.{1,2}@)[A-Za-z0-9._-]+@[0-9a-f]{40}"
+)
 
 
 def _json(path: Path) -> Any:
@@ -323,8 +330,8 @@ def check_record(lock: Mapping[str, Any]) -> list[str]:
     _check_assets(environment, problems)
     _check_run_env(environment, problems)
     if "ros" in environment:
-        # The extra pip rules apply to a ROS record. A record without environment.ros keeps the
-        # install entries the schema had before this feature: any non-empty string.
+        # Non-ROS records enforce the pip rules when the install script is planned.
+        # The ROS schema additionally rejects all URLs in install commands.
         _check_install(environment, problems)
         _check_ros(environment, problems)
         if all(name in lock for name in ("gate", "fake_gate_digest", "checked_at")):
@@ -503,6 +510,8 @@ def _pip_arg_problem(words: list[str]) -> str | None:
             if "=" not in word:
                 continue
             word = word.split("=", 1)[1]
+        elif _PINNED_GIT_REQUIREMENT.fullmatch(word):
+            continue
         if "://" in word or word.startswith(("git+", "/", "~")) or ".." in Path(word).parts:
             return "a URL, an absolute path or a path outside the source tree"
     if expect_value:
