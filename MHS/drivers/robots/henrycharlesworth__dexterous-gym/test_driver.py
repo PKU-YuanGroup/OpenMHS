@@ -1,7 +1,8 @@
 """Acceptance run of the dexterous-gym package: the gate, plus cases for what is specific to this driver.
 
-Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py); neither gym 0.15.3 nor
-mujoco_py is installed where the gate runs, so nothing here compares the fake with the upstream MuJoCo environment.
+Add cases, never remove the check_driver call.  The cases run on the fake backend (fake.py).  The sim backend is the
+real legacy-Gym/mujoco_py environment in the SDK isolated host (driver.py, host.py); these cases do not open it and
+nothing here compares the fake with that environment.
 """
 
 import unittest
