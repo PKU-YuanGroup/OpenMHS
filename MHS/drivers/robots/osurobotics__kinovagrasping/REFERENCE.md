@@ -93,7 +93,7 @@ Outputs:
 ## Safety
 
 - E-stop: software, latching, no native stop (software latch only).
-- Safe state: the simulation stops advancing: no step or reset is accepted after an e-stop until mhs.safety.reset clears the latch; the world state is kept and stays readable (achieved by nothing declared).
+- Safe state: the simulation stops advancing: on the fake backend no step or reset is accepted after an e-stop until mhs.safety.reset clears the latch; on the sim backend the SDK host fences new step and reset calls after e-stop. A call already in flight can finish, and halt readback confirms once world calls are idle. mhs.safety.reset releases the confirmed halt. The endpoint's last observation remains readable; the world state is kept (that halt is not an upstream function) (achieved by nothing declared).
 - OpenMHS is not a safety certification and not a safety-rated channel; the physical e-stop stays authoritative.
 
 ## Facts
@@ -103,15 +103,52 @@ Outputs:
 - The default hand model declares a timestep of 0.01 s (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_description/j2s7s300_end_effector_v1_mbox.xml:10)
 - The environment sets max_episode_steps to 30 (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:123)
 - The gym registration is kinovagripper-v0 with max_episode_steps 100 (upstream_code: gym-kinova-gripper/gym_kinova_gripper/__init__.py:3-6)
+- Importing gym_kinova_gripper runs the register(...) call that creates kinovagripper-v0 (upstream_code: gym-kinova-gripper/gym_kinova_gripper/__init__.py:1-6)
 - reset takes shape_keys and hand_orientation as positional arguments (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1310)
+- The upstream teleoperation resets with hand_orientation 'random' and shape_keys ['CubeM','CubeS'] (upstream_code: gym-kinova-gripper/teleop.py:74)
 - step returns the observation, reward, done flag and info as a four-tuple (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1552)
 - seed stores the numpy random generator and returns the seed in a list (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1487-1489)
 - An action whose length is 4 is padded with two zeros to 6 values (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1502-1503)
 - The local observation documentation runs from index 0 to index 81 (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:440-454)
+- The observation_space Box is built from 48 values even though _get_obs documents 82 (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:229-237)
 - The object-height target is 0.2 (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:634)
 - The lift reward is 50.0 and done becomes true when the object z is within 0.005 of the target or above it (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:661-663)
 - Python 3.7 and MuJoCo 1.50 are the documented requirements (vendor_doc: README.md:7-10)
+- The module imports the sibling classifier_network at import time (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:36)
+- The module imports mujoco_py, glfw, matplotlib, scipy and torch at import time (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:17-38)
+- The constructor opens ./shape_orientations/<file> relative to the process working directory (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:263)
+- The shape keys populate the object lookup and drive schedule generation if the CSV needs creation (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:807-818)
+- The explicit small-cube override selects j2s7s300_end_effector_v1.xml, whose line 162 is an active absolute include of /objects.xml (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_description/j2s7s300_end_effector_v1.xml:162)
+- The CSV-mapped CubeS model is j2s7s300_end_effector_v1_CubeS.xml, where the /objects.xml include is commented out (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_description/j2s7s300_end_effector_v1_CubeS.xml:149-153)
+- objects.csv ends in CubeS, so omitting obj_params selects the CSV-mapped CubeS model on the first reset (upstream_code: gym-kinova-gripper/objects.csv:39967)
+- The medium-box model defines its box inline (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_description/j2s7s300_end_effector_v1_mbox.xml:149-154)
+- The shapes and sizes in KinovaGripper_Env.test_self include Cube and M (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1581-1583)
+- test_self calls reset with only obj_params, omitting shape_keys and hand_orientation, which the current signature requires (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1621-1623)
+- The constructor unpickles kinova_description/gc_model.pkl with pickle.load (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:248)
+- The pinned gc_model.pkl records _sklearn_version at pickle offset 500 and 0.22.2.post1 at offset 523 (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:248)
+- reset selects the object coordinate row with numpy's global random generator (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1044)
+- A random hand orientation for CubeM samples normal, rotated or top with numpy's global random generator; any other string leaves normal (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1186-1222)
+- A reset reads objects.csv while obj_keys is empty, and the explicit object pair bypasses get_object's pop-and-rewrite path (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1165-1175)
+- An absent or empty objects.csv is generated from the shape keys (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:966-975)
+- get_object pops an object key, truncates and rewrites objects.csv, and loads the mapped model (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:986-1005)
+- write_xml rewrites the selected MJCF hand euler in the package directory and reloads MjSim (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:875-879)
+- The native reset returns the state vector alone (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1381-1410)
+- The medium-box model declares object-ground and object-finger friction pairs (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_description/j2s7s300_end_effector_v1_mbox.xml:150-165)
+- The medium-box model declares velocity servos for the sliders and fingers and motor actuators for the sliders (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_description/j2s7s300_end_effector_v1_mbox.xml:211-222)
+- The medium-box model declares nine joint-position channels and 17 rangefinders without configured sensor noise (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_description/j2s7s300_end_effector_v1_mbox.xml:244-291)
+- The rangefinder reader returns 17 values (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:552-561)
+- The step loop runs its frame skips without wall-clock pacing (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1495-1552)
+- One native step call runs frame_skip=15 MuJoCo steps (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1516-1535)
+- get_sim_state returns qpos and set_sim_state sets qpos and calls forward (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:346-353)
+- The constructor sets _viewer to None (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:108)
+- render() and render_img() each create MjViewer only when called (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1414-1427)
+- classifier_network imports gpytorch and its variational modules at import time (upstream_code: gym-kinova-gripper/classifier_network.py:16-19)
+- _set_state assigns qpos and calls forward (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:692-703)
+- close only drops the viewer and makes no simulator call (upstream_code: gym-kinova-gripper/gym_kinova_gripper/envs/kinova_gripper_env.py:1478-1480)
+- The nested setup.py declares only gym and names no packages or modules (upstream_code: gym-kinova-gripper/setup.py:6)
+- The export root requirements.txt lists torch, gpytorch, numpy, pandas, matplotlib, tensorboardX and gym without versions (upstream_code: requirements.txt:1-9)
+- The upstream setup says its scripts must run from inside the gym-kinova-gripper directory (vendor_doc: setup.md:78)
 
 Tags: grasping, kinova, j2s7s300, gym, mujoco, reinforcement-learning, simulation.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:2735204f7938fbd7cc03483f89587063372ee86a1c7da50d169aeaddcad0fedc`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:82f11c7c768afa41367058ecc375e25d8ea868b89bdc8c41b4c03a1c4abfd8a3`.
