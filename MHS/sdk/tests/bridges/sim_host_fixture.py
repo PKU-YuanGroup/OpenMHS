@@ -264,6 +264,24 @@ def make_wrapped(**options):
     return Wrapper(Env(**options))
 
 
+class RequiredResetWorld(Env):
+    def __init__(self):
+        super().__init__()
+        self.reset_count = 0
+
+    def reset(self, shape_keys, hand_orientation, seed=None, options=None):
+        if shape_keys != ["cube"] or hand_orientation != {"yaw": 0.5}:
+            raise ValueError("the declared reset arguments did not reach the environment")
+        shape_keys.clear()  # Mutating a reset argument must leave the next reset's defaults intact.
+        self.reset_count += 1
+        self.position = [float(-1 if seed is None else seed), float(self.reset_count)]
+        return self.observation(), {}
+
+    def step(self, action):
+        observation, reward, _, truncated, info = super().step(action)
+        return observation, reward, True, truncated, info
+
+
 class ArrayBox:
     def __init__(self, low, high):
         self.low, self.high = low, high

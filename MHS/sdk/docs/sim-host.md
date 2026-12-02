@@ -12,7 +12,7 @@ class PandaReach(GymnasiumDriver):
     backends = {"fake": ".fake:FakePandaReachEnv", "sim": ".host:make_env"}
     process_by_backend = {"sim": {
         "mode": "isolated_process_v1",
-        "reset_kwargs": ["seed", "options"],          # the exact keywords the native reset accepts
+        "reset_kwargs": ["seed", "options"],          # the reset inputs to forward to the native environment
         "start_timeout_s": 900.0,                      # child start, construction and the space description
         "step_timeout_s": 60.0, "reset_timeout_s": 300.0, "close_timeout_s": 60.0,
         "stop": "gazebo.pause_proxy",                  # a public attribute path, called with no argument
@@ -23,12 +23,27 @@ class PandaReach(GymnasiumDriver):
     }, "fake": {...}}
 ```
 
+`reset_kwargs` selects which of `seed` and `options` the bridge forwards. If a native `reset` requires additional
+arguments, declare them in that backend's optional `reset_defaults` mapping, for example
+`"reset_defaults": {"shape_keys": ["cube"], "hand_orientation": {"yaw": 0.5}}`. The host passes these constants
+alongside the forwarded keywords on every native reset, including the first step's implicit reset, explicit resets
+and autoresets. As with `env_kwargs`, the values are deployment configuration. Cite the upstream reset signature
+and the basis for the chosen values in the package's source references. Only the bridge's existing reset inputs are
+published in the reset input schema.
+
+The mapping accepts up to 16 Python identifier keys (in NFKC form, the spelling Python binds) and 4 KiB of compact
+JSON, nested at most 32 levels. `seed` and `options` are reserved, and keys must be disjoint from `reset_kwargs`.
+Values may be strings, integers, finite floats, booleans, `None`, or lists and dictionaries of those values.
+Dictionary keys must be strings, and strings must be valid Unicode text. The native parameters must accept
+keywords: a positional-only parameter cannot be supplied this way. The constants travel in every reset request, so
+they share the host's request size limit with the forwarded `options`.
+
 A simulation that has no upstream stop names the reserved built-in on both sides. The spelling is not an attribute path:
 
 ```python
 process_by_backend = {"sim": {
     "mode": "isolated_process_v1",
-    "reset_kwargs": [],                           # only when the native reset takes neither seed nor options
+    "reset_kwargs": [],                           # forward neither seed nor options
     "start_timeout_s": 600.0, "step_timeout_s": 60.0, "reset_timeout_s": 120.0, "close_timeout_s": 60.0,
     "stop": {"builtin": "halt"},
     "readback": {"builtin": "halt"},

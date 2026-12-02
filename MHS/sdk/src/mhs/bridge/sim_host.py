@@ -8,7 +8,7 @@ driven in a child process this endpoint starts and owns (:class:`ProcessHost`; t
 
     process_by_backend = {"sim": {
         "mode": "isolated_process_v1",
-        "reset_kwargs": ["seed", "options"],      # the exact keywords the native reset accepts
+        "reset_kwargs": ["seed", "options"],      # the reset inputs forwarded to the native environment
         "start_timeout_s": 600.0,                  # child start, construction and the space description
         "step_timeout_s": 60.0, "reset_timeout_s": 300.0, "close_timeout_s": 60.0,
         "stop": "gazebo.pause_proxy",              # a public attribute path, called with no argument in the child
@@ -57,6 +57,7 @@ import atexit
 import base64
 import itertools
 import json
+import keyword
 import math
 import os
 import re
@@ -66,6 +67,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
@@ -104,6 +106,9 @@ _SEGMENT = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
 _ENTRY = re.compile(r"\.[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*"
                     r"(?:\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 _RESET_KWARGS = ("seed", "options")
+_MAX_RESET_DEFAULT_KEYS = 16
+_MAX_RESET_DEFAULT_BYTES = 4096
+_MAX_RESET_DEFAULT_DEPTH = 32
 #: A read-back must read a state, never an acknowledgement of the request: these field names are refused.
 ACKNOWLEDGEMENT_FIELDS = frozenset({"success", "status_message", "ok", "ack", "acknowledged", "accepted", "result",
                                     "response", "message", "status"})
@@ -209,6 +214,65 @@ def _builtin_decl(value: Any, name: str) -> str | None:
     return BUILTIN_HALT
 
 
+def _check_json_text(text: str, where: str) -> None:
+    """A string must survive the JSON round trip unchanged: lone surrogates would be re-paired on decoding."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ProcessProfileError(f"reset_defaults {where} {text!r} is not valid Unicode text: {exc.reason}") from None
+
+
+def _check_json_value(value: Any, depth: int = 0) -> None:
+    if depth > _MAX_RESET_DEFAULT_DEPTH:
+        raise ProcessProfileError(f"reset_defaults nests JSON lists or dictionaries deeper than "
+                                  f"{_MAX_RESET_DEFAULT_DEPTH} levels")
+    if isinstance(value, list):
+        for item in value:
+            _check_json_value(item, depth + 1)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ProcessProfileError(f"reset_defaults dictionary key {key!r} must be a string, as in JSON")
+            _check_json_text(key, "dictionary key")
+            _check_json_value(item, depth + 1)
+        return
+    if isinstance(value, str):
+        _check_json_text(value, "string")
+        return
+    if not (value is None or isinstance(value, (bool, int, float))):
+        raise ProcessProfileError(f"reset_defaults value {value!r} is not a JSON value; use JSON scalars, lists, and "
+                                  "dictionaries with string keys")
+
+
+def _encode_reset_defaults(value: Any, forwarded: tuple[str, ...]) -> str:
+    if not isinstance(value, Mapping):
+        raise ProcessProfileError("reset_defaults must be a mapping")
+    if len(value) > _MAX_RESET_DEFAULT_KEYS:
+        raise ProcessProfileError(f"reset_defaults may have at most {_MAX_RESET_DEFAULT_KEYS} keys")
+    for name in value:
+        if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
+            raise ProcessProfileError(f"reset_defaults key {name!r} must be a Python identifier")
+        if unicodedata.normalize("NFKC", name) != name:
+            # Python binds keyword arguments by the NFKC form of the parameter name.
+            raise ProcessProfileError(f"reset_defaults key {name!r} is not in NFKC form; Python binds it as "
+                                      f"{unicodedata.normalize('NFKC', name)!r}")
+        if name in forwarded:
+            raise ProcessProfileError(f"reset_defaults key {name!r} cannot overlap with reset_kwargs")
+        if name in _RESET_KWARGS:
+            raise ProcessProfileError(f"reset_defaults key {name!r} is reserved")
+    defaults = dict(value)
+    _check_json_value(defaults)
+    try:
+        encoded = json.dumps(defaults, allow_nan=False, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise ProcessProfileError(f"reset_defaults must contain valid JSON values: {exc}") from exc
+    # json.dumps uses ASCII escapes, so the character count is the wire byte count.
+    if len(encoded) > _MAX_RESET_DEFAULT_BYTES:
+        raise ProcessProfileError(f"reset_defaults may take at most {_MAX_RESET_DEFAULT_BYTES} bytes as JSON")
+    return encoded
+
+
 @dataclass(frozen=True)
 class ProcessProfile:
     """A resolved ``isolated_process_v1`` declaration (see the module docstring)."""
@@ -227,13 +291,14 @@ class ProcessProfile:
     source_refs: tuple[str, ...] = ()
     #: ``halt`` when stop and read-back are the reserved built-in; ``None`` for an attribute-path profile.
     stop_builtin: str | None = None
+    _reset_defaults_json: str | None = None
 
     @classmethod
     def resolve(cls, config: Mapping[str, Any]) -> "ProcessProfile":
         if not isinstance(config, Mapping):
             raise ProcessProfileError("the isolated-process profile must be a mapping")
-        allowed = {"mode", "reset_kwargs", "start_timeout_s", "step_timeout_s", "reset_timeout_s", "close_timeout_s",
-                   "stop", "readback", "stop_timeout_s", "settle_timeout_s", "source_refs"}
+        allowed = {"mode", "reset_kwargs", "reset_defaults", "start_timeout_s", "step_timeout_s", "reset_timeout_s",
+                   "close_timeout_s", "stop", "readback", "stop_timeout_s", "settle_timeout_s", "source_refs"}
         unknown = set(config) - allowed
         if unknown:
             raise ProcessProfileError(f"unknown isolated-process profile keys {sorted(map(str, unknown))}")
@@ -244,6 +309,8 @@ class ProcessProfile:
                 or any(name not in _RESET_KWARGS for name in kwargs)):
             raise ProcessProfileError("reset_kwargs must list the distinct native reset keywords (a subset of "
                                       "['seed', 'options'])")
+        forwarded = tuple(kwargs)
+        defaults = _encode_reset_defaults(config["reset_defaults"], forwarded) if "reset_defaults" in config else None
         stop_builtin = _builtin_decl(config.get("stop"), "stop")
         readback_builtin = _builtin_decl(config.get("readback"), "readback")
         if stop_builtin is not None or readback_builtin is not None:
@@ -278,7 +345,7 @@ class ProcessProfile:
                 not isinstance(ref, str) or not ref or len(ref) > 500 for ref in refs):
             raise ProcessProfileError("source_refs must be bounded strings; citations do not validate the backend")
         return cls(
-            reset_kwargs=tuple(kwargs),
+            reset_kwargs=forwarded,
             start_timeout_s=_bound(config, "start_timeout_s", 0.1, 3600.0),
             step_timeout_s=_bound(config, "step_timeout_s", 0.001, 600.0),
             reset_timeout_s=_bound(config, "reset_timeout_s", 0.001, 3600.0),
@@ -287,6 +354,7 @@ class ProcessProfile:
             stop_timeout_s=_bound(config, "stop_timeout_s", 0.001, 60.0),
             settle_timeout_s=_bound(config, "settle_timeout_s", 0.0, 600.0),
             source_refs=tuple(refs), stop_builtin=stop_builtin,
+            _reset_defaults_json=defaults,
         )
 
     def confirms(self, value: Any) -> bool:
@@ -300,6 +368,11 @@ class ProcessProfile:
             return f"builtin:{self.stop_builtin}"
         return f"{self.readback_path}(){'.' + self.readback_field if self.readback_field else ''}"
 
+    @property
+    def reset_defaults(self) -> dict[str, Any] | None:
+        """A fresh copy of the declared constants, or None when omitted."""
+        return json.loads(self._reset_defaults_json) if self._reset_defaults_json is not None else None
+
     def descriptor(self) -> dict[str, Any]:
         if self.stop_builtin:
             stop: Any = {"builtin": self.stop_builtin}
@@ -307,12 +380,16 @@ class ProcessProfile:
         else:
             stop = self.stop
             readback = {"path": self.readback_path, "field": self.readback_field, "equals": self.readback_equals}
-        return {"mode": PROCESS_MODE, "reset_kwargs": list(self.reset_kwargs),
-                "start_timeout_s": self.start_timeout_s, "step_timeout_s": self.step_timeout_s,
-                "reset_timeout_s": self.reset_timeout_s, "close_timeout_s": self.close_timeout_s,
-                "stop": stop, "readback": readback,
-                "stop_timeout_s": self.stop_timeout_s, "settle_timeout_s": self.settle_timeout_s,
-                "source_refs": list(self.source_refs)}
+        descriptor = {"mode": PROCESS_MODE, "reset_kwargs": list(self.reset_kwargs),
+                      "start_timeout_s": self.start_timeout_s, "step_timeout_s": self.step_timeout_s,
+                      "reset_timeout_s": self.reset_timeout_s, "close_timeout_s": self.close_timeout_s,
+                      "stop": stop, "readback": readback,
+                      "stop_timeout_s": self.stop_timeout_s, "settle_timeout_s": self.settle_timeout_s,
+                      "source_refs": list(self.source_refs)}
+        defaults = self.reset_defaults
+        if defaults is not None:
+            descriptor["reset_defaults"] = defaults
+        return descriptor
 
     def notes(self) -> list[str]:
         """Operating notes for the manifest profile (plain sentences, no claim beyond the declaration)."""
@@ -969,7 +1046,11 @@ class ProcessHost:
     def reset(self, *, guard: Callable[[], None] | None = None, **kwargs: Any) -> Any:
         if set(kwargs) - set(self.profile.reset_kwargs):
             raise TypeError(f"the native reset accepts only {list(self.profile.reset_kwargs)}")
-        result = self._roundtrip("reset", {"kwargs": kwargs}, lane="world", timeout_s=self.profile.reset_timeout_s,
+        request = {"kwargs": kwargs}
+        defaults = self.profile.reset_defaults
+        if defaults is not None:
+            request["reset_defaults"] = defaults
+        result = self._roundtrip("reset", request, lane="world", timeout_s=self.profile.reset_timeout_s,
                                  guard=guard)
         if not isinstance(result, Mapping) or "result" not in result:
             raise HostAfterEffect("the simulator host returned an invalid reset result")
