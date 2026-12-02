@@ -116,6 +116,16 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(profile.descriptor()["reset_defaults"], defaults)
         self.assertNotIn("reset_defaults", ProcessProfile.resolve(PROFILE).descriptor())
 
+    def test_observation_space_accepts_from_reset(self):
+        profile = ProcessProfile.resolve({**PROFILE, "observation_space": "from_reset"})
+        self.assertEqual(profile.descriptor()["observation_space"], "from_reset")
+        self.assertNotIn("observation_space", ProcessProfile.resolve(PROFILE).descriptor())
+
+    def test_other_observation_space_declarations_are_refused(self):
+        for value in (None, True, "reset", ["from_reset"]):
+            with self.subTest(value=value), self.assertRaisesRegex(ProcessProfileError, "observation_space.*from_reset"):
+                ProcessProfile.resolve({**PROFILE, "observation_space": value})
+
     def test_invalid_reset_defaults_are_refused_during_profile_validation(self):
         cyclic = []
         cyclic.append(cyclic)
@@ -609,6 +619,98 @@ class TextHostTests(unittest.TestCase):
     @unittest.skipUnless(NUMPY and importlib.util.find_spec("gymnasium"), "numpy and gymnasium are required")
     def test_hosted_native_gymnasium_text_publishes_the_same_documents_as_in_process(self):
         self.compare_prompt_camera(native_spaces=True)
+
+
+@unittest.skipUnless(NUMPY, "numpy is not installed")
+class ResetSpaceHostTests(unittest.TestCase):
+    def world(self, *, infer=True, profile=ARRAY_PROFILE, **options):
+        log = Path(self.enterContext(tempfile.TemporaryDirectory())) / "events"
+        config = {**profile, "reset_defaults": {"camera": 23}}
+        if infer:
+            config["observation_space"] = "from_reset"
+        created = host(self, entry=".sim_host_fixture:ResetSpaceWorld", profile=config, start=False,
+                       log=str(log), **options)
+        return created, config, log
+
+    def test_derives_the_space_and_the_bridge_recognises_the_frame(self):
+        halt = {"builtin": "halt"}
+        for profile, options in ((ARRAY_PROFILE, {}),
+                                 ({**ARRAY_PROFILE, "stop": halt, "readback": halt}, {"space": "none", "legacy": True})):
+            with self.subTest(stop=profile["stop"]):
+                created, config, log = self.world(profile=profile, **options)
+                created.start()
+                self.assertEqual(log.read_text().splitlines(), ["reset 23 {}"])
+                self.assertEqual(type(created.action_space).__name__, "Discrete")
+                spaces = created.observation_space.spaces
+                self.assertEqual(list(spaces), ["vector", "image", "count", "arrays", "more"])
+                vector, image, count = (spaces[name] for name in ("vector", "image", "count"))
+                self.assertEqual((vector.shape, vector.dtype, vector.low, vector.high),
+                                 ((3,), "float32", [float("-inf")], [float("inf")]))
+                self.assertEqual((image.shape, image.dtype, image.low, image.high), ((64, 80, 3), "uint8", [0], [255]))
+                self.assertEqual(count.shape, ())
+                self.assertTrue(count.mhs_integer_values)
+                self.assertEqual(type(spaces["arrays"]).__name__, "Tuple")
+                self.assertEqual(type(spaces["more"]).__name__, "Tuple")
+                flags, signed, unsigned = spaces["arrays"].spaces
+                self.assertEqual((flags.dtype, flags.low, flags.high), ("bool", [0], [1]))
+                self.assertEqual((signed.dtype, signed.low, signed.high), ("int16", [-32768], [32767]))
+                self.assertEqual((unsigned.dtype, unsigned.low, unsigned.high), (">u8", [0], [2**64 - 1]))
+
+                bridge = GymnasiumBridge(env=created, process=config, host=created, frame_min_samples=4096)
+                self.addCleanup(bridge.close)
+                self.assertEqual(log.read_text().splitlines(), ["reset 23 {}"])
+                result = bridge.call(RESET, {"seed": 73})
+                self.assertEqual(log.read_text().splitlines(), ["reset 23 {}", "reset 23 {'seed': 73}"])
+                self.assertEqual(result["observation"]["count"], {"values": 2})
+                self.assertEqual(result["observation"]["image"]["frame"]["shape"], [64, 80, 3])
+                self.assertEqual(result["observation"]["image"]["frame"]["dtype"], "uint8")
+
+    def test_bare_pair_of_arrays_is_one_tuple_observation(self):
+        created, config, _ = self.world(legacy="arrays")
+        bridge = GymnasiumBridge(env=created, process=config, host=created, frame_min_samples=4096)
+        self.addCleanup(bridge.close)
+        result = bridge.call(RESET, {})
+        self.assertEqual(type(created.observation_space).__name__, "Tuple")
+        vector, image = result["observation"]["items"]
+        self.assertEqual(vector, {"values": [0.0, 0.0, 0.0]})
+        self.assertEqual(image["frame"]["shape"], [64, 80, 3])
+
+    def test_from_reset_refuses_an_ambiguous_tuple_reset_result(self):
+        created, _, log = self.world(legacy="ambiguous")
+        with self.assertRaisesRegex(HostUnavailable, r"tuple other than \(observation, info\)"):
+            created.start()
+        self.assertEqual(log.read_text().splitlines(), ["reset 23 {}"])
+
+    def test_derivation_refuses_masked_and_extended_precision_arrays(self):
+        import numpy as np
+        from mhs.bridge.sim_host_child import describe_observation
+
+        masked = np.ma.masked_array([1, 2], mask=[True, False])
+        with self.assertRaisesRegex(ValueError, r"observation\['m'\]: a masked array"):
+            describe_observation({"m": masked})
+        if np.longdouble is not np.float64:
+            with self.assertRaisesRegex(ValueError, r"observation\['x'\]: unsupported observation array dtype"):
+                describe_observation({"x": np.zeros((), dtype=np.longdouble)})
+        for dtype in ("float16", "float32", "float64"):
+            self.assertEqual(describe_observation(np.zeros(2, dtype))["dtype"], dtype)
+
+    def test_from_reset_refuses_an_existing_space_without_resetting(self):
+        created, _, log = self.world(space="present")
+        with self.assertRaisesRegex(HostUnavailable, "from_reset.*already defines observation_space"):
+            created.start()
+        self.assertFalse(log.exists())
+
+    def test_missing_space_without_opt_in_keeps_the_startup_error(self):
+        created, _, log = self.world(infer=False)
+        with self.assertRaisesRegex(HostUnavailable, "AttributeError.*has no attribute 'observation_space'"):
+            created.start()
+        self.assertFalse(log.exists())
+
+    def test_unsupported_observation_reports_its_path(self):
+        created, _, log = self.world(unsupported=True)
+        with self.assertRaisesRegex(HostUnavailable, r"observation\['extra'\]\['bad'\].*object"):
+            created.start()
+        self.assertEqual(log.read_text().splitlines(), ["reset 23 {}"])
 
 
 class ArrayReplyValidationTests(unittest.TestCase):

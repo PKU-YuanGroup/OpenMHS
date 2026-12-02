@@ -69,6 +69,27 @@ the contract from them as for any Gymnasium environment. An integer `Box` publis
 host as JSON and are converted to the real space's arrays there. The stop and read-back paths are resolved on
 `env.unwrapped` when the environment has one (a Gymnasium wrapper chain), else on the environment.
 
+### Deriving the observation space at startup
+
+A backend whose environment leaves `observation_space` absent or `None` can declare
+`"observation_space": "from_reset"` in its host profile. Startup fails if the environment already defines a space.
+Immediately after construction, within `start_timeout_s`, the child calls the native `reset` once with the profile's
+`reset_defaults` and without forwarding `seed` or `options`. The package must disclose this extra reset and that it
+advances the environment's random stream before the bridge's first reset.
+
+The host derives the space from the returned observation. NumPy arrays produce `Box` spaces with the same shape
+and dtype. Boolean bounds are 0 and 1, integer bounds are the dtype's range (0 through 255 for `uint8`), and
+floating-point bounds are unbounded. Python booleans, integers and floats produce scalar boxes. Dictionaries
+produce `Dict` spaces in observation key order. Tuples and lists of arrays produce `Tuple` spaces. A reset that
+returns a tuple must be `(observation, info)` with a dictionary `info`, as the bridge reads it; any other tuple
+result is ambiguous and fails startup. Masked arrays, extended-precision floats (such as `longdouble`) and any other
+unsupported value fail startup and report their path in the observation; declare the space for such environments.
+
+The derived space is fixed for the host's lifetime, and the bridge encodes later observations against it exactly as
+against a declared space: it does not validate their shape, dtype or keys in general. A shorter vector or an added
+key is published as returned; a camera observation with the wrong shape is returned inline and fails a render request
+for that camera. The existing frame and checkpoint rules apply to the derived space.
+
 ### Array transport
 
 The child embeds a `numpy.ndarray` (any subclass except a masked array) with at least 4,096 elements and at most 32 axes
