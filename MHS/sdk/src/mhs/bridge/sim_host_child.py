@@ -587,7 +587,7 @@ class Host(object):
                 action = to_native(request.get("action"), self.env.action_space)
                 return world_result(op, self.env.step(action))
             if op == "reset":
-                return world_result(op, self.env.reset(**(request.get("kwargs") or {})))
+                return self._reset(request)
             close = getattr(self.env, "close", None)
             try:
                 if callable(close):
@@ -603,6 +603,11 @@ class Host(object):
         finally:
             with self.lock:
                 self.world_active = False
+
+    def _reset(self, request):
+        defaults = request.get("reset_defaults", {})
+        forwarded = request.get("kwargs") or {}
+        return world_result("reset", self.env.reset(**defaults, **forwarded))
 
     # -- the built-in profile's world lane ----------------------------------------------------------------------
     def _construct_on_lane(self, request):
@@ -651,7 +656,7 @@ class Host(object):
                 action = to_native(request.get("action"), self.env.action_space)
                 return world_result(op, self.env.step(action))
             if op == "reset":
-                return world_result(op, self.env.reset(**(request.get("kwargs") or {})))
+                return self._reset(request)
             close = getattr(self.env, "close", None)
             try:
                 if callable(close):

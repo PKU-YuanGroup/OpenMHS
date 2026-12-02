@@ -68,6 +68,13 @@ def wait_for(predicate, timeout_s=5.0):
     return predicate()
 
 
+def _nested_list(levels):
+    value = []
+    for _ in range(levels):
+        value = [value]
+    return value
+
+
 class ProfileTests(unittest.TestCase):
     def test_a_valid_profile_and_its_notes(self):
         profile = ProcessProfile.resolve(PROFILE)
@@ -102,6 +109,42 @@ class ProfileTests(unittest.TestCase):
         for config in bad:
             with self.assertRaises(ProcessProfileError, msg=config):
                 ProcessProfile.resolve(config)
+
+    def test_reset_defaults_accept_json_values(self):
+        defaults = {"shape_keys": ["cube"], "hand_orientation": {"yaw": 0.5, "axis": [1, True, None]}}
+        profile = ProcessProfile.resolve({**PROFILE, "reset_defaults": defaults})
+        self.assertEqual(profile.descriptor()["reset_defaults"], defaults)
+        self.assertNotIn("reset_defaults", ProcessProfile.resolve(PROFILE).descriptor())
+
+    def test_invalid_reset_defaults_are_refused_during_profile_validation(self):
+        cyclic = []
+        cyclic.append(cyclic)
+        cases = (
+            (PROFILE, None, "must be a mapping"),
+            (PROFILE, {"shape-keys": []}, "identifier"),
+            (PROFILE, {"class": []}, "identifier"),
+            (PROFILE, {1: []}, "identifier"),
+            ({**PROFILE, "reset_kwargs": []}, {"seed": 3}, "reserved"),
+            ({**PROFILE, "reset_kwargs": []}, {"options": {}}, "reserved"),
+            (PROFILE, {"seed": 3}, "overlap.*reset_kwargs"),
+            (PROFILE, {"shape_keys": [object()]}, "JSON"),
+            (PROFILE, {"shape_keys": ("cube",)}, "JSON"),
+            (PROFILE, {"hand_orientation": {1: 1}}, "JSON"),
+            (PROFILE, {"hand_orientation": float("nan")}, "JSON"),
+            (PROFILE, {"shape_keys": cyclic}, "JSON"),
+            (PROFILE, {f"arg_{index}": index for index in range(17)}, "16 keys"),
+            (PROFILE, {"shape_keys": "x" * 4096}, "4096 bytes"),
+            # Valid JSON nested beyond the limit is refused with its own message, not a recursion failure.
+            (PROFILE, {"shape_keys": _nested_list(600)}, "deeper than 32"),
+            # KELVIN SIGN: Python binds the keyword as the NFKC spelling "K", so the declared name would never bind.
+            (PROFILE, {"\u212a": 22}, "NFKC"),
+            # Lone surrogates re-pair on the JSON round trip and could merge two keys.
+            (PROFILE, {"text": {"\ud83d\ude00": "first", "\U0001f600": "second"}}, "valid Unicode"),
+            (PROFILE, {"text": "\ud83d"}, "valid Unicode"),
+        )
+        for config, defaults, message in cases:
+            with self.subTest(defaults=defaults), self.assertRaisesRegex(ProcessProfileError, f"reset_defaults.*{message}"):
+                ProcessProfile.resolve({**config, "reset_defaults": defaults})
 
     def test_the_entry_and_options_are_checked_before_any_process_starts(self):
         for entry in ("fixture:make", ".sim_host_fixture", "pkg.mod:make", ".a:b()"):
@@ -650,6 +693,27 @@ def bridge(test, profile=None, **options):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_reset_defaults_reach_implicit_explicit_and_automatic_resets(self):
+        defaults = {"shape_keys": ["cube"], "hand_orientation": {"yaw": 0.5}}
+        halt = {"builtin": "halt"}
+        step_args = {"ticks": 1, "action": {"values": [0.0, 0.0]}}
+        for config in (PROFILE, {**PROFILE, "stop": halt, "readback": halt}):
+            with self.subTest(stop=config["stop"]):
+                profile = {**config, "reset_defaults": defaults}
+                created = host(self, entry=".sim_host_fixture:RequiredResetWorld", profile=profile, start=False)
+                made = GymnasiumBridge(env=created, process=profile, host=created, autoreset=True)
+                self.addCleanup(made.close)
+                self.assertEqual(made.reset_inputs(), ("seed", "options"))
+
+                first = made.call(STEP, step_args)
+                self.assertTrue(first["terminated"])
+                self.assertEqual(first["observation"]["values"][:2], [0.0, 1.0])
+                automatic = made.call(STEP, step_args)
+                self.assertEqual(automatic["observation"]["values"][:2], [-1.0, 2.0])
+                explicit = made.call(RESET, {"seed": 73})
+                self.assertEqual(explicit["observation"]["values"][:2], [73.0, 3.0])
+                self.assertEqual(explicit["seed"], 73)
+
     def test_host_rejects_list_and_dict_step_rewards_and_flags(self):
         created = host(self, start=False)
         for original in ([0, 0.0, False, {}], [0, 0.0, False, False, {}]):
