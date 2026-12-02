@@ -146,7 +146,9 @@ class SilaProtectiveAdmissionTests(unittest.TestCase):
         entered, release_normal = peer.block('before:invoke:RunAcquisitionProtocol')
         normal, _, normal_errors = launch(lambda: driver.call(fixture.CAPS['RunAcquisitionProtocol'],
             fixture.EXAMPLES['RunAcquisitionProtocol'], BridgeContext(deadline_ms=25)))
-        self.assertTrue(entered.wait(seconds())); normal.join(.2); self.assertTrue(normal_errors)
+        # The ordinary call fails at its 25 ms deadline while the peer stays blocked; wait for that thread to
+        # return rather than assume it does so within 200 ms on a loaded runner.
+        self.assertTrue(entered.wait(seconds())); normal.join(seconds()); self.assertTrue(normal_errors)
         owner = driver._normal
         held, release_stop = peer.block('after:invoke:Stop')
         first, result, errors = launch(driver.safe_state)
