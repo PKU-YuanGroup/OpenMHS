@@ -13,9 +13,12 @@ from dataclasses import dataclass, field
 import hashlib
 import io
 import json
+import logging
 import threading
 import time
+from typing import Callable
 import uuid
+from weakref import WeakValueDictionary
 
 from .base import Bridge, BridgeContext, busy, driver_failed, make_mhs_error, outcome_unknown, unsupported
 from .ros_images import _check_png, require_decoder
@@ -23,6 +26,20 @@ from .mcp_stdio import OwnedStdioTransport
 from .. import signals
 from ..artifacts import publisher_from_context
 from ..driver.mcp_client_config import compile_mcp_client, checked, encoded, get_path, keys, plain
+
+_log = logging.getLogger(__name__)
+_stop_invocation = threading.local()
+
+
+@contextmanager
+def _capture_stop_proofs(proofs):
+    """Capture proofs produced on this thread during one native stop hook."""
+    previous = getattr(_stop_invocation, 'proofs', None)
+    _stop_invocation.proofs = proofs
+    try:
+        yield
+    finally:
+        _stop_invocation.proofs = previous
 
 
 def native_unavailable(**_options):
@@ -61,6 +78,12 @@ class _Exchange:
     abandoned: bool = False
 
 
+@dataclass
+class _StopConfirmation:
+    key: tuple[str, int]
+    revoke: Callable[[], None]
+
+
 class McpClientBridge(Bridge):
     bridge_kind = 'mcp-client'
     bridge_id = 'mhs.bridge.mcp_client'
@@ -84,6 +107,8 @@ class McpClientBridge(Bridge):
         self._latched = self._debt = self._safe = False
         self._safe_epoch = -1
         self._proof = None
+        # The server owns the token for as long as it retains the attempt.
+        self._stop_confirmations = WeakValueDictionary()
         self._close_started = False
         self._close_done = threading.Event()
         self._close_error = self._close_start_error = None
@@ -204,15 +229,20 @@ class McpClientBridge(Bridge):
             raise ValueError('structured and textual primary results conflict')
         return value
 
-    def _observe_locked(self, tool, result):
-        safety = self._config.get('safety')
-        if safety and tool == safety['observe']:
-            self._observation_revision += 1
-            if get_path(result, safety['path']) != safety['equals']:
-                if self._safe or self._latched:
-                    self._debt = True
-                self._safe = False
-                self._proof = None
+    def _grant_stop_confirmation(self, proof, key, revoke):
+        with self._condition:
+            # A later STOP cannot stand in for this attempt's sample.
+            if proof is None or self._proof is not proof:
+                return None
+            token = self._stop_confirmations.get(key)
+            if token is None:
+                token = _StopConfirmation(key, revoke)
+                self._stop_confirmations[key] = token
+            return token
+
+    def _stop_confirmation_valid(self, token):
+        with self._condition:
+            return self._stop_confirmations.get(token.key) is token
 
     def _exchange(self, tool, arguments, context, epoch, *, protective=False):
         deadline = min(context.extra['deadline_at'], time.monotonic() + self._config['request_timeout_ms'] / 1000)
@@ -251,12 +281,15 @@ class McpClientBridge(Bridge):
                 self._proof = None
 
             def execute():
+                stopped = None
                 try:
                     raw = self._transport.exchange(copy.deepcopy(message), lane=lane,
                         timeout_ms=max(1, int((deadline - time.monotonic()) * 1000)))
                     result = self._response(raw, message, tool)
+                    safety = self._config.get('safety')
+                    if safety and tool == safety['observe']:
+                        stopped = get_path(result, safety['path']) == safety['equals']
                     with self._condition:
-                        self._observe_locked(tool, result)
                         exchange.result = result
                         self.trace.append({'id': ident, 'tool': tool, 'lane': lane,
                             'request_sha256': hashlib.sha256(encoded(message)).hexdigest(),
@@ -273,13 +306,28 @@ class McpClientBridge(Bridge):
                             self._safe = False
                             self._proof = None
                 finally:
+                    revoked = ()
                     with self._condition:
+                        if stopped is not None:
+                            self._observation_revision += 1
+                            if not stopped:
+                                if self._safe or self._latched:
+                                    self._debt = True
+                                self._safe = False
+                                self._proof = None
+                                revoked = tuple(self._stop_confirmations.values())
+                                self._stop_confirmations.clear()
                         self._pending.pop(ident, None)
                         if lane == 'normal':
                             self._normal_generation += 1
                         exchange.event.set()
                         self._condition.notify_all()
                         self._maybe_close_locked()
+                    for token in revoked:
+                        try:
+                            token.revoke()
+                        except Exception:
+                            _log.exception('MCP stop confirmation listener failed')
 
             worker = threading.Thread(target=execute, name='mhs-mcp-' + lane, daemon=True)
             try:
@@ -487,6 +535,9 @@ class McpClientBridge(Bridge):
                 self._proof = None
         finally:
             self._safety_lane.release()
+        if engage and (proof := result.get('_proof')) is not None:
+            if (capture := getattr(_stop_invocation, 'proofs', None)) is not None:
+                capture.append((self, proof))
         return result
 
     def estop(self, reason='', ctx=None):
