@@ -1,0 +1,91 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/amd64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg",
+   "build-essential",
+   "libosmesa6-dev",
+   "libgl1-mesa-dev",
+   "libglew-dev",
+   "libglfw3-dev",
+   "patchelf"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install .",
+   "pip install 'Cython<3' numpy==1.26.4 gym==0.17.2 mujoco-py==2.1.2.14"
+  ],
+  "constraints": [
+   "Cython<3",
+   "numpy==1.26.4",
+   "gym==0.17.2",
+   "mujoco-py==2.1.2.14"
+  ],
+  "resolved": [
+   "cffi==2.1.1",
+   "cloudpickle==1.3.0",
+   "cython==0.29.37",
+   "fasteners==0.20",
+   "future==1.0.0",
+   "glfw==2.11.0",
+   "gym==0.17.2",
+   "imageio==2.38.0",
+   "mujoco-py==2.1.2.14",
+   "numpy==1.26.4",
+   "pillow==12.3.0",
+   "pycparser==3.11",
+   "pyglet==1.5.0",
+   "scipy==1.15.3"
+  ],
+  "writable_env": true,
+  "assets": [
+   {
+    "url": "https://github.com/deepmind/mujoco/releases/download/2.1.0/mujoco210-linux-x86_64.tar.gz",
+    "sha256": "a436ca2f4144c38b837205635bbd60ffe1162d5b44c87df22232795978d7d012",
+    "bytes": 4385135,
+    "path": "mujoco",
+    "unpack": "tar"
+   }
+  ],
+  "run_env": {
+   "MUJOCO_PY_MUJOCO_PATH": "/assets/mujoco/mujoco210",
+   "LD_LIBRARY_PATH": "/assets/mujoco/mujoco210/bin",
+   "MUJOCO_PY_FORCE_CPU": "1"
+  }
+ },
+ "upstream": {
+  "commit": "dd047ad7f47ba78e2a4e2642e39bc0c0b778e594"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:0a4fe69642e1e486f67de714814718a90e586c75cb5b96e8db69686996820217",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:d7c8a8fdc94a2f8f45efa996ef476d7c0498d43c570f132bdc7da3520c4cd89a",
+ "checked_at": "2026-12-01",
+ "notes": "ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build); the installed environment was writable during the gate: the upstream writes into its own package directory at run time"
+}
