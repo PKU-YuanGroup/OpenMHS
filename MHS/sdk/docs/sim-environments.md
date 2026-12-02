@@ -84,10 +84,12 @@ The runtime is `docker`, or `--runtime NAME`, or `$MHS_SIM_RUNTIME` (for example
 |---|---|
 | `display` | `"xvfb"` only. The gate and the endpoint run under `xvfb-run -a -s "-screen 0 1280x1024x24"`, and `PYOPENGL_PLATFORM` is unset so the virtual display's GL is used. The container gets `--init` and a 16 MiB tmpfs on `/var/lib/xkb`. The image adds `xvfb`, `xauth`, `libgl1-mesa-dri`, `libglu1-mesa`, `libxrandr2`, `libxinerama1`, `libxcursor1`, `libxi6`, `libglut3.12` and `libtk8.6`. |
 | `writable_env` | `/env` is read-write during the gate and while serving, because the upstream writes into its own installed package. |
-| `source_on_path` | The exported source is mounted read-only at `/src` and `/src` is appended to `PYTHONPATH`, for an upstream that is not an installable package. |
+| `source_on_path` | `true` appends the export root (`/src`) to `PYTHONPATH` for the gate and serve. A string such as `"gym-kinova-gripper"` appends only that directory (`/src/gym-kinova-gripper`), so Python can import modules directly from an upstream subdirectory. `false` disables this addition. |
 | `build_env` | Variables of the install, for a tree versioned by setuptools-scm, hatch-vcs or pbr. A key is `SETUPTOOLS_SCM_PRETEND_VERSION`, `SETUPTOOLS_SCM_PRETEND_VERSION_FOR_<DISTRIBUTION>` or `PBR_VERSION`. A value is a version string with no whitespace, at most 64 characters. `mhs sim` passes the field through and does not run `git describe` to invent one. |
 
-Records written before the fields existed keep the same facts in `notes`. Notes that contain `Xvfb` select a display. Notes that start with `the installed environment was writable during the gate` select a writable environment. Notes that contain `the source tree of the pinned commit is on PYTHONPATH` put the source on `PYTHONPATH`. When a field is present, including a false boolean, it wins.
+The string form is a relative POSIX path of at most 255 characters. Separate one or more segments with `/`. Each segment uses only ASCII letters, digits, `_`, `-` and `.`. Empty segments and the segments `.` and `..` are invalid. With either `true` or a string, the full export is mounted at `/src`. The mount is writable when `writable_env` is true for a non-ROS record, and read-only otherwise.
+
+Records written before the fields existed keep the same facts in `notes`. Notes that contain `Xvfb` select a display. Notes that start with `the installed environment was writable during the gate` select a writable environment. Notes that contain `the source tree of the pinned commit is on PYTHONPATH` put the export root on `PYTHONPATH`. When a field is present, including a false boolean, it wins.
 
 ## A ROS 2 graph
 

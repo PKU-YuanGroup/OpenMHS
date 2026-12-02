@@ -69,6 +69,9 @@ _LIBRARY_PATH = re.compile(
 )
 #: Printable ASCII, spaces allowed, ``$`` and backtick excluded. No tab, newline or other whitespace.
 _RUN_ENV_VALUE = re.compile(r"^[ -#%-_a-~]{0,256}$")
+_SOURCE_ON_PATH = re.compile(
+    r"(?!(?:[A-Za-z0-9._-]+/)*\.{1,2}(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*"
+)
 _ASSET_PATH = re.compile(
     r"^(?!\.{1,2}$)(?!\.{1,2}/)(?!.*/\.{1,2}(?:/|$))[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*$"
 )
@@ -239,7 +242,7 @@ def run_settings(lock: Mapping[str, Any]) -> dict[str, Any]:
     else:
         writable = notes.startswith(_NOTE_WRITABLE)
     if "source_on_path" in environment:
-        source = bool(environment.get("source_on_path"))
+        source = environment["source_on_path"]
     else:
         source = _NOTE_SOURCE in notes
     raw_build = environment.get("build_env") if isinstance(environment.get("build_env"), Mapping) else {}
@@ -306,7 +309,7 @@ def _run_env_settings(environment: Mapping[str, Any]) -> dict[str, str]:
 
 
 def check_record(lock: Mapping[str, Any]) -> list[str]:
-    """Why ``environment``'s fetch fields cannot be built, as sentences. Empty means they can.
+    """Why the recorded environment cannot be built, as sentences. Empty means it can.
 
     The schema rejects the same records. This check is what ``mhs sim`` prints, and it is the place that says a
     ``graphics: vulkan`` record on a bookworm ``base_image`` is invalid. It also rejects an asset ``path`` that
@@ -318,6 +321,14 @@ def check_record(lock: Mapping[str, Any]) -> list[str]:
     if not isinstance(environment, Mapping):
         return ["sim.lock.json environment is not an object"]
     problems: list[str] = []
+    source = environment.get("source_on_path", False)
+    if not isinstance(source, bool) and (
+        not isinstance(source, str) or len(source) > 255 or not _SOURCE_ON_PATH.fullmatch(source)
+    ):
+        problems.append(
+            "environment.source_on_path must be a boolean or a relative POSIX directory of at most 255 characters "
+            "(use only ASCII letters, digits, '_', '-' and '.' in segments, with no empty, '.' or '..' segments)"
+        )
     _check_graphics(environment, problems)
     _check_lfs(environment, _upstream(lock), problems)
     _check_assets(environment, problems)
