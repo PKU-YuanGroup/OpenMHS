@@ -292,13 +292,15 @@ class ProcessProfile:
     #: ``halt`` when stop and read-back are the reserved built-in; ``None`` for an attribute-path profile.
     stop_builtin: str | None = None
     _reset_defaults_json: str | None = None
+    observation_space: str | None = None
 
     @classmethod
     def resolve(cls, config: Mapping[str, Any]) -> "ProcessProfile":
         if not isinstance(config, Mapping):
             raise ProcessProfileError("the isolated-process profile must be a mapping")
-        allowed = {"mode", "reset_kwargs", "reset_defaults", "start_timeout_s", "step_timeout_s", "reset_timeout_s",
-                   "close_timeout_s", "stop", "readback", "stop_timeout_s", "settle_timeout_s", "source_refs"}
+        allowed = {"mode", "reset_kwargs", "reset_defaults", "observation_space", "start_timeout_s",
+                   "step_timeout_s", "reset_timeout_s", "close_timeout_s", "stop", "readback", "stop_timeout_s",
+                   "settle_timeout_s", "source_refs"}
         unknown = set(config) - allowed
         if unknown:
             raise ProcessProfileError(f"unknown isolated-process profile keys {sorted(map(str, unknown))}")
@@ -311,6 +313,10 @@ class ProcessProfile:
                                       "['seed', 'options'])")
         forwarded = tuple(kwargs)
         defaults = _encode_reset_defaults(config["reset_defaults"], forwarded) if "reset_defaults" in config else None
+        observation_space = config.get("observation_space")
+        if "observation_space" in config and (not isinstance(observation_space, str)
+                                              or observation_space != "from_reset"):
+            raise ProcessProfileError("observation_space must be 'from_reset' when declared")
         stop_builtin = _builtin_decl(config.get("stop"), "stop")
         readback_builtin = _builtin_decl(config.get("readback"), "readback")
         if stop_builtin is not None or readback_builtin is not None:
@@ -354,7 +360,7 @@ class ProcessProfile:
             stop_timeout_s=_bound(config, "stop_timeout_s", 0.001, 60.0),
             settle_timeout_s=_bound(config, "settle_timeout_s", 0.0, 600.0),
             source_refs=tuple(refs), stop_builtin=stop_builtin,
-            _reset_defaults_json=defaults,
+            _reset_defaults_json=defaults, observation_space=observation_space,
         )
 
     def confirms(self, value: Any) -> bool:
@@ -389,6 +395,8 @@ class ProcessProfile:
         defaults = self.reset_defaults
         if defaults is not None:
             descriptor["reset_defaults"] = defaults
+        if self.observation_space is not None:
+            descriptor["observation_space"] = self.observation_space
         return descriptor
 
     def notes(self) -> list[str]:
@@ -487,7 +495,7 @@ def space_from(doc: Any, depth: int = 0) -> Any:
 
         def bound(value: Any) -> tuple[Any, int]:
             if isinstance(value, list) and all(type(v) in (int, float) for v in value):
-                return [float(v) for v in value], len(value)
+                return list(value), len(value)  # keep inferred integer bounds exact even for int64/uint64
             numpy = sys.modules.get("numpy")
             if (numpy is not None and type(value) is numpy.ndarray and value.shape == shape
                     and value.dtype.str in ARRAY_DTYPES and str(value.dtype) == dtype):
@@ -753,10 +761,13 @@ class ProcessHost:
                 else:
                     stop_doc = profile.stop
                     readback_doc = {"path": profile.readback_path, "field": profile.readback_field}
-                result = self._roundtrip("init", {
+                request = {
                     "protocol": PROTOCOL, "package_dir": self.package_dir, "entry": self.entry,
-                    "kwargs": self.options, "stop": stop_doc, "readback": readback_doc},
-                    lane="world", timeout_s=profile.start_timeout_s, starting=True)
+                    "kwargs": self.options, "stop": stop_doc, "readback": readback_doc}
+                if profile.observation_space is not None:
+                    request["observation_space"] = profile.observation_space
+                    request["reset_defaults"] = profile.reset_defaults or {}
+                result = self._roundtrip("init", request, lane="world", timeout_s=profile.start_timeout_s, starting=True)
                 if not isinstance(result, Mapping) or result.get("protocol") != PROTOCOL:
                     raise HostUnavailable("the simulator host answered with another protocol")
                 spaces = (space_from(result.get("action_space")), space_from(result.get("observation_space")))

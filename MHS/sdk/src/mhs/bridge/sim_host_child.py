@@ -312,6 +312,62 @@ def describe_space(space, depth=0):
     raise ValueError("unsupported space %s" % type(space).__name__)
 
 
+def describe_observation(value, path="observation", depth=0):
+    """Describe a reset sample in the same format as a declared space."""
+    if depth > 8:
+        raise ValueError("%s: spaces are nested too deeply" % path)
+    numpy = sys.modules.get("numpy")
+    ndarray = getattr(numpy, "ndarray", ())
+    if isinstance(value, dict):
+        pairs = []
+        for key, item in value.items():
+            item_path = "%s[%r]" % (path, key)
+            if not isinstance(key, str):
+                raise ValueError("%s: observation dictionary keys must be strings" % item_path)
+            if str.__eq__(key, ARRAY_MARKER):
+                raise ValueError("%s: the observation dictionary key is reserved" % item_path)
+            pairs.append([key, describe_observation(item, item_path, depth + 1)])
+        return {"kind": "Dict", "spaces": pairs}
+    if isinstance(value, (list, tuple)):
+        spaces = []
+        for index, item in enumerate(value):
+            item_path = "%s[%d]" % (path, index)
+            if not isinstance(item, ndarray):
+                raise ValueError("%s: expected a NumPy array, got %s" % (item_path, type(item).__name__))
+            spaces.append(describe_observation(item, item_path, depth + 1))
+        return {"kind": "Tuple", "spaces": spaces}
+
+    low, high = float("-inf"), float("inf")
+    if isinstance(value, ndarray):
+        if isinstance(value, getattr(getattr(numpy, "ma", None), "MaskedArray", ())):
+            # A derived Box cannot describe masked elements, which the bridge publishes as null.
+            raise ValueError("%s: a masked array cannot describe an observation space; declare observation_space"
+                             % path)
+        dtype, shape = value.dtype, list(value.shape)
+        kind = dtype.kind
+        if kind == "f" and dtype.type not in (numpy.float16, numpy.float32, numpy.float64):
+            # longdouble (even where it is 8 bytes wide) converts to NumPy scalars, not Python floats, so the host's
+            # transport cannot carry it faithfully.
+            raise ValueError("%s: unsupported observation array dtype %s (%s)" % (path, dtype, dtype.type.__name__))
+        if kind in ("i", "u"):
+            limits = numpy.iinfo(dtype)
+            low, high = limits.min, limits.max
+        elif kind == "b":
+            low, high = 0, 1
+        elif kind != "f":
+            raise ValueError("%s: unsupported observation array dtype %s" % (path, dtype))
+    elif type(value) in (bool, int, float):
+        dtype, shape = type(value).__name__, []
+        kind = {bool: "b", int: "i", float: "f"}[type(value)]
+        if kind == "b":
+            low, high = 0, 1
+    else:
+        raise ValueError("%s: unsupported observation value of type %s" % (path, type(value).__name__))
+    # Uniform bounds use the existing length-one Box description, including for large images.
+    return {"kind": "Box", "low": [low], "high": [high], "shape": shape, "dtype": str(dtype),
+            "integer": kind in ("b", "i", "u")}
+
+
 def to_native(value, space):
     """The JSON action in the real space's containers, exactly as the in-process Gymnasium bridge converts it."""
     kind = space_kind(space)
@@ -448,6 +504,7 @@ class Host(object):
         self.lock = threading.Lock()
         self.env = None
         self.config = None
+        self.observation_space_from_reset = False
         self.fenced = False
         self.halted = False
         self.builtin = False
@@ -478,7 +535,7 @@ class Host(object):
         env = self._build_env(package_dir, entry, kwargs)
         self.env = env
         self.config = {"stop": stop, "readback": readback}
-        return self._described(env)
+        return self._described(env, request)
 
     def init_builtin(self, request):
         """Construct on the world lane and arm the built-in halt.  The caller is the main thread."""
@@ -500,7 +557,7 @@ class Host(object):
         self._construct_done = threading.Event()
         self._construct_box = {}
         self.world = Lane("world", self.world_call, self.channel)
-        self.world.submit(None, "__construct__", {"package_dir": package_dir, "entry": entry, "kwargs": kwargs})
+        self.world.submit(None, "__construct__", dict(request, kwargs=kwargs))
         self._construct_done.wait()
         self.world.idle.wait()
         error = self._construct_box.get("error")
@@ -528,15 +585,31 @@ class Host(object):
             raise Refused("invalid", "the entry returned None, not an environment")
         return env
 
-    def _described(self, env):
+    def _described(self, env, request):
+        self.observation_space_from_reset = request.get("observation_space") == "from_reset"
+        observation_space = None
+        if self.observation_space_from_reset:
+            if getattr(env, "observation_space", None) is not None:
+                raise ValueError("observation_space 'from_reset' requires a missing space; the environment already "
+                                 "defines observation_space")
+            sample = self._native_reset(request.get("reset_defaults", {}), {})
+            if isinstance(sample, tuple):
+                # The bridge reads a tuple reset result as (observation, info) and keeps only the first item. A
+                # derived space must describe exactly that, so any other tuple is ambiguous: declare the space.
+                if len(sample) != 2 or not isinstance(sample[1], dict):
+                    raise ValueError("observation_space 'from_reset' cannot derive a space from a reset result that "
+                                     "is a tuple other than (observation, info); declare observation_space")
+                sample = sample[0]
+            observation_space = describe_observation(sample)
         return jsonable({"protocol": PROTOCOL, "pid": os.getpid(), "python": list(sys.version_info[:3]),
                          "action_space": describe_space(env.action_space),
-                         "observation_space": describe_space(env.observation_space)})
+                         "observation_space": (describe_space(env.observation_space) if observation_space is None
+                                               else observation_space)})
 
     def _construct(self, request):
         env = self._build_env(request["package_dir"], request["entry"], request["kwargs"])
         self.env = env
-        return self._described(env)
+        return self._described(env, request)
 
     @staticmethod
     def apply_guard():
@@ -607,7 +680,16 @@ class Host(object):
     def _reset(self, request):
         defaults = request.get("reset_defaults", {})
         forwarded = request.get("kwargs") or {}
-        return world_result("reset", self.env.reset(**defaults, **forwarded))
+        return world_result("reset", self._native_reset(defaults, forwarded))
+
+    def _native_reset(self, defaults, forwarded):
+        result = self.env.reset(**defaults, **forwarded)
+        if self.observation_space_from_reset and isinstance(result, tuple) and len(result) == 2:
+            ndarray = getattr(sys.modules.get("numpy"), "ndarray", ())
+            if all(isinstance(item, ndarray) for item in result):
+                # A bare Tuple observation has two arrays, whereas a Gymnasium reset pair ends in info.
+                return list(result)
+        return result
 
     # -- the built-in profile's world lane ----------------------------------------------------------------------
     def _construct_on_lane(self, request):

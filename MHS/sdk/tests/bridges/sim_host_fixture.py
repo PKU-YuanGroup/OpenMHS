@@ -421,6 +421,41 @@ class PromptCameraWorld:
         pass
 
 
+class ResetSpaceWorld:
+    def __init__(self, log, space=None, unsupported=False, legacy=False):
+        import numpy as np
+
+        self.np = np
+        self.options = {"log": log}
+        self.conn = Conn(self)
+        self.action_space = Discrete()
+        self.resets = 0
+        self.unsupported = unsupported
+        self.legacy = legacy
+        if space == "none":
+            self.observation_space = None
+        elif space == "present":
+            self.observation_space = Box([-1.0], [1.0])
+
+    log = Env.log
+
+    def reset(self, camera, **kwargs):
+        self.log("reset %r %r" % (camera, kwargs))
+        self.resets += 1
+        obs = {"vector": self.np.zeros(3, "float32"), "image": self.np.full((64, 80, 3), camera, "uint8"),
+               "count": self.resets,
+               "arrays": (self.np.zeros(1, "bool"), self.np.zeros(1, "int16"), self.np.zeros(1, ">u8")),
+               "more": [self.np.zeros(1, "float64")]}
+        if self.unsupported:
+            obs["extra"] = {"bad": object()}
+        if self.legacy == "arrays":
+            return obs["vector"], obs["image"]
+        if self.legacy == "ambiguous":
+            # A pair whose second item is neither an array nor an info mapping.
+            return obs["vector"], object()
+        return obs if self.legacy else (obs, {})
+
+
 class _ReservedKey(str):
     __hash__ = str.__hash__
 
