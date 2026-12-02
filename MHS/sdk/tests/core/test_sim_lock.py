@@ -83,10 +83,35 @@ class SchemaTests(unittest.TestCase):
             bad = copy.deepcopy(RECORD)
             bad["environment"]["build_env"] = build_env
             self.assertNotEqual(store.validate(bad, "sim-lock.schema.json"), [], build_env)
-        for change in ({"display": "screen"}, {"writable_env": "yes"}, {"source_on_path": "yes"}):
+        for change in ({"display": "screen"}, {"writable_env": "yes"}):
             bad = copy.deepcopy(RECORD)
             bad["environment"].update(change)
             self.assertNotEqual(store.validate(bad, "sim-lock.schema.json"), [], change)
+
+    def test_source_on_path_accepts_and_preserves_relative_directories(self) -> None:
+        store = default_store()
+        record = copy.deepcopy(RECORD)
+        record["notes"] = "the source tree of the pinned commit is on PYTHONPATH"
+        for value in ("gym-kinova-gripper", "Vendor_1/.python/pkg.v2", "...", "a" * 255):
+            with self.subTest(value=value):
+                record["environment"]["source_on_path"] = value
+                self.assertEqual(store.validate(record, "sim-lock.schema.json"), [])
+                self.assertEqual(check_record(record), [])
+                self.assertEqual(run_settings(record)["source_on_path"], value)
+
+    def test_source_on_path_rejects_invalid_directories_and_types(self) -> None:
+        store = default_store()
+        record = copy.deepcopy(RECORD)
+        for value in (
+            "", ".", "..", "../python", "code/../python", "code/..", "./python", "code/./python", "code/.",
+            "/python", "code//python", "code/", "code\\python", "code:python", "code+python", "café", "code\n",
+            "a" * 254 + "/b", None, 1, ["python"], {"path": "python"},
+        ):
+            record["environment"]["source_on_path"] = value
+            with self.subTest(value=value, validator="schema"):
+                self.assertTrue(store.validate(record, "sim-lock.schema.json"))
+            with self.subTest(value=value, validator="record"):
+                self.assertTrue(any("environment.source_on_path" in reason for reason in check_record(record)))
 
 
 class FreshnessTests(unittest.TestCase):
