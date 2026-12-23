@@ -972,6 +972,22 @@ class BuildTests(_Case):
             "recorded but not installed: gymnasium==1.4.0",
         ])
 
+    def test_a_record_of_an_earlier_sdk_is_compared_by_its_findings(self) -> None:
+        # gate.digest covers the SDK version, so every record made before a release has another digest after it
+        report = {"passed": True, "sdk_version": "0.0.2", "gates": [{"id": "G1", "status": "pass", "findings": []}]}
+        path = self.pkg / "sim.lock.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["gate"].update(sdk_version="0.0.1", digest=stable_digest({**report, "sdk_version": "0.0.1"}))
+        path.write_text(json.dumps(record), encoding="utf-8")
+        changed = {**report, "gates": [{"id": "G1", "status": "warn", "findings": []}]}
+        for found, note in ((report, "passed, same findings as the record"), (changed, "passed, digest differs")):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                document = self._build(_Runner(gate_stdout=json.dumps(found)), rebuild=True)
+            self.assertEqual(document["gate"]["note"], note)
+            self.assertEqual(document["gate"]["digest"], stable_digest(found))
+            self.assertIn(note, err.getvalue())
+
     def test_build_json_keeps_stdout_to_the_document(self) -> None:
         report = {"passed": True, "gates": [{"id": "G1", "duration_ms": 3, "status": "pass"}]}
         lock = self._lock()
