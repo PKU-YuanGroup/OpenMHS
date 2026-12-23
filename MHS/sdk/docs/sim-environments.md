@@ -40,7 +40,7 @@ Exit codes are the CLI table. 2 is usage: a bad flag, an unknown package, or a r
 | Step | Network | Command |
 |---|---|---|
 | host fetch | the build host, only when the record has `lfs` or `assets` | download the named git-lfs objects and asset files; the bytes are data and nothing is executed. A git-lfs object that the clone's own object store (`.git/lfs/objects`, read only) or the cache already holds with the pointer's size and SHA-256 is not downloaded |
-| install | the container's default network | `uv venv --python <minor> /env`, then each command of `environment.install`, then `uv pip freeze` |
+| install | the container's default network | `uv venv --python <minor> /env`, then each command of `environment.install`, then an inventory of installed distributions |
 | gate | `--network none`, read-only | `/env/bin/python -m mhs.driver check <package> --root <tree> --backend sim --json --no-report` |
 | serve | `--network none`, read-only, and `-i` | `/env/bin/python -m mhs serve <package> --backend sim --stdio --state-dir /state` |
 
@@ -52,9 +52,17 @@ The export never runs git-lfs's smudge filter: `git archive` is called with the 
 
 A record with `environment.ros` inserts a workspace build before the install. That container has `--network none`. The install container is still the one with a network. The gate and `serve` stay on `--network none`. The ROS section below is that path.
 
-A record command `pip install ARGS` runs as `uv pip install --python /env/bin/python -c /constraints.txt ARGS`. Nothing else is run: a command that is not `pip install`, a pip option outside a short list (`-r`, `-e`, `-c`, `--no-build-isolation`, `--no-deps`, `--pre`, `--no-binary`, `--only-binary`), a URL and an absolute path are refused, so a record cannot point the installer at another index or outside the source tree. Each command's status is checked on its own; a failure fails the build. The install container also sets `UV_INDEX_STRATEGY=unsafe-best-match`.
+A record command `pip install ARGS` runs as `uv pip install --python /env/bin/python -c /constraints.txt ARGS`. The installer accepts only `pip install` and the options `-r`, `-e`, `-c`, `--no-build-isolation`, `--no-deps`, `--pre`, `--no-binary` and `--only-binary` (including supported long forms). It rejects alternate indexes, paths outside the source tree, and URLs other than the pinned Git requirement below. The build stops if any command fails. The install container sets `UV_INDEX_STRATEGY=unsafe-best-match`.
 
-After the install, `uv pip freeze` is compared with `environment.resolved`. A difference is printed as a warning and does not fail the build. The build is good only when the gate exits 0 and its report says passed. The report's stable digest (`mhs.driver.check.stable_digest`) is compared with `gate.digest`. A different digest is reported as `passed, digest differs` and the build still counts as built.
+A non-ROS record can install a Git dependency declared by the pinned upstream. Quote the entire requirement as one argument. For example:
+
+```sh
+pip install 'example[render] @ git+https://git.example.org/owner/repo.git@0123456789abcdef0123456789abcdef01234567'
+```
+
+Use `NAME[extras] @ git+https://HOST/OWNER/REPO[.git]@<40 lowercase hex commit sha>`, with optional extras and a repository name that may end in `.git`. Use HTTPS without credentials, query strings, or fragments. Cite the file and line where the pinned upstream declares that repository. Use the same repository, including the same fork if the upstream names one. If the upstream uses SSH for a public repository, use its HTTPS URL. If the upstream names a tag, resolve it to a full commit SHA and record the tag-to-SHA mapping with the citation. Keep the direct reference in `environment.install` and the installed `name==version` in `environment.resolved`. The planned image adds Git for these installs. The ROS schema continues to disallow install URLs.
+
+After the install, the installed distributions are compared with `environment.resolved`. The installer uses `uv pip list --format freeze` for records with pinned Git requirements and `uv pip freeze` for other non-ROS records. A difference produces a warning. The build succeeds when the gate exits 0 and its report says passed. The report's stable digest (`mhs.driver.check.stable_digest`) is compared with `gate.digest`. A different digest is reported as `passed, digest differs` and the build still counts as built.
 
 The gate and `serve` containers are `--read-only`, with `HOME=/tmp` and a 2 GiB tmpfs on `/tmp`. A container command has no timeout.
 
