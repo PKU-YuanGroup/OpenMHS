@@ -21,12 +21,15 @@ each passed the suite of the first 07b fix round:
 
 from __future__ import annotations
 
+import math
+import sys
 import unittest
 
 from mhs.conformance import run_suite
 from mhs.conformance.inprocess import run_suite_inprocess
 from mhs.conformance import synth as _synth
 from mhs.conformance.synth import bindings_for, envelope_probe_plan, envelope_probes, valid_input
+from mhs.server import Capability
 
 from tests.conformance import support
 from tests.conformance.support import client_for, entry
@@ -313,45 +316,73 @@ class ApplicabilityTests(unittest.TestCase):
                          {("speed", _synth._REFUSED)})
 
 
-class UnboundedSideTests(unittest.TestCase):
-    """A side at the largest representable float has no out-of-limit value: it is reported, not probed.
+class LargestFloatLimitTests(_Runs):
+    """A side at the largest float has no finite value beyond it: a coverage gap, never a pass and never a legal probe.
 
-    A Gymnasium bridge publishes an infinite Box bound as +/-DBL_MAX, and ``DBL_MAX + 1 == DBL_MAX``: the probe
-    used to carry the limit itself, which an endpoint rightly accepts, so SAFE-014 could never pass
-    (robotcontrolstack/duobench, an action quaternion left at [-inf, inf]).
+    A Gymnasium bridge publishes an infinite Box bound as +/-DBL_MAX, and ``DBL_MAX + 1 == DBL_MAX``: the probe used
+    to carry the limit itself, which an endpoint rightly accepts (robotcontrolstack/duobench).
     """
 
-    def test_outside_uses_the_next_float_and_gives_up_only_at_the_largest_one(self):
-        import math
-        import sys
-        big = sys.float_info.max
+    BIG = sys.float_info.max
+
+    def test_a_probe_is_finite_and_strictly_outside_or_absent(self):
+        big = self.BIG
+        for limit, leaf, integer in (
+            (1.5, {}, False), (3, {}, True), (1e308, {}, False), (2.0 ** 53, {}, False), (big, {}, False),
+            (big, {"multipleOf": 0.1}, False), (big, {"multipleOf": 0.5}, False), (1e17, {"multipleOf": 0.1}, False),
+            (big, {}, True), (1e16, {}, True), (1.0, {"exclusiveMaximum": 1.0000000000000002}, False),
+            (1e308, {"exclusiveMaximum": big}, False), (math.nextafter(big, 0.0), {"exclusiveMaximum": big}, False),
+        ):
+            for kind, sign in (("max", 1), ("min", -1)):
+                mirrored = dict(leaf)
+                if "exclusiveMaximum" in mirrored and sign < 0:
+                    mirrored = {"exclusiveMinimum": -mirrored.pop("exclusiveMaximum")}
+                with self.subTest(limit=limit, leaf=mirrored, kind=kind, integer=integer):
+                    value = _synth._outside(sign * limit, kind, mirrored, integer=integer)
+                    if value is not None:
+                        self.assertTrue(math.isfinite(value) and sign * (value - sign * limit) > 0, value)
         self.assertIsNone(_synth._outside(big, "max", {}, integer=False))
         self.assertIsNone(_synth._outside(-big, "min", {}, integer=False))
-        beyond = _synth._outside(1e308, "max", {}, integer=False)
-        self.assertTrue(math.isfinite(beyond) and beyond > 1e308, beyond)
-        below = _synth._outside(-1e308, "min", {}, integer=False)
-        self.assertTrue(math.isfinite(below) and below < -1e308, below)
+        # ordinary limits keep the probe they always had
         self.assertEqual(_synth._outside(1.5, "max", {}, integer=False), 2.5)
         self.assertEqual(_synth._outside(3, "min", {}, integer=True), 2)
+        self.assertEqual(_synth._outside(10, "max", {"maximum": 10.5}, integer=False), 10.25)
+        self.assertEqual(_synth._outside(1.0, "max", {"multipleOf": 0.25}, integer=False), 1.25)
 
-    def test_an_unbounded_side_is_listed_and_the_bounded_sides_are_probed(self):
-        import sys
-        big = sys.float_info.max
-        manifest = {
-            "device_id": "mhs://localhost/test/tool", "mode": "simulated",
-            "resources": [{"resource_id": "arm", "kind": "robot.arm"}],
-            "capabilities": [{"capability_id": support.TOOL_CAPABILITY, "resource": "arm",
-                              "input_schema": {"type": "object", "required": ["a", "b"], "additionalProperties": False,
-                                               "properties": {"a": {"type": "number"}, "b": {"type": "number"}}}}],
-            "safety": {"risk_class": "R2", "envelope": {support.TOOL_CAPABILITY: {
-                "a": {"min": -big, "max": big, "unit": "1", "reason": "an infinite bound as published"},
-                "b": {"min": 0, "max": 10, "unit": "1", "reason": "a finite bound"}}}},
-        }
-        binding = bindings_for(manifest)[0]
-        plan = envelope_probe_plan(binding, valid_input(binding)[0])
-        self.assertEqual(plan.gaps, [])
-        self.assertEqual(plan.unbounded, ["a (max)", "a (min)"])
-        self.assertEqual({(probe.path, probe.kind) for probe in plan.probes}, {("b", "max"), ("b", "min")})
+    def _factory(self, speed, **options):
+        capability = Capability(
+            support.TOOL_CAPABILITY, "arm", verb="invoke",
+            input_schema={"type": "object", "required": ["speed"], "additionalProperties": False,
+                          "properties": {"speed": {"type": "number", "x-mhs-unit": "mm/s"}}},
+            output_schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
+            constraints={"concurrency": "exclusive", "cancellable": False, "max_duration_ms": 1000})
+        return lambda: support.limited_arm(
+            bridge_class=support.ToolArmBridge,
+            extensions=[(capability, {"speed": {**speed, "unit": "mm/s", "reason": "tool"}})], **options)[0]
+
+    def test_an_unprobeable_side_caps_the_level_whether_or_not_it_is_enforced(self):
+        for enforced in (True, False):
+            options = {} if enforced else {"server_class": blind("speed_max")}
+            factory = self._factory({"min": 0, "max": self.BIG}, **options)
+            for transport, report, case in self.run_both(factory):
+                with self.subTest(transport=transport, enforced=enforced):
+                    self.assertEqual(case["status"], "skip", case)
+                    self.assertTrue(case["required"], case)
+                    self.assertIn(f"{support.TOOL_CAPABILITY} speed (max: no finite number lies beyond", case["detail"])
+                    self.assertEqual(report["level_achieved"], "CL2", _failing(report))
+
+    def test_the_finite_side_beside_it_is_still_probed(self):
+        factory = self._factory({"min": 0, "max": self.BIG}, server_class=blind("speed"))
+        for transport, _report, case in self.run_both(factory):
+            with self.subTest(transport=transport):
+                self.assertEqual(case["status"], "fail", case)
+                self.assertIn("speed=-1.0 (min 0", case["detail"])
+
+    def test_a_large_finite_limit_is_probed_with_the_next_float(self):
+        for transport, report, case in self.run_both(self._factory({"min": 0, "max": 1e308})):
+            with self.subTest(transport=transport):
+                self.assertEqual(case["status"], "pass", case)
+                self.assertEqual(report["level_achieved"], "CL3", _failing(report))
 
 
 class ExtensionReadRevisionTests(unittest.TestCase):
