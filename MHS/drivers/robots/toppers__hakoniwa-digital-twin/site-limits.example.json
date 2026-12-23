@@ -1,0 +1,28 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/site-limits.schema.json",
+  "openmhs": "0.9",
+  "site": "Example Hakoniwa infra-sensor deployment (operator data, not a device fact)",
+  "issued_by": {
+    "id": "operator:example"
+  },
+  "devices": {
+    "mhs://localhost/hakoniwa_infra_sensor": {
+      "cap.sensing.read.v1": {
+        "fields": {
+          "allowed": ["x", "y", "z", "roll", "pitch", "yaw"],
+          "source": "operator",
+          "reason": "operator-selected example channel allowlist for the optional fields input"
+        }
+      }
+    },
+    "mhs://localhost/hakoniwa_infra_sensor/sim/hakoniwa-infra-sensor": {
+      "cap.sensing.read.v1": {
+        "fields": {
+          "allowed": ["x", "y", "z", "roll", "pitch", "yaw"],
+          "source": "operator",
+          "reason": "operator-selected example channel allowlist for the optional fields input"
+        }
+      }
+    }
+  }
+}

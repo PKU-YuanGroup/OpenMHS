@@ -8,7 +8,7 @@ driven in a child process this endpoint starts and owns (:class:`ProcessHost`; t
 
     process_by_backend = {"sim": {
         "mode": "isolated_process_v1",
-        "reset_kwargs": ["seed", "options"],      # the exact keywords the native reset accepts
+        "reset_kwargs": ["seed", "options"],      # the reset inputs forwarded to the native environment
         "start_timeout_s": 600.0,                  # child start, construction and the space description
         "step_timeout_s": 60.0, "reset_timeout_s": 300.0, "close_timeout_s": 60.0,
         "stop": "gazebo.pause_proxy",              # a public attribute path, called with no argument in the child
@@ -54,8 +54,10 @@ endpoint's exit; a host whose endpoint died stops and closes its environment by 
 from __future__ import annotations
 
 import atexit
+import base64
 import itertools
 import json
+import keyword
 import math
 import os
 import re
@@ -65,6 +67,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,7 +84,19 @@ FDS_ENV = "MHS_SIM_HOST_FDS"
 GUARD_ENV = "MHS_SIM_HOST_GUARD"
 GUARDED_ENV = "MHS_PROCESS_GUARDED"
 CHILD_SCRIPT = Path(__file__).with_name("sim_host_child.py")
-MAX_LINE = 16 * 1024 * 1024
+MAX_REQUEST_LINE = 16 * 1024 * 1024
+# Wire constants shared with the standalone sim_host_child.py.
+MAX_REPLY_LINE = 104 * 1024 * 1024
+MAX_ARRAY_BYTES = 64 * 1024 * 1024
+BINARY_MIN_ITEMS = 4096
+BINARY_MAX_AXES = 32
+ARRAY_MARKER = "__mhs_ndarray__"
+ARRAY_DTYPES = frozenset({"|b1", "|i1", "|u1"}) | frozenset(
+    order + kind for order in "<>" for kind in ("i2", "i4", "i8", "u2", "u4", "u8", "f2", "f4", "f8")
+)
+_INVALID_ARRAY_REPLY = "the simulator host sent an invalid array reply"
+_BASE64_CHUNK = 256 * 1024  # encoded bytes, a multiple of four
+_BASE64_ALPHABET = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 #: A request (an action, a reset) that cannot be written within this bound means the child does not read.
 WRITE_BOUND_S = 2.0
 #: After a close bound: SIGTERM, then this long, then SIGKILL of the child's process group, then this long.
@@ -91,6 +106,9 @@ _SEGMENT = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
 _ENTRY = re.compile(r"\.[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*"
                     r"(?:\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 _RESET_KWARGS = ("seed", "options")
+_MAX_RESET_DEFAULT_KEYS = 16
+_MAX_RESET_DEFAULT_BYTES = 4096
+_MAX_RESET_DEFAULT_DEPTH = 32
 #: A read-back must read a state, never an acknowledgement of the request: these field names are refused.
 ACKNOWLEDGEMENT_FIELDS = frozenset({"success", "status_message", "ok", "ack", "acknowledged", "accepted", "result",
                                     "response", "message", "status"})
@@ -196,6 +214,65 @@ def _builtin_decl(value: Any, name: str) -> str | None:
     return BUILTIN_HALT
 
 
+def _check_json_text(text: str, where: str) -> None:
+    """A string must survive the JSON round trip unchanged: lone surrogates would be re-paired on decoding."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ProcessProfileError(f"reset_defaults {where} {text!r} is not valid Unicode text: {exc.reason}") from None
+
+
+def _check_json_value(value: Any, depth: int = 0) -> None:
+    if depth > _MAX_RESET_DEFAULT_DEPTH:
+        raise ProcessProfileError(f"reset_defaults nests JSON lists or dictionaries deeper than "
+                                  f"{_MAX_RESET_DEFAULT_DEPTH} levels")
+    if isinstance(value, list):
+        for item in value:
+            _check_json_value(item, depth + 1)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ProcessProfileError(f"reset_defaults dictionary key {key!r} must be a string, as in JSON")
+            _check_json_text(key, "dictionary key")
+            _check_json_value(item, depth + 1)
+        return
+    if isinstance(value, str):
+        _check_json_text(value, "string")
+        return
+    if not (value is None or isinstance(value, (bool, int, float))):
+        raise ProcessProfileError(f"reset_defaults value {value!r} is not a JSON value; use JSON scalars, lists, and "
+                                  "dictionaries with string keys")
+
+
+def _encode_reset_defaults(value: Any, forwarded: tuple[str, ...]) -> str:
+    if not isinstance(value, Mapping):
+        raise ProcessProfileError("reset_defaults must be a mapping")
+    if len(value) > _MAX_RESET_DEFAULT_KEYS:
+        raise ProcessProfileError(f"reset_defaults may have at most {_MAX_RESET_DEFAULT_KEYS} keys")
+    for name in value:
+        if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
+            raise ProcessProfileError(f"reset_defaults key {name!r} must be a Python identifier")
+        if unicodedata.normalize("NFKC", name) != name:
+            # Python binds keyword arguments by the NFKC form of the parameter name.
+            raise ProcessProfileError(f"reset_defaults key {name!r} is not in NFKC form; Python binds it as "
+                                      f"{unicodedata.normalize('NFKC', name)!r}")
+        if name in forwarded:
+            raise ProcessProfileError(f"reset_defaults key {name!r} cannot overlap with reset_kwargs")
+        if name in _RESET_KWARGS:
+            raise ProcessProfileError(f"reset_defaults key {name!r} is reserved")
+    defaults = dict(value)
+    _check_json_value(defaults)
+    try:
+        encoded = json.dumps(defaults, allow_nan=False, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise ProcessProfileError(f"reset_defaults must contain valid JSON values: {exc}") from exc
+    # json.dumps uses ASCII escapes, so the character count is the wire byte count.
+    if len(encoded) > _MAX_RESET_DEFAULT_BYTES:
+        raise ProcessProfileError(f"reset_defaults may take at most {_MAX_RESET_DEFAULT_BYTES} bytes as JSON")
+    return encoded
+
+
 @dataclass(frozen=True)
 class ProcessProfile:
     """A resolved ``isolated_process_v1`` declaration (see the module docstring)."""
@@ -214,13 +291,16 @@ class ProcessProfile:
     source_refs: tuple[str, ...] = ()
     #: ``halt`` when stop and read-back are the reserved built-in; ``None`` for an attribute-path profile.
     stop_builtin: str | None = None
+    _reset_defaults_json: str | None = None
+    observation_space: str | None = None
 
     @classmethod
     def resolve(cls, config: Mapping[str, Any]) -> "ProcessProfile":
         if not isinstance(config, Mapping):
             raise ProcessProfileError("the isolated-process profile must be a mapping")
-        allowed = {"mode", "reset_kwargs", "start_timeout_s", "step_timeout_s", "reset_timeout_s", "close_timeout_s",
-                   "stop", "readback", "stop_timeout_s", "settle_timeout_s", "source_refs"}
+        allowed = {"mode", "reset_kwargs", "reset_defaults", "observation_space", "start_timeout_s",
+                   "step_timeout_s", "reset_timeout_s", "close_timeout_s", "stop", "readback", "stop_timeout_s",
+                   "settle_timeout_s", "source_refs"}
         unknown = set(config) - allowed
         if unknown:
             raise ProcessProfileError(f"unknown isolated-process profile keys {sorted(map(str, unknown))}")
@@ -231,6 +311,12 @@ class ProcessProfile:
                 or any(name not in _RESET_KWARGS for name in kwargs)):
             raise ProcessProfileError("reset_kwargs must list the distinct native reset keywords (a subset of "
                                       "['seed', 'options'])")
+        forwarded = tuple(kwargs)
+        defaults = _encode_reset_defaults(config["reset_defaults"], forwarded) if "reset_defaults" in config else None
+        observation_space = config.get("observation_space")
+        if "observation_space" in config and (not isinstance(observation_space, str)
+                                              or observation_space != "from_reset"):
+            raise ProcessProfileError("observation_space must be 'from_reset' when declared")
         stop_builtin = _builtin_decl(config.get("stop"), "stop")
         readback_builtin = _builtin_decl(config.get("readback"), "readback")
         if stop_builtin is not None or readback_builtin is not None:
@@ -265,7 +351,7 @@ class ProcessProfile:
                 not isinstance(ref, str) or not ref or len(ref) > 500 for ref in refs):
             raise ProcessProfileError("source_refs must be bounded strings; citations do not validate the backend")
         return cls(
-            reset_kwargs=tuple(kwargs),
+            reset_kwargs=forwarded,
             start_timeout_s=_bound(config, "start_timeout_s", 0.1, 3600.0),
             step_timeout_s=_bound(config, "step_timeout_s", 0.001, 600.0),
             reset_timeout_s=_bound(config, "reset_timeout_s", 0.001, 3600.0),
@@ -274,6 +360,7 @@ class ProcessProfile:
             stop_timeout_s=_bound(config, "stop_timeout_s", 0.001, 60.0),
             settle_timeout_s=_bound(config, "settle_timeout_s", 0.0, 600.0),
             source_refs=tuple(refs), stop_builtin=stop_builtin,
+            _reset_defaults_json=defaults, observation_space=observation_space,
         )
 
     def confirms(self, value: Any) -> bool:
@@ -287,6 +374,11 @@ class ProcessProfile:
             return f"builtin:{self.stop_builtin}"
         return f"{self.readback_path}(){'.' + self.readback_field if self.readback_field else ''}"
 
+    @property
+    def reset_defaults(self) -> dict[str, Any] | None:
+        """A fresh copy of the declared constants, or None when omitted."""
+        return json.loads(self._reset_defaults_json) if self._reset_defaults_json is not None else None
+
     def descriptor(self) -> dict[str, Any]:
         if self.stop_builtin:
             stop: Any = {"builtin": self.stop_builtin}
@@ -294,12 +386,18 @@ class ProcessProfile:
         else:
             stop = self.stop
             readback = {"path": self.readback_path, "field": self.readback_field, "equals": self.readback_equals}
-        return {"mode": PROCESS_MODE, "reset_kwargs": list(self.reset_kwargs),
-                "start_timeout_s": self.start_timeout_s, "step_timeout_s": self.step_timeout_s,
-                "reset_timeout_s": self.reset_timeout_s, "close_timeout_s": self.close_timeout_s,
-                "stop": stop, "readback": readback,
-                "stop_timeout_s": self.stop_timeout_s, "settle_timeout_s": self.settle_timeout_s,
-                "source_refs": list(self.source_refs)}
+        descriptor = {"mode": PROCESS_MODE, "reset_kwargs": list(self.reset_kwargs),
+                      "start_timeout_s": self.start_timeout_s, "step_timeout_s": self.step_timeout_s,
+                      "reset_timeout_s": self.reset_timeout_s, "close_timeout_s": self.close_timeout_s,
+                      "stop": stop, "readback": readback,
+                      "stop_timeout_s": self.stop_timeout_s, "settle_timeout_s": self.settle_timeout_s,
+                      "source_refs": list(self.source_refs)}
+        defaults = self.reset_defaults
+        if defaults is not None:
+            descriptor["reset_defaults"] = defaults
+        if self.observation_space is not None:
+            descriptor["observation_space"] = self.observation_space
+        return descriptor
 
     def notes(self) -> list[str]:
         """Operating notes for the manifest profile (plain sentences, no claim beyond the declaration)."""
@@ -338,8 +436,8 @@ class ProcessProfile:
 
 # -- duck-typed spaces (the bridge dispatches on these class names) --------------------------------------------------
 class Box:
-    def __init__(self, low: list[float], high: list[float], shape: tuple[int, ...], dtype: str, integer: bool):
-        self.low, self.high, self.shape, self.dtype = list(low), list(high), tuple(shape), dtype
+    def __init__(self, low: Any, high: Any, shape: tuple[int, ...], dtype: str, integer: bool):
+        self.low, self.high, self.shape, self.dtype = low, high, shape, dtype
         if integer:
             self.mhs_integer_values = True   # integer items: a non-integral value is refused before the host
 
@@ -347,6 +445,13 @@ class Box:
 class Discrete:
     def __init__(self, n: int, start: int):
         self.n, self.start, self.shape = int(n), int(start), ()
+
+
+class Text:
+    def __init__(self, min_length: int, max_length: int, charset: str | None):
+        self.min_length, self.max_length = min_length, max_length
+        self.character_set = frozenset(charset) if charset is not None else None
+        self.dtype, self.shape = str, None
 
 
 class MultiDiscrete:
@@ -384,17 +489,39 @@ def space_from(doc: Any, depth: int = 0) -> Any:
 
     shape = tuple(ints(doc.get("shape", [])))
     if kind == "Box":
-        low, high = doc.get("low"), doc.get("high")
-        if not isinstance(low, list) or not isinstance(high, list) or len(low) != len(high) or any(
-                isinstance(v, bool) or not isinstance(v, (int, float)) for v in low + high):
+        dtype = str(doc.get("dtype") or "")
+        if any(axis < 0 for axis in shape):
             raise ValueError("invalid Box description")
-        return Box([float(v) for v in low], [float(v) for v in high], shape, str(doc.get("dtype") or ""),
-                   doc.get("integer") is True)
+
+        def bound(value: Any) -> tuple[Any, int]:
+            if isinstance(value, list) and all(type(v) in (int, float) for v in value):
+                return list(value), len(value)  # keep inferred integer bounds exact even for int64/uint64
+            numpy = sys.modules.get("numpy")
+            if (numpy is not None and type(value) is numpy.ndarray and value.shape == shape
+                    and value.dtype.str in ARRAY_DTYPES and str(value.dtype) == dtype):
+                return value, value.size
+            raise ValueError("invalid Box description")
+
+        low, low_size = bound(doc.get("low"))
+        high, high_size = bound(doc.get("high"))
+        if low_size != high_size:
+            raise ValueError("invalid Box description")
+        return Box(low, high, shape, dtype, doc.get("integer") is True)
     if kind == "Discrete":
         n, start = doc.get("n"), doc.get("start", 0)
         if any(isinstance(v, bool) or not isinstance(v, int) for v in (n, start)) or n < 1:
             raise ValueError("invalid Discrete description")
         return Discrete(n, start)
+    if kind == "Text":
+        minimum, maximum, charset = doc.get("min_length"), doc.get("max_length"), doc.get("charset")
+        if (shape or type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum
+                or "charset" not in doc):
+            raise ValueError("invalid Text description")
+        if charset is not None and (
+                not isinstance(charset, str) or any("\ud800" <= char <= "\udfff" for char in charset)
+                or any(a >= b for a, b in zip(charset, charset[1:]))):
+            raise ValueError("invalid Text description")
+        return Text(minimum, maximum, charset)
     if kind == "MultiDiscrete":
         start = doc.get("start")
         return MultiDiscrete(ints(doc.get("nvec")), ints(start) if start is not None else None, shape,
@@ -414,6 +541,67 @@ def space_from(doc: Any, depth: int = 0) -> Any:
             raise ValueError("invalid Tuple description")
         return Tuple([space_from(sub, depth + 1) for sub in items])
     raise ValueError(f"unsupported space kind {kind!r}")
+
+
+def _validate_array_markers(value: Any, remaining: int) -> int:
+    """Check marker metadata and account for raw bytes across the entire reply."""
+    if isinstance(value, dict):
+        if ARRAY_MARKER in value:
+            marker = value[ARRAY_MARKER]
+            if len(value) != 1 or not isinstance(marker, dict) or marker.keys() != {"dtype", "shape", "data"}:
+                raise ValueError(_INVALID_ARRAY_REPLY)
+            dtype, shape, data = marker["dtype"], marker["shape"], marker["data"]
+            if (not isinstance(dtype, str) or dtype not in ARRAY_DTYPES or not isinstance(shape, list)
+                    or len(shape) > BINARY_MAX_AXES or any(type(axis) is not int or axis <= 0 for axis in shape)
+                    or not isinstance(data, str) or not data.isascii()):
+                raise ValueError(_INVALID_ARRAY_REPLY)
+            count = math.prod(shape)
+            size = count * int(dtype[-1])
+            if count < BINARY_MIN_ITEMS or size > remaining or len(data) != 4 * ((size + 2) // 3):
+                raise ValueError(_INVALID_ARRAY_REPLY)
+            # The alphabet and the padding are checked here, before the decoder allocates the destination.
+            body = data.rstrip("=")
+            if len(data) - len(body) > 2 or body.encode("ascii").translate(None, _BASE64_ALPHABET):
+                raise ValueError(_INVALID_ARRAY_REPLY)
+            return remaining - size
+        for item in value.values():
+            remaining = _validate_array_markers(item, remaining)
+    elif isinstance(value, list):
+        for item in value:
+            remaining = _validate_array_markers(item, remaining)
+    return remaining
+
+
+def _decode_array(marker: dict[str, Any]) -> Any:
+    import numpy  # optional for hosts that only send JSON values
+
+    array = numpy.empty(marker["shape"], dtype=marker["dtype"])
+    target = memoryview(array).cast("B")
+    data = marker["data"]
+    offset = 0
+    for start in range(0, len(data), _BASE64_CHUNK):
+        block = base64.b64decode(data[start:start + _BASE64_CHUNK], validate=True)
+        # A short block before the end would allow padding inside the encoded payload.
+        expected = min(_BASE64_CHUNK // 4 * 3, len(target) - offset)
+        if len(block) != expected:
+            raise ValueError(_INVALID_ARRAY_REPLY)
+        target[offset:offset + expected] = block
+        offset += expected
+        del block
+    return array
+
+
+def _decode_arrays(value: Any) -> Any:
+    """Replace validated markers in the private reply document."""
+    if isinstance(value, dict):
+        if ARRAY_MARKER in value:
+            return _decode_array(value[ARRAY_MARKER])
+        for key, item in value.items():
+            value[key] = _decode_arrays(item)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            value[index] = _decode_arrays(item)
+    return value
 
 
 # -- the host -------------------------------------------------------------------------------------------------------
@@ -573,10 +761,13 @@ class ProcessHost:
                 else:
                     stop_doc = profile.stop
                     readback_doc = {"path": profile.readback_path, "field": profile.readback_field}
-                result = self._roundtrip("init", {
+                request = {
                     "protocol": PROTOCOL, "package_dir": self.package_dir, "entry": self.entry,
-                    "kwargs": self.options, "stop": stop_doc, "readback": readback_doc},
-                    lane="world", timeout_s=profile.start_timeout_s, starting=True)
+                    "kwargs": self.options, "stop": stop_doc, "readback": readback_doc}
+                if profile.observation_space is not None:
+                    request["observation_space"] = profile.observation_space
+                    request["reset_defaults"] = profile.reset_defaults or {}
+                result = self._roundtrip("init", request, lane="world", timeout_s=profile.start_timeout_s, starting=True)
                 if not isinstance(result, Mapping) or result.get("protocol") != PROTOCOL:
                     raise HostUnavailable("the simulator host answered with another protocol")
                 spaces = (space_from(result.get("action_space")), space_from(result.get("observation_space")))
@@ -649,6 +840,7 @@ class ProcessHost:
 
     def _read(self, fd: int, proc: subprocess.Popen) -> None:
         buffer = bytearray()
+        searched = 0
         problem = None
         try:
             while problem is None:
@@ -657,34 +849,48 @@ class ProcessHost:
                     break
                 buffer += chunk
                 while problem is None:
-                    index = buffer.find(b"\n")
+                    index = buffer.find(b"\n", searched)
                     if index < 0:
-                        if len(buffer) > MAX_LINE:
+                        searched = len(buffer)
+                        if searched >= MAX_REPLY_LINE:
                             problem = "the simulator host sent an oversized reply"
                         break
-                    line = bytes(buffer[:index])
+                    if index >= MAX_REPLY_LINE:
+                        problem = "the simulator host sent an oversized reply"
+                        break
+                    line = buffer[:index]
                     del buffer[:index + 1]
-                    if line.strip():
+                    searched = 0
+                    if line and not line.isspace():
                         problem = self._on_line(line)
+                    del line
         except OSError:
             pass
         finally:
             self._on_eof(proc, problem)
 
-    def _on_line(self, line: bytes) -> str | None:
+    def _on_line(self, line: bytes | bytearray) -> str | None:
         try:
             document = json.loads(line.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             return "the simulator host sent a reply that is not JSON"
         if not isinstance(document, dict) or not isinstance(document.get("id"), int) \
                 or isinstance(document.get("id"), bool):
             return "the simulator host sent a reply without a request id"
+        ok = document.get("ok") is True
+        if ok:
+            try:
+                result = document.get("result")
+                _validate_array_markers(result, MAX_ARRAY_BYTES)
+                result = _decode_arrays(result)
+            except (ValueError, OverflowError, ImportError, RecursionError):
+                return _INVALID_ARRAY_REPLY
         with self._cond:
             request = self._pending.pop(document["id"], None)
             if request is None:
                 return "the simulator host answered a request it was not sent"
-            if document.get("ok") is True:
-                request.result = document.get("result")
+            if ok:
+                request.result = result
             else:
                 request.error = self._error(document.get("error"))
             request.done = True
@@ -717,10 +923,12 @@ class ProcessHost:
         return failure
 
     def _on_eof(self, proc: subprocess.Popen, problem: str | None) -> None:
-        try:
-            proc.wait(timeout=KILL_GRACE_S)
-        except subprocess.TimeoutExpired:
-            pass
+        # An invalid marker already answers the call. Let it fail before waiting for the child to exit.
+        if problem != _INVALID_ARRAY_REPLY:
+            try:
+                proc.wait(timeout=KILL_GRACE_S)
+            except subprocess.TimeoutExpired:
+                pass
         with self._cond:
             self._exit_code = proc.returncode
             if self._state not in ("closing", "closed", "failed"):
@@ -728,7 +936,10 @@ class ProcessHost:
                 self._reason = problem or (f"the simulator host exited (status {proc.returncode})"
                                            if proc.returncode is not None else "the simulator host closed its pipe")
             for request in self._pending.values():
-                request.error = HostUnavailable(self._reason or "the simulator host ended", sent=True)
+                if problem == _INVALID_ARRAY_REPLY and request.op in ("step", "reset"):
+                    request.error = HostAfterEffect(problem)
+                else:
+                    request.error = HostUnavailable(self._reason or "the simulator host ended", sent=True)
                 request.done = True
             self._pending.clear()
             self._lanes = {"world": None, "control": None}
@@ -742,8 +953,8 @@ class ProcessHost:
     def _write(self, document: Mapping[str, Any], deadline: float) -> None:
         """Write one request line; the caller holds the send lock (the write end is closed only under it)."""
         data = (json.dumps(document, separators=(",", ":")) + "\n").encode("utf-8")
-        if len(data) > MAX_LINE:
-            raise HostUnavailable(f"the request exceeds {MAX_LINE} bytes")
+        if len(data) > MAX_REQUEST_LINE:
+            raise HostUnavailable(f"the request exceeds {MAX_REQUEST_LINE} bytes")
         fd = self._write_fd
         if fd is None:
             raise HostUnavailable("the request pipe of the simulator host is closed")
@@ -837,12 +1048,20 @@ class ProcessHost:
         items = result.get("result") if isinstance(result, Mapping) else None
         if not isinstance(items, list) or len(items) not in (4, 5):
             raise HostAfterEffect("the simulator host returned an invalid step result")
+        numpy = sys.modules.get("numpy")
+        containers = (list, dict) if numpy is None else (list, dict, numpy.ndarray)
+        if any(isinstance(value, containers) for value in items[1:-1]):
+            raise HostAfterEffect("the simulator host returned a non-scalar reward or step flag")
         return tuple(items)
 
     def reset(self, *, guard: Callable[[], None] | None = None, **kwargs: Any) -> Any:
         if set(kwargs) - set(self.profile.reset_kwargs):
             raise TypeError(f"the native reset accepts only {list(self.profile.reset_kwargs)}")
-        result = self._roundtrip("reset", {"kwargs": kwargs}, lane="world", timeout_s=self.profile.reset_timeout_s,
+        request = {"kwargs": kwargs}
+        defaults = self.profile.reset_defaults
+        if defaults is not None:
+            request["reset_defaults"] = defaults
+        result = self._roundtrip("reset", request, lane="world", timeout_s=self.profile.reset_timeout_s,
                                  guard=guard)
         if not isinstance(result, Mapping) or "result" not in result:
             raise HostAfterEffect("the simulator host returned an invalid reset result")

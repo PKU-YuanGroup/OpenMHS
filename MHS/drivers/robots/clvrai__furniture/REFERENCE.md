@@ -27,7 +27,7 @@ None.
 
 ### `step`
 
-`cap.world.step.v1` on `world`: invoke, risk R0.
+`cap.world.step.v1` on `world`: invoke, risk R0, long-running.
 
 Advance the simulated world by a bounded number of fixed timesteps, optionally applying an action for each step, and return the resulting observation and terminal flags.
 
@@ -92,7 +92,7 @@ Outputs:
 ## Safety
 
 - E-stop: software, latching, no native stop (software latch only).
-- Safe state: the simulation stops advancing: no step or reset is accepted after an e-stop until mhs.safety.reset clears the latch; the environment state is kept and stays readable (achieved by nothing declared).
+- Safe state: the simulation stops advancing: no step or reset is accepted after an e-stop until mhs.safety.reset clears the latch; the environment state is kept and stays readable. On sim the stop is the SDK isolated host's built-in halt, which refuses to advance the simulation; it is not an upstream function. On fake it is the runtime software latch. (achieved by nothing declared).
 - OpenMHS is not a safety certification and not a safety-rated channel; the physical e-stop stays authoritative.
 
 ## Facts
@@ -116,11 +116,31 @@ Outputs:
 - control_freq defaults to 10 (upstream_code: furniture/config/furniture.py:72)
 - _do_simulation sets _model_timestep from sim.model.opt.timestep and _control_timestep from 1.0 / control_freq, then runs int(control_timestep / model_timestep) physics steps per environment step (upstream_code: furniture/env/furniture.py:2849-2881)
 - The environment seeds its numpy RandomState with config.seed at construction, and reset draws the furniture placement randomness from that generator (upstream_code: furniture/env/furniture.py:72)
-- config.seed defaults to 123 (upstream_code: furniture/config/furniture.py:324)
+- FurnitureGym uses create_parser, whose construction seed defaults to 123 (furniture/env/furniture_gym.py:23-27) (upstream_code: furniture/config/__init__.py:25-35)
 - When config.unity is set the environment creates a UnityInterface for rendering (upstream_code: furniture/env/furniture.py:174-182)
 - The prerequisites are Python 3.7, MuJoCo 2.0 and Unity 2018.4.23f1 (vendor_doc: docs/installation.md:3-7)
 - setup.py install_requires lists gym, mujoco-py, numpy, scipy and the other upstream dependencies (upstream_code: setup.py:11-31)
+- Importing furniture.env eagerly imports the classes listed at furniture/env/__init__.py:9-15 and registers IKEASawyer-v0 at :33-43 (upstream_code: furniture/env/__init__.py:9-43)
+- FurnitureGym parses the process command line with create_parser and parse_known_args in its constructor (upstream_code: furniture/env/furniture_gym.py:23-24)
+- FurnitureGym exposes get_env_state but not set_env_state, so the wrapper has no state restore pair (upstream_code: furniture/env/furniture_gym.py:40-44)
+- The Sawyer IK controller opens the process-global DIRECT client with p.connect(p.DIRECT) and no client id, then requests real-time simulation (upstream_code: furniture/env/controllers/sawyer_ik_controller.py:104-125)
+- The environment builds its simulator with mujoco_py.MjSim after loading the MJCF through load_model_from_xml (upstream_code: furniture/env/furniture.py:1837-1838)
+- Each control period runs int(control_timestep / model_timestep) integrations (furniture/env/furniture.py:2854-2879). An ordinary Sawyer IK step runs three control periods (upstream_code: furniture/env/furniture.py:2977-2980)
+- close only disconnects Unity and destroys the MuJoCo viewer; there is no upstream pause or stop (upstream_code: furniture/env/furniture.py:686-692)
+- The clone's prerequisites name MuJoCo 2.0 and download mujoco200_linux.zip, an x86_64 archive, and instruct the user to put the library on LD_LIBRARY_PATH (vendor_doc: docs/installation.md:6-21)
+- setup.py pins pybullet==1.9.5 (upstream_code: setup.py:26)
+- The clone documents Python 3.7 and warns that pybullet may not work with Python 3.8 or higher (vendor_doc: docs/installation.md:3-5)
+- The Sawyer IK path imports pybullet (upstream_code: furniture/env/controllers/sawyer_ik_controller.py:9-14)
+- The Sawyer IK controller calls connect, resetSimulation, loadURDF, setRealTimeSimulation, setJointMotorControl2, resetJointState, getLinkState, getBasePositionAndOrientation and calculateInverseKinematics (upstream_code: furniture/env/controllers/sawyer_ik_controller.py:104-250)
+- The README's installation is pip install -e . (vendor_doc: README.md:47-52)
+- The constructor's own switch for the Unity interface defaults to unity=True (upstream_code: furniture/config/furniture.py:20-23)
+- The constructor's own switch for video recording defaults to record_vid=True (upstream_code: furniture/config/furniture.py:147-148)
+- The environment constructs a VideoRecorder when config.record_vid is set (upstream_code: furniture/env/furniture.py:143-155)
+- The environment creates a UnityInterface only when config.unity is set (upstream_code: furniture/env/furniture.py:174-182)
+- The VideoRecorder constructor creates the ./videos directory (upstream_code: furniture/util/video_recorder.py:19-32)
+- setup.py uses find_packages() and declares no package_data or include_package_data, so a normal install omits the MJCF and STL data files (upstream_code: setup.py:10-31)
+- The environment assets are data files under furniture/env/models/assets and are loaded from paths relative to the package (upstream_code: furniture/env/furniture.py:1816-1838)
 
 Tags: ikea, furniture-assembly, sawyer, gym, mujoco, manipulation, reinforcement-learning, simulation.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:2feee0c78fc0e8d694d994b6107fc34456ae33df6931ed5d8dd6106af093cedd`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:c20748d066e3d88bbb639dc6cd79e8ea54b157ec011b46c9da1343dc7ee31e1e`.

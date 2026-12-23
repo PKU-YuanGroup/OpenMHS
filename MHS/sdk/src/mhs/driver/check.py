@@ -1055,9 +1055,8 @@ class _Context:
         sila_binary = isinstance(driver, Sila2Driver) and any("artifact" in item for item in driver._sila_config["commands"].values())
         http_logs = isinstance(driver, HttpDriver) and any(
             item.get('operation') == 'logs' for item in driver._http_config['commands'].values())
-        # Any binding whose declared output names an artifact reference (for example a direct driver's extension
-        # action that publishes a file the native wrote with mhs.file_artifacts) gets the same default store
-        # (NATIVE-FILE-ARTIFACTS, 2026-11-05); a driver that publishes nothing is unaffected by it.
+        # Resolved artifact outputs include those inherited from the catalogue, such as Gymnasium frame render,
+        # and those declared by a package, such as an extension action using mhs.file_artifacts.
         declared_outputs = any(_declares_artifact_output(binding) for binding in driver._model.bindings)
         if not sila_binary and not http_logs and not mcp_outputs and not declared_outputs and not any(binding.capability_id in ("cap.sensing.image.v1", "cap.sensing.point_cloud.v1") for binding in driver._model.bindings):
             return None
@@ -2701,6 +2700,7 @@ def _g6(ctx: _Context, gate: Gate) -> None:
                        recorded=ctx.records_native, has_prerequisites=ctx.prerequisites is not None,
                        sensed=_sensed_sources(ctx), stall=_stall_source(ctx), fresh=_fresh_source(ctx),
                        hosted=bool(_hosted_api(ctx)),
+                       prepare_frame_render=getattr(ctx, "backend", None) == "sim",
                        live=getattr(ctx, "simulation_deployment", None) is not None)
     try:
         findings = run.run()

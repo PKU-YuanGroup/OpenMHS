@@ -100,11 +100,15 @@ Outputs:
 
 - The environment imports Env and spaces from gymnasium (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:8)
 - HumanoidWalkingEnv subclasses gymnasium.Env (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:24)
+- The constructor sets render_mode, simulation_fps, control_freq, episode_length and target_velocity before gs.init() (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:41-47)
+- The constructor calls gs.init() without arguments and suppresses only a RuntimeError containing 'Genesis already initialized' (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:49-54)
+- reset accepts seed and options (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:71-73)
 - reset loads the Unitree G1 from assets/robots/g1/g1_29dof.urdf and spawns it at (0, 0, 1.0) (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:98-105)
+- The scene is built and the robot is grounded and stepped ten times before the spaces are set (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:110-139)
 - The action space is Box(low=-1.0, high=1.0, shape=(num_joints,), dtype=np.float32) (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:129-131)
 - The observation space is an unbounded Box of 3 + 4 + 3 * num_joints + 1 values: base position (3), orientation quaternion (4), joint positions, joint velocities, previous action and target velocity (1) (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:133-139)
 - The constructor defaults are simulation_fps=100, control_freq=20, episode_length=1000 and target_velocity=1.0 (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:35-38)
-- The scene uses dt=1.0/simulation_fps, 10 substeps and show_viewer=False (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:78-84)
+- The scene sets show_viewer=False and uses dt=1.0/simulation_fps with 10 substeps (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:78-84)
 - Each control step advances simulation_fps // control_freq scene steps (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:169-171)
 - step clips the action to [-1.0, 1.0] and adds action * 0.1 to the current joint positions before position control (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:152-166)
 - An episode is truncated when current_step >= episode_length (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:184)
@@ -113,13 +117,21 @@ Outputs:
 - The observation concatenates base position (3), quaternion (4), joint positions, joint velocities, previous action and target velocity (1) (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:210-220)
 - reset returns (observation, {}) (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:148)
 - reset creates a new Genesis scene and adds the ground plane and the robot on every call (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:77-95)
-- SB3HumanoidEnv constructs a HumanoidWalkingEnv and copies its spaces (upstream_code: src/genesis_humanoid_rl/environments/sb3_wrapper.py:34-48)
+- The environment computes project_root from four directories above its own file and inserts it on sys.path (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:17-21)
+- render() has no drawing body, including in 'human' mode (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:325-329)
+- The environment's close is a no-op (upstream_code: src/genesis_humanoid_rl/environments/humanoid_env.py:331-334)
+- SB3HumanoidEnv constructs a HumanoidWalkingEnv and resets it once before copying its spaces (upstream_code: src/genesis_humanoid_rl/environments/sb3_wrapper.py:34-48)
 - SB3HumanoidEnv.reset seeds numpy when a seed is given and then resets the wrapped environment (upstream_code: src/genesis_humanoid_rl/environments/sb3_wrapper.py:62-65)
-- make_humanoid_env names the environment HumanoidWalk-v0 and validates the wrapper with check_env (upstream_code: src/genesis_humanoid_rl/environments/sb3_wrapper.py:131-149)
+- HumanoidWalk-v0 is the unused default env_id in make_humanoid_env; the factory directly constructs SB3HumanoidEnv. The pinned Python tree has no registration for that ID (upstream_code: src/genesis_humanoid_rl/environments/sb3_wrapper.py:131-154)
 - The project requires Python >=3.10,<3.11 and depends on genesis-world, stable-baselines3 and gymnasium (upstream_code: pyproject.toml:6-12)
+- The build system is setuptools and the project declares no package data for robot_grounding or the G1 assets (upstream_code: pyproject.toml:38-40)
+- The project's lock records the project itself as an editable install (upstream_code: uv.lock:364)
+- The README installs the project with uv sync (vendor_doc: README.md:40)
+- The upstream training log records 'Training failed: Genesis already initialized.' after one environment was built (vendor_doc: training_simple.log:184-188)
+- The upstream training log records an already-initialized error in a vector-env constructor (vendor_doc: training_simple.log:229-239)
 - The G1 asset README lists the g1_29dof model with 6*2 leg, 3 waist and 7*2 arm joints (vendor_doc: assets/robots/g1/README.md:20)
 - The README describes the project as a full 35-DOF humanoid robot simulation (vendor_doc: README.md:14)
 
 Tags: humanoid, unitree-g1, genesis, reinforcement-learning, simulation, gymnasium.
 
-Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:3cc1006f7a64a03279a5e266a777a9870150f2eaeb2a6dccfa85305faeefa5e5`.
+Provenance: generated by mhs.reference_file 0.9.0.dev0; catalogue `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c`; manifest `sha256:4d6fe490743449f315fccf0c70854d067c87ced9638b83086e435220e11b44ab`.

@@ -64,15 +64,16 @@ class VIMAEnvCases(unittest.TestCase):
         self.assertEqual(set(observation), {"rgb", "segm", "ee"})
         self.assertEqual(set(observation["rgb"]), {"front", "top"})
         self.assertEqual(set(observation["segm"]), {"front", "top"})
-        # placeholder fake shape (3 x 2 x 2 rgb, 2 x 2 segm); the real task default is 3 x 128 x 256 / 128 x 256
-        self.assertEqual(len(observation["rgb"]["front"]), 3)
-        self.assertEqual(len(observation["rgb"]["front"][0]), 2)
-        self.assertEqual(len(observation["segm"]["front"]), 2)
-        self.assertEqual(observation["ee"], 0)
+        # The bridge publishes a Box as {"values": ...}: placeholder fake shape (3 x 2 x 2 rgb, 2 x 2 segm);
+        # the real task default is 3 x 128 x 256 / 128 x 256.
+        self.assertEqual(len(observation["rgb"]["front"]["values"]), 3)
+        self.assertEqual(len(observation["rgb"]["front"]["values"][0]), 2)
+        self.assertEqual(len(observation["segm"]["front"]["values"]), 2)
+        self.assertEqual(observation["ee"], {"index": 0})
         self.assertEqual(receipt["output"]["seed"], 3)
         state = self.state(client)
         self.assertEqual((state["tick"], state["episode"]), (0, 1))
-        self.assertEqual(state["info"]["prompt"], "put the object into the object")
+        self.assertEqual(state["info"], {})       # reset returns the observation; the fake prompt is in step info
         self.assertIsNone(state["observation"].get("missing"))
 
     def test_one_tick_applies_one_primitive(self) -> None:
@@ -87,6 +88,7 @@ class VIMAEnvCases(unittest.TestCase):
         self.assertFalse(output["truncated"])
         self.assertTrue(output["state_hash"].startswith("sha256:"))
         self.assertEqual(self.state(client)["tick"], 3)
+        self.assertEqual(self.state(client)["info"]["prompt"], "put the object into the object")
 
     def test_a_place_on_the_target_terminates_and_stops_the_ticks(self) -> None:
         client = self.serve()
@@ -98,6 +100,20 @@ class VIMAEnvCases(unittest.TestCase):
         self.assertEqual(output["tick"], 1)                      # the driver stops at a terminal step
         self.assertTrue(self.state(client)["info"]["success"])
         self.assertFalse(self.state(client)["info"]["failure"])
+
+    def test_a_step_after_a_terminal_step_starts_a_new_episode(self) -> None:
+        client = self.serve()
+        self.reset(client)
+        first = self.step(client, ticks=1, pose1_position=TARGET)
+        self.assertEqual(first["status"], "completed", first)
+        self.assertTrue(first["output"]["terminated"])
+        self.assertEqual(self.state(client)["episode"], 1)
+        # autoreset: the bridge calls the native reset before the next step instead of refusing it.
+        second = self.step(client)
+        self.assertEqual(second["status"], "completed", second)
+        self.assertEqual(second["output"]["tick"], 1)
+        self.assertFalse(second["output"]["terminated"])
+        self.assertEqual(self.state(client)["episode"], 2)
 
     def test_the_action_space_bounds_are_refused_before_the_fake(self) -> None:
         client = self.serve()
@@ -158,19 +174,41 @@ class VIMAEnvCases(unittest.TestCase):
             self.assertEqual(refused["error"]["mhs_code"], ESTOP)
         self.assertEqual(self.state(client)["tick"], 1)          # readable, and not advanced
 
-    def test_the_fidelity_contract_is_published(self) -> None:
+    def test_the_fake_fidelity_contract_is_published(self) -> None:
         client = self.serve()
         device = client.inspect(self.ids["device_id"])
         fidelity = device["fidelity"]
         self.assertEqual(device["mode"], "simulated")
         self.assertEqual((fidelity["engine"], fidelity["fidelity_level"]),
-                         ("pybullet:vima_bench/VIMAEnvBase", "F1"))
+                         ("analytic:vima_bench/fake.py:FakeVIMAEnv", "F0"))
         self.assertEqual(fidelity["determinism"]["kind"], "seeded")
         self.assertEqual(fidelity["determinism"]["seed_control"], "parameter")
         self.assertAlmostEqual(fidelity["timestep_ms"], 1000.0 / 240.0, places=9)
         self.assertEqual((fidelity["realtime_factor"], fidelity["clock"]), (0, "lockstep"))
         self.assertEqual((fidelity["reset"], fidelity["snapshot_restore"]), ("full", False))
         self.assertGreaterEqual(len(fidelity["gaps"]), 4)
+
+    def test_the_sim_fidelity_and_host_profile_are_declared(self) -> None:
+        # The sim backend is not opened in the fake gate; check the class declaration without importing upstream.
+        from mhs.driver.loader import driver_class
+
+        VIMAEnv = driver_class(HERE)
+        sim = VIMAEnv.fidelity_by_backend["sim"]
+        self.assertEqual((sim["engine"], sim["fidelity_level"]), ("pybullet 3.2.5:vima_bench/VIMAEnvBase", "F1"))
+        self.assertEqual(sim["determinism"]["kind"], "none")
+        self.assertAlmostEqual(sim["timestep_ms"], 1000.0 / 240.0, places=9)
+        self.assertEqual((sim["realtime_factor"], sim["clock"]), (0, "lockstep"))
+        self.assertEqual((sim["reset"], sim["snapshot_restore"]), ("full", False))
+        self.assertTrue(any("105,590 ms" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("joint position targets" in gap for gap in sim["gaps"]))
+        self.assertTrue(any("autoreset=True" in gap for gap in sim["gaps"]))
+        self.assertTrue(VIMAEnv.autoreset)
+        self.assertEqual(VIMAEnv.backends["sim"], ".host:make_env")
+        self.assertEqual(VIMAEnv.process_by_backend["sim"]["reset_kwargs"], [])
+        self.assertEqual(VIMAEnv.process_by_backend["sim"]["stop"], {"builtin": "halt"})
+        self.assertEqual(VIMAEnv.actions["cap.world.step.v1"].max_duration_ms, 105_590)
+        self.assertTrue(VIMAEnv.actions["cap.world.step.v1"].long_running)
+        self.assertFalse(VIMAEnv.actions["cap.world.step.v1"].cancellable)
 
 
 if __name__ == "__main__":

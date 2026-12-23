@@ -12,7 +12,7 @@ class PandaReach(GymnasiumDriver):
     backends = {"fake": ".fake:FakePandaReachEnv", "sim": ".host:make_env"}
     process_by_backend = {"sim": {
         "mode": "isolated_process_v1",
-        "reset_kwargs": ["seed", "options"],          # the exact keywords the native reset accepts
+        "reset_kwargs": ["seed", "options"],          # the reset inputs to forward to the native environment
         "start_timeout_s": 900.0,                      # child start, construction and the space description
         "step_timeout_s": 60.0, "reset_timeout_s": 300.0, "close_timeout_s": 60.0,
         "stop": "gazebo.pause_proxy",                  # a public attribute path, called with no argument
@@ -23,12 +23,27 @@ class PandaReach(GymnasiumDriver):
     }, "fake": {...}}
 ```
 
+`reset_kwargs` selects which of `seed` and `options` the bridge forwards. If a native `reset` requires additional
+arguments, declare them in that backend's optional `reset_defaults` mapping, for example
+`"reset_defaults": {"shape_keys": ["cube"], "hand_orientation": {"yaw": 0.5}}`. The host passes these constants
+alongside the forwarded keywords on every native reset, including the first step's implicit reset, explicit resets
+and autoresets. As with `env_kwargs`, the values are deployment configuration. Cite the upstream reset signature
+and the basis for the chosen values in the package's source references. Only the bridge's existing reset inputs are
+published in the reset input schema.
+
+The mapping accepts up to 16 Python identifier keys (in NFKC form, the spelling Python binds) and 4 KiB of compact
+JSON, nested at most 32 levels. `seed` and `options` are reserved, and keys must be disjoint from `reset_kwargs`.
+Values may be strings, integers, finite floats, booleans, `None`, or lists and dictionaries of those values.
+Dictionary keys must be strings, and strings must be valid Unicode text. The native parameters must accept
+keywords: a positional-only parameter cannot be supplied this way. The constants travel in every reset request, so
+they share the host's request size limit with the forwarded `options`.
+
 A simulation that has no upstream stop names the reserved built-in on both sides. The spelling is not an attribute path:
 
 ```python
 process_by_backend = {"sim": {
     "mode": "isolated_process_v1",
-    "reset_kwargs": [],                           # only when the native reset takes neither seed nor options
+    "reset_kwargs": [],                           # forward neither seed nor options
     "start_timeout_s": 600.0, "step_timeout_s": 60.0, "reset_timeout_s": 120.0, "close_timeout_s": 60.0,
     "stop": {"builtin": "halt"},
     "readback": {"builtin": "halt"},
@@ -50,11 +65,55 @@ options (JSON values), and the result is the environment. An attribute-path prof
 thread (ROS 1 must initialise its node there). A built-in halt profile does it on the world lane, the thread that
 later resets, steps and closes the environment. The host describes its action and
 observation spaces (`Box`, `Discrete`, `MultiDiscrete`, `MultiBinary`, `Dict`, `Tuple`) to the endpoint, which builds
-the contract from them as for any Gymnasium environment; an integer `Box` publishes integer items. Actions go to the
-host as JSON and are converted to the real space's arrays there; observations come back as JSON values. An `info`
-value that is not JSON is sent as a type label, never failing the call; an observation that is not JSON makes the
-call's outcome unknown (it ran). The stop and read-back paths are resolved on `env.unwrapped` when the environment has
-one (a Gymnasium wrapper chain), else on the environment.
+the contract from them as for any Gymnasium environment. An integer `Box` publishes integer items. Actions go to the
+host as JSON and are converted to the real space's arrays there. The stop and read-back paths are resolved on
+`env.unwrapped` when the environment has one (a Gymnasium wrapper chain), else on the environment.
+
+### Deriving the observation space at startup
+
+A backend whose environment leaves `observation_space` absent or `None` can declare
+`"observation_space": "from_reset"` in its host profile. Startup fails if the environment already defines a space.
+Immediately after construction, within `start_timeout_s`, the child calls the native `reset` once with the profile's
+`reset_defaults` and without forwarding `seed` or `options`. The package must disclose this extra reset and that it
+advances the environment's random stream before the bridge's first reset.
+
+The host derives the space from the returned observation. NumPy arrays produce `Box` spaces with the same shape
+and dtype. Boolean bounds are 0 and 1, integer bounds are the dtype's range (0 through 255 for `uint8`), and
+floating-point bounds are unbounded. Python booleans, integers and floats produce scalar boxes. Dictionaries
+produce `Dict` spaces in observation key order. Tuples and lists of arrays produce `Tuple` spaces. A reset that
+returns a tuple must be `(observation, info)` with a dictionary `info`, as the bridge reads it; any other tuple
+result is ambiguous and fails startup. Masked arrays, extended-precision floats (such as `longdouble`) and any other
+unsupported value fail startup and report their path in the observation; declare the space for such environments.
+
+The derived space is fixed for the host's lifetime, and the bridge encodes later observations against it exactly as
+against a declared space: it does not validate their shape, dtype or keys in general. A shorter vector or an added
+key is published as returned; a camera observation with the wrong shape is returned inline and fails a render request
+for that camera. The existing frame and checkpoint rules apply to the derived space.
+
+### Array transport
+
+The child embeds a `numpy.ndarray` (any subclass except a masked array) with at least 4,096 elements and at most 32 axes
+in the JSON reply as
+`{"__mhs_ndarray__": {"dtype": "|u1", "shape": [720, 1280, 3], "data": "..."}}`.
+The fields are NumPy's `dtype.str`, a list of axis lengths, and base64 of the raw C-order bytes.
+`__mhs_ndarray__` is reserved in environment mappings, including `info`. The encoding supports bool, 8-, 16-, 32-
+and 64-bit signed and unsigned integers, and 16-, 32- and 64-bit floats, in either byte order where applicable.
+The endpoint uses NumPy to rebuild writable, C-contiguous arrays. Large NumPy `Box` bounds can use this same
+encoding when their shape matches the declared space. Other bounds retain the flat-list encoding.
+
+Smaller arrays, other array subclasses, NumPy scalars and other dtypes use the existing JSON conversion. Unsupported leaves in `info`
+become type labels. Each world result field retains its 1,000,000-item JSON budget, and a binary array counts as one
+item. A reply has a combined budget of 64 MiB of raw array data and a 104 MiB line limit including base64 and JSON.
+The parent checks every marker's metadata and the combined budget before allocating arrays. During decoding it
+holds up to 64 MiB of array storage for the reply, plus less than 1 MiB of temporary base64 and decoded chunks.
+This is in addition to the wire line (up to 104 MiB) and the parsed JSON objects, including base64 strings.
+Line extraction can briefly hold both the receive buffer and the extracted line. JSON parsing also holds the
+decoded Unicode text alongside the wire line and parsed objects. The text takes about one byte per character for
+ASCII replies and can take up to four for replies containing Unicode. The limits bound the wire and array
+payloads. Total peak memory also depends on Python's parsed-object overhead and the JSON contents.
+
+Requests keep their 16 MiB line limit. If the result of a step or reset cannot be encoded, exceeds a budget, or
+contains a malformed array marker on receipt, the outcome is unknown and the bridge applies no part of that result.
 
 The child's standard input, output and error are `/dev/null`: nothing the environment prints reaches the endpoint's
 streams (a stdio MCP server stays intact) or the protocol, which uses two private pipes. The child imports nothing of
@@ -94,8 +153,9 @@ absolute path) selects it; the default is the endpoint's interpreter.
 name that acknowledges a request (`success`, `status`, `status_message`, `ok`, `result` ...) is refused at
 definition. The profile does not combine with physics timing, JSON checkpoints, the asynchronous profile or the dm_env
 profile on one backend, and a manifest built on one backend is never projected onto another whose profile differs.
-An environment served through this host does not get frame descriptors. Its observations are published as on the
-main branch, and `cap.world.render.v1` is not bound for it.
+The Gymnasium bridge applies its usual frame rules to the reconstructed observation space. It publishes recognised
+uint8 frames as descriptors, keeps float depth arrays as JSON, and binds `cap.world.render.v1` for publishable
+cameras. Render uses the latest observation the bridge holds. A frame reaches the bridge as an array only when it has at least 4,096 elements; with a `frame_min_samples` below that, a smaller hosted frame arrives as JSON and is published as the main branch publishes it, unlike the same frame in process.
 
 ## The built-in halt
 

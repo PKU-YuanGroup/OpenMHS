@@ -405,7 +405,11 @@ class PlannerTests(_Case):
 
         The baseline is produced in this test by ``git archive 20bf1438``, the parent of this feature.
         Nothing is checked out. A record with ``environment.ros`` is planned by this feature and is not
-        part of that comparison. The test skips when that commit is not in the object store.
+        part of that comparison. Nor is a record whose ``environment.run_env`` names ``LD_LIBRARY_PATH``:
+        the record format admits it since ``565e87b0``, after the baseline, whose loader refuses every
+        ``LD_`` name (the record tests of this module check that name, and the shipped-plan test above
+        plans such a record with this checkout). The test skips when that commit is not in the object
+        store.
         """
         baseline = "20bf1438"
         probe = subprocess.run(
@@ -420,6 +424,8 @@ class PlannerTests(_Case):
         for path in sorted((REPO / "MHS" / "drivers").rglob("sim.lock.json")):
             declared = json.loads(path.read_text(encoding="utf-8")).get("environment") or {}
             if "ros" in declared:
+                continue
+            if "LD_LIBRARY_PATH" in (declared.get("run_env") or {}):
                 continue
             locks.append(str(path))
         self.assertGreaterEqual(len(locks), 136)

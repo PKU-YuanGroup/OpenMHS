@@ -48,26 +48,38 @@ if __name__ == "__main__":
     if sys.path and os.path.realpath(sys.path[0] or os.curdir) == _HERE:
         del sys.path[0]
 
+import base64  # noqa: E402
 import gc  # noqa: E402
 import importlib  # noqa: E402
 import importlib.util  # noqa: E402
 import json  # noqa: E402
+from numbers import Integral  # noqa: E402
 import queue  # noqa: E402
 import signal  # noqa: E402
 import threading  # noqa: E402
 import types  # noqa: E402
+from collections.abc import Mapping  # noqa: E402
 
 PROTOCOL = "mhs-sim-host/1"
 FDS_ENV = "MHS_SIM_HOST_FDS"
 GUARD_ENV = "MHS_SIM_HOST_GUARD"
 GUARDED_ENV = "MHS_PROCESS_GUARDED"
-MAX_LINE = 16 * 1024 * 1024
+MAX_REQUEST_LINE = 16 * 1024 * 1024
+# Wire constants shared with sim_host.py. This script runs without the SDK.
+MAX_REPLY_LINE = 104 * 1024 * 1024
+BINARY_MIN_ITEMS = 4096
+BINARY_MAX_AXES = 32
+MAX_ARRAY_BYTES = 64 * 1024 * 1024
+ARRAY_MARKER = "__mhs_ndarray__"
+ARRAY_DTYPES = frozenset(("|b1", "|i1", "|u1")) | frozenset(
+    order + kind for order in "<>" for kind in ("i2", "i4", "i8", "u2", "u4", "u8", "f2", "f4", "f8")
+)
 MAX_DEPTH = 32
 MAX_ITEMS = 1000000
 #: The private package name the driver directory is imported under (never the endpoint's package name).
 PACKAGE = "_mhs_sim_host_package"
 _LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-_SPACE_NAMES = ("Discrete", "Box", "Dict", "MultiDiscrete", "MultiBinary", "Tuple")
+_SPACE_NAMES = ("Discrete", "Box", "Dict", "MultiDiscrete", "MultiBinary", "Tuple", "Text")
 #: Bound of each step the host takes on its own when the endpoint vanished (stop, the running call, close).
 ORPHAN_BOUND_S = 10.0
 
@@ -126,10 +138,21 @@ def _numpy_like(value):
     return module == "numpy" or module.startswith("numpy.")
 
 
+def _binary_array(value):
+    numpy = sys.modules.get("numpy")
+    if numpy is None or not isinstance(value, numpy.ndarray):
+        return False
+    # A masked array keeps tolist(), which publishes its masked samples as None.
+    masked = getattr(getattr(numpy, "ma", None), "MaskedArray", None)
+    if masked is not None and isinstance(value, masked):
+        return False
+    return value.size >= BINARY_MIN_ITEMS and value.ndim <= BINARY_MAX_AXES and value.dtype.str in ARRAY_DTYPES
+
+
 def jsonable(value, lossy=False, depth=0, budget=None):
     """A JSON value (NaN and infinities kept) of ``value``; with ``lossy`` an unknown leaf becomes a type label."""
     if budget is None:
-        budget = [MAX_ITEMS]
+        budget = [MAX_ITEMS, MAX_ARRAY_BYTES]
     budget[0] -= 1
     if budget[0] < 0:
         raise ValueError("the value has too many items to send")
@@ -141,7 +164,15 @@ def jsonable(value, lossy=False, depth=0, budget=None):
         return int(value)
     if isinstance(value, float):
         return float(value)
-    if _numpy_like(value) and callable(getattr(value, "tolist", None)):
+    if _binary_array(value):
+        budget[1] -= value.nbytes
+        if budget[1] < 0:
+            raise ValueError("the reply exceeds %d bytes of raw arrays" % MAX_ARRAY_BYTES)
+        return {ARRAY_MARKER: {"dtype": value.dtype.str, "shape": list(value.shape),
+                               "data": base64.b64encode(value.tobytes(order="C")).decode("ascii")}}
+    numpy = sys.modules.get("numpy")
+    if (_numpy_like(value) or isinstance(value, getattr(numpy, "ndarray", ()))) and callable(
+            getattr(value, "tolist", None)):
         return jsonable(value.tolist(), lossy, depth + 1, budget)
     if isinstance(value, dict):
         out = {}
@@ -150,13 +181,41 @@ def jsonable(value, lossy=False, depth=0, budget=None):
                 if not lossy:
                     raise TypeError("mapping keys must be strings, got %s" % type(key).__name__)
                 key = str(key)
+            # JSON uses the text of a str subclass even if the subclass overrides equality.
+            if str.__eq__(key, ARRAY_MARKER):
+                raise TypeError("the mapping key %r is reserved" % ARRAY_MARKER)
             out[key] = jsonable(item, lossy, depth + 1, budget)
         return out
     if isinstance(value, (list, tuple)):
         return [jsonable(item, lossy, depth + 1, budget) for item in value]
+    if isinstance(value, Mapping) and any(isinstance(key, str) and str.__eq__(key, ARRAY_MARKER) for key in value):
+        raise TypeError("the mapping key %r is reserved" % ARRAY_MARKER)
     if lossy:
         return "<%s>" % type(value).__name__
     raise TypeError("%s cannot be sent to the endpoint" % type(value).__name__)
+
+
+def world_result(op, result):
+    """Encode a step or reset result after the native call has returned."""
+    budget = [MAX_ITEMS, MAX_ARRAY_BYTES]
+
+    def encode(value, lossy=False):
+        # Keep the existing item limit for each result field, and share the reply's array limit.
+        budget[0] = MAX_ITEMS
+        return jsonable(value, lossy, budget=budget)
+
+    try:
+        if op == "step":
+            if not isinstance(result, tuple) or len(result) not in (4, 5):
+                raise TypeError("env.step returned %s, not a 4- or 5-tuple" % type(result).__name__)
+            items = list(result)
+            return {"result": [encode(item) for item in items[:-1]] + [encode(items[-1], lossy=True)]}
+        if isinstance(result, tuple) and len(result) == 2:
+            return {"result": [encode(result[0]), encode(result[1], lossy=True)], "pair": True}
+        return {"result": encode(result), "pair": False}
+    except Exception as exc:  # noqa: BLE001 - the call ran: its effect is real, its result unknown
+        raise AfterEffect("env.%s returned, but its result cannot be sent: %s: %s"
+                          % (op, type(exc).__name__, str(exc)[:300]))
 
 
 def scalar(value):
@@ -206,11 +265,29 @@ def describe_space(space, depth=0):
     kind = space_kind(space)
     dtype = str(getattr(space, "dtype", "") or "")
     if kind == "Box":
-        return {"kind": "Box", "low": [float(item) for item in _flat(space.low)],
-                "high": [float(item) for item in _flat(space.high)], "shape": _shape(space), "dtype": dtype,
+        shape = _shape(space)
+
+        def bound(value):
+            if _binary_array(value) and value.shape == tuple(shape) and str(value.dtype) == dtype:
+                return value
+            return [float(item) for item in _flat(value)]
+
+        return {"kind": "Box", "low": bound(space.low), "high": bound(space.high),
+                "shape": shape, "dtype": dtype,
                 "integer": dtype.startswith(("int", "uint", "bool"))}
     if kind == "Discrete":
         return {"kind": "Discrete", "n": int(space.n), "start": int(getattr(space, "start", 0) or 0)}
+    if kind == "Text":
+        minimum, maximum = space.min_length, space.max_length
+        if any(isinstance(bound, bool) or not isinstance(bound, Integral) for bound in (minimum, maximum)):
+            raise ValueError("Text length bounds must be integers")
+        charset = space.character_set
+        if any(not isinstance(char, str) or len(char) != 1 for char in charset):
+            raise ValueError("Text character set entries must be single characters")
+        # A null charset requests bounds-only publication. Keep the original set in the native space.
+        wire_charset = None if any("\ud800" <= char <= "\udfff" for char in charset) else "".join(sorted(charset))
+        return {"kind": "Text", "min_length": int(minimum), "max_length": int(maximum),
+                "charset": wire_charset}
     if kind == "MultiDiscrete":
         start = getattr(space, "start", None)
         return {"kind": "MultiDiscrete", "nvec": [int(item) for item in _flat(space.nvec)],
@@ -233,6 +310,62 @@ def describe_space(space, depth=0):
     if kind == "Tuple":
         return {"kind": "Tuple", "spaces": [describe_space(sub, depth + 1) for sub in space.spaces]}
     raise ValueError("unsupported space %s" % type(space).__name__)
+
+
+def describe_observation(value, path="observation", depth=0):
+    """Describe a reset sample in the same format as a declared space."""
+    if depth > 8:
+        raise ValueError("%s: spaces are nested too deeply" % path)
+    numpy = sys.modules.get("numpy")
+    ndarray = getattr(numpy, "ndarray", ())
+    if isinstance(value, dict):
+        pairs = []
+        for key, item in value.items():
+            item_path = "%s[%r]" % (path, key)
+            if not isinstance(key, str):
+                raise ValueError("%s: observation dictionary keys must be strings" % item_path)
+            if str.__eq__(key, ARRAY_MARKER):
+                raise ValueError("%s: the observation dictionary key is reserved" % item_path)
+            pairs.append([key, describe_observation(item, item_path, depth + 1)])
+        return {"kind": "Dict", "spaces": pairs}
+    if isinstance(value, (list, tuple)):
+        spaces = []
+        for index, item in enumerate(value):
+            item_path = "%s[%d]" % (path, index)
+            if not isinstance(item, ndarray):
+                raise ValueError("%s: expected a NumPy array, got %s" % (item_path, type(item).__name__))
+            spaces.append(describe_observation(item, item_path, depth + 1))
+        return {"kind": "Tuple", "spaces": spaces}
+
+    low, high = float("-inf"), float("inf")
+    if isinstance(value, ndarray):
+        if isinstance(value, getattr(getattr(numpy, "ma", None), "MaskedArray", ())):
+            # A derived Box cannot describe masked elements, which the bridge publishes as null.
+            raise ValueError("%s: a masked array cannot describe an observation space; declare observation_space"
+                             % path)
+        dtype, shape = value.dtype, list(value.shape)
+        kind = dtype.kind
+        if kind == "f" and dtype.type not in (numpy.float16, numpy.float32, numpy.float64):
+            # longdouble (even where it is 8 bytes wide) converts to NumPy scalars, not Python floats, so the host's
+            # transport cannot carry it faithfully.
+            raise ValueError("%s: unsupported observation array dtype %s (%s)" % (path, dtype, dtype.type.__name__))
+        if kind in ("i", "u"):
+            limits = numpy.iinfo(dtype)
+            low, high = limits.min, limits.max
+        elif kind == "b":
+            low, high = 0, 1
+        elif kind != "f":
+            raise ValueError("%s: unsupported observation array dtype %s" % (path, dtype))
+    elif type(value) in (bool, int, float):
+        dtype, shape = type(value).__name__, []
+        kind = {bool: "b", int: "i", float: "f"}[type(value)]
+        if kind == "b":
+            low, high = 0, 1
+    else:
+        raise ValueError("%s: unsupported observation value of type %s" % (path, type(value).__name__))
+    # Uniform bounds use the existing length-one Box description, including for large images.
+    return {"kind": "Box", "low": [low], "high": [high], "shape": shape, "dtype": str(dtype),
+            "integer": kind in ("b", "i", "u")}
 
 
 def to_native(value, space):
@@ -286,6 +419,8 @@ class Channel(object):
         while True:
             index = self.buffer.find(b"\n")
             if index >= 0:
+                if index >= MAX_REQUEST_LINE:
+                    return None
                 line = bytes(self.buffer[:index])
                 del self.buffer[:index + 1]
                 if not line.strip():
@@ -295,25 +430,26 @@ class Channel(object):
                 except ValueError:
                     return {"op": "invalid"}
                 return document if isinstance(document, dict) else {"op": "invalid"}
-            if len(self.buffer) > MAX_LINE:
+            if len(self.buffer) >= MAX_REQUEST_LINE:
                 return None
             chunk = os.read(self.read_fd, 65536)
             if not chunk:
                 return None
             self.buffer += chunk
 
-    def send(self, document):
+    def send(self, document, op=None):
+        def encoding_error(error_type, message):
+            error = {"type": error_type, "message": message}
+            if op in ("step", "reset") and document.get("ok") is True:
+                error["after_effect"] = True
+            return (json.dumps({"id": document.get("id"), "ok": False, "error": error}) + "\n").encode("utf-8")
+
         try:
             data = (json.dumps(document, separators=(",", ":")) + "\n").encode("utf-8")
         except (TypeError, ValueError) as exc:
-            data = (json.dumps({"id": document.get("id"), "ok": False,
-                                "error": {"type": type(exc).__name__,
-                                          "message": "the reply cannot be encoded: %s" % str(exc)[:300]}})
-                    + "\n").encode("utf-8")
-        if len(data) > MAX_LINE:
-            data = (json.dumps({"id": document.get("id"), "ok": False,
-                                "error": {"type": "ValueError", "message": "the reply exceeds %d bytes" % MAX_LINE}})
-                    + "\n").encode("utf-8")
+            data = encoding_error(type(exc).__name__, "the reply cannot be encoded: %s" % str(exc)[:300])
+        if len(data) > MAX_REPLY_LINE:
+            data = encoding_error("ValueError", "the reply exceeds %d bytes" % MAX_REPLY_LINE)
         with self.write_lock:
             if self.gone:
                 return
@@ -359,7 +495,7 @@ class Lane(object):
             self.busy = False
             self.idle.set()
             if rid is not None:
-                self.channel.send(reply)
+                self.channel.send(reply, op)
 
 
 class Host(object):
@@ -368,6 +504,7 @@ class Host(object):
         self.lock = threading.Lock()
         self.env = None
         self.config = None
+        self.observation_space_from_reset = False
         self.fenced = False
         self.halted = False
         self.builtin = False
@@ -398,7 +535,7 @@ class Host(object):
         env = self._build_env(package_dir, entry, kwargs)
         self.env = env
         self.config = {"stop": stop, "readback": readback}
-        return self._described(env)
+        return self._described(env, request)
 
     def init_builtin(self, request):
         """Construct on the world lane and arm the built-in halt.  The caller is the main thread."""
@@ -420,7 +557,7 @@ class Host(object):
         self._construct_done = threading.Event()
         self._construct_box = {}
         self.world = Lane("world", self.world_call, self.channel)
-        self.world.submit(None, "__construct__", {"package_dir": package_dir, "entry": entry, "kwargs": kwargs})
+        self.world.submit(None, "__construct__", dict(request, kwargs=kwargs))
         self._construct_done.wait()
         self.world.idle.wait()
         error = self._construct_box.get("error")
@@ -448,15 +585,31 @@ class Host(object):
             raise Refused("invalid", "the entry returned None, not an environment")
         return env
 
-    def _described(self, env):
-        return {"protocol": PROTOCOL, "pid": os.getpid(), "python": list(sys.version_info[:3]),
-                "action_space": describe_space(env.action_space),
-                "observation_space": describe_space(env.observation_space)}
+    def _described(self, env, request):
+        self.observation_space_from_reset = request.get("observation_space") == "from_reset"
+        observation_space = None
+        if self.observation_space_from_reset:
+            if getattr(env, "observation_space", None) is not None:
+                raise ValueError("observation_space 'from_reset' requires a missing space; the environment already "
+                                 "defines observation_space")
+            sample = self._native_reset(request.get("reset_defaults", {}), {})
+            if isinstance(sample, tuple):
+                # The bridge reads a tuple reset result as (observation, info) and keeps only the first item. A
+                # derived space must describe exactly that, so any other tuple is ambiguous: declare the space.
+                if len(sample) != 2 or not isinstance(sample[1], dict):
+                    raise ValueError("observation_space 'from_reset' cannot derive a space from a reset result that "
+                                     "is a tuple other than (observation, info); declare observation_space")
+                sample = sample[0]
+            observation_space = describe_observation(sample)
+        return jsonable({"protocol": PROTOCOL, "pid": os.getpid(), "python": list(sys.version_info[:3]),
+                         "action_space": describe_space(env.action_space),
+                         "observation_space": (describe_space(env.observation_space) if observation_space is None
+                                               else observation_space)})
 
     def _construct(self, request):
         env = self._build_env(request["package_dir"], request["entry"], request["kwargs"])
         self.env = env
-        return self._described(env)
+        return self._described(env, request)
 
     @staticmethod
     def apply_guard():
@@ -505,24 +658,9 @@ class Host(object):
         try:
             if op == "step":
                 action = to_native(request.get("action"), self.env.action_space)
-                result = self.env.step(action)
-                try:
-                    if not isinstance(result, tuple) or len(result) not in (4, 5):
-                        raise TypeError("env.step returned %s, not a 4- or 5-tuple" % type(result).__name__)
-                    items = list(result)
-                    return {"result": [jsonable(item) for item in items[:-1]] + [jsonable(items[-1], lossy=True)]}
-                except Exception as exc:  # noqa: BLE001 - the step ran: its effect is real, its result unknown
-                    raise AfterEffect("env.step returned, but its result cannot be sent: %s: %s"
-                                      % (type(exc).__name__, str(exc)[:300]))
+                return world_result(op, self.env.step(action))
             if op == "reset":
-                result = self.env.reset(**(request.get("kwargs") or {}))
-                try:
-                    if isinstance(result, tuple) and len(result) == 2:
-                        return {"result": [jsonable(result[0]), jsonable(result[1], lossy=True)], "pair": True}
-                    return {"result": jsonable(result), "pair": False}
-                except Exception as exc:  # noqa: BLE001
-                    raise AfterEffect("env.reset returned, but its result cannot be sent: %s: %s"
-                                      % (type(exc).__name__, str(exc)[:300]))
+                return self._reset(request)
             close = getattr(self.env, "close", None)
             try:
                 if callable(close):
@@ -538,6 +676,20 @@ class Host(object):
         finally:
             with self.lock:
                 self.world_active = False
+
+    def _reset(self, request):
+        defaults = request.get("reset_defaults", {})
+        forwarded = request.get("kwargs") or {}
+        return world_result("reset", self._native_reset(defaults, forwarded))
+
+    def _native_reset(self, defaults, forwarded):
+        result = self.env.reset(**defaults, **forwarded)
+        if self.observation_space_from_reset and isinstance(result, tuple) and len(result) == 2:
+            ndarray = getattr(sys.modules.get("numpy"), "ndarray", ())
+            if all(isinstance(item, ndarray) for item in result):
+                # A bare Tuple observation has two arrays, whereas a Gymnasium reset pair ends in info.
+                return list(result)
+        return result
 
     # -- the built-in profile's world lane ----------------------------------------------------------------------
     def _construct_on_lane(self, request):
@@ -584,24 +736,9 @@ class Host(object):
         try:
             if op == "step":
                 action = to_native(request.get("action"), self.env.action_space)
-                result = self.env.step(action)
-                try:
-                    if not isinstance(result, tuple) or len(result) not in (4, 5):
-                        raise TypeError("env.step returned %s, not a 4- or 5-tuple" % type(result).__name__)
-                    items = list(result)
-                    return {"result": [jsonable(item) for item in items[:-1]] + [jsonable(items[-1], lossy=True)]}
-                except Exception as exc:  # noqa: BLE001 - the step ran: its effect is real, its result unknown
-                    raise AfterEffect("env.step returned, but its result cannot be sent: %s: %s"
-                                      % (type(exc).__name__, str(exc)[:300]))
+                return world_result(op, self.env.step(action))
             if op == "reset":
-                result = self.env.reset(**(request.get("kwargs") or {}))
-                try:
-                    if isinstance(result, tuple) and len(result) == 2:
-                        return {"result": [jsonable(result[0]), jsonable(result[1], lossy=True)], "pair": True}
-                    return {"result": jsonable(result), "pair": False}
-                except Exception as exc:  # noqa: BLE001
-                    raise AfterEffect("env.reset returned, but its result cannot be sent: %s: %s"
-                                      % (type(exc).__name__, str(exc)[:300]))
+                return self._reset(request)
             close = getattr(self.env, "close", None)
             try:
                 if callable(close):

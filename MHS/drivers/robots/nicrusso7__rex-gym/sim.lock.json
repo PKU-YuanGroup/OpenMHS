@@ -1,0 +1,65 @@
+{
+ "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+ "openmhs": "0.9",
+ "backend": "sim",
+ "environment": {
+  "platform": "linux/arm64",
+  "base_image": "python:3.10-slim-bookworm",
+  "system_packages": [
+   "git",
+   "build-essential",
+   "cmake",
+   "swig",
+   "pkg-config",
+   "patchelf",
+   "libgl1",
+   "libegl1",
+   "libgles2",
+   "libosmesa6",
+   "libglfw3",
+   "libglew2.2",
+   "libglib2.0-0",
+   "libsm6",
+   "libxext6",
+   "libxrender1",
+   "ffmpeg"
+  ],
+  "python": "3.10",
+  "install": [
+   "pip install gym==0.23.1 pybullet==3.2.7 numpy==1.26.4"
+  ],
+  "constraints": [
+   "gym==0.23.1",
+   "pybullet==3.2.7",
+   "numpy==1.26.4"
+  ],
+  "resolved": [
+   "cloudpickle==3.1.3",
+   "gym==0.23.1",
+   "gym-notices==0.1.0",
+   "numpy==1.26.4",
+   "packaging==26.4",
+   "pybullet==3.2.7",
+   "setuptools==60.10.0",
+   "wheel==0.48.0"
+  ],
+  "source_on_path": true
+ },
+ "upstream": {
+  "commit": "26663048bd3c3da307714da4458b1a2a9dc81824"
+ },
+ "gate": {
+  "sdk_version": "0.9.0.dev0",
+  "digest": "sha256:f8418c31ade89078e99e7d8e618dca0f6c8b99d48ca6b4fffe96db272ab697a2",
+  "evidence_state": "contract_checked",
+  "warnings": [
+   "G5.BACKEND_SURFACE",
+   "G6.NOT_RECORDED",
+   "G7.UPSTREAM_BACKEND",
+   "G8.NO_UNIT"
+  ]
+ },
+ "fake_gate_digest": "sha256:6e1ee5953a6b538e493f1958c59175fa329217811b2754e64ba71de0e71ce52e",
+ "checked_at": "2026-12-01",
+ "notes": "the source tree of the pinned commit is on PYTHONPATH (the upstream documents an editable install, which the build tools of this record could not build)"
+}

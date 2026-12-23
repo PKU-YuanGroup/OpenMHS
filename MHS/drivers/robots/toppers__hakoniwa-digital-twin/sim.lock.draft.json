@@ -1,0 +1,59 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:humble-ros-base",
+    "python": "3.10",
+    "system_packages": [
+      "ros-humble-rclpy",
+      "ros-humble-sensor-msgs",
+      "ros-humble-geometry-msgs",
+      "ros-humble-ros2cli",
+      "ros-humble-ros2topic",
+      "ros-humble-ros2run",
+      "ros-humble-ament-index-python",
+      "python3-numpy",
+      "python3-scipy",
+      "python3-matplotlib",
+      "python3-pyqt5",
+      "python3-setuptools",
+      "libgl1",
+      "libglib2.0-0"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "run_env": {
+      "QT_QPA_PLATFORM": "offscreen"
+    },
+    "ros": {
+      "distro": "humble",
+      "packages": [
+        "infra_sensor_urg"
+      ],
+      "processes": [
+        [
+          "python3",
+          "-c",
+          "import os,subprocess as s;r=[2.0]*12;y=chr(123)+'angle_min: -0.6, angle_max: 0.5, angle_increment: 0.1, range_min: 0.1, range_max: 10.0, ranges: '+str(r)+', intensities: '+str(r)+chr(125);s.Popen(['ros2','topic','pub','-r','10','/LiDARSensor2D_scan','sensor_msgs/msg/LaserScan',y]);p,q=os.pipe();os.set_inheritable(q,True);os.dup2(p,0);os.execvp('ros2',['ros2','run','infra_sensor_urg','lidar_subscriber','--ros-args','-p','act_mode:=sim'])"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/TB3RoboAvatar_cmd_pos"
+        ],
+        "timeout_s": 60
+      }
+    }
+  },
+  "upstream": {
+    "commit": "1a2c15b8aade01696a81207c8f28a77013497384"
+  },
+  "notes": "Humble (Python 3.10): real/sensors/run_nodes.bash:3 sources /opt/ros/humble/setup.bash, and the Hokuyo URG instructions use the same Humble setup (real/sensors/drivers/Hokuyo/urg/README.md:24); no file in the pinned tree names Jazzy. Platform linux/arm64: every listed ROS Humble and Ubuntu jammy package (rclpy, sensor_msgs, geometry_msgs, ros2cli/ros2topic/ros2run, ament-index-python, numpy, scipy, matplotlib, PyQt5, setuptools, libgl1, libglib2.0-0) is published for arm64, so no package forces amd64. Build only infra_sensor_urg: it is a pure-Python ament_python package, and its package.xml declares no runtime <depend>; the imports at real/sensors/workspace/src/infra_sensor_urg/infra_sensor_urg/lidar_subscriber.py:1-18 and pos_estimator.py:1-14 supply the list (rclpy, sensor_msgs, geometry_msgs, numpy, scipy, PyQt5, matplotlib). The record starts the upstream lidar_subscriber with act_mode:=sim (lidar_subscriber.py:66-73, which selects /LiDARSensor2D_scan and /TB3RoboModel_imu). That node publishes /TB3RoboAvatar_cmd_pos only from its LaserScan callback (lidar_subscriber.py:121-142); the pinned tree has no publisher for the scan (the sim input is the external Unity/Hakoniwa LiDAR, README.md:108-115 and 380-382, or a real URG via urg_node2, real/sensors/drivers/Hokuyo/urg/README.md:48-73). The single process is therefore one wrapper argv whose final exec is the upstream node and which first starts a stock ros2 topic pub at 10 Hz on /LiDARSensor2D_scan with a fixed 12-point ring; the wrapper supplies only the missing input. The node imports PyQt5 and constructs a LiDARPlotter (lidar_subscriber.py:10-11,163; pos_estimator.py:70-71), so run_env sets QT_QPA_PLATFORM=offscreen; no display is used and no separate GUI client is started; the sim entry script drops stdin, so the wrapper replaces standard input with an open pipe whose write end it keeps inheritable across the exec; KeyboardMonitor (lidar_subscriber.py:148-157) blocks on it and no operator enters s or p. The ready topic is the node's publisher (lidar_subscriber.py:78). No IMU is published, so listener_imu does not run and the angular channels stay 0.0 (lidar_subscriber.py:88-92,105-116). The record is a draft until mhs sim record writes sim.lock.json after a passing gate. The package's only input is the optional fields string array; site-limits.example.json gives the base device id and the live /sim/hakoniwa-infra-sensor id the same operator allowed list of the six recognized channel names, which narrows the input without changing the driver's declared limits."
+}

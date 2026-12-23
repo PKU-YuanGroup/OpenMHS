@@ -9,14 +9,25 @@ SURF-03 / codefile.py (a second device overwrites the client's session).
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 from mhs import canonical, connect
-from mhs.client import DeviceHandle, MHSClient, MHSRejected, Receipt, StdioTransport
+from mhs.client import (
+    DEFAULT_STARTUP_TIMEOUT_S,
+    DEFAULT_TIMEOUT_S,
+    STARTUP_TIMEOUT_ENV,
+    DeviceHandle,
+    MHSClient,
+    MHSRejected,
+    Receipt,
+    StdioTransport,
+)
 from mhs.errors import MHSError
 
 from tests.surfaces import _support as s
@@ -244,6 +255,80 @@ class CloseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StdioStartupTests(unittest.TestCase):
+    """A stdio endpoint may take long to answer its first request (it may be starting a simulator); after its first
+    reply, every request gets the request bound again. Issue #57."""
+
+    #: Answers each request with an empty result: the first one after argv[1] seconds, and none after argv[2] answers.
+    ENDPOINT = (
+        "import json, sys, time\n"
+        "delay, limit = float(sys.argv[1]), int(sys.argv[2])\n"
+        "answered = 0\n"
+        "for line in sys.stdin:\n"
+        "    if answered >= limit:\n"
+        "        continue\n"
+        "    if answered == 0:\n"
+        "        time.sleep(delay)\n"
+        "    message = json.loads(line)\n"
+        "    sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': {}}) + '\\n')\n"
+        "    sys.stdout.flush()\n"
+        "    answered += 1\n"
+    )
+
+    def _argv(self, delay: float, limit: int = 100) -> list[str]:
+        return [sys.executable, "-c", self.ENDPOINT, str(delay), str(limit)]
+
+    def _transport(self, delay: float, limit: int = 100, **kwargs) -> StdioTransport:
+        transport = StdioTransport(self._argv(delay, limit), **kwargs)
+        self.addCleanup(transport.close)
+        return transport
+
+    @staticmethod
+    def _call(transport: StdioTransport, number: int) -> dict:
+        return transport.request({"jsonrpc": "2.0", "id": number, "method": "mhs.hello", "params": {}})
+
+    def test_the_first_reply_may_take_the_startup_time(self) -> None:
+        transport = self._transport(1.0, timeout=0.3, startup_timeout=10)
+        self.assertEqual(self._call(transport, 1)["result"], {})
+        self.assertEqual(self._call(transport, 2)["result"], {})
+
+    def test_after_the_first_reply_the_request_bound_applies(self) -> None:
+        transport = self._transport(0.0, limit=1, timeout=0.3, startup_timeout=30)
+        self._call(transport, 1)
+        started = time.monotonic()
+        with self.assertRaises(MHSError) as caught:
+            self._call(transport, 2)
+        self.assertEqual(caught.exception.code, "MHS.OUTCOME.TIMEOUT")
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_an_explicit_timeout_also_bounds_the_first_reply(self) -> None:
+        with patch.dict(os.environ, {STARTUP_TIMEOUT_ENV: "30"}):
+            transport = self._transport(2.0, timeout=0.3)
+        self.assertEqual(transport.startup_timeout, 0.0)
+        started = time.monotonic()
+        with self.assertRaises(MHSError) as caught:
+            self._call(transport, 1)
+        self.assertEqual(caught.exception.code, "MHS.OUTCOME.TIMEOUT")
+        self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_an_unset_timeout_gets_the_default_startup_time_or_the_environment_s(self) -> None:
+        with patch.dict(os.environ, {STARTUP_TIMEOUT_ENV: ""}):
+            transport = self._transport(0.0)
+        self.assertEqual((transport.timeout, transport.startup_timeout),
+                         (DEFAULT_TIMEOUT_S, DEFAULT_STARTUP_TIMEOUT_S))
+        with patch.dict(os.environ, {STARTUP_TIMEOUT_ENV: "2.5"}):
+            transport = self._transport(0.0)
+        self.assertEqual((transport.timeout, transport.startup_timeout), (DEFAULT_TIMEOUT_S, 2.5))
+
+    def test_connect_gives_a_stdio_endpoint_its_startup_time(self) -> None:
+        client = connect(self._argv(1.0), timeout=0.3, startup_timeout=10)
+        self.addCleanup(client.transport.close)
+        self.assertEqual(client.transport.startup_timeout, 10.0)
+        with self.assertRaises(MHSError) as caught:
+            connect(self._argv(2.0), timeout=0.3)
+        self.assertEqual(caught.exception.code, "MHS.OUTCOME.TIMEOUT")
 
 
 class IsolatedStdioEnvironmentTests(unittest.TestCase):

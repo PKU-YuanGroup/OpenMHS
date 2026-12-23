@@ -51,7 +51,8 @@ class SilaRaceTests(unittest.TestCase):
             observed, release_observation = peer.block('after:observe')
             stop = None
             try:
-                self.assertTrue(entered.wait(seconds())); normal.join(.2); self.assertTrue(failures)
+                # The call fails at its 35 ms deadline; wait for the thread instead of assuming 200 ms suffice.
+                self.assertTrue(entered.wait(seconds())); normal.join(seconds()); self.assertTrue(failures)
                 stop, results, errors = launch(driver.safe_state)
                 self.assertTrue(observed.wait(1))
                 self.assertFalse(peer.active, 'first stop observed no effect before delayed invocation')

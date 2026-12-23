@@ -14,25 +14,28 @@ import threading
 import time
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any, Mapping
+from unittest.mock import PropertyMock, patch
 
 from mhs import canonical
 from mhs.artifacts import CONTEXT_KEY, ArtifactPublisher, ArtifactScope, LocalArtifactStore
 from mhs.bridge.base import BridgeContext
 from mhs.bridge.gymnasium import GymnasiumBridge, is_frame_render_binding
-from mhs.bridge.sim_host import ProcessHost
+from mhs.bridge.sim_host import HostUnavailable, ProcessHost
 from mhs.client import MHSClient
 from mhs.driver import DriverDefinitionError, GymnasiumDriver, build_manifest, build_server, close_server
 from mhs.driver.check import TOOL_LIMIT_BYTES, Gate, _g3_frame_checkpoint
 from mhs.errors import MHSError
 from mhs.evidence import verify_bundle
 from mhs.mcp import MCPPolicy, MCPProjection
+from tests.bridges.sim_host_fixture import ArrayWorld, CameraWorld, RCSCameraWorld
 from tests.bridges.test_gym_frames import (
     RESET, RENDER, STEP, Box, Dict, Discrete, FrameEnv, Screen, Tuple, code, digest_of,
     frame_box, grid, png_matches, publisher_context, serve,
 )
-from tests.bridges.test_sim_host import PROFILE as HOST_PROFILE
+from tests.bridges.test_sim_host import ARRAY_PROFILE, NUMPY, PROFILE as HOST_PROFILE, host as process_host
 
 
 def bridge_for(test: unittest.TestCase, env: Any, **kwargs: Any) -> GymnasiumBridge:
@@ -123,41 +126,67 @@ class ObservationFaultTests(unittest.TestCase):
         self.assertEqual(after["tick"], before["tick"])
         self.assertEqual(after["reward"], before["reward"])
 
-    def test_a_frame_is_a_descriptor_only_within_two_containers(self) -> None:
+    def test_shallow_frames_keep_their_camera_names(self) -> None:
         shape = (4, 4, 3)
         screen = Screen(shape, fill=5)
-        pixels = grid(shape, fill=5)
         cases = (
-            ("top", frame_box(shape), screen, (), {"frame": {"digest": digest_of(screen.data), "shape": [4, 4, 3]}}),
-            ("dict", Dict({"image": frame_box(shape)}), {"image": screen}, ("image",),
-             {"frame": {"digest": digest_of(screen.data)}}),
-            ("tuple", Tuple((frame_box(shape), Discrete(2))), (screen, 1), ("items", 0),
-             {"frame": {"digest": digest_of(screen.data)}}),
-            ("dict-in-dict", Dict({"pixels": Dict({"top": frame_box(shape)})}),
-             {"pixels": {"top": screen}}, ("pixels", "top"),
-             {"frame": {"digest": digest_of(screen.data)}}),
-            ("tuple-in-dict", Dict({"view": Tuple((frame_box(shape),))}),
-             {"view": (screen,)}, ("view", "items", 0),
-             {"frame": {"digest": digest_of(screen.data)}}),
-            ("dict-in-tuple", Tuple((Dict({"cam": frame_box(shape)}),)),
-             ({"cam": screen},), ("items", 0, "cam"),
-             {"frame": {"digest": digest_of(screen.data)}}),
+            ("observation", frame_box(shape), screen, ()),
+            ("observation.image", Dict({"image": frame_box(shape)}), {"image": screen}, ("image",)),
+            ("observation.items.0", Tuple((frame_box(shape), Discrete(2))), (screen, 1), ("items", 0)),
+            ("observation.pixels.top", Dict({"pixels": Dict({"top": frame_box(shape)})}),
+             {"pixels": {"top": screen}}, ("pixels", "top")),
+            ("observation.view.items.0", Dict({"view": Tuple((frame_box(shape),))}),
+             {"view": (screen,)}, ("view", "items", 0)),
+            ("observation.items.0.cam", Tuple((Dict({"cam": frame_box(shape)}),)),
+             ({"cam": screen},), ("items", 0, "cam")),
+            ("observation.items.0.items.0", Tuple((Tuple((frame_box(shape),)),)),
+             ((screen,),), ("items", 0, "items", 0)),
         )
-        for name, space, value, path, expect in cases:
+        for name, space, value, path in cases:
             with self.subTest(name=name):
                 bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
-                bridge.capabilities()
+                self.assertEqual(_camera_names(bridge), [name])
                 leaf = _at(bridge.call(RESET, {})["observation"], path)
-                self.assertEqual(leaf["frame"]["digest"], expect["frame"]["digest"])
-                self.assertNotIn("values", leaf)
-        # One container past the recognised depth is the parent's inline box.
-        deep_space, deep_value = _wrapped(3, frame_box(shape), pixels)
-        bridge = bridge_for(self, FrameEnv(deep_space, [deep_value]), frame_min_samples=1)
-        listed = [item["capability_id"] for item in bridge.capabilities()]
-        self.assertNotIn(RENDER, listed)
-        leaf = _at(bridge.call(RESET, {})["observation"], _dict_path(3))
-        self.assertEqual(leaf, {"values": pixels})
-        self.assertNotIn("frame", leaf)
+                self.assertEqual(leaf, {"frame": {"digest": digest_of(screen.data),
+                                                  "dtype": "uint8", "shape": list(shape)}})
+
+    def test_deep_frame_paths_and_info_copies_use_the_same_depth_limit(self) -> None:
+        shape = (4, 4, 3)
+        screen = Screen(shape, fill=5)
+        pixels = screen.tolist()
+        at_limit = "x" * 57  # Including /0/data gives exactly 64 characters.
+        over_limit = "x" * 58
+        space = Dict({
+            "cam": Tuple((Dict({"data": frame_box(shape)}),)),
+            at_limit: Tuple((Dict({"data": frame_box(shape)}),)),
+            over_limit: Tuple((Dict({"data": frame_box(shape)}),)),
+            "four": Tuple((Dict({"rgb": Dict({"data": frame_box(shape)})}),)),
+            "deep": Tuple((Dict({"rgb": Dict({"extra": Dict({"data": frame_box(shape)})})}),)),
+        })
+        value = {"cam": ({"data": pixels},), at_limit: ({"data": pixels},),
+                 over_limit: ({"data": pixels},), "four": ({"rgb": {"data": pixels}},),
+                 "deep": ({"rgb": {"extra": {"data": pixels}}},)}
+
+        class CopyEnv(FrameEnv):
+            def reset(self, seed=None, options=None):
+                return value, {"final_observation": value, "final_obs": value,
+                               "final_info": {"terminal_observation": value}}
+
+        bridge = bridge_for(self, CopyEnv(space, [value]), frame_min_samples=1)
+        self.assertEqual(_camera_names(bridge), ["cam/0/data", f"{at_limit}/0/data", "four/0/rgb/data"])
+        reset = bridge.call(RESET, {})
+        observation = reset["observation"]
+        expected = {"frame": {"shape": list(shape), "dtype": "uint8", "digest": digest_of(screen.data)}}
+        for key in ("cam", at_limit, over_limit):
+            self.assertEqual(observation[key]["items"][0]["data"], expected)
+        self.assertEqual(_at(observation, ("four", "items", 0, "rgb", "data")), expected)
+        self.assertEqual(_at(observation, ("deep", "items", 0, "rgb", "extra", "data")), {"values": pixels})
+        info = bridge.read("world")["info"]
+        for copy in (info["final_observation"], info["final_obs"], info["final_info"]["terminal_observation"]):
+            for key in ("cam", at_limit, over_limit):
+                self.assertEqual(copy[key][0]["data"], expected)
+            self.assertEqual(_at(copy, ("four", 0, "rgb", "data")), expected)
+            self.assertEqual(_at(copy, ("deep", 0, "rgb", "extra", "data")), pixels)
 
     def test_a_cyclic_observation_space_is_not_refused(self) -> None:
         space = Dict({})
@@ -209,30 +238,264 @@ class ObservationFaultTests(unittest.TestCase):
         published = other.call(RESET, {})["observation"]
         self.assertNotIn("frame", canonical.jcs(published).decode())
 
-
-class IsolatedHostLimitTests(unittest.TestCase):
-    def test_a_process_host_publishes_values_and_binds_no_render(self) -> None:
-        """An isolated host keeps the main branch's observation path.
-
-        The same box in-process is a descriptor.  Through the host it is
-        ``{"values": ...}`` and ``cap.world.render.v1`` is not bound.
-        """
-
-        shape = (4, 4, 3)
-        values = grid(shape, fill=4)
-        direct = bridge_for(self, FrameEnv(frame_box(shape), [Screen(shape, fill=4)]), frame_min_samples=1)
-        self.assertTrue(direct.serves_frames())
-        self.assertIn(RENDER, [item["capability_id"] for item in direct.capabilities()])
-        host = _StubHost(frame_box(shape), values)
-        bridge = bridge_for(self, host, process=dict(HOST_PROFILE), host=host, frame_min_samples=1)
+    def test_a_legacy_name_collision_keeps_a_new_camera_inline_and_preserves_checkpoint(self) -> None:
+        box = frame_box((4, 4))
+        chw_shape = (3, 4, 5)
+        space = Dict({"a.b": box, "a": Dict({"b": box}), "extra": frame_box(chw_shape)})
+        first, second, extra = grid((4, 4), 1), grid((4, 4), 2), grid(chw_shape)
+        env = FrameEnv(space, [{"a.b": first, "a": {"b": second}, "extra": extra}])
+        bridge = bridge_for(self, env, frame_min_samples=1, checkpoint=dict(_CHECKPOINT))
+        bridge.call(RESET, {})
+        world = bridge.read("world")
         self.assertFalse(bridge.serves_frames())
         self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+        self.assertTrue(bridge.snapshot_supported)
+        self.assertIn("native_checkpoint", world)
+        self.assertEqual(world["observation"], {
+            "a.b": {"values": first}, "a": {"b": {"values": second}}, "extra": {"values": extra},
+        })
+
+    def test_colliding_new_camera_names_stay_inline_without_disabling_existing_frames(self) -> None:
+        box = frame_box((4, 4))
+        pixels = grid((4, 4))
+        chw_shape = (3, 4, 5)
+        chw = Screen(chw_shape, fill=7)
+        space = Dict({
+            "frames": Tuple((Dict({"rgb/data": box}),)),
+            "frames/0": Dict({"rgb": Dict({"data": box})}),
+            "observation.cam": Tuple((Dict({"data": box}),)),
+            "a": Dict({"b": frame_box(chw_shape)}),
+            "cam/0/data": box,
+            "a.b": box,
+        })
+        value = {
+            "frames": ({"rgb/data": pixels},), "frames/0": {"rgb": {"data": pixels}},
+            "observation.cam": ({"data": pixels},), "a": {"b": chw},
+            "cam/0/data": pixels, "a.b": pixels,
+        }
+        bridge = bridge_for(self, FrameEnv(space, [value]), frame_min_samples=1)
+        self.assertEqual(_camera_names(bridge), ["observation.cam/0/data", "observation.a.b"])
         observation = bridge.call(RESET, {})["observation"]
-        self.assertEqual(observation, {"values": values})
-        self.assertNotIn("frame", observation)
+        for key in ("cam/0/data", "a.b"):
+            self.assertIn("frame", observation[key])
+        for path in (("frames", "items", 0, "rgb/data"), ("frames/0", "rgb", "data"),
+                     ("observation.cam", "items", 0, "data")):
+            self.assertEqual(_at(observation, path), {"values": pixels})
+        self.assertEqual(observation["a"]["b"], {"values": chw.tolist()})
+
+    def test_an_existing_camera_remains_the_default_render_target(self) -> None:
+        new_shape, existing_shape = (2, 3), (4, 4)
+        new, existing = Screen(new_shape, fill=3), Screen(existing_shape, fill=5)
+        space = Dict({"a": Dict({"b": Dict({"c": frame_box(new_shape)})}), "z": frame_box(existing_shape)})
+        env = FrameEnv(space, [{"a": {"b": {"c": new}}, "z": existing}])
+        driver, server, client, device = serve(env)
+        self.addCleanup(driver.close)
+        self.addCleanup(close_server, server)
+        self.assertEqual(client.invoke(RESET, {}, device_id=device)["status"], "completed")
+        receipt = client.invoke(RENDER, {"width": 4, "height": 4}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        image = client.read_artifact(receipt["output"]["image_ref"], session_id=client.session_id)["data"]
+        self.assertTrue(png_matches(image, existing.data, existing_shape))
+        receipt = client.invoke(RENDER, {"camera": "a/b/c", "width": 3, "height": 2}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
+
+
+class IsolatedHostLimitTests(unittest.TestCase):
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_constructing_a_bridge_during_host_startup_defers_frame_discovery(self) -> None:
+        host = process_host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE, start=False)
+        starting, resume = threading.Event(), threading.Event()
+        spawn = host._spawn
+
+        def held_spawn() -> None:
+            starting.set()
+            if not resume.wait(10):
+                raise RuntimeError("test did not release host startup")
+            spawn()
+
+        with patch.object(host, "_spawn", side_effect=held_spawn), ThreadPoolExecutor(max_workers=1) as pool:
+            worker = pool.submit(host.start)
+            try:
+                self.assertTrue(starting.wait(5))
+                self.assertEqual(host.state()["state"], "starting")
+                bridge = bridge_for(self, host, process=ARRAY_PROFILE, host=host)
+                self.assertIsNone(bridge._frame_world)
+            finally:
+                resume.set()
+            worker.result(timeout=ARRAY_PROFILE["start_timeout_s"] + 5)
+        self.assertTrue(bridge.serves_frames())
+
+    def test_a_hosted_space_read_failure_leaves_frame_discovery_pending(self) -> None:
+        shape = (4, 4, 3)
+        host = _StubHost(frame_box(shape), Screen(shape, fill=4).tolist())
+        host.start()
+        with patch.object(_StubHost, "observation_space", new_callable=PropertyMock,
+                          side_effect=HostUnavailable("space temporarily unreadable")) as space:
+            bridge = bridge_for(self, host, process=HOST_PROFILE, host=host, frame_min_samples=1)
+            space.assert_not_called()
+            self.assertFalse(bridge.serves_frames())
+            self.assertIsNone(bridge._frame_world)
+        self.assertTrue(bridge.serves_frames())
+
+    def test_reentrant_frame_discovery_does_not_start_a_host(self) -> None:
+        host = process_host(self, start=False)
+
+        class GuardedBridge(GymnasiumBridge):
+            def __getattribute__(self, name):
+                if name == "_env" and self._frames_reentered():
+                    raise AssertionError("environment accessed while holding the frame lock")
+                return super().__getattribute__(name)
+
+        bridge = GuardedBridge(env=host, process=HOST_PROFILE, host=host)
+        self.addCleanup(bridge.close)
+        with bridge._frames_lock:
+            self.assertFalse(bridge.serves_frames())
+            self.assertIsNone(bridge.action_space)
+            self.assertIsNone(bridge._frame_world)
+            self.assertEqual(host.state()["state"], "new")
+        self.assertFalse(bridge.serves_frames())
+        self.assertEqual(host.state()["state"], "ready")
+
+    def test_a_process_host_classifies_a_small_camera_by_the_configured_threshold(self) -> None:
+        shape = (4, 4, 3)
+        screen = Screen(shape, fill=4)
+        direct = bridge_for(self, FrameEnv(frame_box(shape), [screen]), frame_min_samples=1)
+        self.assertTrue(direct.serves_frames())
+        self.assertIn(RENDER, [item["capability_id"] for item in direct.capabilities()])
+        host = _StubHost(frame_box(shape), screen.tolist())
+        bridge = bridge_for(self, host, process=dict(HOST_PROFILE), host=host, frame_min_samples=1)
+        self.assertFalse(host.started)
+        self.assertTrue(bridge.serves_frames())
+        self.assertIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+        self.assertEqual(bridge.call(RESET, {})["observation"], direct.call(RESET, {})["observation"])
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_hosted_cameras_and_depth_match_in_process_publication_and_render(self) -> None:
+        host = process_host(self, entry=".sim_host_fixture:ArrayWorld", profile=ARRAY_PROFILE,
+                            start=False, three_cameras=True)
+        hosted = bridge_for(self, host, process=ARRAY_PROFILE, host=host)
+        direct = bridge_for(self, ArrayWorld(three_cameras=True))
+        self.assertFalse(host.started)
+        self.assertIsNone(hosted._frame_world)
+        for bridge in (hosted, direct):
+            self.assertIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+            self.assertTrue(bridge.serves_frames())
+            self.assertFalse(bridge.snapshot_supported)
+
+        store = LocalArtifactStore(max_artifact_bytes=4 * 1024 * 1024)
+        self.addCleanup(store.close)
+        store.bind("mhs://localhost/frames")
+        for cap, args in ((RESET, {"seed": 11}), (STEP, {"ticks": 1, "action": {"index": 0}})):
+            got, expected = hosted.call(cap, args), direct.call(cap, args)
+            self.assertEqual(got, expected)
+            self.assertEqual(hosted.world_state(), direct.world_state())
+            observation = got["observation"]
+            self.assertEqual(observation["depth"]["values"][0][0], 2.75 if cap == RESET else 3.0)
+            del got, expected
+            for camera in ("front", "left", "right"):
+                with self.subTest(cap=cap, camera=camera):
+                    self.assertEqual(observation[camera]["frame"]["shape"], [720, 1280, 3])
+                    self.assertEqual(observation[camera]["frame"]["dtype"], "uint8")
+                    render = {"camera": f"observation.{camera}", "width": 1280, "height": 720}
+                    images = []
+                    for tag, bridge in (("hosted", hosted), ("direct", direct)):
+                        result = bridge.call(RENDER, render, publisher_context(store, f"{cap}-{tag}-{camera}"))
+                        images.append(_staged_png(store, result["image_ref"]))
+                    self.assertEqual(images[0], images[1])
+                    self.assertTrue(images[0].startswith(b"\x89PNG\r\n\x1a\n"))
+
+        malformed = {"seed": 11, "options": {"invalid": "wrong_shape"}}
+        observation = hosted.call(RESET, malformed)["observation"]
+        self.assertEqual(observation, direct.call(RESET, malformed)["observation"])
+        self.assertEqual(observation["front"], {"values": [[0] * 64 for _ in range(64)]})
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_rcs_cameras_publish_and_render_in_process_and_hosted(self) -> None:
+        host = process_host(self, entry=".sim_host_fixture:RCSCameraWorld", profile=ARRAY_PROFILE, start=False)
+        env = RCSCameraWorld()
+        direct = bridge_for(self, env)
+        hosted = bridge_for(self, host, process=ARRAY_PROFILE, host=host)
+        store = LocalArtifactStore(max_artifact_bytes=4 * 1024 * 1024)
+        self.addCleanup(store.close)
+        store.bind("mhs://localhost/frames")
+        names = ("frames/bird_eye/rgb/data", "frames/left_wrist/rgb/data", "frames/right_wrist/rgb/data")
+        for mode, bridge in (("direct", direct), ("hosted", hosted)):
+            with self.subTest(mode=mode):
+                self.assertCountEqual(_camera_names(bridge), names)
+                observation = bridge.call(RESET, {})["observation"]
+                self.assertEqual(bridge.call(STEP, {"action": {"index": 0}})["observation"], observation)
+                self.assertEqual(bridge.world_state()["observation"], observation)
+                self.assertEqual(observation["state"], {"values": [0.25, -0.5]})
+                for name in names:
+                    with self.subTest(camera=name):
+                        path = name.split("/")
+                        pixels = _at(env.observation, path).tobytes(order="C")
+                        self.assertEqual(_at(observation, path), {"frame": {
+                            "shape": [720, 1280, 3], "dtype": "uint8", "digest": digest_of(pixels),
+                        }})
+                        result = bridge.call(RENDER, {"camera": name, "width": 1280, "height": 720},
+                                             publisher_context(store, f"{mode}-{path[1]}"))
+                        self.assertEqual((result["width"], result["height"]), (1280, 720))
+                        png = _staged_png(store, result["image_ref"])
+                        self.assertTrue(png_matches(png, pixels, (720, 1280, 3)))
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_channel_first_camera_publishes_and_renders_in_process_and_hosted(self) -> None:
+        camera = CameraWorld(channel_first=True)
+        equivalent = CameraWorld()
+        host = process_host(self, entry=".sim_host_fixture:CameraWorld", profile=ARRAY_PROFILE,
+                            start=False, channel_first=True)
+        cases = (
+            ("direct-hwc", bridge_for(self, equivalent), equivalent.image),
+            ("direct-chw", bridge_for(self, camera), camera.image),
+            ("hosted-chw", bridge_for(self, host, process=ARRAY_PROFILE, host=host), camera.image),
+        )
+        store = LocalArtifactStore()
+        self.addCleanup(store.close)
+        store.bind("mhs://localhost/frames")
+        expected_png = None
+        for name, bridge, pixels in cases:
+            with self.subTest(name=name):
+                frame = {"shape": list(pixels.shape), "dtype": "uint8",
+                         "digest": digest_of(pixels.tobytes(order="C"))}
+                observation = bridge.call(RESET, {})["observation"]
+                self.assertEqual(set(observation), {"frame"})
+                self.assertEqual(observation["frame"], frame)
+                step = bridge.call(STEP, {"ticks": 1, "action": {"index": 0}})
+                self.assertEqual(step["observation"], {"frame": frame})
+                self.assertEqual(bridge.world_state()["observation"], {"frame": frame})
+                result = bridge.call(RENDER, {"width": 640, "height": 480}, publisher_context(store, name))
+                self.assertEqual((result["width"], result["height"]), (640, 480))
+                png = _staged_png(store, result["image_ref"])
+                if name == "direct-hwc":
+                    self.assertTrue(png_matches(png, pixels.tobytes(), (480, 640, 3)))
+                    expected_png = png
+                else:
+                    self.assertEqual(png, expected_png)
 
 
 class InfoAndRestoreTests(unittest.TestCase):
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_reset_receipt_hash_includes_full_size_depth_four_info_cameras(self) -> None:
+        class CopyEnv(RCSCameraWorld):
+            def reset(self, seed=None, options=None):
+                return self.observation, {"final_info": {"terminal_observation": self.observation}}
+
+        driver, server, client, device = serve(CopyEnv(), samples=16384, store=False)
+        self.addCleanup(driver.close)
+        self.addCleanup(close_server, server)
+        receipt = client.invoke(RESET, {}, device_id=device)
+        self.assertEqual(receipt["status"], "completed", receipt)
+        world = client.read("world", device_id=device)
+        self.assertEqual(receipt["state_hash_after"], world["state_hash"])
+        state = world["state"]
+        frames = state["info"]["final_info"]["terminal_observation"]["frames"]
+        self.assertEqual(set(frames), {"bird_eye", "left_wrist", "right_wrist"})
+        for name, camera in frames.items():
+            descriptor = camera["rgb"]["data"]
+            self.assertEqual(descriptor["frame"]["shape"], [720, 1280, 3])
+            self.assertEqual(descriptor, state["observation"]["frames"][name]["rgb"]["data"])
+
     def test_observation_copies_in_info_are_descriptors(self) -> None:
         shape = (8, 8, 3)
         screen = Screen(shape, fill=5)
@@ -261,6 +524,39 @@ class InfoAndRestoreTests(unittest.TestCase):
         self.assertEqual(served["trace"], list(range(20)))
         self.assertNotIn("values", canonical.jcs(served["final_observation"]).decode())
         self.assertEqual(world["observation"]["frame"]["digest"], digest_of(screen.data))
+
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_world_read_keeps_info_inline_when_serialization_replaces_the_environment(self) -> None:
+        import numpy
+
+        pixels = numpy.full((4, 4), 7, dtype=numpy.uint8)
+        camera_space = Dict({"cam": frame_box((4, 4))})
+        plain_space = Dict({"cam": Box(0, 200, (4, 4), "uint8")})
+        env = FrameEnv(camera_space, [{"cam": pixels}])
+        replacement = FrameEnv(plain_space, [{"cam": pixels}])
+        bridge = bridge_for(self, env, frame_min_samples=1)
+        bridge.call(RESET, {})
+
+        class SwapEnvironment:
+            calls = 0
+
+            def tolist(self) -> list[int]:
+                self.calls += 1
+                bridge._env = replacement
+                return [1]
+
+        swap = SwapEnvironment()
+        bridge._last_info = {"final_observation": {"cam": pixels}, "swap": swap}
+        try:
+            first = bridge.read("world")
+            self.assertIs(bridge._env, replacement)
+            self.assertEqual(swap.calls, 1)
+            self.assertEqual(first["observation"], {"cam": {"values": pixels.tolist()}})
+            self.assertEqual(first["info"], {"final_observation": {"cam": pixels.tolist()}, "swap": [1]})
+            self.assertEqual(bridge.read("world")["info"], first["info"])
+        finally:
+            bridge._env = env
+            replacement.close()
 
     def test_a_non_frame_info_copy_stays_a_raw_list(self) -> None:
         space = Box(-1.0, 1.0, (2,), "float32")
@@ -1104,7 +1400,7 @@ class FrameWorldPublicationTests(unittest.TestCase):
 
 class DeepLeafTests(unittest.TestCase):
     def test_a_non_frame_leaf_beside_a_camera_matches_the_parent(self) -> None:
-        """A uint8 image past two containers stays the parent's leaf.
+        """Deep non-frame leaves retain the parent's publication.
 
         The camera beside it is a descriptor.  Round 4's example is a float
         ``Box`` of shape ``(1, 1, 2)`` under 14 ``Tuple`` levels, plus a
@@ -3090,21 +3386,19 @@ class RoundThirtyOneReviewTests(unittest.TestCase):
         self.assertIsNone(alive())
         self.assertIsNone(module._REPLACED.env)             # the mark itself never names an environment
 
-    def test_a_process_host_decision_names_no_environment(self) -> None:
-        import mhs.bridge.gymnasium as module
-
-        env = FrameEnv(Dict({"cam": frame_box((4, 4))}), [{"cam": Screen((4, 4), fill=1)}])
-        bridge = bridge_for(self, env, frame_min_samples=1)
-        with bridge._frames_lock:
-            bridge._frames = None
-        bridge._process = object()                          # as a bridge that serves through a process host
-        try:
-            self.assertFalse(bridge._decide_frame_world())
-            self.assertIs(bridge._frames, module._REPLACED)
-            self.assertIsNone(bridge._frames.env)
-            self.assertFalse(bridge.serves_frames())
-        finally:
-            bridge._process = None
+    def test_a_process_host_without_frames_releases_its_decision_at_close(self) -> None:
+        host = process_host(self, start=False)
+        bridge = bridge_for(self, host, process=HOST_PROFILE, host=host)
+        self.assertIsNone(bridge._frames)
+        self.assertEqual(bridge.observation_json(), {})
+        self.assertFalse(host.started)
+        self.assertFalse(bridge.serves_frames())
+        self.assertIs(bridge._frames.env, host)
+        self.assertNotIn(RENDER, [item["capability_id"] for item in bridge.capabilities()])
+        self.assertEqual(bridge.call(RESET, {})["observation"], {"values": [0.0, 0.0, 0.0]})
+        bridge.close()
+        self.assertIsNone(bridge._frames)
+        self.assertFalse(bridge.serves_frames())
 
     def test_a_publication_reads_the_observation_and_the_space_once_each(self) -> None:
         try:
@@ -3198,6 +3492,22 @@ class RoundThirtyTwoReviewTests(unittest.TestCase):
 
 
 class RoundThirtyThreeReviewTests(unittest.TestCase):
+    def test_reentrant_serves_frames_checks_which_environment_owns_the_decision(self) -> None:
+        space = Dict({"cam": frame_box((4, 4))})
+        first = FrameEnv(space, [{"cam": Screen((4, 4), fill=1)}])
+        second = FrameEnv(space, [{"cam": Screen((4, 4), fill=2)}])
+        bridge = bridge_for(self, first, frame_min_samples=1)
+        decided = bridge._frames
+        with bridge._frames_lock:
+            self.assertTrue(bridge.serves_frames())
+            bridge._env = second
+            try:
+                self.assertFalse(bridge.serves_frames())
+                self.assertIs(bridge._frames, decided)
+            finally:
+                bridge._env = first
+                second.close()
+
     def test_the_environment_is_never_read_while_the_decision_s_lock_is_held(self) -> None:
         owned_reads: list[bool] = []
 
@@ -4018,18 +4328,18 @@ class ParentDocumentTests(unittest.TestCase):
                 self._compare(parent, current, fields, STEP, {"action": {"index": 0}},
                               completed=True, expect_descriptor=True)
 
-    def test_a_frame_deeper_than_two_containers_is_unchanged(self) -> None:
+    def test_a_frame_deeper_than_four_containers_is_unchanged(self) -> None:
         shape = self.shape
         pixels = grid(shape, fill=5)
-        space, value = _wrapped(3, frame_box(shape), pixels)
+        space, value = _wrapped(5, frame_box(shape), pixels)
 
         def factory() -> FrameEnv:
             return FrameEnv(space, [value])
 
-        parent, current = self._pair(factory, "depth3")
+        parent, current = self._pair(factory, "depth5")
         self._compare(parent, current, (), RESET, {}, completed=True, expect_descriptor=False)
         leaf = current[0].read("world", device_id=current[1])["state"]["observation"]
-        self.assertEqual(_at(leaf, _dict_path(3)), {"values": pixels})
+        self.assertEqual(_at(leaf, _dict_path(5)), {"values": pixels})
 
     def test_malformed_values_match_the_parent_publication(self) -> None:
         shape = self.shape

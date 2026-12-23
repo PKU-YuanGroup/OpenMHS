@@ -99,6 +99,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
 from .. import canonical
+from ..bridge.gymnasium import is_frame_render_binding
 from ..conformance import synth
 from ..conformance.inprocess import Harness
 from ..schema import validate as _validate
@@ -109,6 +110,7 @@ ESTOP_BOUND_S = 2.0
 _DELAY_S = 3.0
 _FINAL = ("completed", "failed", "rejected", "cancelled")
 _STOP_CLASSES = ("cap.motion.stop.v1", "cap.motion.estop.v1")
+_WORLD_RESET = "cap.world.reset.v1"
 _ENVELOPE = "MHS.SAFETY.ENVELOPE_VIOLATION"
 _LATCHED = "MHS.SAFETY.ESTOP_ENGAGED"
 _UNSET = "MHS.SAFETY.LIMITS_UNSET"
@@ -347,6 +349,8 @@ class BehaviourRun:
     fresh: tuple[str, str, bool] | None = None
     #: the backend runs in an isolated simulator host (isolated_process_v1)
     hosted: bool = False
+    #: prepare a held frame for the render probe on the sim backend
+    prepare_frame_render: bool = False
     #: a live ROS deployment: transport filters cannot be injected, so those checks are warnings
     live: bool = False
     findings: list[tuple[str, str, str, str | None]] = field(default_factory=list)
@@ -377,9 +381,13 @@ class BehaviourRun:
         bindings = {binding.capability_id: binding for binding in synth.bindings_for(published, published)}
         return published, bindings
 
-    def _valid(self, binding: synth.Binding) -> dict[str, Any] | None:
+    def _valid(self, binding: synth.Binding, *, served: bool = False,
+               required_only: bool = False) -> dict[str, Any] | None:
         try:
-            payload, _source = synth.valid_input(binding, self.fixtures)
+            if served:
+                payload, _source = synth.served_input(binding, self.fixtures, required_only=required_only)
+            else:
+                payload, _source = synth.valid_input(binding, self.fixtures)
             return payload
         except synth.Unsynthesizable as exc:
             self.warning("NO_INPUT", f"{binding.capability_id}: no valid input can be built ({exc}); add it to "
@@ -416,6 +424,9 @@ class BehaviourRun:
         return (binding.verb in ("write", "invoke") and binding.capability_id not in _STOP_CLASSES
                 and binding.capability_id not in achieved_by)
 
+    def _prepares_frame(self, binding: synth.Binding) -> bool:
+        return self.prepare_frame_render and is_frame_render_binding(binding.capability)
+
     # -- the checks ---------------------------------------------------------------
     def run(self) -> list[tuple[str, str, str, str | None]]:
         if not self.recorded:
@@ -434,7 +445,7 @@ class BehaviourRun:
             binding = bindings[capability_id]
             if capability_id == "cap.device.configure.v1" or binding.verb == "read":
                 continue
-            self._invoke(binding)
+            self._invoke(binding, bindings.get(_WORLD_RESET))
         for capability_id in sorted(bindings):
             if bindings[capability_id].bounds:
                 self._envelope(bindings[capability_id])
@@ -460,7 +471,7 @@ class BehaviourRun:
                 if capability_id == "cap.device.configure.v1":
                     for name in writable:
                         self._failure(binding, {name: self._param_value(binding, name)}, f"write of {name!r}")
-                elif self._actuating(binding, ()) and binding.verb != "read":
+                elif self._actuating(binding, ()) and not self._prepares_frame(binding):
                     payload = self._valid(binding)
                     if payload is not None:
                         self._failure(binding, payload, capability_id)
@@ -636,27 +647,65 @@ class BehaviourRun:
         else:
             self.error("NOT_COMPLETED", f"{what} was not completed: {_brief(receipt)}", path)
 
-    def _invoke(self, binding: synth.Binding) -> None:
+    def _frame_input(self, endpoint: Endpoint, binding: synth.Binding) -> dict[str, Any] | None:
+        if binding.limits_error:
+            self.error("ENVELOPE_INVALID", f"{binding.capability_id}: the limits cannot be enforced "
+                       f"({binding.limits_error})", binding.capability_id)
+            return None
+        fixture = (self.fixtures or synth.Fixtures()).entry(binding.device_id, binding.capability_id).get("valid")
+        payload = dict(fixture) if isinstance(fixture, Mapping) else {}
+        bridge = endpoint.server.devices[endpoint.device_id].bridge
+        renderer = getattr(bridge, "inner", bridge)
+        size = renderer._render_frame_size(payload.get("camera"))
+        if size:
+            native = {**payload, **size}
+            if binding.valid(native) and not self._operator_paths(binding, native):
+                return native
+
+        fallback = self._valid(binding, served=True)
+        if fallback is not None and not self._operator_paths(binding, fallback):
+            return fallback
+        return None
+
+    def _invoke(self, binding: synth.Binding, reset_binding: synth.Binding | None = None) -> None:
         if binding.requires_permit:
             self.warning("NOT_EXERCISED", f"{binding.capability_id} requires a permit: its in-range call is left to "
                          "the conformance suite (G8)", binding.capability_id)
             return
-        payload = self._valid(binding)
+        frame_render = self._prepares_frame(binding)
+        if frame_render:
+            if reset_binding is None:
+                self.error("NOT_COMPLETED", f"{binding.capability_id}: no world reset binding to obtain a frame",
+                           binding.capability_id)
+                return
+            payload = self._valid(reset_binding, served=True, required_only=True)
+        else:
+            payload = self._valid(binding)
         if payload is None:
             return
 
         def check(endpoint: Endpoint) -> None:
+            request = payload
+            if frame_render:
+                reset = endpoint.session.command(reset_binding.capability_id, payload,
+                                                 test_permit=reset_binding.requires_permit)
+                if reset.get("status") != "completed":
+                    self._not_completed(f"{binding.capability_id}: reset to obtain a frame", reset, binding.capability_id)
+                    return
+                request = self._frame_input(endpoint, binding)
+                if request is None:
+                    return
             mark = endpoint.mark()
-            receipt = endpoint.session.command(binding.capability_id, payload)
+            receipt = endpoint.session.command(binding.capability_id, request)
             if receipt.get("status") != "completed":
                 if _code(receipt) == _UNSET:
                     return  # operator_required: checked with an overlay below
-                self._not_completed(f"{binding.capability_id} with an in-range input {payload}", receipt,
+                self._not_completed(f"{binding.capability_id} with an in-range input {request}", receipt,
                                     binding.capability_id)
                 return
-            self._check_output(binding, receipt, f"{binding.capability_id} with {payload}")
+            self._check_output(binding, receipt, f"{binding.capability_id} with {request}")
             native, _bridge = endpoint.actuations(mark)
-            if self.recorded and not native:
+            if self.recorded and not native and not frame_render:
                 if self._live_unrecorded(endpoint, f"{binding.capability_id} with {payload}", binding.capability_id):
                     return
                 # A warning only: some actions are bookkeeping (a simulator's seed); a do-nothing driver fails
@@ -747,6 +796,8 @@ class BehaviourRun:
         candidates = [bindings[key] for key in sorted(bindings) if self._actuating(bindings[key], achieved_by)]
         running: tuple[synth.Binding, dict[str, Any]] | None = None
         for binding in candidates:
+            if self._prepares_frame(binding):
+                continue
             if binding.capability_id == "cap.device.configure.v1":
                 patch = {name: self._param_value(binding, name) for name in sorted(binding.schema.get("properties") or {})}
                 patch = {key: value for key, value in patch.items() if value is not None}

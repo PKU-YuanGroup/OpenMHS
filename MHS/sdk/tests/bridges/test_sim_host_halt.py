@@ -20,12 +20,14 @@ import unittest
 from pathlib import Path
 
 from mhs.bridge import sim_host
+from mhs.bridge.gymnasium import GymnasiumBridge
 from mhs.bridge.sim_host import (ChildCallError, HostAfterEffect, HostFenced, HostUnavailable, ProcessProfile,
                                  ProcessProfileError)
 from mhs.driver.families import GymnasiumDriver
 from mhs.driver.spec import DriverDefinitionError
+from mhs.errors import MHSError
 
-from tests.bridges.test_sim_host import PROFILE, RESET, STEP, bridge, code, host, wait_for
+from tests.bridges.test_sim_host import ARRAY_PROFILE, NUMPY, PROFILE, RESET, STEP, bridge, code, host, wait_for
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -182,6 +184,30 @@ class BuiltinProfileTests(unittest.TestCase):
 
 
 class BuiltinHostTests(unittest.TestCase):
+    @unittest.skipUnless(NUMPY, "numpy is not installed")
+    def test_refused_array_replies_preserve_the_world_and_the_halt_still_confirms(self) -> None:
+        profile = {**HALT, "step_timeout_s": ARRAY_PROFILE["step_timeout_s"],
+                   "reset_timeout_s": ARRAY_PROFILE["reset_timeout_s"]}
+        created = host(self, entry=".sim_host_fixture:ArrayWorld", profile=profile, start=False,
+                       invalid="reserved", large_action=True)
+        made = GymnasiumBridge(env=created, process=profile, host=created)
+        self.addCleanup(made.close)
+        published = made.call(RESET, {"seed": 7})
+        self.assertIn("frame", published["observation"]["front"])
+        before = made.world_state()
+
+        for cap, args in ((STEP, {"ticks": 1, "action": {"values": [0.0] * 4096}}),
+                          (RESET, {"options": {"invalid": "object"}})):
+            with self.subTest(cap=cap):
+                with self.assertRaisesRegex(MHSError, "TypeError") as caught:
+                    made.call(cap, args)
+                self.assertEqual(code(caught.exception), "MHS.OUTCOME.UNKNOWN")
+                self.assertEqual(made.world_state(), before)
+                self.assertIsNone(created.world_owned())
+
+        self.assertEqual(created.stop(), {"world_active": False})
+        self.assertIs(created.readback(), True)
+
     def test_halt_while_idle_refuses_world_calls_until_unfence(self) -> None:
         created = host(self, profile=HALT)
         created.reset()
