@@ -408,6 +408,18 @@ class RosPlanTests(_Case):
         lock["deployment_digest"] = "sha256:" + "d" * 64
         return plan(self.pkg, lock, home=self.home)
 
+    def test_record_memory_limits_the_ros_gate_and_endpoint(self) -> None:
+        default = self._planned()
+        self.assertNotIn("--memory", default["gate"]["argv"])
+        self.assertTrue(_has(default["serve"]["argv"], "--memory", "2500m"))
+        planned = self._planned(resources={"memory_mb": 8192})
+        for step in ("gate", "serve"):
+            argv = planned[step]["argv"]
+            self.assertEqual(argv.count("--memory"), 1)
+            self.assertTrue(_has(argv, "--memory", "8192m"))
+        self.assertNotIn("--memory", planned["workspace"]["argv"])
+        self.assertNotIn("--memory", planned["install"]["argv"])
+
     def test_a_writable_environment_keeps_a_ros_record_source_read_only(self) -> None:
         # colcon builds the workspace into /env/ws; the export at /src stays read-only whatever writable_env says.
         planned = self._planned(source_on_path=True, writable_env=True)
