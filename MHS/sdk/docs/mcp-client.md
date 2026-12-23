@@ -86,6 +86,23 @@ reset revalidates the exact current proof. A later contrary observation revokes
 it. A successful-looking response, RPC cancellation, local flag, transport
 disconnect, or closing a worker is not physical-stop evidence.
 
+A `Bridge` adapter in front of an `McpClientBridge` or `McpClientDriver` gets the
+same rule: the e-stop is confirmed only while every MCP bridge that the adapter's
+stop reached holds the proof of that stop. The adapter's return value is not a
+proof, and neither is the absence of a `safety_status`.
+
+The server recognises an MCP bridge whose `estop` or `safe_state` ran in the
+context of the stop hook, of a bound `cap.motion.estop.v1` or of a
+`safe_state.achieved_by` action: on the same thread, in an event loop started
+there, through `asyncio.to_thread`, or on a thread that runs a copy of the context.
+**An adapter that starts a thread or uses a thread pool for the stop must pass the
+context on**, `contextvars.copy_context().run(inner.estop)`, and must return only
+when the forwarded stop has returned. Otherwise the server does not see the MCP
+bridge and confirms the e-stop without its proof.
+
+A stop forwarded to an MCP bridge without a `safety` transaction is never confirmed.
+An MCP bridge that the adapter does not stop is not asked.
+
 Close prohibits new calls and publication immediately, retains pending workers,
 and invokes owned peer cleanup after retirement. Thread-start failure before
 startup removes an owner that never ran; failure after real startup retains it.

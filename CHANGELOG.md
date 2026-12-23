@@ -6,6 +6,7 @@ hardware emergency stop.
 
 ## Unreleased
 
+- **An MCP stop behind an adapter needs the same proof** (`mhs/server.py`, `mhs/bridge/mcp_client.py`; [`MHS/changes/FORWARDED-MCP-STOP.md`](MHS/changes/FORWARDED-MCP-STOP.md); issue 88, item 1). A plain `Bridge` adapter that forwards its e-stop to an `McpClientBridge` was not recognised: the stop was confirmed while the peer was seen running, and also when the peer had refused the stop. Now every MCP bridge stopped in the context of the stop path must hold its proof, and a later `RUN` withdraws the confirmation. An adapter that forwards the stop on a thread of its own must pass the context on (`MHS/sdk/docs/mcp-client.md`).
 - **CI fetches the companion sources a changed package cites** (`.github/workflows/ci.yml`, `tools/fetch_clone.py`; [`MHS/changes/CI-COMPANION-FETCH.md`](MHS/changes/CI-COMPANION-FETCH.md)). A pull request that changes one of the 28 packages with companions can pass the "driver packages" job. `tools/fetch_clone.py --companions` also fetches the corpus repositories a card cites.
 
 ## 0.9.1 (2026-12-22)
@@ -296,6 +297,10 @@ One section per file in `MHS/changes/`. The fragments are the detailed record of
 ### FIDELITY-LEVELS-AND-TICKS — what F1 means and what `timestep_ms` names
 
 [`MHS/changes/FIDELITY-LEVELS-AND-TICKS.md`](MHS/changes/FIDELITY-LEVELS-AND-TICKS.md): Two sentences of MHS-005 could not be applied to simulators that exist: no fidelity level fitted a model that integrates dynamics without resolving contacts, and no value of `timestep_ms` satisfied FID-015 for an adapter whose tick is a control call of several physics steps. This change settles both readings in the text and adds a conformance test for the second. No field, schema, catalogue entry or runtime behaviour changes.
+
+### An MCP stop behind an adapter needs the same proof
+
+[`MHS/changes/FORWARDED-MCP-STOP.md`](MHS/changes/FORWARDED-MCP-STOP.md): Issue 88, item 1. Pull request 76 made the server ask an MCP bridge for a revocable proof before it confirms an e-stop. It asked only when the device's bridge was an `McpClientBridge` or an `McpClientDriver` itself.
 
 ### Input-bound permits for the positive operator-overlay control
 
