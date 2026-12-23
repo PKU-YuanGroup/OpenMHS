@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextvars
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -44,6 +45,13 @@ __all__ = [
 ]
 
 _MESSAGE_MAX = 1000
+
+#: Set while the server runs a device's stop path: every ``McpClientBridge.estop`` that ends in this context appends
+#: ``(bridge, proof)``, with proof None when the stop did not establish the safe state. A context variable follows the
+#: call into an event loop, ``asyncio.to_thread`` and a copied context, and not into a plain new thread, so an adapter
+#: that starts one must run the forwarded stop in ``contextvars.copy_context()``.
+STOP_RECORD: contextvars.ContextVar[list[tuple[Any, Any]] | None] = contextvars.ContextVar(
+    "mhs_stop_record", default=None)
 
 
 def _clip(message: Any) -> str:

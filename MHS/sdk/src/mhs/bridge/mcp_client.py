@@ -28,18 +28,6 @@ from ..artifacts import publisher_from_context
 from ..driver.mcp_client_config import compile_mcp_client, checked, encoded, get_path, keys, plain
 
 _log = logging.getLogger(__name__)
-_stop_invocation = threading.local()
-
-
-@contextmanager
-def _capture_stop_proofs(proofs):
-    """Capture proofs produced on this thread during one native stop hook."""
-    previous = getattr(_stop_invocation, 'proofs', None)
-    _stop_invocation.proofs = proofs
-    try:
-        yield
-    finally:
-        _stop_invocation.proofs = previous
 
 
 def native_unavailable(**_options):
@@ -535,14 +523,16 @@ class McpClientBridge(Bridge):
                 self._proof = None
         finally:
             self._safety_lane.release()
-        if engage and (proof := result.get('_proof')) is not None:
-            if (capture := getattr(_stop_invocation, 'proofs', None)) is not None:
-                capture.append((self, proof))
         return result
 
     def estop(self, reason='', ctx=None):
-        result = self._stop(_context(ctx, self._config['stop_timeout_ms']), engage=True)
-        result.pop('_proof', None)
+        proof = None
+        try:
+            result = self._stop(_context(ctx, self._config['stop_timeout_ms']), engage=True)
+            proof = result.pop('_proof', None)
+        finally:
+            if (record := signals.STOP_RECORD.get()) is not None:
+                record.append((self, proof))
         if result['performed']:
             result['estop'] = 'engaged'
         return result

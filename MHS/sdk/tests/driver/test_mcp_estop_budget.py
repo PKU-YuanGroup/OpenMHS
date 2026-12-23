@@ -8,8 +8,11 @@ stop that is still inside its own declaration; the wait is never shortened.
 """
 from __future__ import annotations
 
+import asyncio
+import contextvars
 from dataclasses import replace
 from pathlib import Path
+import sys
 import threading
 import time
 import unittest
@@ -17,6 +20,7 @@ from unittest.mock import Mock, patch
 
 from mhs import server as server_module
 from mhs.adapter import load_driver
+from mhs.bridge.base import Bridge
 from mhs.bridge.mcp_client import McpClientBridge
 from mhs.client import InProcessTransport, MHSClient
 from mhs.driver import build_server, close_server
@@ -369,6 +373,210 @@ class ProtectiveReceiptTests(unittest.TestCase):
         self.assertCountEqual([args[0].device_id for args, _ in self.supervise.call_args_list],
                               [self.did, other.device_id])
 
+    # -- a plain Bridge adapter in front of the MCP bridge (issue 88, item 1) --
+
+    def use_adapter(self, stop, *others, **attributes):
+        """Serve the device through a plain ``Bridge`` that holds the MCP driver; ``stop(adapter)`` is its e-stop.
+
+        The adapter forwards calls and reads and reports no ``safety_status`` of its own, so nothing but the stop
+        itself tells the server that an MCP peer is behind it.
+        """
+        class Adapter(Bridge):
+            def call(self, capability_id, args=None, ctx=None):
+                return self.inner.call(capability_id, args, ctx)
+
+            def read(self, resource_id, fields=None, ctx=None):
+                return self.inner.read(resource_id, fields, ctx)
+
+            def estop(self, reason="", ctx=None):
+                return stop(self)
+
+        for name, value in attributes.items():
+            setattr(Adapter, name, value)
+        inner = self.device.bridge
+        adapter = Adapter(device_id=self.did)
+        adapter.inner, adapter.others = inner, others
+        self.addCleanup(inner.close)
+        self.device.bridge = adapter
+        return adapter
+
+    def second_peer(self):
+        """Another MCP bridge with a peer of its own."""
+        driver = import_driver_module(FIXTURE).Driver(backend="fake", base_dir=FIXTURE)
+        self.addCleanup(driver.close)
+        return driver, driver.native
+
+    def assert_confirmed_until_run(self, retire=None):
+        receipt = self.stop()
+        self.assertEqual(receipt["status"], "completed", receipt)
+        self.assertTrue(self.client.safety_status(self.did)["estop"]["confirmed"])
+        self.supervise.assert_not_called()
+        (retire or self.retire_run)()
+        self.assert_unconfirmed()
+        self.supervise.assert_called_once()
+
+    @staticmethod
+    def on_another_thread(stop):
+        results = []
+        worker = threading.Thread(target=lambda: results.append(stop()), daemon=True)
+        worker.start()
+        worker.join(HANG_GUARD)
+        return results[0]
+
+    def test_forwarded_stop_is_revoked_by_a_late_run(self):
+        self.use_adapter(lambda adapter: adapter.inner.estop())
+        self.assert_confirmed_until_run()
+
+    def test_forwarded_stop_needs_a_grant(self):
+        self.use_adapter(lambda adapter: adapter.inner.estop())
+        self.run_after_hash_read()
+        self.assert_failed_stop(self.stop())
+
+    def test_forwarded_safe_state_is_a_forwarded_stop(self):
+        self.use_adapter(lambda adapter: adapter.inner.inner.safe_state())
+        self.assert_confirmed_until_run()
+
+    def test_forwarded_stop_through_two_adapters(self):
+        inner = self.use_adapter(lambda adapter: adapter.inner.estop())
+        self.use_adapter(lambda adapter: adapter.inner.estop())
+        self.assertIs(self.device.bridge.inner, inner)
+        self.assert_confirmed_until_run()
+
+    def test_forwarded_stop_that_did_not_stop_the_peer_is_not_confirmed(self):
+        def refuse(message, lane):
+            if lane == "protective":
+                raise RuntimeError("the peer refuses the stop")
+
+        self.use_adapter(lambda adapter: adapter.inner.estop())
+        self.peer.trigger_status, self.peer.before = "RUN", refuse
+        self.assert_failed_stop(self.stop())
+        self.assertEqual(self.peer.trigger_status, "RUN")
+
+    def test_a_stop_capability_and_a_safe_state_action_forward_too(self):
+        """The other two ways the stop path reaches the bridge: ``call`` of a stop class, and of a safe-state action."""
+        for name, capability_id, path in (("capability", "cap.motion.estop.v1", "capability"),
+                                          ("safe-state action", "x-cap.test.stop.v1", None)):
+            with self.subTest(name):
+                adapter = self.use_adapter(None, call=lambda adapter, *_args: adapter.inner.estop())
+                binding = server_module.Capability(capability_id, self.resource)
+                safe_state = {} if path else {"achieved_by": [capability_id]}
+                self.peer.trigger_status = "RUN"
+                with (patch.object(self.server, "_native_estop_path", return_value=path),
+                      patch.object(self.device, "bindings_of", return_value=[binding]),
+                      patch.object(self.device.safety, "safe_state", safe_state)):
+                    self.assert_confirmed_until_run()
+                self.supervise.reset_mock()
+                self.device.bridge = adapter.inner
+
+    def test_stop_forwarded_in_the_context_of_the_stop_hook(self):
+        """An event loop, ``asyncio.to_thread`` and a copied context carry the record of the stop to other threads."""
+        async def through_a_loop(stop):
+            return await asyncio.to_thread(stop)
+
+        def copied(stop):
+            context = contextvars.copy_context()
+            return self.on_another_thread(lambda: context.run(stop))
+
+        for name, forward in (("asyncio.to_thread", lambda stop: asyncio.run(through_a_loop(stop))),
+                              ("copied context", copied)):
+            with self.subTest(name):
+                adapter = self.use_adapter(lambda adapter: forward(adapter.inner.estop))
+                self.assert_confirmed_until_run()
+                self.supervise.reset_mock()
+                self.device.bridge = adapter.inner
+
+    def test_stop_forwarded_to_a_bridge_first_imported_by_the_stop_hook(self):
+        name = McpClientBridge.__module__
+        module = sys.modules[name]
+
+        def stop(adapter):
+            sys.modules[name] = module
+            return adapter.inner.estop()
+
+        self.use_adapter(stop)
+        self.enterContext(patch.dict(sys.modules))
+        del sys.modules[name]
+        self.assert_confirmed_until_run()
+
+    def test_an_mcp_bridge_that_forwards_to_a_second_one_needs_both(self):
+        other, peer = self.second_peer()
+
+        class Pair(McpClientBridge):
+            def estop(self, reason=""):
+                other.estop()
+                return super().estop(reason)
+
+        self.use_direct_bridge(Pair)
+
+        def retire_other():
+            peer.trigger_status = "RUN"
+            other.read(self.resource, ["trigger_status"])
+
+        self.assert_confirmed_until_run(retire_other)
+
+    def test_a_stop_of_someone_else_is_no_proof_of_this_one(self):
+        """The forwarded stop is refused, then another caller stops the same peer before the adapter returns."""
+        def refuse(message, lane):
+            if lane == "protective":
+                raise RuntimeError("the peer refuses the stop")
+
+        def stop(adapter):
+            self.peer.before = refuse
+            self.assertFalse(adapter.inner.estop()["safe_state_achieved"])
+            self.peer.before = None
+            self.assertTrue(self.on_another_thread(adapter.inner.estop)["safe_state_achieved"])
+
+        self.use_adapter(stop)
+        self.assert_failed_stop(self.stop())
+
+    def test_a_peer_seen_running_before_the_second_grant_refuses_the_stop(self):
+        other, _peer = self.second_peer()
+
+        def stop(adapter):
+            adapter.inner.estop()
+            other.estop()
+
+        self.use_adapter(stop)
+        grant = other.inner._grant_stop_confirmation
+
+        def run_then_grant(*args):
+            self.retire_run()
+            return grant(*args)
+
+        self.enterContext(patch.object(other.inner, "_grant_stop_confirmation", side_effect=run_then_grant))
+        self.assert_failed_stop(self.stop())
+
+    def test_stop_forwarded_to_two_peers_needs_both(self):
+        other, peer = self.second_peer()
+
+        def stop(adapter):
+            adapter.inner.estop()
+            other.estop()
+
+        def retire_other():
+            peer.trigger_status = "RUN"
+            other.read(self.resource, ["trigger_status"])
+
+        self.use_adapter(stop, other)
+        self.assert_confirmed_until_run(retire_other)
+
+        def refuse(message, lane):
+            if lane == "protective":
+                raise RuntimeError("the second peer refuses the stop")
+
+        peer.before = refuse
+        self.supervise.reset_mock()
+        self.assert_failed_stop(self.stop())
+
+    def test_an_adapter_with_its_own_stop_does_not_answer_for_a_peer_it_only_reads(self):
+        stops = []
+        self.use_adapter(lambda adapter: stops.append("own"))
+        receipt = self.stop()
+        self.assertEqual((receipt["status"], stops), ("completed", ["own"]), receipt)
+        self.retire_run()
+        self.assertTrue(self.client.safety_status(self.did)["estop"]["confirmed"])
+        self.supervise.assert_not_called()
+
     def test_run_after_close_clears_without_recovery(self):
         self.assertEqual(self.stop()["status"], "completed")
         self.server.close()
@@ -433,7 +641,7 @@ class ProtectiveReceiptTests(unittest.TestCase):
     def test_status_keeps_the_token_that_belonged_to_its_flag(self):
         self.assertEqual(self.stop()["status"], "completed")
         state = self.server._estop_state[self.did]
-        token = getattr(state["attempt"], "mcp_confirmation", None)
+        [(bridge, token)] = state["attempt"].mcp_tokens
         retired, release_listener = threading.Event(), threading.Event()
         sampled, release_status = threading.Event(), threading.Event()
         results, validated = [], []
@@ -466,7 +674,6 @@ class ProtectiveReceiptTests(unittest.TestCase):
         if token is not None:
             revoke = token.revoke
             self.enterContext(patch.object(token, "revoke", side_effect=hold_listener))
-            bridge = state["attempt"].mcp_bridge
             valid = bridge._stop_confirmation_valid
             self.enterContext(patch.object(bridge, "_stop_confirmation_valid", side_effect=validate))
 
