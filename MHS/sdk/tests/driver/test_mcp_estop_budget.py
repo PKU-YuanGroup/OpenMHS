@@ -8,17 +8,25 @@ stop that is still inside its own declaration; the wait is never shortened.
 """
 from __future__ import annotations
 
-import unittest
+from dataclasses import replace
 from pathlib import Path
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
 
+from mhs import server as server_module
 from mhs.adapter import load_driver
+from mhs.bridge.mcp_client import McpClientBridge
 from mhs.client import InProcessTransport, MHSClient
 from mhs.driver import build_server, close_server
 from mhs.driver.loader import import_driver_module
+from mhs.mcp import MCPProjection
 
 REPO = Path(__file__).resolve().parents[4]
 EXEMPLAR = REPO / "MHS/drivers/labs/mattjax16__rigol-dho-mcp"
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/mcp_rigol"
+HANG_GUARD = 10
 
 
 def _open(directory: Path):
@@ -71,6 +79,531 @@ class ProtectiveBudgetTests(unittest.TestCase):
         # A declared latency longer than the stop is kept.
         self.assertEqual(self._latency(1500, 2000), 2000)
         self.assertEqual(self._latency(100, 250), 250)
+
+
+class ProtectiveReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.peer, self.client, self.server, self.did, self.session_id = _open(FIXTURE)
+        self.addCleanup(close_server, self.server)
+        self.addCleanup(self.client.close)
+        self.device = self.server.devices[self.did]
+        self.session = self.server._session(self.session_id)
+        self.resource = self.device.primary_resource.resource_id
+        self.enterContext(patch.object(time, "monotonic", return_value=100.0))
+        self.enterContext(patch.object(server_module.MHSServer, "_estop_budget_ms", return_value=60_000))
+        self.supervise = self.enterContext(patch.object(self.server, "_ensure_estop_supervisor"))
+        self.state_hash = self.server._resource_state_hash
+        self.hash_read = self.enterContext(patch.object(
+            self.server, "_resource_state_hash", wraps=self.state_hash))
+        self.receipt_join = self.join
+        test = self
+
+        class Worker(threading.Thread):
+            def join(self, timeout=None):
+                if self.name == "mhs-state-read" and timeout is not None:
+                    test.receipt_join(self)
+                else:
+                    super().join(timeout)
+
+        self.enterContext(patch.object(server_module, "threading", Mock(wraps=threading, Thread=Worker)))
+
+    def join(self, worker):
+        threading.Thread.join(worker, HANG_GUARD)
+        self.assertFalse(worker.is_alive(), f"{worker.name} did not finish")
+
+    def wait(self, event):
+        self.assertTrue(event.wait(HANG_GUARD), "scripted step was not reached")
+
+    def stop(self, device_id=None):
+        return self.client.estop("stop test", device_id=device_id or self.did,
+                                 session_id=self.session_id, deadline_ms=60_000)
+
+    def projection(self, name):
+        projection = MCPProjection(self.client)
+        return projection._tools_call(1, {"name": name, "arguments": {"device_id": self.did}})["structuredContent"]
+
+    def retire_run(self, *, wait_for_listener=True):
+        previous = self.peer.after
+        workers = []
+
+        def capture_worker(message, response, lane):
+            if lane == "normal" and message["params"].get("name") == "get_status":
+                workers.append(threading.current_thread())
+
+        self.peer.trigger_status = "RUN"
+        self.peer.after = capture_worker
+        try:
+            read = self.client.read(self.resource, self.did, session_id=self.session_id)
+            self.assertEqual(read["state"]["trigger_status"], "RUN")
+            self.assertEqual(len(workers), 1)
+            if wait_for_listener:
+                self.join(workers[0])
+            return workers[0]
+        finally:
+            self.peer.after = previous
+
+    def assert_unconfirmed(self, device_id=None):
+        status = self.client.safety_status(device_id or self.did)
+        self.assertTrue(status["estop"]["engaged"], status)
+        self.assertFalse(status["estop"]["confirmed"], status)
+
+    def assert_failed_stop(self, receipt):
+        self.assertEqual(receipt["status"], "failed", receipt)
+        self.assertTrue(receipt["output"]["latched"])
+        self.assertFalse(receipt["output"]["safe_state_achieved"])
+        self.assertEqual(receipt["error"]["mhs_code"], "MHS.SAFETY.SAFE_STATE_UNREACHED")
+        self.assertTrue(receipt["error"]["details"]["retrying"])
+        self.assert_unconfirmed()
+        self.supervise.assert_called_once()
+
+    def run_after_hash_read(self):
+        def read(*args, **kwargs):
+            digest = self.state_hash(*args, **kwargs)
+            self.retire_run()
+            return digest
+
+        self.hash_read.side_effect = read
+
+    def test_foreground_run_retires_before_grant(self):
+        self.run_after_hash_read()
+        receipt = self.projection("mhs__estop")["estop"]
+        self.assert_failed_stop(receipt)
+        self.assertEqual(self.server.export_evidence()["receipts"][-1]["status"], "failed")
+
+    def test_first_sessionless_stop_requires_a_grant(self):
+        driver = import_driver_module(FIXTURE).Driver(backend="fake", base_dir=FIXTURE)
+        server = build_server(driver)
+        self.addCleanup(close_server, server)
+        self.client = MHSClient(InProcessTransport(server))
+        self.addCleanup(self.client.close)
+        self.server, self.did = server, next(iter(server.devices))
+        self.supervise = self.enterContext(patch.object(server, "_ensure_estop_supervisor"))
+        self.assertFalse("_inner_bridge" in vars(driver))
+        self.client.hello()
+        self.assertFalse(server._sessions)
+        peer = driver.native
+        self.assertFalse("_inner_bridge" in vars(driver))
+        observed = []
+
+        def receipt_reads_run(message, lane):
+            if lane == "normal" and message["params"].get("name") == "get_status":
+                observed.append(peer.trigger_status)
+                peer.trigger_status = "RUN"
+
+        peer.before = receipt_reads_run
+        receipt = self.projection("mhs__estop")["estop"]
+        self.assertEqual(observed, ["STOP"])
+        self.assert_failed_stop(receipt)
+
+    def test_supervisor_run_retires_before_grant(self):
+        def fail_stop(message, lane):
+            if lane == "protective" and message["params"].get("name") == "run_control":
+                raise RuntimeError("scripted first stop failure")
+
+        self.peer.before = fail_stop
+        first = self.stop()
+        self.assert_failed_stop(first)
+        self.peer.before = None
+        state = self.server._estop_state[self.did]
+        self.run_after_hash_read()
+        checked, resume, next_stop = threading.Event(), threading.Event(), threading.Event()
+        self.addCleanup(resume.set)
+        confirm = self.server._confirm_estop
+
+        def confirm_then_pause(*args, **kwargs):
+            try:
+                return confirm(*args, **kwargs)
+            finally:
+                checked.set()
+                self.wait(resume)
+
+        def observe_retry(message, lane):
+            if checked.is_set() and lane == "protective" and message["params"].get("name") == "run_control":
+                next_stop.set()
+                raise RuntimeError("scripted end of test")
+
+        self.peer.before = observe_retry
+        with patch.object(self.server, "_confirm_estop", side_effect=confirm_then_pause), patch.object(
+                server_module, "_ESTOP_RETRY_INITIAL_S", 0):
+            supervisor = threading.Thread(target=self.server._supervise_estop, args=(
+                self.device, self.session, "stop test", state["generation"]), daemon=True)
+            state["supervisor"] = supervisor
+            supervisor.start()
+            try:
+                self.wait(checked)
+                self.assert_unconfirmed()
+                self.assertEqual(state["unconfirmed"], [first["command_id"]])
+                self.assertEqual(len(self.server.export_evidence()["receipts"]), 1)
+                resume.set()
+                self.wait(next_stop)
+            finally:
+                self.server.close()
+                resume.set()
+                self.join(supervisor)
+
+    def test_late_run_revokes_live_status_and_restarts_recovery(self):
+        first = self.stop()
+        self.assertEqual(first["status"], "completed", first)
+        self.supervise.assert_not_called()
+        self.retire_run()
+        status = self.projection("mhs__safety")["safety"]
+        self.assertFalse(status["status"]["safe_state"]["achieved"])
+        self.assertFalse(status["estop"]["confirmed"], status)
+        self.supervise.assert_called_once()
+        recorded = self.server.export_evidence()["receipts"][-1]
+        self.assertEqual(recorded["receipt_id"], first["receipt_id"])
+        self.assertEqual(recorded["status"], "completed")
+        self.assertTrue(recorded["output"]["safe_state_achieved"])
+
+    def revoke_before_attempt_done(self):
+        run = self.server._run_estop_attempt
+        retired = threading.Event()
+
+        def run_then_retire(device, reason, attempt):
+            run(device, reason, attempt)
+            self.assertTrue(attempt.ok)
+            self.retire_run()
+            retired.set()
+
+        self.enterContext(patch.object(self.server, "_run_estop_attempt", side_effect=run_then_retire))
+        return retired
+
+    def test_reassertion_refuses_revoked_proof(self):
+        self.assertEqual(self.stop()["status"], "completed")
+        retired = self.revoke_before_attempt_done()
+        confirmed = self.server._reassert_estop(self.device, self.session, HANG_GUARD)
+        self.assertTrue(retired.is_set())
+        self.assertFalse(confirmed)
+        self.assert_unconfirmed()
+        self.supervise.assert_called_once()
+
+    def test_restored_replay_refuses_revoked_proof(self):
+        first = self.stop()
+        self.assertEqual(first["status"], "completed")
+        # Supply the latch bookkeeping restored on startup and its retained receipt.
+        self.server._estop_state[self.did].update(restored=True, confirmed=False, attempt=None)
+        retired = self.revoke_before_attempt_done()
+        replay = self.client.request("mhs.safety.estop", {
+            "session_id": self.session_id, "device_id": self.did, "reason": "stop test",
+            "command_id": first["command_id"], "deadline_ms": 60_000,
+        })
+        self.assertTrue(retired.is_set())
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["receipt_id"], first["receipt_id"])
+        self.assert_unconfirmed()
+        self.supervise.assert_called_once()
+
+    def use_direct_bridge(self, bridge_type):
+        driver = self.device.bridge
+        self.addCleanup(driver.close)
+        self.device.bridge = bridge_type(driver._mcp_config, transport=self.peer, device_id=self.did,
+                                         resource_id=self.resource)
+
+    def test_reason_only_stop_overrides_preserve_dispatch_and_proof(self):
+        class DirectBridge(McpClientBridge):
+            def estop(self, reason=""):
+                if delegates:
+                    return super().estop(reason)
+                peer.exchange({"jsonrpc": "2.0", "id": "override", "method": "tools/call",
+                               "params": {"name": "run_control", "arguments": {"action": "stop"}}},
+                              timeout_ms=60_000, lane="protective")
+
+            def safety_status(self):
+                if delegates:
+                    return super().safety_status()
+                return {"safe_state": {"achieved": peer.trigger_status == "STOP"}}
+
+        self.use_direct_bridge(DirectBridge)
+        peer = self.peer
+        for delegates, status in ((True, "completed"), (False, "failed")):
+            with self.subTest(delegates=delegates):
+                peer.trigger_status = "RUN"
+                peer.calls.clear()
+                receipt = self.stop()
+                stop_calls = [call for call in peer.calls if call["lane"] == "protective"
+                              and call["message"]["params"].get("name") == "run_control"]
+                self.assertEqual(len(stop_calls), 1, receipt)
+                self.assertEqual(peer.trigger_status, "STOP")
+                self.assertEqual(receipt["status"], status, receipt)
+                if status == "failed":
+                    self.assert_failed_stop(receipt)
+                else:
+                    self.assertTrue(self.client.safety_status(self.did)["estop"]["confirmed"])
+
+    def test_inheriting_subclass_requires_proof(self):
+        class DirectBridge(McpClientBridge):
+            pass
+
+        self.use_direct_bridge(DirectBridge)
+        self.run_after_hash_read()
+        self.assert_failed_stop(self.stop())
+
+    def test_subclass_unsafe_report_vetoes_confirmation(self):
+        class UnsafeBridge(McpClientBridge):
+            def safety_status(self):
+                return {"safe_state": {"achieved": False}}
+
+        self.use_direct_bridge(UnsafeBridge)
+        receipt = self.stop()
+        self.assert_failed_stop(receipt)
+        self.assertIs(receipt["error"]["details"]["bridge_safe_state"], False)
+
+    def test_shared_bridge_revokes_both_devices(self):
+        self.use_direct_bridge(McpClientBridge)
+        other = replace(self.device, device_id=self.did + "-other", instance_id=None)
+        server = server_module.MHSServer(self.server.endpoint_id, [self.device, other], strict=True)
+        self.addCleanup(server.close)
+        self.server = server
+        self.client = MHSClient(InProcessTransport(server))
+        self.addCleanup(self.client.close)
+        self.client.hello()
+        self.session_id = self.client.open_session([self.did, other.device_id], mode=self.device.mode)["session_id"]
+        self.supervise = self.enterContext(patch.object(server, "_ensure_estop_supervisor"))
+        for did in (self.did, other.device_id):
+            self.assertEqual(self.stop(did)["status"], "completed")
+        for did in (self.did, other.device_id):
+            self.assertTrue(self.client.safety_status(did)["estop"]["confirmed"])
+        self.retire_run()
+        for did in (self.did, other.device_id):
+            self.assert_unconfirmed(did)
+        self.assertCountEqual([args[0].device_id for args, _ in self.supervise.call_args_list],
+                              [self.did, other.device_id])
+
+    def test_run_after_close_clears_without_recovery(self):
+        self.assertEqual(self.stop()["status"], "completed")
+        self.server.close()
+        self.retire_run()
+        self.assert_unconfirmed()
+        self.assertFalse(self.server._estop_state[self.did]["confirmed"])
+        self.supervise.assert_not_called()
+
+    def hold_append(self):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        append = self.server._evidence.append_receipt
+
+        def hold_first(receipt):
+            if not entered.is_set():
+                entered.set()
+                self.wait(release)
+            return append(receipt)
+
+        self.enterContext(patch.object(self.server._evidence, "append_receipt", side_effect=hold_first))
+        return entered, release
+
+    def start_confirmation_attempt(self):
+        with self.server._lock:
+            state = self.server._estop_state[self.did]
+            attempt = self.server._start_estop_attempt(self.device, "stop test")
+            state.update(attempt=attempt, confirmed=False)
+        self.wait(attempt.done)
+        self.assertTrue(attempt.ok, attempt.reason)
+        return attempt
+
+    def test_supervisor_events_follow_live_revocation_order(self):
+        self.assertEqual(self.stop()["status"], "completed")
+        subscription = self.client.subscribe("control", device_id=self.did, session_id=self.session_id)
+
+        def confirmations():
+            return [event.params["payload"]["confirmed"]
+                    for event in self.server.take_notifications_for(subscription)
+                    if event.params.get("type") == "safety" and "confirmed" in event.params["payload"]]
+
+        confirm = self.server._confirm_estop
+        check = getattr(self.server, "_check_estop_confirmation", None)
+        if check is not None:
+            def retire_after_check(attempt):
+                valid = check(attempt)
+                self.assertTrue(valid)
+                self.retire_run()
+                return valid
+
+            attempt = self.start_confirmation_attempt()
+            with patch.object(self.server, "_check_estop_confirmation", side_effect=retire_after_check):
+                confirm(self.device, self.session, "stop test", attempt)
+            self.assert_unconfirmed()
+            self.assertEqual(confirmations(), [])
+
+        attempt = self.start_confirmation_attempt()
+        confirm(self.device, self.session, "stop test", attempt)
+        self.retire_run()
+        self.assertEqual(confirmations(), [True, False])
+        self.assert_unconfirmed()
+
+    def test_status_keeps_the_token_that_belonged_to_its_flag(self):
+        self.assertEqual(self.stop()["status"], "completed")
+        state = self.server._estop_state[self.did]
+        token = getattr(state["attempt"], "mcp_confirmation", None)
+        retired, release_listener = threading.Event(), threading.Event()
+        sampled, release_status = threading.Event(), threading.Event()
+        results, validated = [], []
+        status_thread = "mhs-bounded-mhs.safety.status"
+
+        def hold_listener():
+            retired.set()
+            self.wait(release_listener)
+            revoke()
+
+        class StopState(dict):
+            def get(bookkeeping, key, default=None):
+                value = super().get(key, default)
+                if (key == "confirmed" and threading.current_thread().name == status_thread
+                        and not self.server._lock_held()):
+                    sampled.set()
+                    self.wait(release_status)
+                return value
+
+        def validate(sampled_token):
+            if threading.current_thread().name == status_thread:
+                validated.append((sampled_token, self.server._lock_held()))
+                sampled.set()
+                self.wait(release_status)
+            return valid(sampled_token)
+
+        self.server._estop_state[self.did] = StopState(state)
+        status_worker = threading.Thread(
+            target=lambda: results.append(self.projection("mhs__safety")["safety"]), daemon=True)
+        if token is not None:
+            revoke = token.revoke
+            self.enterContext(patch.object(token, "revoke", side_effect=hold_listener))
+            bridge = state["attempt"].mcp_bridge
+            valid = bridge._stop_confirmation_valid
+            self.enterContext(patch.object(bridge, "_stop_confirmation_valid", side_effect=validate))
+
+        entered, release_append = self.hold_append()
+        reader = supervisor = None
+        try:
+            reader = self.retire_run(wait_for_listener=False)
+            if token is not None:
+                self.wait(retired)
+            status_worker.start()
+            self.wait(sampled)
+            attempt = self.start_confirmation_attempt()
+            supervisor = threading.Thread(target=self.server._confirm_estop,
+                args=(self.device, self.session, "stop test", attempt), daemon=True)
+            supervisor.start()
+            self.wait(entered)
+            release_status.set()
+            self.join(status_worker)
+            self.assertEqual(len(results), 1)
+            self.assertFalse(results[0]["status"]["safe_state"]["achieved"])
+            self.assertFalse(results[0]["estop"]["confirmed"], results)
+            if token is not None:
+                self.assertEqual(len(validated), 1)
+                self.assertIs(validated[0][0], token)
+                self.assertFalse(validated[0][1])
+        finally:
+            release_status.set()
+            release_append.set()
+            release_listener.set()
+            for worker in (reader, status_worker, supervisor):
+                if worker is not None and worker.ident is not None:
+                    self.join(worker)
+
+    def test_second_stop_dispatches_while_first_receipt_append_is_held(self):
+        entered, release = self.hold_append()
+        dispatched = threading.Event()
+
+        def observe_stop(message, lane):
+            if entered.is_set() and lane == "protective" and message["params"].get("name") == "run_control":
+                dispatched.set()
+
+        self.peer.before = observe_stop
+        with_stop = []
+        first = threading.Thread(target=lambda: with_stop.append(self.stop()), daemon=True)
+        second = threading.Thread(target=lambda: with_stop.append(self.stop()), daemon=True)
+        first.start()
+        try:
+            self.wait(entered)
+            second.start()
+            self.wait(dispatched)
+        finally:
+            release.set()
+            self.join(first)
+            if second.ident is not None:
+                self.join(second)
+        self.assertEqual([receipt["status"] for receipt in with_stop], ["completed", "completed"])
+
+    def test_run_after_supervisor_grant_before_live_set(self):
+        self.assertEqual(self.stop()["status"], "completed")
+        with self.server._lock:
+            state = self.server._estop_state[self.did]
+            attempt = self.server._start_estop_attempt(self.device, "stop test")
+            state.update(attempt=attempt, confirmed=False)
+        self.wait(attempt.done)
+        self.assertTrue(attempt.ok)
+
+        entered, release = self.hold_append()
+        worker = threading.Thread(target=self.server._confirm_estop, args=(
+            self.device, self.session, "stop test", attempt, state["generation"]), daemon=True)
+        worker.start()
+        try:
+            self.wait(entered)
+            self.retire_run()
+            self.supervise.assert_not_called()
+        finally:
+            release.set()
+            self.join(worker)
+        self.assertFalse(state["confirmed"])
+        self.assert_unconfirmed()
+        self.supervise.assert_called_once()
+        first, background = self.server.export_evidence()["receipts"]
+        self.assertNotEqual(first["receipt_id"], background["receipt_id"])
+        self.assertEqual(background["status"], "completed")
+        self.assertTrue(background["output"]["safe_state_achieved"])
+
+    def hold_receipt_read(self, observed):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        readers = []
+
+        def set_status(message, lane):
+            if lane == "normal" and message["params"].get("name") == "get_status":
+                self.peer.trigger_status = observed
+
+        def hold_reply(message, response, lane):
+            if lane == "normal" and message["params"].get("name") == "get_status":
+                entered.set()
+                self.wait(release)
+
+        def expire_wait(reader):
+            # The server's timed join expires with the actual receipt reader
+            # still blocked. Its normal fallback-hash branch then runs.
+            readers.append(reader)
+            self.wait(entered)
+
+        self.peer.before = set_status
+        self.peer.after = hold_reply
+        self.receipt_join = expire_wait
+
+        def retire():
+            self.assertEqual(len(readers), 1)
+            release.set()
+            self.join(readers[0])
+
+        return retire
+
+    def test_timed_out_receipt_read_retires_run_before_grant(self):
+        retire = self.hold_receipt_read("RUN")
+        def read(*args, **kwargs):
+            digest = self.state_hash(*args, **kwargs)
+            retire()
+            return digest
+
+        self.hash_read.side_effect = read
+        self.assert_failed_stop(self.stop())
+        self.hash_read.assert_called_once()
+
+    def test_pending_stop_read_preserves_confirmation(self):
+        retire = self.hold_receipt_read("STOP")
+        result = self.stop()
+        self.assertEqual(result["status"], "completed", result)
+        status = self.client.safety_status(self.did)
+        self.assertEqual(status["status"]["pending_mcp"], 1)
+        self.assertTrue(status["estop"]["confirmed"])
+        retire()
+        self.assertTrue(self.client.safety_status(self.did)["estop"]["confirmed"])
+        self.supervise.assert_not_called()
 
 
 if __name__ == "__main__":
