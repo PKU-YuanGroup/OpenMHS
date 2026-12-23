@@ -1146,6 +1146,38 @@ class FetchCloneTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("already at", out)
 
+    def test_companions_that_are_corpus_repositories_are_fetched_with_the_package(self):
+        source = Path(tempfile.mkdtemp(prefix="fetch-companion-"))
+        self.addCleanup(shutil.rmtree, source, True)
+        commits = {name: make_clone(source / name, {"a.txt": name + "\n"}) for name in ("up", "gazebo")}
+        gazebo = card("gh.osrf/gazebo", commits["gazebo"])
+        gazebo["upstream"]["repo_url"] = str(source / "gazebo")
+        cited = {"alias": "gazebo", "package_id": "gh.osrf/gazebo", "commit": commits["gazebo"],
+                 "local_path": gazebo["local_path"]}
+        locked = {"alias": "ros", "lock": "ros__ros@1.0", "package_id": "gh.ros/ros", "commit": "1" * 40}
+        first = card(commit=commits["up"], companions=[cited, locked])
+        first["upstream"]["repo_url"] = str(source / "up")
+        moved = card("gh.acme/moved", commits["up"], companions=[dict(cited, commit="2" * 40)])
+        moved["upstream"]["repo_url"] = str(source / "up")
+        root = SyntheticRoot([first, gazebo, moved])
+        self.addCleanup(root.close)
+        dest, args = root.dir / gazebo["local_path"], ["--root", str(root.dir)]
+        code, _, err = run_main(fetch_clone, ["gh.acme/widgetron", *args])
+        self.assertEqual((code, dest.exists()), (0, False), err)
+        for word in ("fetched", "ok "):  # the second call finds the clone in place
+            code, out, err = run_main(fetch_clone, ["gh.acme/widgetron", "--companions", *args])
+            self.assertEqual(code, 0, err)
+            self.assertRegex(out, rf"{word} +gh\.osrf/gazebo")
+        self.assertEqual(fetch_clone.git("rev-parse", "HEAD", cwd=dest).stdout.strip(), commits["gazebo"])
+        self.assertNotIn("gh.ros/ros", out, "a lock companion is fetch_companions.py's")
+        # one corpus checkout has one commit: a citing card that names another is an error, and nothing moves
+        code, _, err = run_main(fetch_clone, ["gh.acme/moved", "--companions", *args])
+        self.assertEqual(code, 1)
+        self.assertIn("companion gh.osrf/gazebo is pinned at 222222222222", err)
+        self.assertEqual(fetch_clone.git("rev-parse", "HEAD", cwd=dest).stdout.strip(), commits["gazebo"])
+        code, _, err = run_main(fetch_clone, ["gh.acme/widgetron", "--companions", "--source", str(source / "up"), *args])
+        self.assertEqual(code, 2, err)
+
     def source_with_submodule(self):
         source = Path(tempfile.mkdtemp(prefix="fetch-sub-"))
         self.addCleanup(shutil.rmtree, source, True)

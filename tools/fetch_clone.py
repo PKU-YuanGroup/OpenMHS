@@ -8,10 +8,15 @@ read the card's ``local_path`` clone at the card's pinned commit.  This fetches 
     python3 tools/fetch_clone.py gh.tiagocoutinho/julabo                          # or a package id
     python3 tools/fetch_clone.py --exemplars                                      # the four exemplars
     python3 tools/fetch_clone.py <dir> --source /path/to/a/local/clone            # offline: clone from a local path
+    python3 tools/fetch_clone.py <dir> --companions                               # also the companions below
 
 It makes a shallow clone of ``upstream.repo_url`` (``--source`` replaces the URL) at exactly ``upstream.commit`` into
 ``<root>/<local_path>``.  An existing directory is left alone if it is already at the pinned commit and has no local changes;
 otherwise the command stops (it never deletes or resets anything).  Exit code 0 on success, 1 on a failure, 2 on usage.
+
+Companion sources.  A card may cite other repositories (``companions``).  With ``--companions`` this also fetches those
+that are repositories of the corpus, each into its own ``local_path`` at the commit the citing card pins, and without
+their submodules.  A companion with a ``lock`` alias is not one of them: ``tools/fetch_companions.py`` puts it back.
 
 Git submodules.  The gates read a path inside a git submodule from the submodule's own checkout at the commit the pinned
 tree records (``mhs.driver.upstream``, SUBMODULES), so a package that names such a path (a MuJoCo model, a cited source
@@ -207,6 +212,24 @@ def fetch(root: Path, card: dict, source: str | None, submodules: str = "cited")
     return 0 if submodules == "none" else fetch_submodules(root, card, source, submodules)
 
 
+def fetch_corpus_companions(root: Path, card: dict) -> int:
+    """The companions of ``card`` that are repositories of the corpus (no ``lock``), at the commit ``card`` pins."""
+    status = 0
+    for item in card.get("companions") or []:
+        if not isinstance(item, dict) or "lock" in item:
+            continue
+        companion = load_card(root, str(item.get("package_id")))
+        if (item.get("commit"), item.get("local_path")) != (companion["upstream"]["commit"], companion["local_path"]):
+            # the corpus holds one checkout of a repository, at the commit of its own card
+            print(f"error: {card['package_id']}: companion {item.get('package_id')} is pinned at "
+                  f"{str(item.get('commit'))[:12]} in {item.get('local_path')}, and its own card says "
+                  f"{str(companion['upstream']['commit'])[:12]} in {companion['local_path']}", file=sys.stderr)
+            status = 1
+            continue
+        status |= fetch(root, companion, None, "none")
+    return status
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("targets", nargs="*", help="driver directories or package ids (gh.owner/repo)")
@@ -216,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--submodules", choices=("cited", "all", "none"), default="cited",
                         help="git submodules to fetch at their gitlink commits: those whose path the driver package "
                              "names (default), all, or none")
+    parser.add_argument("--companions", action="store_true", help="also fetch the corpus repositories a card cites as "
+                        "companions (those without a lock alias)")
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -227,9 +252,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("name a driver directory or a package id, or pass --exemplars")
     if args.source and len(targets) != 1:
         parser.error("--source works with exactly one target")
+    if args.source and args.companions:
+        parser.error("--source is offline and names one clone; fetch each companion with its own --source")
     status = 0
     for target in targets:
-        status |= fetch(root, load_card(root, target), args.source, args.submodules)
+        card = load_card(root, target)
+        status |= fetch(root, card, args.source, args.submodules)
+        if args.companions:
+            status |= fetch_corpus_companions(root, card)
     return status
 
 
