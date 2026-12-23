@@ -285,16 +285,17 @@ class ApplicabilityInventoryTests(unittest.TestCase):
         # Suite 1.2.0 (WP-07a): 51 requirements have an executable check (38 before
         # the static, e-stop and suite self-checks were added; TCAP-001/TCAP-002
         # check no numbered requirement and are not counted); 52 since TSAFE-001 also checks SAFE-048
-        # (RE-ENABLE-AND-TERMINAL-STOP).
-        self.assertEqual(summary["checked"], 52)
+        # (RE-ENABLE-AND-TERMINAL-STOP); 53 since suite 1.5.0 adds the FID-015 case
+        # (FIDELITY-LEVELS-AND-TICKS).
+        self.assertEqual(summary["checked"], 53)
         self.assertEqual(summary["normative_ids"], 583)
         self.assertEqual(
             summary["checked"] + summary["dispositioned"] + summary["not_verified"],
             summary["normative_ids"],
         )
         line = coverage_disclosure("MHS-Sim", "CL4", executed)
-        self.assertIn("checked=52", line)
-        self.assertIn("not_verified=269", line)
+        self.assertIn("checked=53", line)
+        self.assertIn("not_verified=268", line)
         self.assertIn("not a claim of full normative coverage", line)
 
     def test_report_contains_coverage_limitation(self):
@@ -303,8 +304,8 @@ class ApplicabilityInventoryTests(unittest.TestCase):
             item for item in report["limitations"] if "requirement coverage" in item
         ]
         self.assertEqual(len(matching), 1, report["limitations"])
-        self.assertIn("checked=52", matching[0])
-        self.assertIn("not_verified=269", matching[0])
+        self.assertIn("checked=53", matching[0])
+        self.assertIn("not_verified=268", matching[0])
 
     def test_artifact_is_machine_readable(self):
         document = json.loads(APPLICABILITY_FILE.read_text(encoding="utf-8"))
