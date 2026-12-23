@@ -24,7 +24,7 @@
     }
   ],
   "environment": {
-    "date": "2026-12-23T05:23:13.461Z",
+    "date": "2026-12-23T05:28:26.649Z",
     "endpoint_ids": [
       "mhs://localhost:7400/lab/liquid-handler",
       "mhs://localhost:7400/lab/plate-reader",
@@ -44,10 +44,10 @@
   "limitations": [
     "optional test failures (do not demote the level): CAP-016, OP-013, TCAP-002",
     "skipped tests: FID-015, FID-025, MODE-005, OP-011, SAFE-031, SAFE-045",
-    "requirement coverage (MHS-001 §5, SPEC-001): 583 normative ids; checked=52 tested=52 dispositioned=262 (out_of_profile=153, editorial=64, report_process=41, level_not_claimed=4) not_verified=269; the award covers only the executed checks and is not a claim of full normative coverage (inventory: mhs/conformance/applicability.json)."
+    "requirement coverage (MHS-001 §5, SPEC-001): 583 normative ids; checked=53 tested=53 dispositioned=262 (out_of_profile=153, editorial=64, report_process=41, level_not_claimed=4) not_verified=268; the award covers only the executed checks and is not a claim of full normative coverage (inventory: mhs/conformance/applicability.json)."
   ],
   "profile": "MHS-Sim",
-  "report_digest": "sha256:6558f91c070c514de6a9647f397029fb71ea208cc60f418e59330917fa9de7e4",
+  "report_digest": "sha256:d310e63c7197eb7eac6ee73a0710a6a1b9f297edcecd2555059c19aa09c35321",
   "report_version": "1.1.0",
   "subject": {
     "id": "mhs://localhost:7400",
@@ -59,7 +59,7 @@
   "tests": [
     {
       "detail": "3 device manifest(s) validate against device.schema.json",
-      "duration_ms": 5.139,
+      "duration_ms": 8.865,
       "id": "ADPT-005",
       "level": "CL0",
       "name": "device manifests validate against the MHS schema",
@@ -79,7 +79,7 @@
     },
     {
       "detail": "8 binding(s) name catalogue classes or extension namespaces",
-      "duration_ms": 1.128,
+      "duration_ms": 1.248,
       "id": "CAP-035",
       "level": "CL0",
       "name": "bound classes are catalogue classes or extensions",
@@ -89,7 +89,7 @@
     },
     {
       "detail": "8 catalogue binding(s) respect their class risk floor",
-      "duration_ms": 0.01,
+      "duration_ms": 0.009,
       "id": "CAP-017",
       "level": "CL0",
       "name": "bindings do not lower their class risk floor",
@@ -99,7 +99,7 @@
     },
     {
       "detail": "mhs://localhost:7400/lab/liquid-handler: cap.fluid.aspirate.v1 property-not-in-class at input.source_well; mhs://localhost:7400/lab/liquid-handler: cap.fluid.aspirate.v1 property-not-in-class at input.volume_ul; mhs://localhost:7400/lab/liquid-handler: cap.fluid.aspirate.v1 required-missing at input; mhs://localhost:7400/lab/liquid-handler: cap.fluid.dispense.v1 property-not-in-class at input.destination_well; mhs://localhost:7400/lab/liquid-handler: cap.fluid.dispense.v1 property-not-in-class at input.volume_ul; mhs://localhost:7400/lab/liquid-handler: cap.fluid.dispense.v1 required-missing at input; ... (12 more)",
-      "duration_ms": 3.212,
+      "duration_ms": 2.903,
       "id": "CAP-016",
       "level": "CL0",
       "mhs_code": "MHS.INTERNAL.SCHEMA_DRIFT",
@@ -110,7 +110,7 @@
     },
     {
       "detail": "mhs://localhost:7400/lab/liquid-handler: cap.motion.stop.v1 bound to resource kind 'lab.pipette'; mhs://localhost:7400/lab/sample-mover: cap.motion.stop.v1 bound to resource kind 'lab.labware'",
-      "duration_ms": 3.092,
+      "duration_ms": 2.28,
       "id": "TCAP-002",
       "level": "CL0",
       "mhs_code": "MHS.CAPABILITY.KIND_MISMATCH",
@@ -141,7 +141,7 @@
     },
     {
       "detail": "8/8 CL1 mandatory methods reached dispatch; probes: mhs.hello=present, mhs.devices.list=present, mhs.devices.get=present, mhs.schema.get=present, mhs.session.open=present, mhs.session.close=MHS.SESSION.UNKNOWN, mhs.resource.read=present, mhs.evidence.export=present",
-      "duration_ms": 2.696,
+      "duration_ms": 2.302,
       "id": "TPROTO-901",
       "level": "CL1",
       "name": "every mandatory CL1 method is implemented (dispatch-level probe)",
@@ -151,7 +151,7 @@
     },
     {
       "detail": "4/4 CL2 mandatory methods reached dispatch; probes: mhs.command=present, mhs.subscribe=MHS.PROTOCOL.INVALID_PARAMS, mhs.unsubscribe=MHS.SESSION.UNKNOWN, mhs.operations.get=MHS.OPERATION.UNKNOWN",
-      "duration_ms": 0.645,
+      "duration_ms": 0.574,
       "id": "TPROTO-902",
       "level": "CL2",
       "name": "every mandatory CL2 method is implemented (dispatch-level probe)",
@@ -161,7 +161,7 @@
     },
     {
       "detail": "2/2 CL3 mandatory methods reached dispatch; probes: mhs.operations.cancel=MHS.OPERATION.UNKNOWN, mhs.safety.status=present",
-      "duration_ms": 0.162,
+      "duration_ms": 0.134,
       "id": "TPROTO-903",
       "level": "CL3",
       "name": "every mandatory CL3 method is implemented (dispatch-level probe)",
@@ -171,9 +171,9 @@
     },
     {
       "detail": "hello ok: 1.0, 3 device(s)",
-      "duration_ms": 0.506,
+      "duration_ms": 0.5,
       "evidence": {
-        "request_digest": "sha256:b5ac795651c2d84c4a50fad2f6794c502d4eabde78648ebf7d137d07fe1c1f71"
+        "request_digest": "sha256:07b5fb897794d81e19ac8b616ef91f13837e48a708ac1924632337dfd2787f60"
       },
       "id": "PROTO-013",
       "level": "CL1",
@@ -184,7 +184,7 @@
     },
     {
       "detail": "devices.list/get ok for 3 device(s)",
-      "duration_ms": 3.038,
+      "duration_ms": 2.985,
       "id": "PROTO-021",
       "level": "CL1",
       "name": "devices.list/get return complete manifests",
@@ -194,7 +194,7 @@
     },
     {
       "detail": "read pipette@r0 hash verifies",
-      "duration_ms": 0.18,
+      "duration_ms": 0.153,
       "evidence": {
         "response_digest": "sha256:857ac14f22a219cab2637a0e695edbd020597aeb3ee5dca33fc7147d91c5dfa3"
       },
@@ -207,7 +207,7 @@
     },
     {
       "detail": "read is stable at revision 0",
-      "duration_ms": 0.178,
+      "duration_ms": 0.207,
       "id": "PROTO-024",
       "level": "CL1",
       "name": "reads are stable without mutations",
@@ -217,7 +217,7 @@
     },
     {
       "detail": "session opened with 8 granted capability(s)",
-      "duration_ms": 0.12,
+      "duration_ms": 0.116,
       "id": "SESS-001",
       "level": "CL1",
       "name": "session.open returns a grant, mode and expiry",
@@ -227,7 +227,7 @@
     },
     {
       "detail": "mode 'hardware' rejected with MHS.SESSION.MODE_MISMATCH",
-      "duration_ms": 0.046,
+      "duration_ms": 0.04,
       "id": "MODE-002",
       "level": "CL1",
       "mhs_code": "MHS.SESSION.MODE_MISMATCH",
@@ -248,10 +248,10 @@
     },
     {
       "detail": "cap.fluid.transfer.v1 (invoke, synthesized input) completed r0->r1; revision advanced; read-verb cap.fluid.level.v1 (class example input) completed and kept the revision at r1",
-      "duration_ms": 9.066,
+      "duration_ms": 8.191,
       "evidence": {
         "request_digest": "sha256:6beeeaff04f6df2f39f26605cb16351c3c7b459daa8046c8e02e7dbfe43b13df",
-        "response_digest": "sha256:f7bdee9dc07d10fb9b55c49a92e6b28730aa745a68c6c075a32ae1408c228db1"
+        "response_digest": "sha256:e92a69b8111046b8ef0815a630bd28ee3044eba9db422f53b403a65b0e791013"
       },
       "id": "OP-001",
       "level": "CL2",
@@ -262,7 +262,7 @@
     },
     {
       "detail": "cap.fluid.transfer.v1 output validates against the binding output_schema",
-      "duration_ms": 2.067,
+      "duration_ms": 1.919,
       "evidence": {
         "note": "advisory (CAP-016, required in a later suite version): output does not match the class output_schema: $: missing required property 'transferred_volume'; $.source_well: additional property 'source_well' is not allowed (allowed: \"source_volume_after\", \"target_volume_after\", \"transferred_volume\")"
       },
@@ -275,7 +275,7 @@
     },
     {
       "detail": "invoke cap.fluid.transfer.v1 changed resource 'pipette' state",
-      "duration_ms": 4.207,
+      "duration_ms": 4.024,
       "id": "TCAP-003",
       "level": "CL2",
       "name": "a probe command has an observable effect (writes change state)",
@@ -285,7 +285,7 @@
     },
     {
       "detail": "duplicate command_id with identical input replayed without a second effect",
-      "duration_ms": 2.24,
+      "duration_ms": 2.103,
       "id": "OP-003",
       "level": "CL2",
       "name": "command_id idempotency replays without re-execution",
@@ -295,7 +295,7 @@
     },
     {
       "detail": "command_id reuse with different input rejected with MHS.CONFLICT.COMMAND_ID_REUSE",
-      "duration_ms": 2.416,
+      "duration_ms": 2.317,
       "id": "OP-004",
       "level": "CL2",
       "mhs_code": "MHS.CONFLICT.COMMAND_ID_REUSE",
@@ -306,7 +306,7 @@
     },
     {
       "detail": "stale expected_revision rejected with MHS.CONFLICT.REVISION",
-      "duration_ms": 0.631,
+      "duration_ms": 0.612,
       "id": "OP-005",
       "level": "CL2",
       "mhs_code": "MHS.CONFLICT.REVISION",
@@ -317,7 +317,7 @@
     },
     {
       "detail": "input with a wrongly typed 'source_well' rejected with MHS.CAPABILITY.INPUT_INVALID",
-      "duration_ms": 0.594,
+      "duration_ms": 0.592,
       "id": "PROTO-027",
       "level": "CL2",
       "mhs_code": "MHS.CAPABILITY.INPUT_INVALID",
@@ -328,7 +328,7 @@
     },
     {
       "detail": "unknown capability rejected with MHS.CAPABILITY.UNKNOWN",
-      "duration_ms": 0.235,
+      "duration_ms": 0.244,
       "id": "PROTO-014",
       "level": "CL2",
       "mhs_code": "MHS.CAPABILITY.UNKNOWN",
@@ -338,8 +338,8 @@
       "status": "pass"
     },
     {
-      "detail": "operations.get(op_01MAGNN0C56XCPNMEQ1P3BC6ZM) returns the receipt snapshot",
-      "duration_ms": 2.094,
+      "detail": "operations.get(op_01MAGNYJ7PFT4XH93XBH2RBEYV) returns the receipt snapshot",
+      "duration_ms": 1.879,
       "id": "PROTO-030",
       "level": "CL2",
       "name": "operations can be queried for commands",
@@ -349,7 +349,7 @@
     },
     {
       "detail": "deadline exceeded on cap.fluid.transfer.v1 surfaced as MHS.OUTCOME.TIMEOUT (status 'unknown')",
-      "duration_ms": 406.616,
+      "duration_ms": 418.921,
       "id": "PROTO-011",
       "level": "CL2",
       "mhs_code": "MHS.OUTCOME.TIMEOUT",
@@ -360,7 +360,7 @@
     },
     {
       "detail": "endpoint does not declare a cancellable capability; OP-011 is not applicable",
-      "duration_ms": 0.012,
+      "duration_ms": 0.013,
       "id": "OP-011",
       "level": "CL3",
       "name": "cancellation resolves to a declared safe state",
@@ -370,7 +370,7 @@
     },
     {
       "detail": "lost response returned status 'failed' code 'MHS.DEVICE.PRECONDITION_UNMET'; expected MHS.OUTCOME.UNKNOWN semantics",
-      "duration_ms": 2.096,
+      "duration_ms": 1.942,
       "id": "OP-013",
       "level": "CL2",
       "name": "unknown-outcome semantics survive a lost receipt",
@@ -380,7 +380,7 @@
     },
     {
       "detail": "safety.status ok: risk R2, 2 interlock(s)",
-      "duration_ms": 0.117,
+      "duration_ms": 0.112,
       "id": "SAFE-001",
       "level": "CL3",
       "name": "safety.status exposes risk, e-stop, interlocks and safe state",
@@ -400,7 +400,7 @@
     },
     {
       "detail": "safe_state.achieved_by resolves on 3 device(s)",
-      "duration_ms": 0.013,
+      "duration_ms": 0.012,
       "id": "SAFE-029",
       "level": "CL3",
       "name": "safe_state.achieved_by resolves to bound, permit-free actions",
@@ -410,7 +410,7 @@
     },
     {
       "detail": "e-stop latched within its declared latency, blocked commands, reset released the latch without auto-resume, a new command recovered",
-      "duration_ms": 32.146,
+      "duration_ms": 30.138,
       "id": "TSAFE-001",
       "level": "CL3",
       "name": "e-stop latches, blocks commands and reset releases it",
@@ -420,7 +420,7 @@
     },
     {
       "detail": "e-stop reached mhs://localhost:7400/lab/liquid-handler: latched, safe state achieved in 0 ms; driver estop() invoked",
-      "duration_ms": 1.539,
+      "duration_ms": 0.961,
       "id": "SAFE-028",
       "level": "CL3",
       "name": "the e-stop reaches the device and its safe state",
@@ -430,7 +430,7 @@
     },
     {
       "detail": "refused with no bridge call: cap.fluid.aspirate.v1 (door_closed open: MHS.SAFETY.INTERLOCK_OPEN); cap.fluid.aspirate.v1 (plate_loaded open: MHS.SAFETY.INTERLOCK_OPEN); cap.measure.spectrum.v1 (door_closed open: MHS.SAFETY.INTERLOCK_OPEN); cap.measure.spectrum.v1 (plate_loaded open: MHS.SAFETY.INTERLOCK_OPEN)",
-      "duration_ms": 5.903,
+      "duration_ms": 4.381,
       "id": "SAFE-011",
       "level": "CL3",
       "mhs_code": "MHS.SAFETY.INTERLOCK_OPEN",
@@ -441,7 +441,7 @@
     },
     {
       "detail": "refused with no bridge call: cap.fluid.aspirate.v1 (door_closed unknown: MHS.SAFETY.INTERLOCK_OPEN); cap.fluid.aspirate.v1 (plate_loaded unknown: MHS.SAFETY.INTERLOCK_OPEN); cap.measure.spectrum.v1 (door_closed unknown: MHS.SAFETY.INTERLOCK_OPEN); cap.measure.spectrum.v1 (plate_loaded unknown: MHS.SAFETY.INTERLOCK_OPEN)",
-      "duration_ms": 4.875,
+      "duration_ms": 3.999,
       "id": "SAFE-012",
       "level": "CL3",
       "mhs_code": "MHS.SAFETY.INTERLOCK_OPEN",
@@ -452,7 +452,7 @@
     },
     {
       "detail": "reset returned 'rejected' MHS.SAFETY.RESET_REFUSED while 'door_closed' was open",
-      "duration_ms": 1.558,
+      "duration_ms": 1.214,
       "id": "SAFE-041",
       "level": "CL3",
       "name": "reset is refused while a hard interlock is open",
@@ -462,7 +462,7 @@
     },
     {
       "detail": "endpoint declares no gated (requires_permit) capability",
-      "duration_ms": 0.006,
+      "duration_ms": 0.007,
       "id": "SAFE-031",
       "level": "CL3",
       "name": "gated capabilities require a valid single-use permit",
@@ -472,7 +472,7 @@
     },
     {
       "detail": "15 out-of-limit probe(s) refused with MHS.SAFETY.ENVELOPE_VIOLATION before any effect (8 inside the schema range), covering 8 limited path(s): cap.fluid.aspirate.v1 volume, cap.fluid.aspirate.v1 volume_ul, cap.fluid.dispense.v1 volume, cap.fluid.dispense.v1 volume_ul, cap.fluid.transfer.v1 volume, cap.fluid.transfer.v1 volume_ul, cap.measure.spectrum.v1 wavelength_min, cap.sample.move.v1 to; values volume=1001.0, volume_ul=201, volume=-1.0, volume_ul=0, volume=1001.0, volume_ul=201, volume=-1.0, volume_ul=0, volume=1001.0, volume_ul=201, volume=-1.0, volume_ul=0",
-      "duration_ms": 15.686,
+      "duration_ms": 11.392,
       "id": "SAFE-014",
       "level": "CL3",
       "mhs_code": "MHS.SAFETY.ENVELOPE_VIOLATION",
@@ -483,7 +483,7 @@
     },
     {
       "detail": "hello advertises MHS.SAFETY.NOT_CERTIFIED",
-      "duration_ms": 0.003,
+      "duration_ms": 0.004,
       "id": "SAFE-050",
       "level": "CL3",
       "name": "MHS.SAFETY.NOT_CERTIFIED is disclosed in hello",
@@ -492,10 +492,10 @@
       "status": "pass"
     },
     {
-      "detail": "evidence bundle verified offline (15 receipts, head sha256:bcd504f7b2ef942d6c7016000d2f173dc150f96d87a0acfc0fdc95913b1bcc10)",
-      "duration_ms": 8.22,
+      "detail": "evidence bundle verified offline (15 receipts, head sha256:a1433d66c0d9eb9126a6285a15c3adfc5a0a70484aa44a43541f2ba723907114)",
+      "duration_ms": 5.64,
       "evidence": {
-        "response_digest": "sha256:bcd504f7b2ef942d6c7016000d2f173dc150f96d87a0acfc0fdc95913b1bcc10"
+        "response_digest": "sha256:a1433d66c0d9eb9126a6285a15c3adfc5a0a70484aa44a43541f2ba723907114"
       },
       "id": "EVID-015",
       "level": "CL4",
@@ -505,8 +505,8 @@
       "status": "pass"
     },
     {
-      "detail": "tampered bundle rejected: {'seq': 1, 'mhs_code': 'MHS.EVIDENCE.CHAIN_BROKEN', 'detail': \"digest mismatch (recomputed sha256:cd247f8278cec37a2279646d9c330ee6eec590043db2df1e8f61a63e8035f329, receipt claims 'sha256:533af1af4a42ded3f799a31e034f80825c66411cda553e1fe64b0efd795f2dc6')\"}",
-      "duration_ms": 6.697,
+      "detail": "tampered bundle rejected: {'seq': 1, 'mhs_code': 'MHS.EVIDENCE.CHAIN_BROKEN', 'detail': \"digest mismatch (recomputed sha256:9f9919e415539f7ec974c2f1ad0e9b5aff150c57bf413db318f02c5303ec382d, receipt claims 'sha256:bfbdd69e94c7370b9725deadae1e923c968a808a07aaa0e3a4ba426a785c29af')\"}",
+      "duration_ms": 5.692,
       "id": "EVID-016",
       "level": "CL4",
       "name": "tampered evidence is detected",
@@ -516,7 +516,7 @@
     },
     {
       "detail": "evidence chain links verified across 15 receipt(s)",
-      "duration_ms": 0.478,
+      "duration_ms": 0.447,
       "id": "EVID-010",
       "level": "CL4",
       "name": "receipt evidence links form a hash chain",
@@ -526,7 +526,7 @@
     },
     {
       "detail": "fidelity contracts disclosed for 3 device(s)",
-      "duration_ms": 0.008,
+      "duration_ms": 0.007,
       "id": "FID-005",
       "level": "CL4",
       "name": "simulated devices disclose a complete fidelity contract",
@@ -546,7 +546,7 @@
     },
     {
       "detail": "restored snapshot reproduced identical state_hash sequence (2 commands)",
-      "duration_ms": 15.906,
+      "duration_ms": 14.478,
       "id": "FID-016",
       "level": "CL4",
       "name": "restore reproduces an identical state_hash sequence",
