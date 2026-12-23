@@ -1706,7 +1706,8 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         _mount(clone, str(clone), read_only=True),
         _mount(env_dir, "/env", read_only=not settings["writable_env"]),
     ]
-    if settings["source_on_path"]:
+    source_on_path = settings["source_on_path"]
+    if source_on_path:
         # /src is the export under the simulator home, this build's own copy of the pinned commit, never the clone. A
         # record that says the upstream writes into its own installed package (writable_env) gets it writable as well
         # as /env: the package lives in /src after an editable install, or when the install commands only install
@@ -1715,7 +1716,7 @@ def plan(package_dir: str | Path, lock: Mapping[str, Any] | None = None, *,
         # /src read-only.
         writable_src = bool(settings["writable_env"]) and not isinstance(ros_raw, Mapping)
         gate_mounts.append(_mount(src, "/src", read_only=not writable_src))
-        pythonpath += ":/src"
+        pythonpath += f":/src/{source_on_path}" if isinstance(source_on_path, str) else ":/src"
     checkout_name = fetched.get("checkout_name")
     if checkout_name and checkout_name != clone.name:
         # The tree refers to its own checkout by name (../<name>/...): the same clone, read-only, under that name.

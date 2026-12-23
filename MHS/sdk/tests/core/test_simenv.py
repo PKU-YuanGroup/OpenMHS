@@ -307,6 +307,22 @@ class PlannerTests(_Case):
             pythonpath = next(item for item in _envs(argv) if item.startswith("PYTHONPATH="))
             self.assertTrue(pythonpath.endswith(":/src"))
 
+    def test_a_source_on_path_directory_is_used_by_gate_and_serve(self) -> None:
+        directory = "projects/gym-kinova-gripper"
+        for writable in (False, True):
+            planned = self._plan(source_on_path=directory, writable_env=writable)
+            export = f"{planned['paths']['src']}:/src" + ("" if writable else ":ro")
+            for step in ("gate", "serve"):
+                with self.subTest(writable=writable, step=step):
+                    argv = planned[step]["argv"]
+                    self.assertIn(export, _mounts(argv))
+                    pythonpath = next(item for item in _envs(argv) if item.startswith("PYTHONPATH="))
+                    self.assertEqual([entry for entry in pythonpath.split(":") if entry.startswith("/src")],
+                                     [f"/src/{directory}"])
+            with self.subTest(writable=writable):
+                self.assertEqual(planned["settings"]["source_on_path"], directory)
+                self.assertIn(f"source_on_path={directory}", format_plan(planned))
+
     def test_an_amd64_record(self) -> None:
         planned = self._plan(platform="linux/amd64")
         self.assertIn("-amd64-", planned["image"]["tag"])

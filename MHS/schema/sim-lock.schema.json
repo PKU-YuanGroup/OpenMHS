@@ -24,7 +24,17 @@
         "resolved": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Every installed distribution as name==version, as the installer reported it after the install." },
         "display": { "const": "xvfb", "description": "The gate and the endpoint ran under Xvfb. The only value is xvfb. It may be combined with graphics vulkan." },
         "writable_env": { "type": "boolean", "description": "The installed environment was writable during the gate and while serving, because the upstream writes into its own installed package." },
-        "source_on_path": { "type": "boolean", "description": "The exported source of the pinned commit was on PYTHONPATH, because the upstream is not an installable package." },
+        "source_on_path": {
+          "description": "The directory of the exported source of the pinned commit added to PYTHONPATH for the gate and serve. true selects the export root; false adds no directory. A string selects a directory relative to the export root, for example gym-kinova-gripper.",
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "string",
+              "maxLength": 255,
+              "pattern": "^(?!(?:[A-Za-z0-9._-]+/)*\\.{1,2}(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*(?![\\s\\S])"
+            }
+          ]
+        },
         "build_env": {
           "type": "object",
           "description": "Variables of the install, for a tree versioned by setuptools-scm, hatch-vcs or pbr. A key is SETUPTOOLS_SCM_PRETEND_VERSION, SETUPTOOLS_SCM_PRETEND_VERSION_FOR_<DISTRIBUTION> or PBR_VERSION. A value is a version string: no whitespace, at most 64 characters.",
