@@ -72,7 +72,7 @@ field MUST be absent.
 | `engine` | sim/hybrid | Engine or model family: `mujoco`, `pybullet`, `gazebo`, `isaac`, `webots`, `unity`, `drake`, `genesis`, `analytic`, `custom`, or a more specific string. |
 | `fidelity_level` | sim/hybrid | `F0`–`F3` (§2.3). |
 | `determinism{kind, seed_control?, notes?}` | sim/hybrid | `exact | seeded | statistical | none` (§3). |
-| `timestep_ms` | sim/hybrid | Fixed physics/step interval; `0` only for event-driven analytic models, with a note. |
+| `timestep_ms` | sim/hybrid | The fixed simulated duration of one exposed tick of `cap.world.step.v1` (FID-015). `0` only for event-driven analytic models, with a note. |
 | `realtime_factor` | sim/hybrid | Simulated seconds per wall-clock second at nominal load; `0` means "not paced". |
 | `clock` | optional | Who advances simulated time: `lockstep` (only commands advance it; the Gymnasium and MuJoCo family drivers declare this), `free_running` (the simulator runs on its own clock) or `external` (an outside scheduler). It does not imply wall-clock pacing (FID-013, FID-014). |
 | `reset` | sim/hybrid | `full | partial | none`. |
@@ -112,9 +112,18 @@ is simulated or hybrid.
 | Level | Claim | Requirements |
 |---|---|---|
 | **F0** | Kinematic/analytic. No dynamics: positions, durations and state transitions are modelled directly. | `engine` and `timestep_ms` declared; no claim about forces or contacts; `gaps` MUST mention absence of dynamics. |
-| **F1** | Rigid-body dynamics with contacts. | F0 requirements plus a declared physics engine, timestep, and at least one gap about contact or actuator fidelity. Validation not required. |
+| **F1** | Integrated dynamics. The state evolves under forces or torques through equations of motion that an engine or an integrator steps (rigid bodies, point masses, vehicles, deformable bodies), with or without contact resolution. | The adapter MUST declare the deployed physics engine or integrator, `timestep_ms` under FID-015, and at least one gap about contact or actuator fidelity. If the model resolves no contacts, the adapter MUST state that in `gaps`. Validation not required. |
 | **F2** | Actuator, sensor and noise dynamics modelled. | F1 requirements plus declared actuator model, sensor model and noise model in `gaps`/notes; determinism kind declared. |
-| **F3** | Validated against the referenced physical device with reported metrics. | F2 requirements plus `validation` with `against_device`, `metrics`, `evidence_ref`, `validated_at`; re-validation triggers in §7. |
+| **F3** | Validated against the referenced physical device with reported metrics. | F2 requirements, with `gaps` as FID-040 and FID-041 state them for F3, plus `validation` with `against_device`, `metrics`, `evidence_ref`, `validated_at`; re-validation triggers in §7. |
+
+The level names what the model computes, not how accurate it is. Integrated dynamics
+qualify a simulation model for at least F1, with or without contact resolution: a
+cart-pole, a free-flying vehicle or a point-mass world that integrates its equations of
+motion is not F0 although nothing in it touches anything, and its `gaps` say that no
+contacts are resolved. A model that sets positions directly from the command (a
+kinematic chain, a grid world, a scripted recording used as a simulated stand-in) is
+F0, also when it runs inside a physics engine. CORE-111 governs the fidelity claim of
+a fake backend of a hardware driver.
 
 **FID-006.** An F3 claim without a `validation` record that names the physical
 device and reports at least one quantitative metric (for example pose RMSE,
@@ -177,19 +186,31 @@ not.
 
 **FID-015.** `timestep_ms` defines the unit of `cap.world.step.v1`'s `ticks` input;
 a receipt MUST report `ticks` and the endpoint MUST compute the simulated duration
-as `ticks × timestep_ms` and MUST expose it in the step receipt output or notes. When
+as `ticks × timestep_ms` and MUST expose it in the step receipt output or notes.
+`timestep_ms` MUST equal the fixed simulated duration of one exposed tick, regardless
+of how native calls are grouped. When
 the native model separates the physics timestep from the control period (decimation,
 `control_freq`/`model_timestep`, `control_decimation`), the adapter MUST declare both
-numbers in the device profile `operating_notes` and in the binding notes, and
-`timestep_ms` MUST name the physics timestep; a client that needs the control period
-reads the notes. OpenMHS 0.9 does not add a second mandatory fidelity field, because the
+numbers in the device profile `operating_notes` and in the binding notes. A binding
+that exposes physics steps names the physics timestep in `timestep_ms` and MUST
+account for completed physics steps. A binding that exposes control ticks names the
+control period in `timestep_ms` and MUST state in `gaps` how many physics steps it
+performs per tick, or how that count varies at the same tick duration; its receipt
+tick count MUST use control ticks. A client
+that needs the number that `timestep_ms` does not carry reads the notes. OpenMHS 0.9
+does not add a second mandatory fidelity field, because the
 fidelity object is closed ([`device.schema.json`](../schema/device.schema.json)).
 
 The reference SDK's opt-in `physics_ticks_v1` implementation places its binding
 and receipt timing notes in `x-vendor.openmhs_simulation_timing`, using the
 existing extension object. Its receipt `progress.ticks` reports verified
 completed physics ticks for that command, distinct from the requested count and
-the episode's accumulated tick. After an unresolved call or accounting failure,
+the episode's accumulated tick. An untimed stock Gymnasium backend (one without that
+declaration) counts one native environment call of fixed duration as one tick, a
+control tick when the call integrates several physics steps. Its step output carries the episode's accumulated
+`tick`, and its receipts carry neither a command-local tick count nor a simulated
+duration: its author can declare the right `timestep_ms`, and the endpoint does not
+meet the receipt requirements of this rule. After an unresolved call or accounting failure,
 the notes distinguish that lower bound from an unknown exact count/duration;
 they do not substitute zero or requested duration for unobserved work. A final
 receipt can reconcile an earlier unresolved receipt. Existing
@@ -448,12 +469,13 @@ This section is informative.
 2. Read `determinism.kind`. `exact`/`seeded` means a plan can be verified by
    replay; `statistical` means results need repeated runs; `none` means evidence
    is a record, not a reproducible experiment.
-3. Read `realtime_factor`. A factor of 0 means the simulation does not model time;
-   do not use it for timing reasoning.
+3. Read `realtime_factor`. `realtime_factor: 0` means the simulator runs without
+   wall-clock pacing; do not use it to reason about wall-clock timing. Use the step
+   binding and FID-015 to interpret simulated time.
 4. For hybrid, read `authority` and never assume the model knows what the hardware
    is doing on a resource the hardware owns.
-5. For F3, read the validation envelope: a validated model outside its envelope is
-   an F0 model with a nice document.
+5. For F3, read the validation envelope: the F3 validation claim applies within the
+   declared envelope, and outside it the model is unvalidated.
 6. When the gap list is long, prefer conservative motions and small steps; the
    envelope still protects the device, but the model will not predict the
    consequences well.

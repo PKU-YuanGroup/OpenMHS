@@ -652,8 +652,8 @@ Required for `simulated` and `hybrid` devices:
 }
 ```
 
-- **F0**: kinematic/analytic (no dynamics). **F1**: rigid-body dynamics with
-  contacts. **F2**: actuator, sensor and noise dynamics modeled. **F3**: validated
+- **F0**: kinematic/analytic (no dynamics). **F1**: integrated dynamics, with or
+  without contact resolution. **F2**: actuator, sensor and noise dynamics modeled. **F3**: validated
   against the referenced physical device with reported metrics.
 - `determinism.kind = exact` is needed for CL4 replay claims on simulated
   devices; `seeded` records the seed in the receipt and echoes it through
@@ -845,7 +845,7 @@ The manifest below is the shipped example `MHS/schema/examples/adapter.gymnasium
       },
       "fidelity": {
         "engine": "gymnasium-classic-control",
-        "fidelity_level": "F0",
+        "fidelity_level": "F1",
         "determinism": {
           "kind": "seeded",
           "seed_control": "reset_required",
@@ -855,7 +855,7 @@ The manifest below is the shipped example `MHS/schema/examples/adapter.gymnasium
         "realtime_factor": 0,
         "reset": "full",
         "snapshot_restore": false,
-        "gaps": ["Rigid-body approximation only", "No actuator saturation model", "Observation noise not modeled"]
+        "gaps": ["Rigid-body approximation only", "No contact resolution", "No actuator saturation model", "Observation noise not modeled"]
       }
     }
   ],
