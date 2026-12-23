@@ -1292,27 +1292,47 @@ def _number(value: Any) -> bool:
 
 
 def _outside(limit: Any, kind: str, leaf: Mapping[str, Any], *, integer: bool) -> Any:
-    """A value just outside ``limit``, inside the schema range when one exists (and on its ``multipleOf`` grid)."""
+    """A value just outside ``limit``, inside the schema range when one exists (and on its ``multipleOf`` grid).
+
+    None when no finite JSON number lies strictly beyond ``limit``: at the largest float, which a bridge publishes for
+    an infinite side, ``limit + 1`` rounds back to ``limit``.  The caller reports that side as a gap.  A probe that
+    carried the limit itself would be a legal input, and a side left out in silence would look covered (SAFE-014).
+    """
 
     sign = 1 if kind == "max" else -1
+
+    def beyond(value: Any) -> bool:
+        return math.isfinite(value) and sign * (value - limit) > 0
+
     multiple = leaf.get("multipleOf")
     if _number(multiple) and multiple > 0:
-        steps = math.floor(limit / multiple) if sign > 0 else math.ceil(limit / multiple)
-        value: Any = limit
+        ratio = limit / multiple
+        if not math.isfinite(ratio):
+            return None
+        steps = math.floor(ratio) if sign > 0 else math.ceil(ratio)
         for offset in range(1, 4):
-            value = round((steps + sign * offset) * multiple, 10)
-            if sign * (value - limit) > 0:
-                break
-        return int(round(value)) if integer else float(value)
-    value = limit + sign
-    if not integer:
-        for edge_key in (("maximum", "exclusiveMaximum") if sign > 0 else ("minimum", "exclusiveMinimum")):
-            edge = leaf.get(edge_key)
-            exclusive = edge_key.startswith("exclusive")
-            if _number(edge) and sign * (edge - limit) > 0 and (sign * (value - edge) > 0
-                                                                or (exclusive and value == edge)):
-                value = (limit + edge) / 2.0
-    return int(value) if integer else float(value)
+            value: Any = round((steps + sign * offset) * multiple, 10)
+            value = int(round(value)) if integer and math.isfinite(value) else float(value)
+            if beyond(value):
+                return value
+        return None
+    if integer:
+        value = limit + sign
+        value = int(value) if math.isfinite(value) else value
+        return value if beyond(value) else None
+    value = float(limit + sign)
+    if not beyond(value):
+        # +1 is below the resolution of a float this large: the next representable number.
+        value = math.nextafter(float(limit), sign * math.inf)
+    for edge_key in (("maximum", "exclusiveMaximum") if sign > 0 else ("minimum", "exclusiveMinimum")):
+        edge = leaf.get(edge_key)
+        exclusive = edge_key.startswith("exclusive")
+        if _number(edge) and sign * (edge - limit) > 0 and (sign * (value - edge) > 0
+                                                            or (exclusive and value == edge)):
+            # limit / 2 + edge / 2 does not overflow; a midpoint that rounds back to the limit is not a probe.
+            middle = limit / 2.0 + edge / 2.0
+            value = middle if beyond(middle) else math.nextafter(float(limit), sign * math.inf)
+    return value if beyond(value) else None
 
 
 _NOT_ALLOWED = "mhs-conformance-not-allowed"
@@ -1731,6 +1751,8 @@ def _sides(bound: LeafBound, index: int | None) -> list[str]:
 _REFUSED = "the binding's input schema rejects every input that carries it"
 #: Gap reason for a field the binding admits when no valid input carrying it could be built.
 _UNBUILDABLE = "the binding admits the field, but no valid input carrying it inside its limits could be built"
+#: Gap reason for a side whose limit is the largest representable number (an infinite side, as a bridge publishes it).
+_NOTHING_BEYOND = "no finite number lies beyond this limit, so its enforcement cannot be probed"
 #: Former name of :data:`_REFUSED`.
 _UNDECLARED = _REFUSED
 
@@ -1775,6 +1797,9 @@ def _probes_at(binding: Binding, bound: LeafBound, concrete: tuple[Any, ...], in
         if not _number(limit):
             continue
         value = _outside(limit, kind, leaf, integer=integer)
+        if value is None:
+            missing.append((kind, _NOTHING_BEYOND))
+            continue
         candidate = _set(payload, concrete, value)
         out.append(Probe(binding.capability_id, binding.device_id, path, kind, limit,
                          value, candidate, _schema_valid(candidate, binding.schema), bound.path))
