@@ -6,12 +6,14 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from mhs import canonical, connect
 from mhs.errors import MHSError
@@ -105,12 +107,24 @@ class HttpBindingTest(unittest.TestCase):
             self.client.unsubscribe(second)
 
     def test_subscription_gap_event_is_explicit(self):
+        # The event stream empties the buffer every 50 ms, so on a slow host each step's event can be delivered before
+        # the next one and nothing is dropped. Hold the stream back until the buffer has overflowed.
+        overflowed = threading.Event()
+        take = self.server.take_notifications_for_session
+
+        def held_back(*args, **kwargs):
+            return take(*args, **kwargs) if overflowed.is_set() else []
+
+        patched = mock.patch.object(self.server, "take_notifications_for_session", held_back)
+        patched.start()
+        self.addCleanup(patched.stop)
         subscription = self.client.subscribe(["state"], device_id=self.device_id)
         try:
             # Force the server's bounded per-subscription buffer to overflow.
             self.server._subscriptions[subscription]["max_buffer"] = 2  # noqa: SLF001
             for _ in range(4):
                 self._step(1)
+            overflowed.set()
             events = self.client.events(subscription, timeout=3.0)
             gaps = [
                 event for event in events
