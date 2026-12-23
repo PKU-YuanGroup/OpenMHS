@@ -56,7 +56,7 @@ class UnboundHardwareSafetyTests(unittest.TestCase):
                 if pending:
                     peer.release.clear()
                 self.addCleanup(peer.release.set)
-                receipt = client.command(SET, {"target": 3.25}, deadline_ms=10 if pending else 1000)
+                receipt = client.command(SET, {"target": 3.25}, deadline_ms=500 if pending else 1000)
                 def retire(peer=peer, client=client, receipt=receipt):
                     peer.release.set()
                     peer.finished.wait(1)

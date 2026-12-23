@@ -319,7 +319,7 @@ class RosActionSafetyTests(unittest.TestCase):
             with self.subTest(profile=profile):
                 peer = FrankaPeer(profile)
                 driver, client = self.server(peer)
-                running = client.command(MOVE, {}, deadline_ms=10)
+                running = client.command(MOVE, {}, deadline_ms=500)
                 goal = peer.wait_goal(MOVE_NAME)
                 receipt = client.estop()
                 self.assertFalse(receipt["output"]["safe_state_achieved"], receipt)
