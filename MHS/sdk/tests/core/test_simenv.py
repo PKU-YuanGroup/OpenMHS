@@ -290,6 +290,17 @@ class PlannerTests(_Case):
             command = _command(argv)
             self.assertEqual(command[:5], ["xvfb-run", "-a", "-s", "-screen 0 1280x1024x24", "/env/bin/python"])
 
+    def test_pinned_git_dependency_adds_git_to_the_planned_image(self) -> None:
+        requirement = f"sim-dep[render] @ git+https://example.invalid/Owner/repo.git@{'a' * 40}"
+        planned = self._plan(install=["pip install numpy", f"pip install '{requirement}'"])
+        dockerfile = planned["image"]["dockerfile"]
+        self.assertIn("apt-get install", dockerfile)
+        self.assertIn("git", dockerfile.split())
+        self.assertNotEqual(planned["image"]["tag"], self._plan()["image"]["tag"])
+        script = planned["install"]["script"]
+        self.assertIn(f"-c /constraints.txt '{requirement}' >&2", script)
+        self.assertIn("uv pip list --python /env/bin/python --format freeze", script)
+
     def test_gate_and_serve_have_no_network_and_install_is_the_only_one_with_one(self) -> None:
         planned = self._plan()
         install, gate, served = planned["install"]["argv"], planned["gate"]["argv"], planned["serve"]["argv"]
