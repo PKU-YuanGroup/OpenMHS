@@ -449,8 +449,8 @@ class OnlyEmptyInputTests(unittest.TestCase):
 
 
 class InputFreePermitTests(unittest.TestCase):
-    def test_suite_version_is_the_patch_release(self):
-        self.assertEqual(SUITE_VERSION, "1.4.1")
+    def test_suite_version_is_current(self):
+        self.assertEqual(SUITE_VERSION, "1.5.0")
 
     def test_an_input_free_gated_action_passes_safe031(self):
         report = suite(GatedArm)

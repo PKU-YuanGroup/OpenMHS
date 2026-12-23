@@ -2,7 +2,7 @@
 
 `reports/<subject>-<level>.json` are self-issued suite runs against the
 reference protocol fixtures (`mhs.reference`); the level in the file name is
-the report's `level_achieved`. They are suite 1.4.1 runs made in-process, with
+the report's `level_achieved`. They are suite 1.5.0 runs made in-process, with
 a fresh endpoint per test group; each carries per-test `required` flags and
 `spec_ref`, `subject.manifest_digest` and the disclaimers (`not_certified`,
 `not_affiliated`, `simulation_only`, `self_issued`). They are behavioural test

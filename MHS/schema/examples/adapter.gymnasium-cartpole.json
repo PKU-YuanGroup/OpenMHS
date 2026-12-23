@@ -100,13 +100,13 @@
       },
       "fidelity": {
         "engine": "gymnasium-classic-control",
-        "fidelity_level": "F0",
+        "fidelity_level": "F1",
         "determinism": { "kind": "seeded", "seed_control": "reset_required", "notes": "Seed must be supplied on reset; no internal RNG isolation." },
         "timestep_ms": 20,
         "realtime_factor": 0,
         "reset": "full",
         "snapshot_restore": false,
-        "gaps": ["Rigid-body approximation only", "No actuator saturation model", "Observation noise not modeled"]
+        "gaps": ["Rigid-body approximation only", "No contact resolution", "No actuator saturation model", "Observation noise not modeled"]
       }
     }
   ],

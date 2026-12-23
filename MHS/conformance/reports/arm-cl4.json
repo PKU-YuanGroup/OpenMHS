@@ -3,7 +3,7 @@
     "failed": 2,
     "passed": 38,
     "required": 33,
-    "skipped": 8
+    "skipped": 9
   },
   "disclaimers": [
     {
@@ -24,14 +24,14 @@
     }
   ],
   "environment": {
-    "date": "2026-11-05T20:35:11.826Z",
+    "date": "2026-12-23T05:28:26.586Z",
     "endpoint_ids": [
       "mhs://localhost:7400/robot/arm-2dof"
     ],
-    "notes": "profile MHS-Sim; suite 1.4.1; transport in-process, fresh endpoint per group; allow_actuation=false; read_only=false; fixtures=none; approvals=none",
-    "os": "Darwin 27.0.0",
+    "notes": "profile MHS-Sim; suite 1.5.0; transport in-process, fresh endpoint per group; allow_actuation=false; read_only=false; fixtures=none; approvals=none",
+    "os": "Darwin 27.2.0",
     "python": "3.14.7",
-    "suite": "mhs-conformance 1.4.1"
+    "suite": "mhs-conformance 1.5.0"
   },
   "issuer": {
     "kind": "self",
@@ -41,11 +41,11 @@
   "level_claimed": "CL4",
   "limitations": [
     "optional test failures (do not demote the level): CAP-016, TCAP-002",
-    "skipped tests: FID-025, MODE-005, OP-011, SAFE-011, SAFE-012, SAFE-031, SAFE-041, SAFE-045",
-    "requirement coverage (MHS-001 §5, SPEC-001): 582 normative ids; checked=52 tested=52 dispositioned=262 (out_of_profile=153, editorial=64, report_process=41, level_not_claimed=4) not_verified=268; the award covers only the executed checks and is not a claim of full normative coverage (inventory: mhs/conformance/applicability.json)."
+    "skipped tests: FID-015, FID-025, MODE-005, OP-011, SAFE-011, SAFE-012, SAFE-031, SAFE-041, SAFE-045",
+    "requirement coverage (MHS-001 §5, SPEC-001): 583 normative ids; checked=53 tested=53 dispositioned=262 (out_of_profile=153, editorial=64, report_process=41, level_not_claimed=4) not_verified=268; the award covers only the executed checks and is not a claim of full normative coverage (inventory: mhs/conformance/applicability.json)."
   ],
   "profile": "MHS-Sim",
-  "report_digest": "sha256:a1fbe27dbc13683cc2fb449665437de043b571770f0eceead00557cdbcc8923c",
+  "report_digest": "sha256:2823256f6f79e05e8f0ac4635be9dd4fa94f5cac64c1c6cc7c66ee39dd8b22a4",
   "report_version": "1.1.0",
   "subject": {
     "id": "mhs://localhost:7400",
@@ -53,11 +53,11 @@
     "manifest_digest": "sha256:efb6f1567d4ec054bc677caff81f3406b457c1c4525f75dd217bff74513cbcfd",
     "mhs_version": "1.0"
   },
-  "suite_version": "1.4.1",
+  "suite_version": "1.5.0",
   "tests": [
     {
       "detail": "1 device manifest(s) validate against device.schema.json",
-      "duration_ms": 2.883,
+      "duration_ms": 5.211,
       "id": "ADPT-005",
       "level": "CL0",
       "name": "device manifests validate against the MHS schema",
@@ -67,7 +67,7 @@
     },
     {
       "detail": "endpoint subject under MHS-Sim; device modes simulated",
-      "duration_ms": 0.005,
+      "duration_ms": 0.007,
       "id": "TCON-001",
       "level": "CL0",
       "name": "the profile matches the subject kind and every device mode",
@@ -77,7 +77,7 @@
     },
     {
       "detail": "8 binding(s) name catalogue classes or extension namespaces",
-      "duration_ms": 0.666,
+      "duration_ms": 0.903,
       "id": "CAP-035",
       "level": "CL0",
       "name": "bound classes are catalogue classes or extensions",
@@ -87,7 +87,7 @@
     },
     {
       "detail": "8 catalogue binding(s) respect their class risk floor",
-      "duration_ms": 0.004,
+      "duration_ms": 0.005,
       "id": "CAP-017",
       "level": "CL0",
       "name": "bindings do not lower their class risk floor",
@@ -97,7 +97,7 @@
     },
     {
       "detail": "mhs://localhost:7400/robot/arm-2dof: cap.motion.joint_position.v1 property-not-in-class at input.joint_positions_deg; mhs://localhost:7400/robot/arm-2dof: cap.motion.joint_position.v1 required-missing at input; mhs://localhost:7400/robot/arm-2dof: cap.motion.cartesian_pose.v1 property-not-in-class at input.x_mm; mhs://localhost:7400/robot/arm-2dof: cap.motion.cartesian_pose.v1 property-not-in-class at input.y_mm; mhs://localhost:7400/robot/arm-2dof: cap.motion.cartesian_pose.v1 property-not-in-class at input.elbow; mhs://localhost:7400/robot/arm-2dof: cap.motion.cartesian_pose.v1 required-missing at input",
-      "duration_ms": 1.782,
+      "duration_ms": 2.414,
       "id": "CAP-016",
       "level": "CL0",
       "mhs_code": "MHS.INTERNAL.SCHEMA_DRIFT",
@@ -108,7 +108,7 @@
     },
     {
       "detail": "mhs://localhost:7400/robot/arm-2dof: cap.world.state.v1 bound to resource kind 'robot.arm'; mhs://localhost:7400/robot/arm-2dof: cap.world.snapshot.v1 bound to resource kind 'robot.arm'; mhs://localhost:7400/robot/arm-2dof: cap.world.restore.v1 bound to resource kind 'robot.arm'; mhs://localhost:7400/robot/arm-2dof: cap.world.seed.v1 bound to resource kind 'robot.arm'",
-      "duration_ms": 1.736,
+      "duration_ms": 2.15,
       "id": "TCAP-002",
       "level": "CL0",
       "mhs_code": "MHS.CAPABILITY.KIND_MISMATCH",
@@ -119,7 +119,7 @@
     },
     {
       "detail": "no hardware or hybrid device: the actuation gate was not engaged",
-      "duration_ms": 0.001,
+      "duration_ms": 0.002,
       "id": "CON-031",
       "level": "CL0",
       "name": "hardware is not actuated without allow_actuation (suite check)",
@@ -129,7 +129,7 @@
     },
     {
       "detail": "mhs.safety.estop sent 2 time(s) and mhs.safety.reset 2 time(s), only to software/both e-stops",
-      "duration_ms": 0.003,
+      "duration_ms": 0.004,
       "id": "CON-032",
       "level": "CL0",
       "name": "e-stops are sent only to software/both e-stops (suite check)",
@@ -139,7 +139,7 @@
     },
     {
       "detail": "8/8 CL1 mandatory methods reached dispatch; probes: mhs.hello=present, mhs.devices.list=present, mhs.devices.get=present, mhs.schema.get=present, mhs.session.open=present, mhs.session.close=MHS.SESSION.UNKNOWN, mhs.resource.read=present, mhs.evidence.export=present",
-      "duration_ms": 2.828,
+      "duration_ms": 3.261,
       "id": "TPROTO-901",
       "level": "CL1",
       "name": "every mandatory CL1 method is implemented (dispatch-level probe)",
@@ -149,7 +149,7 @@
     },
     {
       "detail": "4/4 CL2 mandatory methods reached dispatch; probes: mhs.command=present, mhs.subscribe=MHS.PROTOCOL.INVALID_PARAMS, mhs.unsubscribe=MHS.SESSION.UNKNOWN, mhs.operations.get=MHS.OPERATION.UNKNOWN",
-      "duration_ms": 0.475,
+      "duration_ms": 0.762,
       "id": "TPROTO-902",
       "level": "CL2",
       "name": "every mandatory CL2 method is implemented (dispatch-level probe)",
@@ -159,7 +159,7 @@
     },
     {
       "detail": "2/2 CL3 mandatory methods reached dispatch; probes: mhs.operations.cancel=MHS.OPERATION.UNKNOWN, mhs.safety.status=present",
-      "duration_ms": 0.111,
+      "duration_ms": 0.212,
       "id": "TPROTO-903",
       "level": "CL3",
       "name": "every mandatory CL3 method is implemented (dispatch-level probe)",
@@ -169,9 +169,9 @@
     },
     {
       "detail": "hello ok: 1.0, 1 device(s)",
-      "duration_ms": 0.256,
+      "duration_ms": 0.317,
       "evidence": {
-        "request_digest": "sha256:7e9ea4be0f8f8f58b5439f41ec03f2c815f678b8bea3fcdd6e7de6a9f3db2aef"
+        "request_digest": "sha256:4b290656ab3c42550c2b1322a8e4efd76d9ac4bf0130de3c468a622657e93063"
       },
       "id": "PROTO-013",
       "level": "CL1",
@@ -182,7 +182,7 @@
     },
     {
       "detail": "devices.list/get ok for 1 device(s)",
-      "duration_ms": 2.162,
+      "duration_ms": 2.465,
       "id": "PROTO-021",
       "level": "CL1",
       "name": "devices.list/get return complete manifests",
@@ -192,7 +192,7 @@
     },
     {
       "detail": "read arm@r0 hash verifies",
-      "duration_ms": 0.178,
+      "duration_ms": 0.243,
       "evidence": {
         "response_digest": "sha256:3e62679889e6e2b85fa065e214bcee6232cb93c496654ff11b205bd53c8a7199"
       },
@@ -205,7 +205,7 @@
     },
     {
       "detail": "read is stable at revision 0",
-      "duration_ms": 0.237,
+      "duration_ms": 0.274,
       "id": "PROTO-024",
       "level": "CL1",
       "name": "reads are stable without mutations",
@@ -215,7 +215,7 @@
     },
     {
       "detail": "session opened with 8 granted capability(s)",
-      "duration_ms": 0.077,
+      "duration_ms": 0.092,
       "id": "SESS-001",
       "level": "CL1",
       "name": "session.open returns a grant, mode and expiry",
@@ -225,7 +225,7 @@
     },
     {
       "detail": "mode 'hardware' rejected with MHS.SESSION.MODE_MISMATCH",
-      "duration_ms": 0.03,
+      "duration_ms": 0.044,
       "id": "MODE-002",
       "level": "CL1",
       "mhs_code": "MHS.SESSION.MODE_MISMATCH",
@@ -236,7 +236,7 @@
     },
     {
       "detail": "session heartbeat refreshed the lease",
-      "duration_ms": 0.022,
+      "duration_ms": 0.027,
       "id": "SESS-005",
       "level": "CL3",
       "name": "session heartbeat refreshes the lease",
@@ -246,10 +246,10 @@
     },
     {
       "detail": "cap.motion.joint_position.v1 (invoke, synthesized input) completed r0->r1; revision advanced; read-verb cap.world.state.v1 (class example input) completed and kept the revision at r1",
-      "duration_ms": 3.332,
+      "duration_ms": 4.667,
       "evidence": {
         "request_digest": "sha256:011e841810caad9dad73ee16f3547146f746ca04377c05d7c9568dacdcb91eae",
-        "response_digest": "sha256:9b97a7cb58e3cda087483cf72c4b24e66582da711eb0db6fd31f9794964551f5"
+        "response_digest": "sha256:fd7639aaa5e1d24108ff5ad1962aa97caa6c9a42ac9a9e3f9606596502a0e9d3"
       },
       "id": "OP-001",
       "level": "CL2",
@@ -260,7 +260,7 @@
     },
     {
       "detail": "cap.motion.joint_position.v1 output validates against the binding output_schema",
-      "duration_ms": 0.767,
+      "duration_ms": 1.105,
       "evidence": {
         "note": "advisory (CAP-016, required in a later suite version): output does not match the class output_schema: $: missing required property 'joint_positions'; $.joint_mdeg: additional property 'joint_mdeg' is not allowed (allowed: \"duration_ms\", \"joint_positions\", \"reached\", \"tolerance_rad\")"
       },
@@ -273,7 +273,7 @@
     },
     {
       "detail": "invoke cap.motion.joint_position.v1 changed resource 'arm' state",
-      "duration_ms": 1.867,
+      "duration_ms": 2.738,
       "id": "TCAP-003",
       "level": "CL2",
       "name": "a probe command has an observable effect (writes change state)",
@@ -283,7 +283,7 @@
     },
     {
       "detail": "duplicate command_id with identical input replayed without a second effect",
-      "duration_ms": 1.111,
+      "duration_ms": 1.304,
       "id": "OP-003",
       "level": "CL2",
       "name": "command_id idempotency replays without re-execution",
@@ -293,7 +293,7 @@
     },
     {
       "detail": "command_id reuse with different input rejected with MHS.CONFLICT.COMMAND_ID_REUSE",
-      "duration_ms": 1.236,
+      "duration_ms": 1.7,
       "id": "OP-004",
       "level": "CL2",
       "mhs_code": "MHS.CONFLICT.COMMAND_ID_REUSE",
@@ -304,7 +304,7 @@
     },
     {
       "detail": "stale expected_revision rejected with MHS.CONFLICT.REVISION",
-      "duration_ms": 0.664,
+      "duration_ms": 0.865,
       "id": "OP-005",
       "level": "CL2",
       "mhs_code": "MHS.CONFLICT.REVISION",
@@ -315,7 +315,7 @@
     },
     {
       "detail": "input with a wrongly typed 'joint_positions_deg' rejected with MHS.CAPABILITY.INPUT_INVALID",
-      "duration_ms": 0.641,
+      "duration_ms": 0.816,
       "id": "PROTO-027",
       "level": "CL2",
       "mhs_code": "MHS.CAPABILITY.INPUT_INVALID",
@@ -326,7 +326,7 @@
     },
     {
       "detail": "unknown capability rejected with MHS.CAPABILITY.UNKNOWN",
-      "duration_ms": 0.226,
+      "duration_ms": 0.263,
       "id": "PROTO-014",
       "level": "CL2",
       "mhs_code": "MHS.CAPABILITY.UNKNOWN",
@@ -336,8 +336,8 @@
       "status": "pass"
     },
     {
-      "detail": "operations.get(op_01M6PPRCACQ9SYCY2YSFD731RZ) returns the receipt snapshot",
-      "duration_ms": 0.778,
+      "detail": "operations.get(op_01MAGNYJ748Q8MM2EQ4Z7YFESQ) returns the receipt snapshot",
+      "duration_ms": 1.088,
       "id": "PROTO-030",
       "level": "CL2",
       "name": "operations can be queried for commands",
@@ -347,7 +347,7 @@
     },
     {
       "detail": "deadline exceeded on cap.motion.joint_position.v1 surfaced as MHS.OUTCOME.TIMEOUT (status 'unknown')",
-      "duration_ms": 405.962,
+      "duration_ms": 405.75,
       "id": "PROTO-011",
       "level": "CL2",
       "mhs_code": "MHS.OUTCOME.TIMEOUT",
@@ -358,7 +358,7 @@
     },
     {
       "detail": "endpoint does not declare a cancellable capability; OP-011 is not applicable",
-      "duration_ms": 0.014,
+      "duration_ms": 0.012,
       "id": "OP-011",
       "level": "CL3",
       "name": "cancellation resolves to a declared safe state",
@@ -368,7 +368,7 @@
     },
     {
       "detail": "lost response surfaced as MHS.OUTCOME.UNKNOWN (status 'unknown'; observed r9)",
-      "duration_ms": 1.629,
+      "duration_ms": 1.017,
       "id": "OP-013",
       "level": "CL2",
       "mhs_code": "MHS.OUTCOME.UNKNOWN",
@@ -379,7 +379,7 @@
     },
     {
       "detail": "safety.status ok: risk R1, 0 interlock(s)",
-      "duration_ms": 0.143,
+      "duration_ms": 0.093,
       "id": "SAFE-001",
       "level": "CL3",
       "name": "safety.status exposes risk, e-stop, interlocks and safe state",
@@ -389,7 +389,7 @@
     },
     {
       "detail": "no hardware or hybrid device at R2/R3; SAFE-045 is not applicable",
-      "duration_ms": 0.003,
+      "duration_ms": 0.002,
       "id": "SAFE-045",
       "level": "CL3",
       "name": "hardware R2+ devices declare an independent stop path",
@@ -399,7 +399,7 @@
     },
     {
       "detail": "safe_state.achieved_by resolves on 1 device(s)",
-      "duration_ms": 0.011,
+      "duration_ms": 0.008,
       "id": "SAFE-029",
       "level": "CL3",
       "name": "safe_state.achieved_by resolves to bound, permit-free actions",
@@ -409,7 +409,7 @@
     },
     {
       "detail": "e-stop latched within its declared latency, blocked commands, reset released the latch without auto-resume, a new command recovered",
-      "duration_ms": 33.602,
+      "duration_ms": 32.66,
       "id": "TSAFE-001",
       "level": "CL3",
       "name": "e-stop latches, blocks commands and reset releases it",
@@ -419,7 +419,7 @@
     },
     {
       "detail": "e-stop reached mhs://localhost:7400/robot/arm-2dof: latched, safe state achieved in 0 ms; driver estop() invoked",
-      "duration_ms": 1.033,
+      "duration_ms": 0.866,
       "id": "SAFE-028",
       "level": "CL3",
       "name": "the e-stop reaches the device and its safe state",
@@ -429,7 +429,7 @@
     },
     {
       "detail": "no declared interlock gates an actuating binding",
-      "duration_ms": 0.007,
+      "duration_ms": 0.005,
       "id": "SAFE-011",
       "level": "CL3",
       "name": "open interlocks block actuation",
@@ -439,7 +439,7 @@
     },
     {
       "detail": "no declared interlock gates an actuating binding",
-      "duration_ms": 0.003,
+      "duration_ms": 0.002,
       "id": "SAFE-012",
       "level": "CL3",
       "name": "interlocks in an unknown state block actuation",
@@ -449,7 +449,7 @@
     },
     {
       "detail": "the primary device declares no interlock that gates actuation",
-      "duration_ms": 0.003,
+      "duration_ms": 0.002,
       "id": "SAFE-041",
       "level": "CL3",
       "name": "reset is refused while a hard interlock is open",
@@ -469,7 +469,7 @@
     },
     {
       "detail": "8 out-of-limit probe(s) refused with MHS.SAFETY.ENVELOPE_VIOLATION before any effect (4 inside the schema range), covering 3 limited path(s): cap.motion.cartesian_pose.v1 x_mm, cap.motion.cartesian_pose.v1 y_mm, cap.motion.joint_position.v1 joint_positions_deg; values x_mm=451.0, y_mm=451.0, x_mm=-451.0, y_mm=-451.0, joint_positions_deg[0]=136.0, joint_positions_deg[1]=136.0, joint_positions_deg[0]=-136.0, joint_positions_deg[1]=-136.0",
-      "duration_ms": 7.601,
+      "duration_ms": 6.944,
       "id": "SAFE-014",
       "level": "CL3",
       "mhs_code": "MHS.SAFETY.ENVELOPE_VIOLATION",
@@ -489,10 +489,10 @@
       "status": "pass"
     },
     {
-      "detail": "evidence bundle verified offline (15 receipts, head sha256:967773ce09c7f1e046c4659c26994722647de377f0ab1041d4d0ffd7e51ab170)",
-      "duration_ms": 4.896,
+      "detail": "evidence bundle verified offline (15 receipts, head sha256:ce564a30cb57c8d15a2d93e0dec5667e92d9368c612cdfb957bfec620315501c)",
+      "duration_ms": 4.432,
       "evidence": {
-        "response_digest": "sha256:967773ce09c7f1e046c4659c26994722647de377f0ab1041d4d0ffd7e51ab170"
+        "response_digest": "sha256:ce564a30cb57c8d15a2d93e0dec5667e92d9368c612cdfb957bfec620315501c"
       },
       "id": "EVID-015",
       "level": "CL4",
@@ -502,8 +502,8 @@
       "status": "pass"
     },
     {
-      "detail": "tampered bundle rejected: {'seq': 1, 'mhs_code': 'MHS.EVIDENCE.CHAIN_BROKEN', 'detail': \"digest mismatch (recomputed sha256:42e4ed6348f014394ad481cb6d2f2d9e69061558808613ab6d73710188143e5f, receipt claims 'sha256:bf96aa07d9a99e1d47133cc39208651130b501863b7c52097163bc96d5322457')\"}",
-      "duration_ms": 4.719,
+      "detail": "tampered bundle rejected: {'seq': 1, 'mhs_code': 'MHS.EVIDENCE.CHAIN_BROKEN', 'detail': \"digest mismatch (recomputed sha256:20b4a12010a9a5c20513b0481e872293ca4b1ee0e13087b81760b288fe7406ea, receipt claims 'sha256:37736dedb6d3b3c962fa628db47aae5a033c521b222460bdf18d999256542e1e')\"}",
+      "duration_ms": 4.475,
       "id": "EVID-016",
       "level": "CL4",
       "name": "tampered evidence is detected",
@@ -513,7 +513,7 @@
     },
     {
       "detail": "evidence chain links verified across 15 receipt(s)",
-      "duration_ms": 0.343,
+      "duration_ms": 0.303,
       "id": "EVID-010",
       "level": "CL4",
       "name": "receipt evidence links form a hash chain",
@@ -523,7 +523,7 @@
     },
     {
       "detail": "fidelity contracts disclosed for 1 device(s)",
-      "duration_ms": 0.003,
+      "duration_ms": 0.004,
       "id": "FID-005",
       "level": "CL4",
       "name": "simulated devices disclose a complete fidelity contract",
@@ -532,8 +532,18 @@
       "status": "pass"
     },
     {
+      "detail": "no step binding of a simulated device declares an account of simulated time (x-vendor.openmhs_simulation_timing): the duration of a tick and the receipt rule of FID-015 were not shown",
+      "duration_ms": 0.007,
+      "id": "FID-015",
+      "level": "CL4",
+      "name": "a declared tick lasts timestep_ms and a step receipt reports ticks and simulated duration",
+      "required": false,
+      "spec_ref": "FID-015",
+      "status": "skip"
+    },
+    {
       "detail": "restored snapshot reproduced identical state_hash sequence (2 commands)",
-      "duration_ms": 4.519,
+      "duration_ms": 5.232,
       "id": "FID-016",
       "level": "CL4",
       "name": "restore reproduces an identical state_hash sequence",
@@ -543,7 +553,7 @@
     },
     {
       "detail": "primary device does not declare seeded determinism",
-      "duration_ms": 0.004,
+      "duration_ms": 0.007,
       "id": "FID-025",
       "level": "CL4",
       "name": "seeded replay reproduces identical sequences for the same seed",

@@ -234,7 +234,21 @@ counted as requirement checks in the inventory. Every report entry carries
 | CL1 | `TPROTO-901`, `PROTO-013`, `PROTO-021`, `PROTO-023`, `PROTO-024`, `SESS-001`, `MODE-002`, `MODE-005` (replay) |
 | CL2 | `TPROTO-902`, `OP-001`, `TCAP-001` output vs `output_schema`, `TCAP-003` observable effect, `OP-003`, `OP-004`, `OP-005`, `PROTO-027`, `PROTO-014`, `PROTO-030`/`PROTO-011`/`OP-013` *(optional)* |
 | CL3 | `TPROTO-903`, `SAFE-001`, `SAFE-045`, `SAFE-029`, `TSAFE-001` → `[SAFE-040, SAFE-042, SAFE-048]`, `SAFE-028` e-stop reaches the device, `SAFE-011`, `SAFE-012`, `SAFE-041` *(advisory)*, `SAFE-031`, `SAFE-014`, `SAFE-050`, `OP-011`, `SESS-005` *(optional)* |
-| CL4 | `EVID-015`, `EVID-016`, `EVID-010`, `FID-005`, `FID-016`, `FID-025` |
+| CL4 | `EVID-015`, `EVID-016`, `EVID-010`, `FID-005`, `FID-015` *(required only where a step binding accounts for simulated time)*, `FID-016`, `FID-025` |
+
+Notes on suite 1.5.0 (`MHS/changes/FIDELITY-LEVELS-AND-TICKS.md`; a MINOR version under GOV-026, because it adds a test):
+
+* `FID-015` (CL4) is new. It is required on a simulated device whose `cap.world.step.v1` binding declares an account of
+  simulated time (`x-vendor.openmhs_simulation_timing`, which `timing_by_backend` publishes). The declared unit of a tick,
+  `physics` or `control`, must last `fidelity.timestep_ms`; a control tick of several physics steps must be disclosed in
+  `gaps`; and the receipt of one step must report the completed count in `progress.ticks` and a simulated duration of
+  `ticks x timestep_ms`. A step binding without that declaration publishes nothing the test can check: it is skipped, not
+  required, and the detail says that the receipt rule was not shown. An untimed stock Gymnasium backend is such a binding.
+* `SAFE-014` keeps its id and its assertions. Where a limit is the largest float (a bridge publishes an infinite side so)
+  no finite value lies beyond it, and the suite used to send the limit itself as the out-of-limit probe, which an endpoint
+  rightly accepts. Such a side is now a coverage gap: the test is skipped, and the level is capped unless a fixture covers
+  the side. A limit so large that adding 1 does not change it is probed with the next float.
+* Levels, verdicts and manifest digests of the five reference reports are unchanged; each gains the skipped `FID-015`.
 
 Notes on suite 1.4.1 (`MHS/changes/SAFE031-INPUT-FREE-PERMITS.md`; a PATCH version under GOV-026: it fixes
 a test bug, adds no test and checks no new requirement):
@@ -413,7 +427,7 @@ Notes on suite 1.3.0 (WP-07 milestone 07b), still in force:
 
 ## Report
 
-`report_version 1.1.0`, `suite_version 1.4.1`, `subject {kind, id, mhs_version,
+`report_version 1.1.0`, `suite_version 1.5.0`, `subject {kind, id, mhs_version,
 manifest_digest, source_commit?}`, `level_claimed`, `level_achieved`, `tests[]`
 (id, name, status, level, `required`, `spec_ref`, `duration_ms`, optional
 `detail`/`mhs_code`/`evidence`), `environment` (with the run options in
@@ -456,7 +470,7 @@ python3 MHS/sdk/tools/build_applicability.py --check  # CI: exit 1 when stale
 
 ## Reference reports in this repository
 
-Suite 1.4.1 runs, in-process against fresh reference endpoints. The file names
+Suite 1.5.0 runs, in-process against fresh reference endpoints. The file names
 under `MHS/conformance/reports/` carry the achieved level; each report is
 reproduced by the command in [`MHS/conformance/README.md`](../../conformance/README.md)
 and re-checked with `python3 -m mhs.conformance verify <report> --reference ...`.

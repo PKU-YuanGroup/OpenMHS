@@ -49,7 +49,10 @@ REPORT_VERSION = "1.1.0"
 #: a presentation with an undeclared field (refused before any effect, permit kept), other gated
 #: input-free bindings of the device, acceptance and single use.  Every other binding is tested as in
 #: 1.4.0, byte for byte; no test id was added, retired or reused.
-SUITE_VERSION = "1.4.1"
+#: 1.5.0 (FIDELITY-LEVELS-AND-TICKS.md, GOV-026 MINOR): adds FID-015 (CL4, required only where a step binding
+#: declares an account of simulated time).  SAFE-014 reports a side at the largest float as a coverage gap; it
+#: used to send the limit itself as the probe (a test bug).  Every other test id and assertion is unchanged.
+SUITE_VERSION = "1.5.0"
 SUITE_NAME = "mhs-conformance"
 REPORT_SCHEMA = "conformance-report.schema.json"
 

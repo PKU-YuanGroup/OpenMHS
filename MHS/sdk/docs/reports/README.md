@@ -7,13 +7,13 @@ the commands that reproduce them). This directory keeps the two reports that
 the reference endpoints cite from here, and the recording the replay endpoint
 serves:
 
-| file | subject | claimed / achieved (suite 1.4.1) |
+| file | subject | claimed / achieved (suite 1.5.0) |
 |---|---|---|
 | `conformance-arm-2dof-seeded.json` | 2-DOF arm with seeded noise (`--reference arm --noise`) | CL4 / CL4 |
 | `conformance-replay-recorded.json` | read-only replay of a recorded conveyor session (`--reference replay --bundle replay-bundle-conveyor.json`) | CL4 / CL2 |
 | `replay-bundle-conveyor.json` | recording bundle served by the replay endpoint | — |
 
-Both reports are suite 1.4.1 runs made in-process against fresh reference
+Both reports are suite 1.5.0 runs made in-process against fresh reference
 endpoints. They carry per-test `required` flags and `spec_ref`,
 `subject.manifest_digest` and the disclaimers (`not_certified`,
 `not_affiliated`, `simulation_only`, `self_issued`), validate against
