@@ -57,10 +57,10 @@ class ResponseOwnershipTests(unittest.TestCase):
     def test_final_operation_reply_cannot_change_followup_get_or_command_replay(self):
         server, client, device = self.make()
         key = canonical.ulid()
-        early = client.invoke("x-cap.test.long.v1", {"ms": 100}, device_id=device,
-                              command_id=key, deadline_ms=1)
+        early = client.invoke("x-cap.test.long.v1", {"ms": 900}, device_id=device,
+                              command_id=key, deadline_ms=300)
         self.assertIn("operation_id", early)
-        self.assertTrue(server._operations[early["operation_id"]].done.wait(2))
+        self.assertTrue(server._operations[early["operation_id"]].done.wait(5))
         final = client.get_operation(early["operation_id"])
         self.assertEqual(final["status"], "completed", final)
         original = copy.deepcopy(final["output"])
@@ -68,7 +68,7 @@ class ResponseOwnershipTests(unittest.TestCase):
         again = client.get_operation(early["operation_id"])
         self.assertEqual(again["output"], original)
         again["output"]["forged"] = True
-        replay = client.invoke("x-cap.test.long.v1", {"ms": 100}, device_id=device, command_id=key)
+        replay = client.invoke("x-cap.test.long.v1", {"ms": 900}, device_id=device, command_id=key)
         self.assertTrue(replay["replayed"])
         self.assertEqual(replay["output"], original)
         self.assertTrue(verify_bundle(client.export_evidence()).valid)

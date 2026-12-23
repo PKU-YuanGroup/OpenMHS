@@ -76,15 +76,15 @@ class ReceiptTests(unittest.TestCase):
         self.addCleanup(spec.close)
         client = s.client(server)
         client.open_session([s.CONVEYOR])
-        unknown = client.invoke("x-cap.mhs-test.delay.v1", {"ms": 400}, device_id=s.CONVEYOR, deadline_ms=50)
+        unknown = client.invoke("x-cap.mhs-test.delay.v1", {"ms": 1200}, device_id=s.CONVEYOR, deadline_ms=400)
         self.assertEqual(unknown["status"], "unknown")
         final = client.wait(unknown["operation_id"], timeout=5)
         self.assertEqual(final.status, "completed")
-        waited = client.invoke("x-cap.mhs-test.delay.v1", {"ms": 200}, device_id=s.CONVEYOR, deadline_ms=20,
+        waited = client.invoke("x-cap.mhs-test.delay.v1", {"ms": 900}, device_id=s.CONVEYOR, deadline_ms=400,
                                wait=True)
         self.assertEqual(waited.status, "completed")
         with self.assertRaises(MHSError) as caught:
-            pending = client.invoke("x-cap.mhs-test.delay.v1", {"ms": 1500}, device_id=s.CONVEYOR, deadline_ms=20)
+            pending = client.invoke("x-cap.mhs-test.delay.v1", {"ms": 1500}, device_id=s.CONVEYOR, deadline_ms=500)
             client.wait(pending["operation_id"], timeout=0.1)
         self.assertEqual(caught.exception.code, "MHS.OUTCOME.TIMEOUT")
         self.assertTrue(caught.exception.data["may_have_effect"])

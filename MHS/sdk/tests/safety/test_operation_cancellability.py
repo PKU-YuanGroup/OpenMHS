@@ -80,7 +80,7 @@ class OperationCancellabilityTests(unittest.TestCase):
 
     def start(self, server, rpc, device, bridge, session, resource="axis"):
         receipt = rpc("mhs.command", session_id=session, device_id=device.device_id,
-                      capability_id=JOB, resource=resource, input={}, deadline_ms=15, command_id=ulid())
+                      capability_id=JOB, resource=resource, input={}, deadline_ms=500, command_id=ulid())
         self.assertIn(receipt["status"], {"running", "unknown"}, receipt)
         self.assertTrue(bridge.entered.wait(seconds()))
         operation = server._operations[receipt["operation_id"]]

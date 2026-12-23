@@ -126,7 +126,7 @@ class HttpLifecycleTests(unittest.TestCase):
         control = http_artifact_tests.HttpStockTests()
         self.addCleanup(control.doCleanups)
         peer, driver, _, _, client, device = control.make(options={'auto_complete': False})
-        running = control.run_protocol(client, device, deadline_ms=20)
+        running = control.run_protocol(client, device, deadline_ms=500)
         self.assertIn(running['status'], ('accepted', 'running'))
         self.assertTrue(peer.started.wait(seconds()))
         receipt = client.cancel(running['operation_id'], deadline_ms=1000)

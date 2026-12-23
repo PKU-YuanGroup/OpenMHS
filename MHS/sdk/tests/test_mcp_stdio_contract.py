@@ -230,7 +230,7 @@ class StdioStockContractTests(OwnedPeerCase):
         self.assertEqual(self.invoke(client,device,'identify')['status'],'completed')
         release=threading.Event();observed=peer._retirement_observed
         with patch.object(peer,'_retirement_observed',lambda:release.is_set() and observed()):
-            running=client.invoke(fixture.CAPS['get_waveform'],{},device_id=device,deadline_ms=20)
+            running=client.invoke(fixture.CAPS['get_waveform'],{},device_id=device,deadline_ms=500)
             self.assertIn(running['status'],('accepted','running'))
             self.assertTrue(wait_for(lambda:(directory/'held-get_waveform').exists()))
             def release_after_notification():
