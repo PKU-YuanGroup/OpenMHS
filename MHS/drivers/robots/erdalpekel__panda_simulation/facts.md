@@ -142,3 +142,4 @@ upstream launch's controller rates and the ready state are source facts, not cla
 ## Tags
 
 `ros`, `ros1`, `simulation`, `gazebo`, `panda`, `franka`, `joint-position`, `stop`
+

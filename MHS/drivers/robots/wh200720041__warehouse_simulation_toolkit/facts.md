@@ -86,3 +86,4 @@ The clone states no numeric range or physical unit for `Twist.linear.x` or `Twis
 ## Tags
 
 `ros`, `ros1`, `simulation`, `gazebo`, `warehouse`, `pioneer3dx`, `cmd-vel`, `teleop`, `stop`
+

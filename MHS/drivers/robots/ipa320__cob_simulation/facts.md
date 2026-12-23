@@ -93,3 +93,4 @@ absent model is a failed receipt.
 
 Tags: `ros1`, `gazebo`, `simulation`, `care-o-bot`, `world`, `models`,
 `object-tools`.
+

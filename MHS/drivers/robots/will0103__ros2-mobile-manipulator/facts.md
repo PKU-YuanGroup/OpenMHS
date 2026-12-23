@@ -122,3 +122,4 @@ The package licence element is a TODO (`package.xml:8`). `license_spdx` stays `N
 ## What this page does not claim
 
 No hardware was attached. No Gazebo process, ROS graph or rosbridge server was run. The fake evidence is `contract_checked` only. `reviewed_by` stays null.
+

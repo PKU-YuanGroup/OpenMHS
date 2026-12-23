@@ -147,3 +147,4 @@ example overlay for the fake gate only, not a fact or a device bound.
 
 `ros`, `ros1`, `gazebo`, `simulation`, `panda`, `franka`, `active-inference`,
 `joint-state`, `effort`, `stop`
+

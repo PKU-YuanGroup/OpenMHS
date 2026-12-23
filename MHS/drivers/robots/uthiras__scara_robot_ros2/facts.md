@@ -97,3 +97,4 @@ The e-stop pauses the Gazebo world and confirms it only inside a two-sample wind
 ## Tags
 
 `ros`, `ros2`, `scara`, `rrp`, `gazebo`, `kinematics`, `trajectory`, `simulation`
+

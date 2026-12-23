@@ -138,3 +138,4 @@ hardware was contacted.
 ## Tags
 
 `ros`, `ros1`, `gazebo`, `ur5`, `vacuum-gripper`, `pick-and-place`
+

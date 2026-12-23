@@ -74,3 +74,4 @@ The device is simulated at R2. The e-stop is `/gazebo/pause_physics` (`std_srvs/
 The default launch (`tf_prefix` empty) takes the no-namespace branch, which starts the world paused (`sdl_gazebo/launch/lab_world.launch:44-55`). `README.md:57-62` tells the operator to press play at startup; that is not the e-stop recovery. The namespaced branch passes `paused=false` (`lab_world.launch:14-23`) and is not the launch this package serves. The Gazebo include sits outside the namespace group in both branches.
 
 `sdl_moveit_config/package.xml` says BSD and `sdl_gazebo/package.xml` still says TODO. The card records `NOASSERTION` and `publish_review` required. No ROS graph, Gazebo, MoveIt or hardware was run. Evidence is `contract_checked` on the fake only.
+

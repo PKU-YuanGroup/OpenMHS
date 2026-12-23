@@ -97,3 +97,4 @@ Facts about the package's own surface cite the pinned clone at commit `9fd6ce264
   placeholders. No ROS graph, Gazebo process or hardware was run; `driver.lock.json` keeps `reviewed_by: null`.
 
 Tags: `ros`, `ros1`, `gazebo`, `simulation`, `course-world`, `object-spawner`, `world-sim`.
+

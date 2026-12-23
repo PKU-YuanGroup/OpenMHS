@@ -105,3 +105,4 @@ reviewed R2 device with an independent stop; the Gazebo pause does not reach har
 ## Tags
 
 `ros`, `ros1`, `simulation`, `gazebo`, `wpr`, `wpb-home`, `cmd-vel`, `odometry`
+

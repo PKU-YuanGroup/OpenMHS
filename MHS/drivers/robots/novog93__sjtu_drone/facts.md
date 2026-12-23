@@ -174,3 +174,4 @@ because the plugin publishes it only from `SwitchModeCallback`. The clone expose
 ## Tags
 
 `ros`, `ros2`, `gazebo`, `simulation`, `quadrotor`, `drone`, `topic-control`
+
