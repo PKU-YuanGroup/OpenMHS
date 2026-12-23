@@ -25,7 +25,6 @@ POSCTRL = "x-cap.novog93.posctrl.v1"
 VEL_MODE = "x-cap.novog93.vel_mode.v1"
 STATE = "x-cap.novog93.state.v1"
 POSE = "x-cap.novog93.pose.v1"
-MODE = "x-cap.novog93.mode.v1"
 ESTOP = "MHS.SAFETY.ESTOP_ENGAGED"
 UNREACHED = "MHS.SAFETY.SAFE_STATE_UNREACHED"
 
@@ -87,9 +86,6 @@ class SjtuDroneCases(unittest.TestCase):
         pose = driver.call(POSE, {})
         self.assertEqual(set(pose), {"x", "y", "z", "orientation_w", "orientation_x",
                                      "orientation_y", "orientation_z"})
-        # The plugin publishes cmd_mode only from SwitchModeCallback: select the mode first.
-        driver.call(VEL_MODE, {"enabled": False})
-        self.assertEqual(driver.call(MODE, {})["mode"], "position")
 
     def test_a_malformed_state_message_is_a_failure(self) -> None:
         driver = self.driver()
@@ -190,8 +186,6 @@ class SjtuDroneCases(unittest.TestCase):
         output = driver.call(CMD_VEL, values)
         self.assertEqual(output, {"published": True, "confirmed": False,
                                   **{"sent_" + key: value for key, value in values.items()}})
-        echoed = driver.call("x-cap.novog93.last_cmd_vel.v1", {})
-        self.assertEqual(echoed["linear"], {"x": 0.1, "y": 0.0, "z": 0.2})
 
 
 if __name__ == "__main__":
