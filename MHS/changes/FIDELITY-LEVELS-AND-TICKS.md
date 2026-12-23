@@ -3,8 +3,9 @@
 Two sentences of MHS-005 could not be applied to simulators that exist: no fidelity
 level fitted a model that integrates dynamics without resolving contacts, and no value
 of `timestep_ms` satisfied FID-015 for an adapter whose tick is a control call of
-several physics steps. This change settles both readings in the text. No field, schema,
-catalogue entry or SDK behaviour changes.
+several physics steps. This change settles both readings in the text and adds a
+conformance test for the second. No field, schema, catalogue entry or runtime behaviour
+changes.
 
 This record follows the content list of MHS-010 GOV-006. Its status is at the end.
 
@@ -67,13 +68,20 @@ None. `fidelity_level` stays the enumeration F0 to F3; `timestep_ms` stays a num
 
 ## Conformance tests
 
-**Missing, and required before acceptance** (GOV-006, GOV-007). FID-015 and the meaning
-of a level have no executable check in suite 1.4.1 (`applicability.json`:
-`not_verified`); the generated inventory here is refreshed for the moved lines only.
-The change alters what a conforming manifest declares, so it needs a check that covers a
-decimated physics-tick binding and a fixed control-tick binding, including the duration
-each reports. An untimed stock Gymnasium backend would fail such a check today (see
-"What this does not settle").
+Suite 1.5.0 (MINOR, GOV-026) adds `FID-015` at CL4. It is required on a simulated device
+whose `cap.world.step.v1` binding declares an account of simulated time
+(`x-vendor.openmhs_simulation_timing`). It checks that the declared unit of a tick lasts
+`timestep_ms`, that a control tick of several physics steps is disclosed in `gaps`, and
+that the receipt of one step reports the completed count and the simulated duration
+`ticks × timestep_ms`. `MHS/sdk/tests/conformance/test_fid015_simulated_time.py` covers a
+decimated physics-tick binding (the SDK's `physics_ticks_v1`), a control-tick binding (the
+same endpoint restated through the test transport, because the SDK has no control-tick
+accounting) and eight false statements, each of which fails.
+
+A binding without the declaration publishes nothing the test can check. It is skipped and
+not required, and the detail says that the receipt rule was not shown; an untimed stock
+Gymnasium backend is such a binding (see "What this does not settle"). What the level of a
+model means still has no executable check.
 
 ## Compatibility and migration
 
@@ -139,13 +147,13 @@ then removed from this change.
 
 ## Status and decision record
 
-This is a draft on `spec/fidelity-levels-ticks` (proposal: issue 30). It was written on
-2026-11-29 by the model that orchestrates this program; three review rounds by an
-independent model are summarised above. Acceptance requires a public decision record
-reflecting the editors' rough consensus under GOV-003, and the conformance update named
-above. Neither exists. The draft is not to be merged by its author.
+Proposal: issue 30. Pull request: 29. Requirement changed: FID-015. Effective in SDK 0.9.1
+and suite 1.5.0; the specification line stays `0.9-draft`.
 
-Until the editors decide, simulator packages follow what recorded packages on main
-already declare: F1 with a gap that says what of "rigid-body dynamics with contacts"
-the model does not do, and, where a tick is a control call, the control period in
-`timestep_ms` with both numbers in the notes. Each such package says so in its notes.
+The draft was written on 2026-11-29 by the model that orchestrates this program, and the
+conformance test on 2026-12-22 by a model. On 2026-12-22 the owner of the repository
+instructed that every open pull request, this one included, be merged and the next version
+be released. That instruction is the decision this record rests on. No other editor
+commented on the proposal, no vote was held, and no independent implementer has reported on
+it, so the public comment period of MHS-010 §2.1 was not used. GOV-004 applies: anyone may
+bring the question back with new evidence.

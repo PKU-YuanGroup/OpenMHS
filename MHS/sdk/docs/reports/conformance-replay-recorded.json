@@ -3,7 +3,7 @@
     "failed": 2,
     "passed": 25,
     "required": 25,
-    "skipped": 21
+    "skipped": 22
   },
   "disclaimers": [
     {
@@ -24,14 +24,14 @@
     }
   ],
   "environment": {
-    "date": "2026-11-05T20:35:13.018Z",
+    "date": "2026-12-23T05:23:12.918Z",
     "endpoint_ids": [
       "mhs://localhost:7400/replay/recorded-device"
     ],
-    "notes": "profile MHS-Sim; suite 1.4.1; transport in-process, fresh endpoint per group; allow_actuation=false; read_only=false; fixtures=none; approvals=none",
-    "os": "Darwin 27.0.0",
+    "notes": "profile MHS-Sim; suite 1.5.0; transport in-process, fresh endpoint per group; allow_actuation=false; read_only=false; fixtures=none; approvals=none",
+    "os": "Darwin 27.2.0",
     "python": "3.14.7",
-    "suite": "mhs-conformance 1.4.1"
+    "suite": "mhs-conformance 1.5.0"
   },
   "issuer": {
     "kind": "self",
@@ -42,11 +42,11 @@
   "limitations": [
     "SAFE-014 skipped but required for CL3",
     "optional test failures (do not demote the level): CAP-016, TCAP-002",
-    "skipped tests: FID-016, FID-025, OP-001, OP-003, OP-004, OP-005, OP-011, OP-013, PROTO-011, PROTO-027, PROTO-030, SAFE-011, SAFE-012, SAFE-014, SAFE-028, SAFE-031, SAFE-041, SAFE-045, TCAP-001, TCAP-003, TSAFE-001",
-    "requirement coverage (MHS-001 §5, SPEC-001): 582 normative ids; checked=52 tested=52 dispositioned=262 (out_of_profile=153, editorial=64, report_process=41, level_not_claimed=4) not_verified=268; the award covers only the executed checks and is not a claim of full normative coverage (inventory: mhs/conformance/applicability.json)."
+    "skipped tests: FID-015, FID-016, FID-025, OP-001, OP-003, OP-004, OP-005, OP-011, OP-013, PROTO-011, PROTO-027, PROTO-030, SAFE-011, SAFE-012, SAFE-014, SAFE-028, SAFE-031, SAFE-041, SAFE-045, TCAP-001, TCAP-003, TSAFE-001",
+    "requirement coverage (MHS-001 §5, SPEC-001): 583 normative ids; checked=52 tested=52 dispositioned=262 (out_of_profile=153, editorial=64, report_process=41, level_not_claimed=4) not_verified=269; the award covers only the executed checks and is not a claim of full normative coverage (inventory: mhs/conformance/applicability.json)."
   ],
   "profile": "MHS-Sim",
-  "report_digest": "sha256:c07efcfd6d20d0bdb1ffea5817c90476eed3fdf96758aff3930f36d002ab7665",
+  "report_digest": "sha256:6f77a1c3bb66d25f1175f2fe6f21a7a46035e9a9d7517780a391f6947661cc98",
   "report_version": "1.1.0",
   "subject": {
     "id": "mhs://localhost:7400",
@@ -54,11 +54,11 @@
     "manifest_digest": "sha256:a80681a5b8f938c1f8809dae39a0409d7f861fd071c5ed85c99f60fea1d4dc14",
     "mhs_version": "1.0"
   },
-  "suite_version": "1.4.1",
+  "suite_version": "1.5.0",
   "tests": [
     {
       "detail": "1 device manifest(s) validate against device.schema.json",
-      "duration_ms": 2.918,
+      "duration_ms": 5.226,
       "id": "ADPT-005",
       "level": "CL0",
       "name": "device manifests validate against the MHS schema",
@@ -68,7 +68,7 @@
     },
     {
       "detail": "endpoint subject under MHS-Sim; device modes replay",
-      "duration_ms": 0.005,
+      "duration_ms": 0.007,
       "id": "TCON-001",
       "level": "CL0",
       "name": "the profile matches the subject kind and every device mode",
@@ -78,7 +78,7 @@
     },
     {
       "detail": "8 binding(s) name catalogue classes or extension namespaces",
-      "duration_ms": 0.511,
+      "duration_ms": 0.976,
       "id": "CAP-035",
       "level": "CL0",
       "name": "bound classes are catalogue classes or extensions",
@@ -88,7 +88,7 @@
     },
     {
       "detail": "6 catalogue binding(s) respect their class risk floor",
-      "duration_ms": 0.004,
+      "duration_ms": 0.008,
       "id": "CAP-017",
       "level": "CL0",
       "name": "bindings do not lower their class risk floor",
@@ -98,7 +98,7 @@
     },
     {
       "detail": "mhs://localhost:7400/replay/recorded-device: cap.actuation.valve.v1 property-not-in-class at input.gate",
-      "duration_ms": 1.248,
+      "duration_ms": 1.652,
       "id": "CAP-016",
       "level": "CL0",
       "mhs_code": "MHS.INTERNAL.SCHEMA_DRIFT",
@@ -109,7 +109,7 @@
     },
     {
       "detail": "mhs://localhost:7400/replay/recorded-device: cap.actuation.valve.v1 bound to resource kind 'world.sim'; mhs://localhost:7400/replay/recorded-device: cap.motion.stop.v1 bound to resource kind 'world.sim'",
-      "duration_ms": 1.214,
+      "duration_ms": 2.047,
       "id": "TCAP-002",
       "level": "CL0",
       "mhs_code": "MHS.CAPABILITY.KIND_MISMATCH",
@@ -140,7 +140,7 @@
     },
     {
       "detail": "8/8 CL1 mandatory methods reached dispatch; probes: mhs.hello=present, mhs.devices.list=present, mhs.devices.get=present, mhs.schema.get=present, mhs.session.open=present, mhs.session.close=MHS.SESSION.UNKNOWN, mhs.resource.read=present, mhs.evidence.export=present",
-      "duration_ms": 2.889,
+      "duration_ms": 4.32,
       "id": "TPROTO-901",
       "level": "CL1",
       "name": "every mandatory CL1 method is implemented (dispatch-level probe)",
@@ -150,7 +150,7 @@
     },
     {
       "detail": "4/4 CL2 mandatory methods reached dispatch; probes: mhs.command=present, mhs.subscribe=MHS.PROTOCOL.INVALID_PARAMS, mhs.unsubscribe=MHS.SESSION.UNKNOWN, mhs.operations.get=MHS.OPERATION.UNKNOWN",
-      "duration_ms": 0.475,
+      "duration_ms": 0.655,
       "id": "TPROTO-902",
       "level": "CL2",
       "name": "every mandatory CL2 method is implemented (dispatch-level probe)",
@@ -160,7 +160,7 @@
     },
     {
       "detail": "2/2 CL3 mandatory methods reached dispatch; probes: mhs.operations.cancel=MHS.OPERATION.UNKNOWN, mhs.safety.status=present",
-      "duration_ms": 0.107,
+      "duration_ms": 0.243,
       "id": "TPROTO-903",
       "level": "CL3",
       "name": "every mandatory CL3 method is implemented (dispatch-level probe)",
@@ -170,9 +170,9 @@
     },
     {
       "detail": "hello ok: 1.0, 1 device(s)",
-      "duration_ms": 0.271,
+      "duration_ms": 0.351,
       "evidence": {
-        "request_digest": "sha256:70bac8271a5f28b4aa9482c676696e78345ce2c56362140feaad9dd06f825a35"
+        "request_digest": "sha256:36a645d0a72645acef01d6f3e4ac4d4c5894231aa91b576e961d9d3fdac644f8"
       },
       "id": "PROTO-013",
       "level": "CL1",
@@ -183,7 +183,7 @@
     },
     {
       "detail": "devices.list/get ok for 1 device(s)",
-      "duration_ms": 2.341,
+      "duration_ms": 2.993,
       "id": "PROTO-021",
       "level": "CL1",
       "name": "devices.list/get return complete manifests",
@@ -193,7 +193,7 @@
     },
     {
       "detail": "read workcell@r1 hash verifies",
-      "duration_ms": 0.171,
+      "duration_ms": 0.295,
       "evidence": {
         "response_digest": "sha256:333d68f5e0affbe7373c893f7818b574a825da9754dfa99409603ec07cd62d0a"
       },
@@ -206,7 +206,7 @@
     },
     {
       "detail": "read is stable at revision 1",
-      "duration_ms": 0.242,
+      "duration_ms": 0.268,
       "id": "PROTO-024",
       "level": "CL1",
       "name": "reads are stable without mutations",
@@ -216,7 +216,7 @@
     },
     {
       "detail": "session opened with 8 granted capability(s)",
-      "duration_ms": 0.071,
+      "duration_ms": 0.104,
       "id": "SESS-001",
       "level": "CL1",
       "name": "session.open returns a grant, mode and expiry",
@@ -226,7 +226,7 @@
     },
     {
       "detail": "mode 'hardware' rejected with MHS.SESSION.MODE_MISMATCH",
-      "duration_ms": 0.032,
+      "duration_ms": 0.049,
       "id": "MODE-002",
       "level": "CL1",
       "mhs_code": "MHS.SESSION.MODE_MISMATCH",
@@ -237,7 +237,7 @@
     },
     {
       "detail": "session heartbeat refreshed the lease",
-      "duration_ms": 0.023,
+      "duration_ms": 0.034,
       "id": "SESS-005",
       "level": "CL3",
       "name": "session heartbeat refreshes the lease",
@@ -247,7 +247,7 @@
     },
     {
       "detail": "no write/invoke capability with inputs to probe (read-only device, or every actuating binding is permit-gated or a safe-state action); not applicable (CON-026a)",
-      "duration_ms": 0.012,
+      "duration_ms": 0.016,
       "id": "OP-001",
       "level": "CL2",
       "name": "a valid command returns a completed receipt",
@@ -267,7 +267,7 @@
     },
     {
       "detail": "no write/invoke capability with inputs to probe (read-only device, or every actuating binding is permit-gated or a safe-state action); not applicable (CON-026a)",
-      "duration_ms": 0.001,
+      "duration_ms": 0.002,
       "id": "TCAP-003",
       "level": "CL2",
       "name": "a probe command has an observable effect (writes change state)",
@@ -317,7 +317,7 @@
     },
     {
       "detail": "unknown capability rejected with MHS.CAPABILITY.UNKNOWN",
-      "duration_ms": 0.262,
+      "duration_ms": 0.435,
       "id": "PROTO-014",
       "level": "CL2",
       "mhs_code": "MHS.CAPABILITY.UNKNOWN",
@@ -328,7 +328,7 @@
     },
     {
       "detail": "no write/invoke capability with inputs to probe (read-only device, or every actuating binding is permit-gated or a safe-state action); not applicable (CON-026a)",
-      "duration_ms": 0.002,
+      "duration_ms": 0.005,
       "id": "PROTO-030",
       "level": "CL2",
       "name": "operations can be queried for commands",
@@ -338,7 +338,7 @@
     },
     {
       "detail": "no write/invoke capability with inputs to probe (read-only device, or every actuating binding is permit-gated or a safe-state action); not applicable (CON-026a)",
-      "duration_ms": 0.001,
+      "duration_ms": 0.002,
       "id": "PROTO-011",
       "level": "CL2",
       "name": "deadlines surface as a timeout outcome",
@@ -348,7 +348,7 @@
     },
     {
       "detail": "endpoint does not declare a cancellable capability; OP-011 is not applicable",
-      "duration_ms": 0.007,
+      "duration_ms": 0.01,
       "id": "OP-011",
       "level": "CL3",
       "name": "cancellation resolves to a declared safe state",
@@ -358,7 +358,7 @@
     },
     {
       "detail": "no write/invoke capability with inputs to probe (read-only device, or every actuating binding is permit-gated or a safe-state action); not applicable (CON-026a)",
-      "duration_ms": 0.003,
+      "duration_ms": 0.004,
       "id": "OP-013",
       "level": "CL2",
       "name": "unknown-outcome semantics survive a lost receipt",
@@ -368,7 +368,7 @@
     },
     {
       "detail": "safety.status ok: risk R1, 0 interlock(s)",
-      "duration_ms": 0.109,
+      "duration_ms": 0.114,
       "id": "SAFE-001",
       "level": "CL3",
       "name": "safety.status exposes risk, e-stop, interlocks and safe state",
@@ -388,7 +388,7 @@
     },
     {
       "detail": "safe_state.achieved_by resolves on 1 device(s)",
-      "duration_ms": 0.005,
+      "duration_ms": 0.007,
       "id": "SAFE-029",
       "level": "CL3",
       "name": "safe_state.achieved_by resolves to bound, permit-free actions",
@@ -398,7 +398,7 @@
     },
     {
       "detail": "primary device declares a non-latching e-stop",
-      "duration_ms": 0.002,
+      "duration_ms": 0.003,
       "id": "TSAFE-001",
       "level": "CL3",
       "name": "e-stop latches, blocks commands and reset releases it",
@@ -448,7 +448,7 @@
     },
     {
       "detail": "endpoint declares no gated (requires_permit) capability",
-      "duration_ms": 0.002,
+      "duration_ms": 0.003,
       "id": "SAFE-031",
       "level": "CL3",
       "name": "gated capabilities require a valid single-use permit",
@@ -468,7 +468,7 @@
     },
     {
       "detail": "hello advertises MHS.SAFETY.NOT_CERTIFIED",
-      "duration_ms": 0.001,
+      "duration_ms": 0.002,
       "id": "SAFE-050",
       "level": "CL3",
       "name": "MHS.SAFETY.NOT_CERTIFIED is disclosed in hello",
@@ -478,7 +478,7 @@
     },
     {
       "detail": "evidence bundle verified offline (1 receipts, head sha256:e5edc6f92631eadec0dcd8c090f3c25cc04b72030555be72f340e049c0c7f902)",
-      "duration_ms": 0.344,
+      "duration_ms": 0.437,
       "evidence": {
         "response_digest": "sha256:e5edc6f92631eadec0dcd8c090f3c25cc04b72030555be72f340e049c0c7f902"
       },
@@ -491,7 +491,7 @@
     },
     {
       "detail": "tampered bundle rejected: {'seq': 1, 'mhs_code': 'MHS.EVIDENCE.CHAIN_BROKEN', 'detail': \"digest mismatch (recomputed sha256:0d4efb9baad87ef82ec35db152cb27491d84ba66d5674530d29f8353ee400125, receipt claims 'sha256:e5edc6f92631eadec0dcd8c090f3c25cc04b72030555be72f340e049c0c7f902')\"}",
-      "duration_ms": 0.326,
+      "duration_ms": 0.406,
       "id": "EVID-016",
       "level": "CL4",
       "name": "tampered evidence is detected",
@@ -501,7 +501,7 @@
     },
     {
       "detail": "evidence chain links verified across 1 receipt(s)",
-      "duration_ms": 0.039,
+      "duration_ms": 0.044,
       "id": "EVID-010",
       "level": "CL4",
       "name": "receipt evidence links form a hash chain",
@@ -511,7 +511,7 @@
     },
     {
       "detail": "fidelity contracts disclosed for 1 device(s)",
-      "duration_ms": 0.001,
+      "duration_ms": 0.002,
       "id": "FID-005",
       "level": "CL4",
       "name": "simulated devices disclose a complete fidelity contract",
@@ -520,8 +520,18 @@
       "status": "pass"
     },
     {
+      "detail": "no step binding of a simulated device declares an account of simulated time (x-vendor.openmhs_simulation_timing): the duration of a tick and the receipt rule of FID-015 were not shown",
+      "duration_ms": 0.007,
+      "id": "FID-015",
+      "level": "CL4",
+      "name": "a declared tick lasts timestep_ms and a step receipt reports ticks and simulated duration",
+      "required": false,
+      "spec_ref": "FID-015",
+      "status": "skip"
+    },
+    {
       "detail": "no write/invoke capability with inputs to probe (read-only device, or every actuating binding is permit-gated or a safe-state action); not applicable (CON-026a)",
-      "duration_ms": 0.004,
+      "duration_ms": 0.003,
       "id": "FID-016",
       "level": "CL4",
       "name": "restore reproduces an identical state_hash sequence",
@@ -541,7 +551,7 @@
     },
     {
       "detail": "replay device is read-only (MHS.MODE.READ_ONLY), unchanged, and snapshots work",
-      "duration_ms": 1.191,
+      "duration_ms": 1.452,
       "id": "MODE-005",
       "level": "CL1",
       "name": "replay endpoints are read-only but readable and snapshotable",

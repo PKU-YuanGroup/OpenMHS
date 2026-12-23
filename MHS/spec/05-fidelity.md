@@ -446,6 +446,7 @@ separate devices with separate capabilities and MUST reject a command whose
 | FID-001 | FID-001 | Sim/hybrid manifest requires fidelity; hardware forbids it. |
 | FID-006 | FID-006 | F3 without validation record fails. |
 | FID-010 | FID-010 | Missing determinism kind fails; CL4 replay with `statistical` fails. |
+| FID-015 | FID-015 | Where a step binding accounts for simulated time: a tick lasts `timestep_ms`; the receipt reports ticks and `ticks × timestep_ms`. |
 | FID-016 | FID-016 | Determinism test procedure runs and reports seed/hashes. |
 | FID-025 | FID-025 | Replay comparison: same seed ⇒ identical `state_hash` sequence. |
 | FID-028 | FID-028 | Replay bundle verifies against recorded genesis. |

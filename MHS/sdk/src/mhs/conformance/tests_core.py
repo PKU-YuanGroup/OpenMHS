@@ -39,6 +39,7 @@ Test IDs are stable and traceable (``traceability.json``):
 from __future__ import annotations
 
 import copy
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -3264,6 +3265,96 @@ def fid_001(ctx: SuiteContext) -> TestOutcome:
     return TestOutcome.passed(f"fidelity contracts disclosed for {len(ctx.devices)} device(s)")
 
 
+#: Extension object of a step binding and of its receipts that accounts for simulated time (FID-015).
+_TIMING = "openmhs_simulation_timing"
+#: What ``timestep_ms`` names for each unit an exposed tick can have, and the descriptor member that repeats it.
+_TICK_PERIODS = {"physics": "physics_timestep_ms", "control": "control_period_ms"}
+
+
+def _timing_descriptor(binding: Binding) -> Mapping[str, Any] | None:
+    vendor = binding.capability.get("x-vendor")
+    descriptor = vendor.get(_TIMING) if isinstance(vendor, Mapping) else None
+    return descriptor if isinstance(descriptor, Mapping) else None
+
+
+def _timed_steps(ctx: SuiteContext) -> list[Binding]:
+    """The ``cap.world.step.v1`` bindings of simulated devices that declare an account of simulated time."""
+
+    return [binding for binding in ctx.bindings
+            if binding.capability_id == "cap.world.step.v1"
+            and binding.manifest.get("mode") in ("simulated", "hybrid")
+            and _timing_descriptor(binding) is not None]
+
+
+def _finite(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def fid_015(ctx: SuiteContext) -> TestOutcome:
+    """One exposed tick lasts ``fidelity.timestep_ms``, and a step receipt says how many ran and for how long.
+
+    For every step binding that declares an account of simulated time: the
+    declared unit (``physics`` or ``control``) has the duration
+    ``timestep_ms``, a control tick of several physics steps is disclosed in
+    ``gaps``, and the receipt of one step reports the completed count
+    (``progress.ticks``, no more than requested) and the simulated duration
+    ``ticks x timestep_ms``.  A binding without the declaration publishes
+    nothing this test could check; it is skipped, not required, and the skip
+    says that the receipt rule of FID-015 was not shown.
+    """
+
+    bindings = _timed_steps(ctx)
+    if not bindings:
+        return TestOutcome.skipped("no step binding of a simulated device declares an account of simulated time "
+                                   f"(x-vendor.{_TIMING}): the duration of a tick and the receipt rule of FID-015 "
+                                   "were not shown")
+    problems: list[str] = []
+    shown: list[str] = []
+    for binding in bindings:
+        descriptor = _timing_descriptor(binding) or {}
+        fidelity = binding.manifest.get("fidelity") or {}
+        name = f"{binding.device_id} {binding.capability_id}"
+        unit, timestep = descriptor.get("tick_unit"), fidelity.get("timestep_ms")
+        if unit not in _TICK_PERIODS:
+            problems.append(f"{name}: tick_unit {unit!r} is not one of {', '.join(_TICK_PERIODS)}")
+            continue
+        period = descriptor.get(_TICK_PERIODS[unit])
+        if not _finite(timestep) or timestep <= 0 or not _finite(period) \
+                or not math.isclose(period, timestep, rel_tol=1e-9):
+            problems.append(f"{name}: a {unit} tick lasts {period!r} ms but fidelity.timestep_ms is {timestep!r}")
+            continue
+        decimation = descriptor.get("control_decimation")
+        if unit == "control" and decimation != 1 and not any(
+                "physics" in str(gap).lower() for gap in fidelity.get("gaps") or []):
+            problems.append(f"{name}: a control tick of {decimation!r} physics steps is not disclosed in fidelity.gaps")
+            continue
+        try:
+            payload = dict(valid_input(binding, ctx.fixtures)[0])
+        except Unsynthesizable as exc:
+            return TestOutcome.skipped(f"{name}: no valid step input: {exc}; supply a fixture (valid) for it")
+        receipt, error = ctx.invoke(binding.capability_id, payload, device_id=binding.device_id,
+                                    resource=binding.resource, command_id=canonical.ulid())
+        if error is not None or not _is_success(receipt):
+            problems.append(f"{name}: the step failed: {_error_code(error) or _receipt_error(receipt)}")
+            continue
+        requested = payload.get("ticks", 1)
+        progress = receipt.get("progress")
+        ticks = progress.get("ticks") if isinstance(progress, Mapping) else None
+        vendor = receipt.get("x-vendor")
+        report = vendor.get(_TIMING) if isinstance(vendor, Mapping) else None
+        duration = report.get("simulated_duration_ms") if isinstance(report, Mapping) else None
+        if isinstance(ticks, bool) or not isinstance(ticks, int) or not 0 < ticks <= requested:
+            problems.append(f"{name}: a step of {requested} tick(s) reports progress.ticks {ticks!r}")
+        elif not _finite(duration) or not math.isclose(duration, ticks * timestep, rel_tol=1e-9):
+            problems.append(f"{name}: {ticks} {unit} tick(s) of {timestep:g} ms are {ticks * timestep:g} ms, but the "
+                            f"receipt reports a simulated duration of {duration!r} ms")
+        else:
+            shown.append(f"{name}: {ticks} {unit} tick(s) of {timestep:g} ms = {duration:g} ms")
+    if problems:
+        return TestOutcome.failed("; ".join(problems[:5]))
+    return TestOutcome.passed("; ".join(shown[:5]))
+
+
 def _replay_sequence(ctx: SuiteContext) -> list[tuple[str, dict[str, Any]]]:
     probe = ctx.probe
     if probe is None:
@@ -3539,6 +3630,15 @@ TESTS: list[TestCase] = [
     TestCase("EVID-016", "tampered evidence is detected", "CL4", evid_002, group="OP"),
     TestCase("EVID-010", "receipt evidence links form a hash chain", "CL4", evid_003, group="OP"),
     TestCase("FID-005", "simulated devices disclose a complete fidelity contract", "CL4", fid_001),
+    TestCase(
+        "FID-015",
+        "a declared tick lasts timestep_ms and a step receipt reports ticks and simulated duration",
+        "CL4",
+        fid_015,
+        required=lambda ctx: bool(_timed_steps(ctx)),
+        group="FID",
+        actuation="effect",
+    ),
     TestCase(
         "FID-016",
         "restore reproduces an identical state_hash sequence",
