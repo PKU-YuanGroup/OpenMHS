@@ -1,0 +1,72 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "spot-fortress",
+  "fidelity": {
+    "engine": "Gazebo Fortress server with the pinned Spot model and Physics system in an offline adaptation of `simple_tunnel`. The reviewed Fortress source defaults to DART.",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "This deployment makes no deterministic replay guarantee. CHAMP's control callback runs on a wall timer."
+    },
+    "timestep_ms": 1,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The deployment starts an offline adaptation of the pinned simple_tunnel world headless with `ign gazebo -s -r` (sim.lock.json:195): `-s` runs only the server; a command with neither `-s` nor `-g` would start both server and GUI (companion gz_sim src/cmd/cmdgazebo.rb.in:116-119, 467-469). The upstream launch's ros_gz_sim include starts the Gazebo GUI, and the launch starts robot_state_publisher, pointcloud_transform, thermal_to_rgb and an optional RViz (rviz:=false by default); it is not used (spot_bringup/launch/spot.gazebo.launch.py:21-25, 33-48, 63-80, 116-154). The Spot model is the upstream package://spot_description/models/spot include of the same world (spot_gazebo/worlds/simple_tunnel.sdf:422-428), and the world name stays simple_tunnel (:3).",
+      "The launcher removes 38 remote Fuel includes and adds a static collision plane with SDF size 400 × 400 m. The tunnel floor, walls, barriers and props are absent. (sim.lock.json:195)",
+      "The stock launch passes only the world path, so its server initializes paused. This record passes `-r`, so it starts running and can publish odometry before an e-stop. (spot_bringup/launch/spot.gazebo.launch.py:40-45; sim.lock.json:195; companion gz_sim src/gz.cc:408, include/gz/sim/Server.hh:150-152, src/cmd/cmdgazebo.rb.in:229, 262-263, src/systems/odometry_publisher/OdometryPublisher.cc:298-306)",
+      "The physics step is 1 ms and real_time_factor 1.0 (spot_gazebo/worlds/simple_tunnel.sdf:157-160); the CHAMP controller runs controlLoop_ on a 5 ms wall timer (loop_rate 200.0, champ_base/src/quadruped_controller.cpp:49, 94-97). The periods differ, and the driver samples neither.",
+      "The bridge process starts the upstream spot_bridge.yaml (spot_bringup/config/spot_bridge.yaml:3-16, 76-80), so /clock, /spot/joint_states and /spot/odometry are bridged from Gazebo and /spot/joint_trajectory to Gazebo. The YAML declares lidar, IMU, thermal, and image and camera-info mappings for three fisheye cameras. All three Gazebo image topic names match the model's topics. The driver uses none of these sensor streams (spot_bringup/config/spot_bridge.yaml:24-74; spot_description/models/spot/model.sdf:368, 476, 582). The second parameter_bridge supplies /world/simple_tunnel/control and /world/simple_tunnel/stats; without it the e-stop fails closed.",
+      "The pause is a world flag, not a measured standstill. JointTrajectoryController::PreUpdate returns while paused (companion gz_sim src/systems/joint_traj_control/JointTrajectoryController.cc:438-441) and applies the stored targets once the world runs (:498-519, :677-688); CHAMP keeps req_vel_ (champ_base/src/quadruped_controller.cpp:116-121); another client can unpause or multi_step the world (companion gz_sim src/SimulationRunner.cc:1244-1251), and this package offers no unpause. After a reset the world stays paused; the operator zeros /cmd_vel and unpauses outside MHS.",
+      "While paused, OdometryPublisher::PostUpdate returns (companion gz_sim src/systems/odometry_publisher/OdometryPublisher.cc:302-304), so /spot/odometry is silent and its explicit read fails NOT_READY; /clock keeps publishing with simulation time that does not advance, and /spot/joint_states keeps publishing (companion gz_sim src/SimulationRunner.cc:345-350, 444-458; companion ros_gz ros_gz_bridge/src/convert/rosgraph_msgs.cpp:25-29; companion gz_sim src/systems/joint_state_publisher/JointStatePublisher.cc:140-189, 311-312). None of the three is a device-resource read, so the main resource is empty and a reset does not wait on them.",
+      "The apt package names are unversioned. The gate checked the bound ROS contract for the installed combination. (sim.lock.json:275-301, 305-315; MHS/sdk/docs/sim-environments.md:211-213)",
+      "The velocity envelope is operator_required: the CHAMP gait caps are in the launch-loaded champ_config/config/gait/gait.yaml:7-9, the negative bounds are their negation in champ/include/champ/leg_controller/leg_controller.h:95-98, and the controller clamps a larger request rather than refusing it. site-limits.example.json copies the caps as an example, not a device fact.",
+      "No validation against a physical Spot is claimed; the level is F1 (rigid-body physics with contacts, not a validated replica). The SDF declares cameras, depth cameras, GPU lidar and an IMU. Rendering sensors use the world's Sensors system, and the IMU uses its own model plugin, but no camera, depth, lidar, IMU, TF or navigation output is a command of this package (spot_gazebo/worlds/simple_tunnel.sdf:10-14; companion gz_sim src/systems/sensors/Sensors.cc:775-800; spot_description/models/spot/model.sdf:150, 364, 400, 1325-1329, 1869-1872).",
+      "The server runs without a GUI and requests software GL. Camera, depth and lidar rendering and delivery are unverified by this gate (companion gz_sim src/cmd/cmdgazebo.rb.in:114-119; companion gz_sim tutorials/headless_rendering.md:5-16; sim.lock.json:273, 297-300).",
+      "CHAMP consumes `/cmd_vel` and computes and publishes joint trajectories on `/spot/joint_trajectory`. The MHS receipt confirms transmission of the Twist. A zero Twist updates CHAMP's velocity request. CHAMP can then publish a replacement trajectory. The driver does not confirm its arrival or application, and unpause is outside MHS (champ_base/src/quadruped_controller.cpp:69-76, 94-121, 145-166; spot_bringup/launch/spot.gazebo.launch.py:104-113; sim.lock.json:218-224; spot_bringup/config/spot_bridge.yaml:76-80; driver.py:590-596; companion gz_sim src/systems/joint_traj_control/JointTrajectoryController.cc:438-441, 498-519, 677-688)."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "operator_required",
+        "reason": "the pinned world declares the Physics system (simple_tunnel.sdf:5-8) and names no engine plugin; README.md:53 names Gazebo Fortress, the recorded launcher starts ign gazebo -s -r on that world (sim.lock.json:195), and the reviewed Fortress source falls back to the DART plugin when the world names no engine (companion:gz_sim/src/systems/physics/Physics.cc:709-729)"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the pinned clone states no MHS fidelity level; F1 records rigid-body physics with contacts that is not validated against a physical Spot"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "the pinned world and launch state no seed or determinism option; CHAMP's control callback runs on a wall timer and reads ROS time (champ_base/src/quadruped_controller.cpp:94-109), so the deployment claims none"
+      },
+      "timestep_ms": {
+        "source": "upstream_code",
+        "ref": "spot_gazebo/worlds/simple_tunnel.sdf:158"
+      },
+      "realtime_factor": {
+        "source": "upstream_code",
+        "ref": "spot_gazebo/worlds/simple_tunnel.sdf:159"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "the pinned world sets only the physics step and pacing; the recorded simulator advances its own clock: simulation time advances while the world runs and /clock is published on every step, with frozen simulation time while paused (companion:gz_sim/src/SimulationRunner.cc:345-350,444-458), and the ROS bridge converts that simulation time (companion:ros_gz/ros_gz_bridge/src/convert/rosgraph_msgs.cpp:25-29), so free_running records the time base"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "MHS exposes no simulator reset. Its safety reset releases the latch and leaves the world paused. Restarting starts a new scene (driver.py:658-660; sim.lock.json:191-195)"
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the pinned clone declares no snapshot or restore; the deployment has none"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "the gaps restate this deployment: the launcher removes 38 remote Fuel includes and adds a static 400 × 400 m collision plane; the server runs headless with -r; the launch GUI and extra nodes are not started; 1 ms physics differs from the 5 ms CHAMP control; the pause is a flag, not a measured standstill, and no unpause is offered"
+      }
+    }
+  }
+}
