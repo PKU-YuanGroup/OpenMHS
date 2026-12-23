@@ -7,7 +7,7 @@
   ],
   "notes": "BLOCKED: the selected WX250s command profile remains a six-arm-joint group plus seven-entry JointState observations including gripper. The model order includes forearm_roll. The unproven raw gripper position is not labeled globally as radians. Six arm bounds are operator-required; the example overlay is test data. Torque-off is not an independently proven safe arm state, and the external server/controller contract is not established, so no native estop or safe-state action is fabricated. The full fake gate correctly rejects this R2 hardware declaration at G3. The required arm command path and state shape remain present rather than being replaced by an observation-only package. No native deployment or gravity-safe behavior is claimed.\n\nMODEL REVIEW (gpt-6, a model and not a human, 2026-11-04; reviewed_by stays null): Retain blocked; repair the model dimensions/joint order and units without inventing safe torque shutdown. Complete fake/diagnostic gate remains rejected at G3. No UNSOURCED_LIMIT_GATE_WARNING or UNVERIFIABLE_CITATION is accepted. Changed files: REFERENCE.md, RESULT.json, check-report.json, driver.py, facts.md, fake.py, reference.json, site-limits.example.json, test_driver.py. Task bytes, source pin and model-authored/null human signature remain unchanged. No hardware or native deployment validation is claimed. 2026-11-04: registry7 refreshed task.json and RESULT.json; decision unchanged.",
   "gate": {
-    "digest": "sha256:256e463f604d5beec7d0c617ab7d72bc39cfc8831c8b6f168e5ed8b6cc7d1f15",
+    "digest": "sha256:20591a3a31c9e4ea2d3993ebdf0f525226cfb6c8e56af6983c6b8896a3c7cce2",
     "failed": [
       "G3"
     ],

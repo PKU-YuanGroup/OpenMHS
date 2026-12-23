@@ -268,7 +268,7 @@
       "libglu1-mesa"
     ]
   },
-  "fake_gate_digest": "sha256:679d4b248d36c2b3e4e6cbb937b1287ae50b0819763ba8d38c15f07872459b99",
+  "fake_gate_digest": "sha256:11581c05262537760d67fb8ea441344ca9b8d6ffddeb7ada388ab2d093b3aa9a",
   "gate": {
     "digest": "sha256:c12e83dd2f4f25e70b6ee8fd38d2c70b00bcf14c0e16374ac433dfe355063b9b",
     "evidence_state": "contract_checked",

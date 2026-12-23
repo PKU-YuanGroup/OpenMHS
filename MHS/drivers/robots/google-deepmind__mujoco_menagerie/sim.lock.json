@@ -57,7 +57,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:773ec1582d97b7a603b92edea31dc339665d22226437b8787d8e5736d1376192",
+ "fake_gate_digest": "sha256:a9cb2c8ebfaad51e037e664b89a8e9ad0099cabeb538a67bbc37ec0c607f81b4",
  "checked_at": "2026-11-18",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); mujoco added as the mujoco family runtime (the upstream does not declare it)"
 }

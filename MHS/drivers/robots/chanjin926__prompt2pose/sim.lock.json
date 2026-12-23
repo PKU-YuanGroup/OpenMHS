@@ -177,7 +177,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:cf995459a6b888d86fafc2646d4df2e02022108e1c5617317d5eeca42b211745",
+ "fake_gate_digest": "sha256:89652dee3be955c361a393f8b0e9f21ea2eda32fc8604a3a6682a66a1acaad4e",
  "checked_at": "2026-11-29",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build)"
 }

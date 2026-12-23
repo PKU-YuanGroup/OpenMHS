@@ -263,7 +263,7 @@
       "pkg-config"
     ]
   },
-  "fake_gate_digest": "sha256:0e11acd369cec7dc97af9bde14645a388d3bdc359e01406123af48490a73f9b8",
+  "fake_gate_digest": "sha256:fe21689ee49d715829b9a09753e56b10c0ee84af5b54a4853cde4fbb39db8d77",
   "gate": {
     "digest": "sha256:99b6ed1a294d75a0bddb36a27ebace05693419325e047ba173a454e88acabfba",
     "evidence_state": "contract_checked",

@@ -1,13 +1,22 @@
 # Changelog
 
-All notable changes to OpenMHS are recorded here. OpenMHS 0.9 is a public preview: specification 0.9, SDK `0.9.1` (2026-12-22),
+All notable changes to OpenMHS are recorded here. OpenMHS 0.9 is a public preview: specification 0.9, SDK `0.9.2` (2026-12-23),
 wire revision 1. Nothing here is a safety certification; OpenMHS is a supervisory software contract and never replaces a
 hardware emergency stop.
 
-## Unreleased
+## 0.9.2 (2026-12-23)
+
+| | |
+|---|---|
+| Specification | 0.9 (`0.9-draft`), wire revision 1; no requirement added, changed or removed |
+| Conformance suite | 1.5.0 (unchanged) |
+| Proposals accepted | none; how the packages moved to this version: [`MHS/changes/RELEASE-0.9.2.md`](MHS/changes/RELEASE-0.9.2.md) |
+| Capability catalogue | `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c` (unchanged) |
+| JSON Schemas | `sha256:294c1cbb390bc04c6019b54ec089ed9912818c4eda66f0c12c0678c2c436c57f` (unchanged) |
 
 - **An MCP stop behind an adapter needs the same proof** (`mhs/server.py`, `mhs/bridge/mcp_client.py`; [`MHS/changes/FORWARDED-MCP-STOP.md`](MHS/changes/FORWARDED-MCP-STOP.md); issue 88, item 1). A plain `Bridge` adapter that forwards its e-stop to an `McpClientBridge` was not recognised: the stop was confirmed while the peer was seen running, and also when the peer had refused the stop. Now every MCP bridge stopped in the context of the stop path must hold its proof, and a later `RUN` withdraws the confirmation. An adapter that forwards the stop on a thread of its own must pass the context on (`MHS/sdk/docs/mcp-client.md`).
 - **CI fetches the companion sources a changed package cites** (`.github/workflows/ci.yml`, `tools/fetch_clone.py`; [`MHS/changes/CI-COMPANION-FETCH.md`](MHS/changes/CI-COMPANION-FETCH.md)). A pull request that changes one of the 28 packages with companions can pass the "driver packages" job. `tools/fetch_clone.py --companions` also fetches the corpus repositories a card cites.
+- **Every package names SDK 0.9.2.** The gate was run again for all package records, and a digest moved only where the report differs from the recorded one in the version alone. The market is unchanged: 799 packages, 221 with a simulator record.
 
 ## 0.9.1 (2026-12-22)
 
@@ -617,6 +626,10 @@ One section per file in `MHS/changes/`. The fragments are the detailed record of
 ### Release 0.9.1: decisions, record fields and the version move of every package
 
 [`MHS/changes/RELEASE-0.9.1.md`](MHS/changes/RELEASE-0.9.1.md): SDK 0.9.1 releases what `main` gained since `v0.9.0.dev0` (2026-11-08) and the nine pull requests that were open on 2026-12-22. This file is the decision record of those that change a rule (MHS-010 GOV-003) and says how the driver packages moved to the new version.
+
+### Release 0.9.2: the forwarded MCP stop, and the version move of every package
+
+[`MHS/changes/RELEASE-0.9.2.md`](MHS/changes/RELEASE-0.9.2.md): SDK 0.9.2 releases what `main` gained since `v0.9.1` (2026-12-22), on the repository owner's instruction of 2026-12-23:
 
 ### Release preparation: portable image tests and host boundaries
 

@@ -261,7 +261,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:1cc608f224801819cea8248c57868da3f695ec810fbf691e8174f90e95c83241",
+ "fake_gate_digest": "sha256:8fa0728442a319710a95b17b2d40fa033e5cea31eef4c6c251e67d4a8a79364e",
  "checked_at": "2026-11-29",
  "notes": "the version 0.0.0+g40a35e7e4 was given to the build (SETUPTOOLS_SCM_PRETEND_VERSION) because the tree is exported without git metadata (`git describe` of the pinned commit: no tag); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): src/ripple_down_rules_meta; ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build)"
 }

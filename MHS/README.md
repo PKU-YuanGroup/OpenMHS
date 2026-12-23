@@ -11,7 +11,7 @@ OpenMHS composes with MCP rather than competing with it: MCP standardises how a
 model reaches *tools*; OpenMHS describes what a *tool that moves matter* means
 and how it is kept within its limits.
 
-**Status: 0.9, public preview (SDK `0.9.1`).** This tree contains the specification text,
+**Status: 0.9, public preview (SDK `0.9.2`).** This tree contains the specification text,
 JSON Schemas, a standard-library-only reference SDK, deterministic reference
 endpoints, a conformance suite, a capability catalogue, a registry of public
 repositories and an offline static site. It is research software, not an

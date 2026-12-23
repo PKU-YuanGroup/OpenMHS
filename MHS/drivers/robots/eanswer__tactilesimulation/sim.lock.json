@@ -93,7 +93,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:21b56808f6927fcf849ef8bbe566d644a8058ed6caf8e76e81c8d97f136e4472",
+ "fake_gate_digest": "sha256:34bcc9690d554f6b42927304e0321a57baa05b88ed241237388ba80d2e1a49db",
  "checked_at": "2026-11-29",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): externals/DiffHand, externals/DiffHand/core/externals/pybind11"
 }

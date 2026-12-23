@@ -17,7 +17,7 @@
   "backends": {
     "fake": ".fake:FakeSmartGraspingSandbox"
   },
-  "sdk_version": "0.9.1",
+  "sdk_version": "0.9.2",
   "authored_by": {
     "kind": "model",
     "model_id": "deepseek-v4.1-flash:1017",

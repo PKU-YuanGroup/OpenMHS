@@ -207,7 +207,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:7e9d0a80654507f28fcf018a8843f8cb3116272aabfe6d395fcdf6b2ed60b4cc",
+ "fake_gate_digest": "sha256:a1f2897f3050add9e5aada027d289f66829c65db70a19b799424d94914a4d030",
  "checked_at": "2026-12-02",
  "notes": "installed with setuptools<61 and no build isolation (the current setuptools refuses the layout); the source tree of the pinned commit is on PYTHONPATH (installed editable, as the upstream documents); ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build); the installed environment was writable during the gate: the upstream writes into its own package directory at run time"
 }

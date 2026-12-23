@@ -4,7 +4,7 @@
   "status": "pass",
   "blocked_on": [],
   "gate": {
-    "digest": "sha256:4af217b1d7768a82c863b48f2e0624f0063c42618703263fa3563ae05e6c2b1d",
+    "digest": "sha256:6e46eb5cdaa73c34f51b8912a974b6d6254df265bb527992c93c68b61ac9daca",
     "failed": []
   },
   "catalogue_requests": [

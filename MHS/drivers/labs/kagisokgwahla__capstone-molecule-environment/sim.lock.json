@@ -54,7 +54,7 @@
    "G8.SAFE014_NOT_APPLICABLE"
   ]
  },
- "fake_gate_digest": "sha256:ff666bd6fff0725b8003635e008e3e740b30b021168982ef21cb0218a85c9cb8",
+ "fake_gate_digest": "sha256:aeb2bf99e12ee85db134c3ce65df2544656d75c86c4ca9154b132a7de83d8707",
  "checked_at": "2026-11-30",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): capstone-molecule-environment"
 }

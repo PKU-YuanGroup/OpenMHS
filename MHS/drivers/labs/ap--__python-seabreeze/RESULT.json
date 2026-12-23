@@ -1,7 +1,7 @@
 {
   "status": "pass",
   "gate": {
-    "digest": "sha256:e59fdad9c6271291e63cc74370e3bca41c6608ee995b37cb13b92948669842bf",
+    "digest": "sha256:053d44d30f77abd534a0a91603853068dd1369f8ed0db4ae3facfd81b934c9d0",
     "failed": []
   },
   "catalogue_requests": [

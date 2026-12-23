@@ -119,7 +119,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:0d4338719be440268a9ae8981f737f307107cbb23435e5897aec93207a9ad819",
+ "fake_gate_digest": "sha256:f3619c55878a57e723be35f0e89ba1d6562821f72b5e0ce81a537358eeed0476",
  "checked_at": "2026-11-29",
  "notes": "ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build)"
 }

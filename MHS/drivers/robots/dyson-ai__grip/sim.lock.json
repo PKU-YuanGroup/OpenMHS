@@ -127,7 +127,7 @@
    "G6.NO_NATIVE_CALL"
   ]
  },
- "fake_gate_digest": "sha256:fde21842c7688fb813b8e6b29fb8d6c3376d03b9c1f06a41c70b9d9e7d69017c",
+ "fake_gate_digest": "sha256:fab3715ae50c59d84cb5f98e1877c9773ec12848734cb49b359d6bac2800bc57",
  "checked_at": "2026-11-28",
  "notes": "not run, because only pip commands are run: `colcon build`"
 }

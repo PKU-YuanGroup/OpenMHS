@@ -95,7 +95,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:b339a5fc777e51855e21be138c91c813cac6529aa89eacbc0712bad343c9d1e1",
+ "fake_gate_digest": "sha256:07efdc22fa197d2b2c537df546e9eeac279bdc228486e30671a24c189d3656f7",
  "checked_at": "2026-11-18",
  "notes": "the gate ran under Xvfb, a virtual X display with Mesa software OpenGL, because the upstream opens a window (nothing was shown on a screen)"
 }

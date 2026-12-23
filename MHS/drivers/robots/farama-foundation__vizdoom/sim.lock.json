@@ -56,7 +56,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:6b99a11d30197e22e6967017140ffe6e918d8b51ba83ae83d8fa50916a235afa",
+ "fake_gate_digest": "sha256:49e1882d7f0c70d56bf3f07f7f04f1e804b478ba610fec67ea9e32502ea1e9de",
  "checked_at": "2026-11-30",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): src/lib_python/pybind11"
 }

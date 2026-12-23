@@ -118,7 +118,7 @@ that amends it.
 | Conformance suite | `suite_version` (semver), coupled to protocol MAJOR | §3.4. |
 | Capability catalogue | `mhs_capabilities` (`1.0`) | Regenerated; version bump rules in §3.5. |
 | Registry | `registry_version` and `generated_at` | [MHS-007](07-registry.md) §7. |
-| SDK | distribution `openmhs`, Python `__version__` (`0.9.1`) | Independent release cadence; MUST declare supported protocol versions (`hello.implementation`, `hello.spec_version`). |
+| SDK | distribution `openmhs`, Python `__version__` (`0.9.2`) | Independent release cadence; MUST declare supported protocol versions (`hello.implementation`, `hello.spec_version`). |
 | Driver API | `mhs.driver` | Frozen after the pilot (additive changes only); [driver-profile.md](driver-profile.md). |
 
 ### 3.2 Protocol MAJOR / MINOR / PATCH
@@ -186,7 +186,7 @@ of an error code is the OpenMHS specification release (`MAJOR.MINOR.PATCH` of
 ### 3.6 Versioning of the 0.9 draft
 
 OpenMHS 0.9 is a development draft, named `0.9-draft`: the specification line is
-`spec_version` `0.9`, the SDK is `0.9.1`, and the wire revision stays `mhs_version`
+`spec_version` `0.9`, the SDK is `0.9.2`, and the wire revision stays `mhs_version`
 `1.0`, so that existing endpoints, clients and reports interoperate. The Driver API
 (`mhs.driver`) is frozen once the pilot of the handoff kit has run, and only additive
 changes follow. The compatibility mode of the endpoint constructor

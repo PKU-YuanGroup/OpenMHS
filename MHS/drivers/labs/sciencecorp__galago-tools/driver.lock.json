@@ -21,7 +21,7 @@
     "hardware": ".native:connect",
     "fake": ".fake:FakeOt2Driver"
   },
-  "sdk_version": "0.9.1",
+  "sdk_version": "0.9.2",
   "authored_by": {
     "kind": "model",
     "model_id": "claude-opus-5-5",
