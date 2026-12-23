@@ -24,8 +24,9 @@ For each companion, in this order:
 3. Only with ``--network``: ``git init``, one ``git fetch --depth 1 --no-tags`` of the pinned commit and a detached
    checkout, with an empty hooks directory, no credential helper, no terminal prompt, ``GIT_LFS_SKIP_SMUDGE=1``,
    system and global git configuration ignored and no submodule update; then the same verification.  Network use is a
-   user-authorised act: the authorisation of 2026-11-05 covered the 17 fetches LOCK.json records; CI never passes
-   ``--network`` without a recorded authorisation.
+   user-authorised act: the authorisation of 2026-11-05 covered the 17 fetches LOCK.json records.  CI passes
+   ``--network`` in one place, for the packages a pull request changes (the job "driver packages"); the repository
+   owner authorised that on 2026-12-23 (``MHS/changes/CI-COMPANION-FETCH.md``).
 
 Before any git command in a clone (an existing destination or a copied one) its repository-local configuration is
 read without git (``repository_problems``): ``.git`` must be a plain directory without ``commondir`` or

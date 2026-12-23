@@ -4,6 +4,10 @@ All notable changes to OpenMHS are recorded here. OpenMHS 0.9 is a public previe
 wire revision 1. Nothing here is a safety certification; OpenMHS is a supervisory software contract and never replaces a
 hardware emergency stop.
 
+## Unreleased
+
+- **CI fetches the companion sources a changed package cites** (`.github/workflows/ci.yml`, `tools/fetch_clone.py`; [`MHS/changes/CI-COMPANION-FETCH.md`](MHS/changes/CI-COMPANION-FETCH.md)). A pull request that changes one of the 28 packages with companions can pass the "driver packages" job. `tools/fetch_clone.py --companions` also fetches the corpus repositories a card cites.
+
 ## 0.9.1 (2026-12-22)
 
 | | |
@@ -244,6 +248,10 @@ One section per file in `MHS/changes/`. The fragments are the detailed record of
 ### BlindVLA mimic finger target
 
 [`MHS/changes/BLINDVLA-MIMIC.md`](MHS/changes/BLINDVLA-MIMIC.md): The Empty-v1 fake assigned the gripper target to one finger and its negative to the other. Pinned `06855fcb91d65c88ca351a2d45af0be860a91987`, `ManiSkill/mani_skill/agents/controllers/pd_joint_pos.py:84-86`, broadcasts the same absolute action target to both joints. The fake now follows that relation, and tests check both coordinates for positive, zero and negative normalized commands.
+
+### CI fetches the companion sources a changed package cites
+
+[`MHS/changes/CI-COMPANION-FETCH.md`](MHS/changes/CI-COMPANION-FETCH.md): The CI job "driver packages" runs the acceptance gate on every package a pull request changes. It fetched the package's own upstream clone, but not the companion sources that 28 packages cite, so gate G1 refused every pull request that changed one of them. The job now fetches those sources too, each at the commit the card pins.
 
 ### Companion locks: fetched companion clones, a stall read-back and a list-element read-back
 

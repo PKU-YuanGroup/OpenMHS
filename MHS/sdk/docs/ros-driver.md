@@ -519,7 +519,8 @@ is missing or lacks the alias or differs from the card (`COMPANION_LOCK`), whose
 excluded). `work/` is not part of the open-source tree: in an export the card still carries the pin and the gate fails
 G1 (`NO_COMPANION_CLONE`, `COMPANION_LOCK`) until `tools/fetch_companions.py <driver dir>` puts the clones back, offline
 first (`--from` another workspace's `work/companions` or a bundle; the network only with `--network` and a recorded
-authorisation). `python3 -m mhs.driver check <dir> --companions-root DIR`, `collect.py --companions-root DIR` and
+authorisation; CI has one for the packages a pull request changes, `MHS/changes/CI-COMPANION-FETCH.md`). A companion
+without `lock` is another repository of the corpus: `tools/fetch_clone.py <driver dir> --companions` fetches it. `python3 -m mhs.driver check <dir> --companions-root DIR`, `collect.py --companions-root DIR` and
 `show_refs.py --companions-root DIR` read the clones and their LOCK.json from another directory.
 
 **A stall read-back (E1).** ROS 2 gazebo_ros has no service that reports the paused flag. The read-back may instead

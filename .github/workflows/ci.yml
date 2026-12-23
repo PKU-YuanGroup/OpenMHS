@@ -3,7 +3,8 @@
 # Every gate of the optimization plan runs here, in a clean clone (the clone IS the export: the private research workspace is
 # not in the repository). The jobs:
 #   suites       generated data in sync, spec doctests, SDK, registry, published conformance reports, wheel smoke test
-#   drivers      the exemplar and tutorial gates; for a pull request, the gate on every changed driver package
+#   drivers      the exemplar and tutorial gates; for a pull request, the gate on every changed driver package,
+#                with its upstream clone and the companion sources it cites fetched at their pinned commits
 #   site         the site builds for a URL and passes its checks, including the staleness gate
 #   integration  the OpenAI4S reference host (only when the repository variable OPENAI4S_REPO names a checkout to test against)
 #   export       static checks of the open-source tree (tools/oss_export_check.py --skip-suites)
@@ -108,15 +109,20 @@ jobs:
           python3 MHS/handoff/tools/prepare.py --sync --check
           changed=$(python3 tools/changed_packages.py "$base")
           if [ -z "$changed" ]; then echo "no driver package changed"; exit 0; fi
+          # The fetched (lock) companion sources these packages cite, each at the commit its card pins. One call for all of
+          # them: packages share clones, and LOCK.json names every package that needs one. The owner authorised this use
+          # of the network (MHS/changes/CI-COMPANION-FETCH.md). A fetch that fails is left to the gate, which refuses a
+          # package whose companion is missing.
+          python3 tools/fetch_companions.py $changed --network || echo "a companion source was not fetched; see above"
           # A package recorded as pass must pass; a blocked or skip-proposed record (MHS/handoff/BLOCKED.md) is in
           # order as it is. collect.py --recorded checks that.
           for d in $changed; do
             test -f "$d/task.json" || { echo "$d was deleted or has no task.json"; exit 1; }
             status=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("status"))' "$d/RESULT.json" 2>/dev/null || true)
             if [ "$status" = "pass" ]; then
-              python3 tools/fetch_clone.py "$d"
+              python3 tools/fetch_clone.py "$d" --companions
             else
-              python3 tools/fetch_clone.py "$d" || echo "no clone for $d (a record that is not a pass may have none)"
+              python3 tools/fetch_clone.py "$d" --companions || echo "no clone for $d (a record that is not a pass may have none)"
             fi
             # collect.py runs the gate once; the gate's own output is printed only when the record does not hold
             python3 MHS/handoff/tools/collect.py "$d" --recorded || {
