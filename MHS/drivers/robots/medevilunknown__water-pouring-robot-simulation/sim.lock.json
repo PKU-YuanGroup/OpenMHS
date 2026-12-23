@@ -63,7 +63,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:3e8d2dc6182d8dfb046abe438a583418ddf20095bedc266e6fad6a690c6a1e55",
+ "fake_gate_digest": "sha256:555916846af4b0329cd8fd0309761d2b8821c9efb0f175512cf1b388f12a8bc2",
  "checked_at": "2026-11-18",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); gymnasium added as the gymnasium family runtime (the upstream does not declare it)"
 }

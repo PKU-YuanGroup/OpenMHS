@@ -94,7 +94,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:e087d45d1e99d3bccd614f35bf3d13458b536ae7d97fbce1ccc803ce783acc95",
+ "fake_gate_digest": "sha256:f1588f8d455686d596ec00730d3cf43d92290a6bb6f653d1afff1887e99026bb",
  "checked_at": "2026-11-30",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): tacto"
 }

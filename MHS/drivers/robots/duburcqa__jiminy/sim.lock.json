@@ -71,7 +71,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:abbb09f8e27616c7bb4112880fc84241e755e2946d2f62477f8f9a8271f60df9",
+ "fake_gate_digest": "sha256:acf40f9da83befc630559fd552374b895f03f7d2627f631575d96629e77b7220",
  "checked_at": "2026-11-29",
  "notes": "ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build); the installed environment was writable during the gate: the upstream writes into its own package directory at run time"
 }

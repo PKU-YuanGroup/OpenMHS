@@ -133,7 +133,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:94e389092e1085a5ab5ac3ed96aae87f3f7925149dd0c16a1599ff4a0202bcbd",
+ "fake_gate_digest": "sha256:a735e16635425266985221caddcda93f291d54a764450f06a34b1ac6f19878e7",
  "checked_at": "2026-12-01",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (the upstream documents an editable install, which the build tools of this record could not build); ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build); the installed environment was writable during the gate: the upstream writes into its own package directory at run time"
 }

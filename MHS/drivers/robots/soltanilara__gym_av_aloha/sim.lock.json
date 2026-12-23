@@ -108,7 +108,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:34fdbcba6dfda13c440490be255ca0c30e45aca8ce29eb11d2525bac15b715c8",
+ "fake_gate_digest": "sha256:26b7aa944b743120767b545f46dcdd095973a1eaa524a94059a46471e295f22f",
  "checked_at": "2026-11-28",
  "notes": "gymnasium added as the gymnasium family runtime (the upstream does not declare it)"
 }

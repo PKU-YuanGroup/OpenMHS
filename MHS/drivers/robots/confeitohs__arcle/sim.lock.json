@@ -57,7 +57,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:b56bd134677e7bd76fc20679054222a0be6e4cce8d13da1f45e34f95ff3f54e5",
+ "fake_gate_digest": "sha256:268c1e1bbe69f9ba1e5c18cfc3b3696e13976178bef37f9af09e0a66ee76463b",
  "checked_at": "2026-11-28",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (installed editable, as the upstream documents); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): arcle/arcs/ARC, arcle/arcs/Mini-ARC"
 }

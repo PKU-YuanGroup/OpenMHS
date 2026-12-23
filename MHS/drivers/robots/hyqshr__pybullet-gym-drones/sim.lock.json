@@ -96,7 +96,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:0d2c8373d313004d3d6559badfdeaffb329e8bfc21725e8d87163bb9404c862e",
+ "fake_gate_digest": "sha256:470423390a6c2551b25e2a56cd2f23279475049c7162f9ff1bba18cc78688761",
  "checked_at": "2026-11-30",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); the gate ran under Xvfb, a virtual X display with Mesa software OpenGL, because the upstream opens a window (nothing was shown on a screen)"
 }

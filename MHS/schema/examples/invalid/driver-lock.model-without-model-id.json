@@ -21,7 +21,7 @@
     "hardware": ".native:connect",
     "fake": ".fake:FakeBath"
   },
-  "sdk_version": "0.9.1",
+  "sdk_version": "0.9.2",
   "authored_by": {
     "kind": "model",
     "run_id": "run-0001"

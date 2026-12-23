@@ -62,7 +62,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:95376565130b98ec5d1edeb5f98ed8fe4b440129387481770e95f29dd4b6bf04",
+ "fake_gate_digest": "sha256:88202df713d017a42f3bb25630fdf9f5b665a0609dbab3c04ec879488ffb9892",
  "checked_at": "2026-11-28",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); mujoco added as the mujoco family runtime (the upstream does not declare it); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): newton, third_party/franka_description"
 }

@@ -318,7 +318,7 @@
       "libgbm1"
     ]
   },
-  "fake_gate_digest": "sha256:0692db7e10466682469724dc1d97c4e704621d8526a77c966a082ca9b0d640a5",
+  "fake_gate_digest": "sha256:8f3cfdeeed071fe34e52376e1299a5a38909052b8af417d4c103de870369f675",
   "gate": {
     "digest": "sha256:b52045f7a14c7ed4dee29cca960d39983b87a5fd69e3a90c3e347bd6c45f6d57",
     "evidence_state": "contract_checked",

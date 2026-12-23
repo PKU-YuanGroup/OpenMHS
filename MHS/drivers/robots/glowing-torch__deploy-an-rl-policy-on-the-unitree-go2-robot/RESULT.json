@@ -3,7 +3,7 @@
   "openmhs": "0.9",
   "status": "blocked",
   "gate": {
-    "digest": "sha256:8a7d28aa9822d40998e618077beccc1f01f3de4d9a361feed4b3f012cffa8cb6",
+    "digest": "sha256:5c57a0a6997a9470adc37b1573dd3fba201dbb335b1d29c9941cec83bdb4d84d",
     "failed": [
       "G6",
       "G8"

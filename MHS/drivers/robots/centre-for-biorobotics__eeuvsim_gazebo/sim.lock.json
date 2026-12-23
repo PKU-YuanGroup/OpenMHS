@@ -281,7 +281,7 @@
       "python3-yaml"
     ]
   },
-  "fake_gate_digest": "sha256:e4238309e3b5b6f9e2ddc84aa802bf758f1750297f10cdb241dda82c7b07d515",
+  "fake_gate_digest": "sha256:5baba4ea8812aaec17d5be8da68be8617065c723d1b437ceecc6a095281f63c4",
   "gate": {
     "digest": "sha256:ce5426d1cf6c3bb4ca0af38cca24030a78473dece8541fa2cd65f2c6cfade53d",
     "evidence_state": "contract_checked",

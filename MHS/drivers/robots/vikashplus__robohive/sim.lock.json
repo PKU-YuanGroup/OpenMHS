@@ -110,7 +110,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:1f3ccf3e9e4716388c8bd81689a9a66287d52981300338fb6b28bc6a987612e6",
+ "fake_gate_digest": "sha256:afc807236eee89a41df5ad98603087456d547a05a4638a670d4d65499f311e56",
  "checked_at": "2026-11-18",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): robohive/simhive/Adroit, robohive/simhive/YCB_sim, robohive/simhive/dmanus_sim, robohive/simhive/fetch_sim, robohive/simhive/franka_sim, robohive/simhive/furniture_sim, robohive/simhive/myo_sim, robohive/simhive/object_sim, robohive/simhive/robel_sim, robohive/simhive/robotiq_sim, robohive/simhive/sawyer_sim, robohive/simhive/scene_sim, robohive/simhive/trifinger_sim"
 }

@@ -232,7 +232,7 @@
       "python3-pyqt5"
     ]
   },
-  "fake_gate_digest": "sha256:53f3db1c2936d65531339065f445572f598c6d3e0339fef7b454426f3f17c5fd",
+  "fake_gate_digest": "sha256:86da4bdcc38032404ba8613d0685f33952c560f343b593f8b811b7833cf786d5",
   "gate": {
     "digest": "sha256:a1f5c517d4ecb14888205c4858117f373c4da46c932c3713ad896c4a7e2b5f0c",
     "evidence_state": "contract_checked",

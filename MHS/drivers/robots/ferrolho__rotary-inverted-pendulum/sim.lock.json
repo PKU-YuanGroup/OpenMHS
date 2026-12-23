@@ -63,7 +63,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:2ec3e8fa8fc544d400703049a98ac3864e3ff6488cd6903c921dbf278fa73dbd",
+ "fake_gate_digest": "sha256:169361a39732d53daa98c64074786511aac78f8e645fba5b3ad5ee82b8e6807b",
  "checked_at": "2026-11-29",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): firmware/libs/AccelStepper"
 }

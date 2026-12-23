@@ -43,8 +43,8 @@ F0/exact, a software e-stop, `world.step` capped at 10 000 ticks. One device,
 
 ```json
 {"jsonrpc":"2.0","id":1,"result":{
-  "server":{"name":"mhs-reference-server","version":"0.9.1"},
-  "implementation":{"name":"openmhs","version":"0.9.1"},
+  "server":{"name":"mhs-reference-server","version":"0.9.2"},
+  "implementation":{"name":"openmhs","version":"0.9.2"},
   "spec_version":"0.9","mhs_version":"1.0","protocol_versions":["1.0"],
   "endpoint_id":"mhs://localhost:7400",
   "devices":[{"device_id":"mhs://localhost:7400/lab/conveyor-workcell","mode":"simulated","risk_class":"R1","…":"…"}],

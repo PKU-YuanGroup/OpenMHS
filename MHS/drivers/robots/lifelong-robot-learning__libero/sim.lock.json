@@ -103,7 +103,7 @@
    "G5.FIDELITY_UNREAD"
   ]
  },
- "fake_gate_digest": "sha256:33e6607a09fed443cdf6cb460eedbe314a8719a30b5a7b9a163f5b2b01692b03",
+ "fake_gate_digest": "sha256:152a4e633b2edfcb37404dddd2e7f3448b46f2e31b87a8c31e2f315432b13f63",
  "checked_at": "2026-11-30",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (installed editable, as the upstream documents)"
 }

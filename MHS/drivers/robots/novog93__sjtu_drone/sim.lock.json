@@ -239,7 +239,7 @@
       "ros-humble-xacro"
     ]
   },
-  "fake_gate_digest": "sha256:b43ab381ae902cc889800ef454402f11c9ab30b7db3b37cde18c34fa77bf6549",
+  "fake_gate_digest": "sha256:5e55baa822b0a270e243d4f8f7c0eec43bd9a4cbcb5f6e09b8acbd14a3769cd8",
   "gate": {
     "digest": "sha256:77dcfe9898fd3826b1e887525b6082d6f8df5ad57a8872c1311b2529d275cf45",
     "evidence_state": "contract_checked",

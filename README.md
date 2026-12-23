@@ -26,7 +26,7 @@ that preview publicly describes, what OpenMHS adopts, and what it does not
 claim are documented in
 [`MHS/spec/appendix-d-anthropic-mhs.md`](MHS/spec/appendix-d-anthropic-mhs.md).
 
-> **Status: 0.9, public preview (SDK `0.9.1`, 2026-12-22).** Research software; interfaces will
+> **Status: 0.9, public preview (SDK `0.9.2`, 2026-12-23).** Research software; interfaces will
 > change before 1.0. OpenMHS is **not a safety certification** and not a
 > safety-rated control channel. It never replaces a hardware emergency stop or
 > a risk assessment by the people operating the equipment.

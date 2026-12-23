@@ -4,7 +4,7 @@
   "package_id": "gh.example/thermal-bath",
   "driver_dir": "MHS/drivers/labs/example__thermal-bath",
   "backend": "fake",
-  "sdk_version": "0.9.1",
+  "sdk_version": "0.9.2",
   "upstream": {
     "repo_url": "https://github.com/example/thermal-bath",
     "commit": "4f1c2b9e8d7a6c5b4a39281706f5e4d3c2b1a090"
