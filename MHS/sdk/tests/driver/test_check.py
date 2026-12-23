@@ -106,7 +106,7 @@ class StableDigestTests(unittest.TestCase):
                      lambda doc: doc["gates"][3].update(findings=[{"code": "G4.REF_VALUE", "message": "x",
                                                                    "severity": "warning"}]),
                      lambda doc: doc.update(backend="sim"),
-                     lambda doc: doc.update(sdk_version="0.9.1")):
+                     lambda doc: doc.update(sdk_version="0.0.1")):  # never the running SDK
             changed = json.loads(before)
             edit(changed)
             self.assertNotEqual(stable_digest(changed), stable_digest(report))

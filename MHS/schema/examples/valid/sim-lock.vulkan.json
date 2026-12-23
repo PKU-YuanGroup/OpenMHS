@@ -29,7 +29,7 @@
     "repo_url": "https://github.com/example/robot"
   },
   "gate": {
-    "sdk_version": "0.9.0.dev0",
+    "sdk_version": "0.9.1",
     "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "evidence_state": "contract_checked",
     "warnings": []
