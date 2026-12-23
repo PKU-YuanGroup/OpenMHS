@@ -21,7 +21,7 @@
     "hardware": ".native:connect",
     "fake": ".fake:FakeRlhtSlice"
   },
-  "sdk_version": "0.9.0.dev0",
+  "sdk_version": "0.9.1",
   "authored_by": {
     "kind": "model",
     "model_id": "deepseek-v4.1-flash:1017",

@@ -2,7 +2,7 @@
   "$schema": "https://mhs.openai4s.org/schema/0.9/driver-result.schema.json",
   "status": "pass",
   "gate": {
-    "digest": "sha256:bb1cbbf1e74d1ac1cade1dbda3f002e62f0be01b0dd7fab14211663ff4a7bc10",
+    "digest": "sha256:ef7b746f2f3f75d7da9399f00a62a22e61aab95105d7a9abe4ef1baacecdf952",
     "failed": [],
     "report": "check-report.json"
   },

@@ -162,7 +162,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:336d2276a96c061ead7d268a74c90ed9b90199d45fc689f1f8f2d6cd0e2ffb50",
+ "fake_gate_digest": "sha256:f666b2f4003027bdedd3091410b45898a282a4de44b4e519a06eb65290fa554d",
  "checked_at": "2026-11-30",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (installed editable, as the upstream documents); the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): third_party/3D-Diffusion-Policy, third_party/FlowPolicy, third_party/ManiFlow_Policy, third_party/YCB_sim, third_party/act, third_party/diffusion_policy, third_party/eipl, third_party/gello_software, third_party/gello_software/third_party/DynamixelSDK, third_party/gello_software/third_party/mujoco_menagerie, third_party/lerobot, third_party/pyorbbecsdk, third_party/roboagent, third_party/tacto, third_party/tacto/third_party/attrdict, third_party/tacto/third_party/pybulletX, third_party/tacto/third_party/urdfpy; ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build)"
 }

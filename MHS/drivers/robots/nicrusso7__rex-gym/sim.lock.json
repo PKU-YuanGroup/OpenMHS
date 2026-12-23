@@ -59,7 +59,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:6e1ee5953a6b538e493f1958c59175fa329217811b2754e64ba71de0e71ce52e",
+ "fake_gate_digest": "sha256:504d47f3f2fd22f673c304d1728162083a30c8595d62cefe515c47300a9e030d",
  "checked_at": "2026-12-01",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (the upstream documents an editable install, which the build tools of this record could not build)"
 }

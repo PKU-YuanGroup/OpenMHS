@@ -3,7 +3,7 @@
   "openmhs": "0.9",
   "status": "pass",
   "gate": {
-    "digest": "sha256:3685b90aa19e1ae89641939fbfbf99164691b090d160fdaecc0acbc8d367ee62",
+    "digest": "sha256:b44984a2d8e01d8aa76bef6b66f3d3aeb0e6f5c5b367d63383095e79c3e50d10",
     "failed": []
   },
   "catalogue_requests": [

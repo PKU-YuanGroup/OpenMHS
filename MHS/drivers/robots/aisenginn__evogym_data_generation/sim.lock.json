@@ -66,7 +66,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:8ae03148f4b57ecf73d83c99b01b6913b3adafbb4087ed545c6ff5341a0d0beb",
+ "fake_gate_digest": "sha256:801b0cc540a9d8c274cac33a521b8309ed0b0b7d0643c43a9bd3cd9a05cb2704",
  "checked_at": "2026-11-29",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): evogym/simulator/externals/glew, evogym/simulator/externals/glfw, evogym/simulator/externals/pybind11, examples/externals/PyTorch-NEAT, examples/externals/pytorch_a2c_ppo_acktr_gail"
 }

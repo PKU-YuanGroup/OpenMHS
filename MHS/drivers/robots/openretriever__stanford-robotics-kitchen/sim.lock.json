@@ -60,7 +60,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:af3d3b29fd7ce41bb363cc6f7f68fe6b43e5872e700bbf072d2096555100cccd",
+ "fake_gate_digest": "sha256:ef9c1b66fd935407a9cbf807ee4553d5efb6e74b210b2f1be3786b33ad4d6fda",
  "checked_at": "2026-11-28",
  "notes": "mujoco added as the mujoco family runtime (the upstream does not declare it)"
 }

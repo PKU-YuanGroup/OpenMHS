@@ -94,7 +94,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:671d1fe0af7c3116075fd73c0c242ea6d50549c023c39980eadd91f372ae73ef",
+ "fake_gate_digest": "sha256:7de852d229cc81692256eec0c94eeeb5482926827949478d76b58340c72cb36c",
  "checked_at": "2026-11-28",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): policies/act, submodules/ComfyUI, submodules/MuJoCo-LiDAR, submodules/XML-Editor, submodules/lerobot, submodules/urdf2mjcf"
 }

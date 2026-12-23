@@ -58,7 +58,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:5b6ac4398533f5238b630ecfd2ba483a80f1b88b02c00285c403aa7daa8055df",
+ "fake_gate_digest": "sha256:2962b11b8ae35b1b1d500ec9b6a2bee478c93a070f357a2f31b1135d0597c947",
  "checked_at": "2026-11-18",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install)"
 }

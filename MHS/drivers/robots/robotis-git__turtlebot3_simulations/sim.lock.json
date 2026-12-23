@@ -210,7 +210,7 @@
       "ros-humble-geometry-msgs"
     ]
   },
-  "fake_gate_digest": "sha256:32c79f8078b0842c59920c189e52cd596d106446cc02c9971fd3e586ad6c724e",
+  "fake_gate_digest": "sha256:10cb6149a9cbcd647bfbdce6148c834fc6d4269014eee3ea2a153c563d160cfc",
   "gate": {
     "digest": "sha256:cb8bde0c8093d33a272ec6a6ccfadb8d3035c674b25af448c88284cf750c6162",
     "evidence_state": "contract_checked",

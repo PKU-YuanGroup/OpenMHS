@@ -122,7 +122,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:e69540b81d3aaa4d2811b3907a0d87048964b21f02652673a1bff321c7c30175",
+ "fake_gate_digest": "sha256:34f48fb41f18023080b4cc7722c498b4f63675f62dd8c0b359bffd903b1792b4",
  "checked_at": "2026-11-29",
  "notes": "the export includes the git submodules at the commits the pinned tree records (git archive leaves them out): models/cassie_mj_description, models/jvrc_mj_description, models/mujoco_menagerie; ran as linux/amd64 under emulation on an arm64 host (dependencies without an arm64 build)"
 }

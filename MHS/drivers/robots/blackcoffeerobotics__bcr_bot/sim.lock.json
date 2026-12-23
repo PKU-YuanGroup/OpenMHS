@@ -57,7 +57,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:39fe2db243cbcf1a3abc0888f4ded881282046ea9dd25fd8ad051df23e899249",
+ "fake_gate_digest": "sha256:03ba31722b373eb97fbcdb9d2395852f98a87f09168b37aef085c5acf5b34e45",
  "checked_at": "2026-11-18",
  "notes": "not run, because only pip commands are run: `colcon build`; mujoco added as the mujoco family runtime (the upstream does not declare it)"
 }

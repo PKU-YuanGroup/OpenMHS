@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Mapping
 
-from mhs import canonical
+from mhs import _ids, canonical
 from mhs.driver import (
     Driver,
     DriverFailed,
@@ -340,7 +340,7 @@ def lock_document(*, kind: str = "model", reviewed: bool = False, commit: str = 
         "package_id": "gh.example/bath",
         "upstream": {"repo_url": "https://github.com/example/bath", "commit": commit, "license_spdx": "MIT"},
         "backends": {"hardware": ".native:connect", "fake": ".fake:FakeBath"},
-        "sdk_version": "0.9.0.dev0",
+        "sdk_version": _ids.SDK_VERSION,
         "authored_by": authored,
         "reviewed_by": ({"reviewer": "R. Viewer", "date": "2026-10-22", "scope": "hardware"} if reviewed else None),
     }

@@ -105,7 +105,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:46d9d6f2ee18dca25320a5efd5335f24300aa1f0707b0604acb88b2992afd7a1",
+ "fake_gate_digest": "sha256:71321eab90531fc8fda58b0be41f328fc287aa7a9e6d12e2a9a7193cf32c5f1f",
  "checked_at": "2026-11-18",
  "notes": "the version 0.0.0+g8d7d79c63 was given to the build (SETUPTOOLS_SCM_PRETEND_VERSION) because the tree is exported without git metadata (`git describe` of the pinned commit: no tag)"
 }

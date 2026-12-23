@@ -22,7 +22,7 @@ class IdentifierValuesTests(unittest.TestCase):
         self.assertEqual(_ids.PROJECT_NAME, "OpenMHS")
         self.assertEqual(_ids.DIST_NAME, "openmhs")
         self.assertEqual(_ids.SPEC_VERSION, "0.9")
-        self.assertEqual(_ids.SDK_VERSION, "0.9.0.dev0")
+        self.assertEqual(_ids.SDK_VERSION, "0.9.1")
         self.assertEqual(_ids.WIRE_VERSION, "1.0")
         self.assertEqual(_ids.SCHEMA_BASE, "https://mhs.openai4s.org/schema/0.9/")
         # The legacy prefix is spelled only in _ids.py (the one place the old

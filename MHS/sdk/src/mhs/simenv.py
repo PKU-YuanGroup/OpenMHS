@@ -2691,7 +2691,8 @@ def build(package_dir: str | Path, *, home: str | Path | None = None, runtime: s
 
     An environment already built for this record digest, image and commit is kept, unless ``rebuild`` is set.
     Differences in installed distributions are warnings. A gate that passes with a different stable digest is still a
-    successful build and is reported as ``passed, digest differs``. A record with ``lfs`` or ``assets`` downloads
+    successful build and is reported as ``passed, digest differs``, or as ``passed, same findings as the record``
+    when the SDK version is all that differs. A record with ``lfs`` or ``assets`` downloads
     those bytes on the host after the export and before the install. A record with neither does not.
     The package's build lock is held on an open descriptor until this call returns. ``record`` passes
     ``_keep_lock`` and releases that descriptor after ``sim.lock.json`` is created. The deployment bytes
@@ -2825,8 +2826,16 @@ def _run_build(planned: dict[str, Any], runtime_name: str, package_dir: Path, lo
     from .driver.check import stable_digest
 
     actual = stable_digest(report)
-    recorded = (loaded.get("gate") or {}).get("digest") if isinstance(loaded.get("gate"), Mapping) else None
-    if isinstance(recorded, str) and actual != recorded:
+    record_gate = loaded.get("gate") if isinstance(loaded.get("gate"), Mapping) else {}
+    recorded, record_sdk = record_gate.get("digest"), record_gate.get("sdk_version")
+    if (isinstance(recorded, str) and actual != recorded and isinstance(record_sdk, str)
+            and stable_digest({**report, "sdk_version": record_sdk}) == recorded):
+        # The digest covers the SDK version. With the record's own version in this report the digest is the recorded
+        # one, so nothing but the SDK changed.
+        note = "passed, same findings as the record"
+        _note(f"mhs sim: passed, same findings as the record (made with SDK {record_sdk}, "
+              f"this run {report.get('sdk_version')})")
+    elif isinstance(recorded, str) and actual != recorded:
         note = "passed, digest differs"
         _note(f"mhs sim: passed, digest differs (record {recorded}, this run {actual})")
     else:

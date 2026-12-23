@@ -3,6 +3,7 @@ import copy
 import json
 from pathlib import Path
 import unittest
+from mhs import _ids
 from mhs.driver import Action, GymnasiumDriver, DriverDefinitionError, build_manifest, build_reference
 from mhs.schema.store import default_store
 from tests.bridges.test_gymnasium_timing import ClockEnv, CONFIG, CHECKPOINT
@@ -109,6 +110,10 @@ class DriverTimingTests(unittest.TestCase):
         # The old native-only Gym checkpoint is not served wire state.
         from mhs import canonical
         expected = json.loads(fixture.read_bytes())
+        # The baseline names the SDK that captured it; a reference names the SDK that renders it.
+        for document in expected.values():
+            self.assertEqual(document["reference"]["provenance"]["sdk_version"], "0.9.0.dev0")
+            document["reference"]["provenance"]["sdk_version"] = _ids.SDK_VERSION
         cart = expected["CartPole"]
         cart.pop("snapshot")
         for document in (cart["manifest"], cart["reference"]):

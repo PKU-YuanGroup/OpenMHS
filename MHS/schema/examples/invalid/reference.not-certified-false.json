@@ -199,7 +199,7 @@
   },
   "provenance": {
     "generated_by": "mhs.reference_file",
-    "sdk_version": "0.9.0.dev0",
+    "sdk_version": "0.9.1",
     "authored_by": {
       "kind": "human",
       "name": "Example author"
