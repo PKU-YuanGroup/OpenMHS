@@ -1194,6 +1194,8 @@ GEAR_ALLOWED = ["low", "mid"]
 BLIND_RULES.update({
     # h_unsynth.py: ignores the tool speed limit.
     "speed": lambda item: str(item.get("path") or "") == "speed",
+    # the upper side of the tool speed limit only.
+    "speed_max": lambda item: str(item.get("path") or "") == "speed" and item.get("kind") == "max",
     # i_allowed_pattern.py: ignores the allowed gear set.
     "gear": lambda item: str(item.get("path") or "") == "gear",
 })
