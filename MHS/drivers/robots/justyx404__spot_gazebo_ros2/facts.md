@@ -84,10 +84,16 @@ clone named by `task.json` `companions` (prefix `companion:<alias>/`). The same 
 ## Scope
 
 The primary control is one persistent `geometry_msgs/msg/Twist` publication on `/cmd_vel`. The explicit
-observations are `/spot/odometry`, `/spot/joint_states` and `/clock`. None of them is a device-resource read.
-The e-stop pauses the Ignition world `simple_tunnel` through the operator-run ros_gz bridges and confirms
-`WorldStatistics.paused` on fresh statistics samples. No unpause is offered: CHAMP keeps `req_vel_` and the
-joint-trajectory controller keeps its targets, so the operator clears those and unpauses outside MHS.
+observations are `/spot/odometry`, `/spot/joint_states` and `/clock`. None of them is a device-resource read:
+`parameters` and `reads` are empty, so the resource has no state fields and `volatile_fields` stays empty.
+The e-stop pauses the Ignition world `simple_tunnel` through the ros_gz world control bridge and confirms
+`WorldStatistics.paused` on fresh statistics samples. `mhs sim serve` starts the world control and statistics
+bridges from the lock. A separately managed ROS graph needs equivalent bridges. The record also starts one
+process that is not an upstream node: it creates `/mhs_record/stats_steady`, the record's last ready topic. The
+readiness marker appears after the helper observes three seconds of unpaused statistics with no callback gap above
+0.5 s (`sim.lock.draft.json`, `environment.ros.processes` and `ready.topics`). No unpause is offered. A zero
+Twist updates CHAMP's velocity request. CHAMP can then publish a replacement trajectory. The driver does not
+confirm its arrival or application, and unpause is outside MHS.
 The velocity envelope stays `Limit.operator_required`; `site-limits.example.json` is an example overlay.
 
 ## Tags

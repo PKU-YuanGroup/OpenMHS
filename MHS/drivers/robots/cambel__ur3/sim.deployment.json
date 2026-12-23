@@ -1,0 +1,72 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-deployment.schema.json",
+  "openmhs": "0.9",
+  "deployment_id": "gzsim-empty",
+  "fidelity": {
+    "engine": "Gazebo Harmonic (gz-sim 8) rigid-body physics with the bullet-featherstone engine; the UR and Robotiq Hand-E model is spawned into the gz-sim empty world from the upstream xacro description",
+    "fidelity_level": "F1",
+    "determinism": {
+      "kind": "none",
+      "notes": "The server starts unpaused with a 1.0× pacing target. The record sets no explicit seed and establishes no reproducibility guarantee. The controller manager uses simulated time."
+    },
+    "timestep_ms": 1.0,
+    "realtime_factor": 1.0,
+    "clock": "free_running",
+    "reset": "none",
+    "snapshot_restore": false,
+    "gaps": [
+      "The record uses the launch's headless -s -r, Bullet Featherstone, and empty.sdf settings (ur_gripper_gz/launch/ur_gz_control.launch.py:87-95). The direct command uses verbosity 4 and selects Gazebo major version 8 (sim.lock.json:253); no GUI client is started. README.md:6 names ROS 2 Jazzy on Ubuntu 24.04 with Gazebo Harmonic (gz-sim 8); ur_gripper_gz/launch/ur_gz_control.launch.py:44-63 builds the xacro description, :98-104 spawns it, and :174-175 defaults ur_type to ur3e; ur_gripper_gz/urdf/ur_gripper_hande_gz.urdf.xacro:40-63 defines the UR model and the Gazebo integration.",
+      "The record asks Gazebo to resolve the stock empty.sdf by name (ur_gripper_gz/launch/ur_gz_control.launch.py:87-95; companion gz_sim src/Util.cc:844-855). The reviewed Harmonic source names the world empty and loads physics, user commands, scene broadcasting, and contact (companion gz_sim examples/worlds/empty.sdf:63-83). The companion installs the world files (examples/worlds/CMakeLists.txt:1-3). The record does not pin the installed SDF bytes.",
+      "The physics step is 1 ms and real_time_factor is 1.0 from the companion world (gz_sim examples/worlds/empty.sdf:64-67). The controller_manager control period is 2 ms at update_rate 500 (ur_gripper_gz/config/ur_gz_controllers.yaml:8-12); the physics step and the control period differ, and the driver samples /joint_states without controlling either.",
+      "The record starts a subset of the headless bringup directly: Gazebo, robot state publisher, model creation, and the joint-state broadcaster (sim.lock.json:249-270). robot_state_publisher uses the xacro description built from ur_type:=ur3e, name:=ur3e and the pinned source-tree controller YAML (ur_gripper_gz/launch/ur_gz_control.launch.py:48-63; sim.lock.json:258-260); one supervisor runs ros_gz_sim create from the robot_description topic with -name ur3e and -allow_renaming true (launch:98-104) and then the controller_manager spawner for joint_state_broadcaster (launch:106-113), and stays alive because mhs sim treats a top-level process exit before readiness as a failure. One bridge carries /clock, world control, and world statistics. The launch's 4 s spawn timer (launch:104), active_gripper_publisher (launch:72-75), ft_filter (launch:80-83), and the motion, gripper, compliance, and wrench-publishing controllers are omitted: the driver binds none of their endpoints, ft_filter imports quaternion which this record does not install, and the pinned tree does not contain cartesian_controllers (README.md:76-77).",
+      "The bridge process waits until the gz statistics topic exists before it starts ros_gz_bridge parameter_bridge, so the /world/empty/control service and /world/empty/stats topic do not race the server. The bridge's /clock argument is the launch's own bridge argument (ur_gripper_gz/launch/ur_gz_control.launch.py:65-68); the control and stats arguments are the driver's operator_bridges. The launch's only parameter_bridge argument is /clock; this package does not read /clock, but controller_manager needs it because the controller yaml sets use_sim_time true (ur_gz_controllers.yaml:8-12).",
+      "The record starts robot_state_publisher and one joint_state_broadcaster spawner. The clone does not show a literal /joint_states publisher: the launch starts a spawner named joint_state_broadcaster (ur_gripper_gz/launch/ur_gz_control.launch.py:106-113) and the yaml gives that controller the joint_state_broadcaster/JointStateBroadcaster type (ur_gripper_gz/config/ur_gz_controllers.yaml:11-12). If the spawner, controller_manager or the model spawn fails, /joint_states is silent and every read times out.",
+      "The rosbridge helper sends no subscription QoS selection. The upstream JointControllerBase subscribes with qos_profile_sensor_data (ur_control/ur_control/controllers.py:64), while the live /joint_states publisher is the joint_state_broadcaster from the Jazzy binary package, whose publisher QoS is not in the pinned clone. Matching that publisher with rosbridge's default subscription is a deployment qualification this package does not prove.",
+      "The ordinary read returns name, position, and velocity from one live JointState sample (driver.py:122-140). The model declares arm and finger interfaces (ur_gripper_gz/urdf/inc/ur_gripper_hande.ros2_control.xacro:26-28,44-62) and separate force-torque interfaces (:30-42). The launch (ur_gripper_gz/launch/ur_gz_control.launch.py:106-113) and YAML (ur_gripper_gz/config/ur_gz_controllers.yaml:11-12) identify the broadcaster, while neither contains its publisher implementation. The fake's six names are placeholders (ur_control/ur_control/constants.py:49-52).",
+      "The stop reply is true when gz-sim queues the request (companion gz_sim src/SimulationRunner.cc:1375-1377). Confirmation is the WorldStatistics.paused flag on fresh samples, not that reply (companion gz_sim src/SimulationRunner.cc:534). Step calls PublishStats before ProcessMessages (companion gz_sim src/SimulationRunner.cc:1023-1024, 1063-1064), so the sample that applies a queued pause can still report the previous flag; the driver discards the first sample and requires two paused samples at least 40 ms apart within 1000 ms.",
+      "The statistics publisher is limited to 10 messages per second (companion gz_sim src/SimulationRunner.cc:806-808). A silent or stalled stream leaves the e-stop unconfirmed and latched. The paused flag describes the confirmation window. Gazebo can still process queued world edits, and another simulator client can step or resume it (companion gz_sim src/SimulationRunner.cc:896-911,1440-1452, src/systems/user_commands/UserCommands.cc:669-699). The recorded graph has no trajectory controller (sim.lock.json:265). This package offers no unpause.",
+      "This run resolved ros_gz 1.0.25 (sim.lock.json:149-151). The record does not establish the installed gz-sim and gz-transport patch versions or qualify another apt resolution (sim.lock.json:301-305). The e-stop and read-back need the ros_gz_interfaces ControlWorld service and WorldStatistics message.",
+      "MHS exposes no world snapshot/restore, world reset, or unpause. MHS safety reset clears the latch and leaves the world paused. A separately connected simulator client can resume the world through ControlWorld after pending motion is cleared (driver.py:95-107,428-444; companion ros_gz ros_gz_bridge/README.md:259-274)."
+    ]
+  },
+  "provenance": {
+    "fidelity": {
+      "engine": {
+        "source": "upstream_code",
+        "ref": "ur_gripper_gz/launch/ur_gz_control.launch.py:87-95"
+      },
+      "fidelity_level": {
+        "source": "operator_required",
+        "reason": "the clone states no MHS fidelity level; F1 records a rigid-body physics engine that is not validated against a physical UR"
+      },
+      "determinism": {
+        "source": "operator_required",
+        "reason": "The server starts unpaused with a 1.0× pacing target (examples/worlds/empty.sdf:64-67). The record sets no explicit seed and establishes no reproducibility guarantee. The controller manager uses simulated time (ur_gripper_gz/config/ur_gz_controllers.yaml:6-9). (companion gz_sim src/cmd/cmdsim.rb.in:288-290, src/gz.cc:422-432, src/SimulationRunner.cc:172-180,423-437)"
+      },
+      "timestep_ms": {
+        "source": "operator_required",
+        "reason": "the pinned clone states no physics step; the gz-sim companion examples/worlds/empty.sdf sets max_step_size 0.001 s, 1 ms, at :64-66, while controller_manager updates at 500 Hz, 2 ms, at ur_gripper_gz/config/ur_gz_controllers.yaml:8-12"
+      },
+      "realtime_factor": {
+        "source": "operator_required",
+        "reason": "the pinned clone states no realtime factor; the gz-sim companion examples/worlds/empty.sdf sets real_time_factor 1.0 at :64-67 and the launch passes -r at ur_gripper_gz/launch/ur_gz_control.launch.py:87-95"
+      },
+      "clock": {
+        "source": "operator_required",
+        "reason": "the launch passes -r and bridges /clock (ur_gz_control.launch.py:65-68, 87-95); the world advances its own simulation clock while unpaused, so free_running"
+      },
+      "reset": {
+        "source": "operator_required",
+        "reason": "The driver binds a fixed pause request. It exposes no world-reset operation (driver.py:95-107,428-444)."
+      },
+      "snapshot_restore": {
+        "source": "operator_required",
+        "reason": "the served nodes start no snapshot or restore and the package claims no snapshot of the gz-sim state"
+      },
+      "gaps": {
+        "source": "operator_required",
+        "reason": "The gaps draw on the recorded process arguments and resolved packages, the pinned launch and controller YAML, and the reviewed companion sources. (sim.lock.json:149-151,249-270,301-305)"
+      }
+    }
+  }
+}

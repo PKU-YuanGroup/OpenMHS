@@ -1,0 +1,112 @@
+{
+  "$schema": "https://mhs.openai4s.org/schema/0.9/sim-lock.schema.json",
+  "openmhs": "0.9",
+  "backend": "sim",
+  "environment": {
+    "platform": "linux/arm64",
+    "base_image": "ros:jazzy-ros-base",
+    "python": "3.12",
+    "system_packages": [
+      "ros-jazzy-ament-cmake",
+      "ros-jazzy-controller-manager",
+      "ros-jazzy-controller-manager-msgs",
+      "ros-jazzy-control-msgs",
+      "ros-jazzy-force-torque-sensor-broadcaster",
+      "ros-jazzy-forward-command-controller",
+      "ros-jazzy-geometry-msgs",
+      "ros-jazzy-gz-msgs-vendor",
+      "ros-jazzy-gz-physics-vendor",
+      "ros-jazzy-gz-ros2-control",
+      "ros-jazzy-gz-sim-vendor",
+      "ros-jazzy-gz-transport-vendor",
+      "ros-jazzy-joint-state-broadcaster",
+      "ros-jazzy-joint-trajectory-controller",
+      "ros-jazzy-position-controllers",
+      "ros-jazzy-rclpy",
+      "ros-jazzy-robot-state-publisher",
+      "ros-jazzy-robotiq-description",
+      "ros-jazzy-ros-gz-bridge",
+      "ros-jazzy-ros-gz-interfaces",
+      "ros-jazzy-ros-gz-sim",
+      "ros-jazzy-sdformat-vendor",
+      "ros-jazzy-sensor-msgs",
+      "ros-jazzy-std-msgs",
+      "ros-jazzy-std-srvs",
+      "ros-jazzy-tf2-ros",
+      "ros-jazzy-trajectory-msgs",
+      "ros-jazzy-ur-dashboard-msgs",
+      "ros-jazzy-ur-description",
+      "ros-jazzy-ur-msgs",
+      "ros-jazzy-ur-simulation-gz",
+      "ros-jazzy-xacro",
+      "python3-matplotlib",
+      "python3-numpy",
+      "python3-scipy",
+      "python3-setuptools",
+      "ruby",
+      "libegl1",
+      "libgles2",
+      "libgl1-mesa-dri",
+      "libglu1-mesa"
+    ],
+    "install": [
+      "pip install websocket-client"
+    ],
+    "constraints": [],
+    "run_env": {
+      "LIBGL_ALWAYS_SOFTWARE": "1"
+    },
+    "ros": {
+      "distro": "jazzy",
+      "packages": [
+        "ur_control",
+        "ur_control_examples",
+        "ur_gripper_gz"
+      ],
+      "processes": [
+        [
+          "python3",
+          "-c",
+          "import os;os.environ['GZ_SIM_SYSTEM_PLUGIN_PATH']=os.pathsep.join([os.environ.get('GZ_SIM_SYSTEM_PLUGIN_PATH',''),os.environ.get('LD_LIBRARY_PATH',''),'/opt/ros/jazzy/lib','/env/ws/lib']);os.environ['GZ_SIM_RESOURCE_PATH']=os.pathsep.join([os.environ.get('GZ_SIM_RESOURCE_PATH',''),'/opt/ros/jazzy/share','/env/ws/share']);os.execvp('gz',['gz','sim','-s','-r','--physics-engine','gz-physics-bullet-featherstone-plugin','-v','4','empty.sdf','--force-version','8'])"
+        ],
+        [
+          "python3",
+          "-c",
+          "import subprocess as s,json,os,sys;d=s.check_output(['xacro',sys.argv[1],'ur_type:=ur3e','name:=ur3e','simulation_controllers:='+sys.argv[2]]).decode();open('/tmp/rsp.yaml','w').write(json.dumps(dict(robot_state_publisher=dict(ros__parameters=dict(robot_description=d,use_sim_time=True)))));os.execvp('ros2',['ros2','run','robot_state_publisher','robot_state_publisher','--ros-args','--params-file','/tmp/rsp.yaml'])",
+          "{src}/ur_gripper_gz/urdf/ur_gripper_hande_gz.urdf.xacro",
+          "{src}/ur_gripper_gz/config/ur_gz_controllers.yaml"
+        ],
+        [
+          "python3",
+          "-c",
+          "import subprocess as s,time;s.check_call(['ros2','run','ros_gz_sim','create','-topic','robot_description','-name','ur3e','-allow_renaming','true']);s.check_call(['ros2','run','controller_manager','spawner','joint_state_broadcaster','-c','/controller_manager','--controller-manager-timeout','120']);time.sleep(10**9)"
+        ],
+        [
+          "python3",
+          "-c",
+          "import subprocess as s,time,os;exec(\"while b'/world/empty/stats' not in s.run(['gz','topic','-l'],capture_output=True).stdout: time.sleep(0.5)\");os.execvp('ros2',['ros2','run','ros_gz_bridge','parameter_bridge','/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock','/world/empty/control@ros_gz_interfaces/srv/ControlWorld','/world/empty/stats@ros_gz_interfaces/msg/WorldStatistics[gz.msgs.WorldStatistics'])"
+        ],
+        [
+          "python3",
+          "-c",
+          "import rclpy,time\nfrom ros_gz_interfaces.msg import WorldStatistics as W\nfrom std_msgs.msg import Empty as E\nrclpy.init()\nn=rclpy.create_node('mhs_stats_steady')\ns=[None,None,None]\ndef cb(m):\n t=time.monotonic()\n if m.paused:s[1]=None\n elif s[1] is None or t-s[0]>0.5:s[1]=t\n s[0]=t\n if s[2] is None and s[1] is not None and t-s[1]>=3:\n  s[2]=n.create_publisher(E,'/mhs_record/stats_steady',1)\n  s[2].publish(E())\nn.create_subscription(W,'/world/empty/stats',cb,10)\nrclpy.spin(n)"
+        ]
+      ],
+      "rosbridge": {
+        "port": 9090
+      },
+      "ready": {
+        "topics": [
+          "/joint_states",
+          "/world/empty/stats",
+          "/mhs_record/stats_steady"
+        ],
+        "timeout_s": 240
+      }
+    }
+  },
+  "upstream": {
+    "commit": "10f96dc362a7700b14e4a2469c8025134ef3e4f7"
+  },
+  "notes": "ROS 2 Jazzy is what the upstream targets: README.md:6 says ROS 2 Jazzy on Ubuntu 24.04 with Gazebo Harmonic (gz-sim 8). The three named colcon packages are built from the pin. The selected runtime graph uses the listed Jazzy system packages and omits the compliance controller. The accepted build and gate used linux/arm64 with ros:jazzy-ros-base and the listed system packages. The record starts a subset of the headless bringup directly: Gazebo, robot state publisher, model creation, and the joint-state broadcaster. One bridge carries /clock, world control, and world statistics, started only after the gz statistics topic appears. The headless gz server uses the launch's -s -r bullet-featherstone arguments and empty.sdf (ur_gz_control.launch.py:87-95), robot_state_publisher uses the xacro description (launch:48-63), one supervisor runs ros_gz_sim create from robot_description (launch:98-104) and then the controller_manager spawner for joint_state_broadcaster (launch:106-113). The supervisor stays alive after those two upstream commands exit because mhs sim treats a top-level process exit before the graph is ready as a failure; the two commands are the launch's own nodes, not replacements. The launch is not used because it also starts active_gripper_publisher, ft_filter, and a 4 s spawn timer; the motion, gripper, compliance, and wrench-publishing controllers are omitted. ft_filter imports quaternion, which the record does not install, and the pinned tree does not contain cartesian_controllers. The bridge waits for the gz statistics topic before it starts so the service and topic endpoints do not race the server. The e-stop endpoints are the two operator bridge arguments of driver.py operator_bridges; the launch's own only parameter_bridge argument is /clock (launch:65-68). The last process is not an upstream node: it creates /mhs_record/stats_steady, the last ready topic, the first time /world/empty/stats has arrived unpaused and without a gap above 0.5 s for 3 s. If no qualifying three-second interval occurs within ready.timeout_s, the readiness marker stays absent. Once created, the marker remains advertised if statistics later stall. (sim.lock.draft.json:92-104) No other process of the record uses that topic name."
+}
