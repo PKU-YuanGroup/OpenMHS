@@ -1,11 +1,24 @@
 # Changelog
 
-All notable changes to OpenMHS are recorded here. OpenMHS 0.9 is a first public preview (2026-11-06): specification 0.9, SDK `0.9.0.dev0`,
+All notable changes to OpenMHS are recorded here. OpenMHS 0.9 is a public preview: specification 0.9, SDK `0.9.1` (2026-12-22),
 wire revision 1. Nothing here is a safety certification; OpenMHS is a supervisory software contract and never replaces a
 hardware emergency stop.
 
-## Unreleased
+## 0.9.1 (2026-12-22)
 
+| | |
+|---|---|
+| Specification | 0.9 (`0.9-draft`), wire revision 1; requirement changed: FID-015; none added or removed |
+| Conformance suite | 1.5.0 (was 1.4.1): adds `FID-015` |
+| Proposals accepted | issues 30, 64, 67, 70 and 79; decision record: [`MHS/changes/RELEASE-0.9.1.md`](MHS/changes/RELEASE-0.9.1.md) |
+| Capability catalogue | `sha256:c114376cd58d3ae5c4454dd0ba9b67563b958c195bf1e75c3b8373cd23ab1d0c` (unchanged) |
+| JSON Schemas | `sha256:294c1cbb390bc04c6019b54ec089ed9912818c4eda66f0c12c0678c2c436c57f` (`cd MHS/schema && shasum -a 256 *.json \| shasum -a 256`); new: `sim-lock`, `sim-deployment` |
+
+- **More drivers, and simulators that ran.** The market lists 799 packages (746 before). 221 of them carry `sim.lock.json`: the acceptance gate passed on the real upstream simulator in a container, and `mhs sim build` rebuilds that environment. All evidence is `contract_checked`; nothing ran on hardware and no package has a human review.
+- **A simulator record can say four more things about its container** (`sim.lock.json`, `mhs/simenv.py`; `MHS/sdk/docs/sim-environments.md`). `source_on_path` may name one directory of the export; `run_env` may select Mesa surfaceless EGL; `resources.memory_mb` states the memory the gate and the endpoint need; a pip command may install a git dependency pinned to a full commit SHA. Existing records are valid as before and give the same container plan.
+- **An MCP stop is not confirmed while the peer is seen running** (`mhs/bridge/mcp_client.py`, `mhs/server.py`). Before, a read that ended after the bridge had accepted its stop proof could observe the peer in `RUN`, and the receipt and `estop.confirmed` still said the stop was reached. Now such a read withdraws the confirmation and starts the SAFE-040 recovery. Five uncommon configurations are not covered; [`MHS/changes/RELEASE-0.9.1.md`](MHS/changes/RELEASE-0.9.1.md) lists them.
+- **SAFE-014 does not probe a limit with the limit itself** (`mhs/conformance/synth.py`). For a limit at the largest float, `limit + 1` is the limit, so a correct endpoint failed the test. A side with no finite value beyond it is now a coverage gap: the test is skipped, with the reason, and the level stops below it.
+- **Every package names SDK 0.9.1.** The gate was run again for all package records, and a digest moved only where the report differs from the recorded one in the version alone.
 - **A stdio endpoint can hold an image artifact store** (`mhs serve --stdio --artifacts`, `mhs sim serve --artifacts`). `--artifacts` works with `--stdio` as well as `--mcp`, for a driver directory or an adapter file. A capture completes and the receipt carries the artifact reference, size and media type. The bytes are not readable over stdio or HTTP: `MHSServer.read_artifact` stays a local API and is deliberately absent from JSON-RPC dispatch. `mhs sim serve --artifacts` appends `--artifacts` to the in-container `mhs serve` command for both modes and both container builders. `mhs sim serve --artifacts` refuses a record whose `run_env` sets `TMPDIR`, `TEMP` or `TMP`. The store is then created in Python's effective temporary directory: the container's tmpfs `/tmp` is the usual choice, when it is writable and no earlier candidate (a temporary-directory variable set inside the container) takes precedence. Without `--artifacts` those record variables are passed to the container as before. `--port` and a reference endpoint still refuse the flag. See `MHS/sdk/docs/image-artifacts.md`.
 - **What F1 means, and what `timestep_ms` names** (`MHS/spec/05-fidelity.md` §2.3 and FID-015; [`MHS/changes/FIDELITY-LEVELS-AND-TICKS.md`](MHS/changes/FIDELITY-LEVELS-AND-TICKS.md)). F1 is integrated dynamics, with or without contact resolution; a model that resolves no contacts says so in `gaps`. Before, the table said "rigid-body dynamics with contacts", and a cart-pole or a free-flying vehicle had no level. `timestep_ms` is the fixed simulated duration of one exposed tick: the physics timestep when the binding exposes physics steps and accounts for them, the control period when it exposes control ticks, with the physics steps per tick in `gaps`. Before, FID-015 required the physics timestep when it differed from the control period, and `ticks × timestep_ms` as the simulated duration, which an adapter of the second kind cannot satisfy. The cart-pole example manifest is F1. Suite 1.5.0 adds `FID-015`, required where a step binding accounts for simulated time. No field, schema, catalogue entry or runtime behaviour changes.
 - **SDK tests share one failure timeout** (`MHS/sdk/tests/timing.py`). A wait for an event a correct SDK signals uses `seconds()`, 30 seconds times `MHS_TEST_TIME_SCALE`. The wait returns when the event is set, and a hang still fails. Deadline checks, stop budgets, and values passed into the SDK are unchanged.
@@ -30,7 +43,7 @@ hardware emergency stop.
 
 - **A noisy backend can no longer corrupt the stdio or MCP channel.** `mhs serve --stdio`, `mhs serve --mcp`, `python3 -m mhs.mcp` and a reference endpoint's `--stdio` duplicate file descriptor 1 for protocol frames and point file descriptor 1 at stderr before a driver is imported. `print` and a native `write(1)` from the backend reach stderr. A line from a child endpoint that is not a JSON object is kept on the client diagnostic (`stderr_tail`) and is not treated as a frame; the following line is still read. A frame glued onto that noise is not recovered.
 
-## Unreleased: the device market (2026-11-08)
+## The device market (2026-11-08, released as `v0.9.0.dev0`)
 
 - **`mhs market`** (`mhs/market.py`): every driver package whose gate passed (746) is listed in
   `MHS/drivers/market.json` with an introduction, a curated category, what it measures, adjusts and does, its upstream
@@ -587,6 +600,10 @@ One section per file in `MHS/changes/`. The fragments are the detailed record of
 ### Source-file lab drivers and concrete Panda review
 
 [`MHS/changes/RECON-LAB-PANDA-REVIEW.md`](MHS/changes/RECON-LAB-PANDA-REVIEW.md): The next four DeepSeek-authored packages have completed model review. Both Keithley power-supply packages pass strict fake collection with no acceptance warnings. The concrete PandaReach and Thorlabs beam-profiler packages retain blocked outcomes where source-backed native behavior conflicts with the current execution contract. An author-side fake gate pass was not accepted as native compatibility evidence. Model attribution, pinned sources and null human-review signatures ...
+
+### Release 0.9.1: decisions, record fields and the version move of every package
+
+[`MHS/changes/RELEASE-0.9.1.md`](MHS/changes/RELEASE-0.9.1.md): SDK 0.9.1 releases what `main` gained since `v0.9.0.dev0` (2026-11-08) and the nine pull requests that were open on 2026-12-22. This file is the decision record of those that change a rule (MHS-010 GOV-003) and says how the driver packages moved to the new version.
 
 ### Release preparation: portable image tests and host boundaries
 

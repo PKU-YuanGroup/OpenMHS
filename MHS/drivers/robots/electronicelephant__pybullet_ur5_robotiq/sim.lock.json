@@ -70,7 +70,7 @@
   "evidence_state": "contract_checked",
   "warnings": []
  },
- "fake_gate_digest": "sha256:86e0a3e8a19f4b7f2121cf611c3e9998ebd5b183c97101fc67727cdc86e2969a",
+ "fake_gate_digest": "sha256:d08554462c980bba4de46f4c95a1f6524fd5faba75b4c674f3e5755300725886",
  "checked_at": "2026-11-18",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (it does not install); gymnasium added as the gymnasium family runtime (the upstream does not declare it)"
 }

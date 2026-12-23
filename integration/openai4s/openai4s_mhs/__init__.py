@@ -65,7 +65,7 @@ CLI::
 from __future__ import annotations
 
 #: Tracks the OpenMHS SDK release line (``mhs._ids.SDK_VERSION``).
-__version__ = "0.9.0.dev0"
+__version__ = "0.9.1"
 
 from .config import (  # noqa: E402,F401
     DEFAULT_CONFIG_PATH,

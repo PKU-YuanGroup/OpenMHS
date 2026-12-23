@@ -72,7 +72,7 @@
    "G7.MAYBE_ABSENT"
   ]
  },
- "fake_gate_digest": "sha256:5a7ccc2598434c240d929b204d8d4dc98acce44fa556d22f0a355297cc3681b9",
+ "fake_gate_digest": "sha256:fae0984cdc5ebffd7995a913da62c5d5243815bdb5dba558ee8e3575914b5490",
  "checked_at": "2026-11-29",
  "notes": "the source tree of the pinned commit is on PYTHONPATH (installed editable, as the upstream documents)"
 }

@@ -26,7 +26,7 @@ that preview publicly describes, what OpenMHS adopts, and what it does not
 claim are documented in
 [`MHS/spec/appendix-d-anthropic-mhs.md`](MHS/spec/appendix-d-anthropic-mhs.md).
 
-> **Status: 0.9, first public preview (SDK `0.9.0.dev0`, 2026-11-06).** Research software; interfaces will
+> **Status: 0.9, public preview (SDK `0.9.1`, 2026-12-22).** Research software; interfaces will
 > change before 1.0. OpenMHS is **not a safety certification** and not a
 > safety-rated control channel. It never replaces a hardware emergency stop or
 > a risk assessment by the people operating the equipment.
@@ -62,10 +62,10 @@ python3 -m mhs.conformance --endpoint http://127.0.0.1:7400 --profile MHS-Sim --
 
 The reference endpoints are simulations; none of them controls hardware.
 
-### The device market: 746 drivers ready to serve
+### The device market: 799 drivers ready to serve
 
 Every driver package that passed its gate is in the market (`MHS/drivers/market.json`, browsable at
-[mhs.openai4s.org/market](https://mhs.openai4s.org/market/)): 299 hardware drivers served on fake backends and 447
+[mhs.openai4s.org/market](https://mhs.openai4s.org/market/)): 315 hardware drivers served on fake backends and 484
 simulations, each with an introduction and a one-line command.
 
 ```bash

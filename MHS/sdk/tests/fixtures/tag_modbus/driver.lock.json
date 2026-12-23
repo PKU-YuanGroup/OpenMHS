@@ -15,7 +15,7 @@
     "fake": ".fake:FakePlc",
     "hardware": ".native:connect"
   },
-  "sdk_version": "0.9.0.dev0",
+  "sdk_version": "0.9.1",
   "authored_by": {
     "kind": "model",
     "model_id": "claude-opus-5-5",

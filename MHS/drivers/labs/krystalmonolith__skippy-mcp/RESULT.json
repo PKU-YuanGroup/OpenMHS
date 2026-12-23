@@ -6,7 +6,7 @@
     "ENTRY_UNVERIFIED"
   ],
   "gate": {
-    "digest": "sha256:59cfd993b1cf67ee54874bf5c38d5677c915fdbb5e548a4023a1f1b8e68c92ed",
+    "digest": "sha256:79e2984e2b31b9360b2c65a64a60686a256a3f06c394a645d4e45555a307d43f",
     "failed": [],
     "report": "check-report.json"
   },

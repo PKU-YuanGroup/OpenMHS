@@ -77,7 +77,7 @@
    "G8.NO_UNIT"
   ]
  },
- "fake_gate_digest": "sha256:318cee701fae7568a93be915adc2baae48cee58a6b26b006d9ccd4aa4eb50328",
+ "fake_gate_digest": "sha256:7a4f9bf2959aafe22cf2e14559f045878a1e43b61b2543a121ffae62ca51055c",
  "checked_at": "2026-11-28",
  "notes": "the installed environment was writable during the gate: the upstream writes into its own package directory at run time"
 }

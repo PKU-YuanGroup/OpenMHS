@@ -17,7 +17,7 @@
   "backends": {
     "fake": ".fake:FakeGo2MujocoSim"
   },
-  "sdk_version": "0.9.0.dev0",
+  "sdk_version": "0.9.1",
   "authored_by": {
     "kind": "model",
     "model_id": "grok-4.7",

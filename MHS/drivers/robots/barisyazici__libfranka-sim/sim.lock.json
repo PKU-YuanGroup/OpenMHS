@@ -75,7 +75,7 @@
    "G5.FIDELITY_UNREAD"
   ]
  },
- "fake_gate_digest": "sha256:ebd116084c598bb9669a8eb461d06bc67dc134e5a5c5d7a7c3c12ab3f20b84e4",
+ "fake_gate_digest": "sha256:1e036b68e1e6d48c06a2c059576357736c00461e192e58fa9f457bcc04a7a629",
  "checked_at": "2026-11-29",
  "notes": "the version 0.0.0+gd893e17dc was given to the build (SETUPTOOLS_SCM_PRETEND_VERSION) because the tree is exported without git metadata (`git describe` of the pinned commit: no tag)"
 }
