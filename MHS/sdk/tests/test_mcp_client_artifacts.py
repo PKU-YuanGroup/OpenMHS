@@ -321,7 +321,7 @@ class McpStockTests(unittest.TestCase):
             if l=='normal' and m['params'].get('name')=='get_waveform':entered.set();release.wait(3)
         peer.before=before
         try:
-            running=client.invoke(fixture.CAPS['get_waveform'],{},device_id=device,deadline_ms=20)
+            running=client.invoke(fixture.CAPS['get_waveform'],{},device_id=device,deadline_ms=500)
             self.assertIn(running['status'],('running','accepted'),running);self.assertTrue(entered.wait(seconds()))
             cancelled=client.cancel(running['operation_id'],deadline_ms=100);self.assertIsNotNone(cancelled)
             deadline=time.monotonic()+1

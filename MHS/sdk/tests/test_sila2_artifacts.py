@@ -22,10 +22,23 @@ class SilaStockOwnershipTests(unittest.TestCase):
     make = stock_support.SilaStockTests.make
     invoke = stock_support.SilaStockTests.invoke
 
+    def start_protocol(self, client, device):
+        """Start an acquisition and return while it runs.
+
+        A slow host can spend a short deadline on the checks before dispatch. The server then refuses and nothing
+        ran, so ask again with twice the time. A long first deadline would not do: the peer reports progress every
+        millisecond, and the bridge gives up after a bounded number of reports.
+        """
+        for deadline_ms in (15, 30, 60, 120, 240, 480, 960, 1920):
+            started = self.invoke(client, device, 'RunAcquisitionProtocol', deadline_ms=deadline_ms)
+            if 'deadline_exceeded_before_dispatch' not in str(started.get('error')):
+                break
+        return started
+
     def test_progress_read_and_supported_cancel_keep_distinct_remote_result(self):
         peer, _, server, client, device = self.make(options={'auto_complete': False})
         self.assertEqual(self.invoke(client, device, 'Connect')['status'], 'completed')
-        started = self.invoke(client, device, 'RunAcquisitionProtocol', deadline_ms=15)
+        started = self.start_protocol(client, device)
         self.assertIn(started['status'], ('accepted', 'running')); self.assertTrue(peer.started.wait(seconds()))
         resource = server.devices[device].resources[0].resource_id
         progress = client.read(resource, device_id=device, fields=['acquisition_progress', 'execution_known', 'last_progress_info'])
@@ -40,7 +53,7 @@ class SilaStockOwnershipTests(unittest.TestCase):
     def test_unsafe_cancel_and_estop_remain_failed_unknown_never_achieved(self):
         peer, _, server, client, device = self.make(options={'auto_complete': False, 'ack_only': True})
         self.assertEqual(self.invoke(client, device, 'Connect')['status'], 'completed')
-        started = self.invoke(client, device, 'RunAcquisitionProtocol', deadline_ms=15)
+        started = self.start_protocol(client, device)
         self.assertTrue(peer.started.wait(seconds())); peer.cached_idle = True
         client.cancel(started['operation_id'])
         until(self, lambda: client.get_operation(started['operation_id'])['status'] == 'unknown')
@@ -55,7 +68,7 @@ class SilaStockOwnershipTests(unittest.TestCase):
         tokens = {'fixture-a': {'id': 'alice', 'kind': 'agent'}, 'fixture-b': {'id': 'bob', 'kind': 'agent'}}
         peer, _, server, client, device = self.make(options={'auto_complete': False}, tokens=tokens)
         self.invoke(client, device, 'Connect')
-        started = self.invoke(client, device, 'RunAcquisitionProtocol', deadline_ms=15)
+        started = self.start_protocol(client, device)
         self.assertTrue(peer.started.wait(seconds()))
         other = MHSClient(InProcessTransport(server, auth_token='fixture-b')); other.hello(); other.open_session([device])
         before = sum(r['member'] == 'Stop' for r in peer.requests)

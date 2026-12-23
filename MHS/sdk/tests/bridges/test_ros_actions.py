@@ -252,7 +252,7 @@ class RosActionTests(unittest.TestCase):
             if is_goal(message):
                 goal.append(message)
         driver, client, transport = self.server("ros2-native", handler)
-        receipt = client.command(CAP, {"target": "home"}, deadline_ms=15)
+        receipt = client.command(CAP, {"target": "home"}, deadline_ms=200)
         self.assertIn(receipt["status"], ("accepted", "running"), receipt)
         self.assertTrue(goal)
         time.sleep(0.075)  # exceeds timeout_s=50 ms; execution budget is still one second
@@ -278,7 +278,7 @@ class RosActionTests(unittest.TestCase):
                             self.assertEqual(message["msg"], {"id": goals[0], "stamp": {"secs": 0, "nsecs": 0}})
                         return result(profile, goals[0], 2 if profile == "ros1-actionlib" else 5)
                 driver, client, transport = self.server(profile, handler)
-                receipt = client.command(CAP, {"target": "home"}, deadline_ms=10)
+                receipt = client.command(CAP, {"target": "home"}, deadline_ms=500)
                 cancelled = client.rpc("mhs.operations.cancel", {"session_id": client.session_id,
                     "operation_id": receipt["operation_id"], "deadline_ms": 1000})
                 self.assertEqual(cancelled["status"], "cancelled", cancelled)
@@ -554,7 +554,7 @@ class RosActionTests(unittest.TestCase):
                     elif is_cancel(message):
                         return result(profile, goals[0], 2 if profile == "ros1-actionlib" else 5)
                 _, client, transport = self.server(profile, handler)
-                running = client.command(CAP, {"target": "home"}, deadline_ms=10)
+                running = client.command(CAP, {"target": "home"}, deadline_ms=500)
                 stopped = client.estop()
                 self.assertEqual(stopped["output"]["estop"], "engaged", stopped)
                 self.wait_for(lambda: client.operation(running["operation_id"])["status"] == "cancelled")

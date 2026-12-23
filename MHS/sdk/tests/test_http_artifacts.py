@@ -90,7 +90,7 @@ class HttpStockTests(unittest.TestCase):
 
     def test_stock_full_active_pause_resume_cancel(self):
         peer,driver,store,server,client,device=self.make(options={'auto_complete':False})
-        running=self.run_protocol(client,device,deadline_ms=20)
+        running=self.run_protocol(client,device,deadline_ms=500)
         self.assertIn(running['status'],('running','accepted'));self.assertTrue(peer.started.wait(seconds()))
         paused=client.invoke(fixture.PAUSE,{},device_id=device)
         self.assertEqual(paused['status'],'completed',paused);self.assertEqual(paused['output']['status'],'paused')

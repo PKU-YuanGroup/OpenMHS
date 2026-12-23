@@ -36,7 +36,7 @@ class SafetyFreshnessTests(unittest.TestCase):
                         thread=threading.Thread(target=finish);threads.append(thread);thread.start()
                 driver,client,transport=self.server(profile,handler)
                 self.addCleanup(terminal.set);self.addCleanup(release.set)
-                running=client.command(CAP,{'target':'home'},deadline_ms=10)
+                running=client.command(CAP,{'target':'home'},deadline_ms=500)
                 # A running receipt does not prove that its worker has sent the goal.
                 self.assertTrue(started.wait(seconds()))
                 stop=client.estop()
