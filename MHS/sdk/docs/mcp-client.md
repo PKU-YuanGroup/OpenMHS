@@ -110,10 +110,9 @@ A stop forwarded to an MCP bridge without a `safety` transaction is never confir
 An MCP bridge that nobody stops while the stop path runs is not asked: an adapter does
 not answer for a peer it only reads.
 
-A receipt states the proof at the moment it was checked. A safety event is decided on
-the current e-stop and its proofs, right before it is queued. When a proof is revoked after an event was
-decided that reports the safe state, or a repeated stop is not confirmed after such an
-event, an event that reports `safe_state_achieved: false` follows it. Neither the
+A receipt states the proof at the moment it was checked. A safety event states what
+`mhs.safety.status` reports when the event is decided, right before it is queued. When
+that changes, by a revoked proof or by a later stop, another event follows. Neither the
 revocation nor the retry of the stop waits for a subscriber that does not read its events.
 
 Close prohibits new calls and publication immediately, retains pending workers,

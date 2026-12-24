@@ -9,8 +9,8 @@ The events, the retry and two ways to send the stop did not.
 | Item | Before | Now |
 |---|---|---|
 | 1, rest | An adapter that forwarded the stop on a plain new thread or a thread pool was confirmed without a proof, also when the peer had refused the stop | The stop counts and needs its proof |
-| 2 | The background retry could queue `confirmed: true` after the proof was revoked, until the listener of the revocation ran | The event is decided on the proofs, under the lock it is queued with. A revocation marks its token before it waits for that lock, so no confirmation is decided after one |
-| 3 | The event of the e-stop call reported the check made before the receipt. A revocation after that check was never corrected | The event is decided on the current e-stop and its proofs, right before it is queued. A later revocation is followed by `confirmed: false`, `safe_state_achieved: false` |
+| 2 | The background retry could queue `confirmed: true` after the proof was revoked, until the listener of the revocation ran | Every event is decided on the proofs, under the lock it is queued with. A revocation marks its token before it waits for that lock, so no confirmation is decided after one |
+| 3 | The event of the e-stop call reported the check made before the receipt. A revocation after that check was never corrected | The event reports what `mhs.safety.status` says when it is queued. When that changes later, another event follows |
 | 4 | The listener of one device wrote push events itself. A subscriber that did not read held up the clearing and the retry of the next device | A listener queues its event and never writes. The writer thread of the stdio transport sends it as soon as earlier writes are through, and what is queued when the input ends is written before the transport is detached |
 | 5 | `super().estop()` on a thread of its own lost its proof: the stop was never confirmed and was retried without end | The stop counts and keeps its proof |
 
@@ -24,9 +24,11 @@ Item 4 had the same effect in two more places, for every bridge: the call of a f
 events before they went on. A client that had stopped reading its pipe could so hold back the retry of SAFE-040. The call
 now starts the retry first and writes afterwards. The retry thread never writes.
 
-A stop that the server repeats by itself, after an e-stop during a reset for example, reports no event when it succeeds. When
-it was not confirmed, the event of the stop before it stayed uncorrected, for every bridge. A `confirmed: false` event now
-follows there too.
+Items 2 and 3 have one rule now, for every bridge. After each change of the confirmation, by a revocation, by the retry, or
+by a stop that the server repeats by itself (after an e-stop during a reset, a replay or a restore), the endpoint compares
+what holds with the last safety event of the device and sends `confirmed: true` or `confirmed: false` when they differ. The
+last safety event of a latched device therefore agrees with `estop.confirmed`. Before, a repeated stop sent no event, so an
+earlier event could stay wrong.
 
 ## What it does not cover
 
@@ -38,5 +40,5 @@ follows there too.
   (`MHS/sdk/docs/mcp-client.md`).
 - The receipt still states the check, not what follows it. Evidence is not rewritten.
 
-No specification text, schema, wire field or package record changes; the correcting event has the form the background retry
-already sent. Tests: `MHS/sdk/tests/driver/test_mcp_estop_budget.py`. Those for each item fail without the change.
+No specification text, schema, wire field or package record changes; the event has the form the background retry already
+sent. Tests: `MHS/sdk/tests/driver/test_mcp_estop_budget.py`. Those for each item fail without the change.

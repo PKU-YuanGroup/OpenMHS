@@ -112,7 +112,8 @@ class ProtectiveReceiptTests(unittest.TestCase):
                 else:
                     super().join(timeout)
 
-        self.enterContext(patch.object(server_module, "threading", Mock(wraps=threading, Thread=Worker)))
+        self.enterContext(patch.object(server_module, "threading", Mock(
+            wraps=threading, Thread=Worker, Event=threading.Event)))
 
     def join(self, worker):
         threading.Thread.join(worker, HANG_GUARD)
@@ -835,6 +836,7 @@ class ProtectiveReceiptTests(unittest.TestCase):
 
     def subscribe(self):
         subscription = self.client.subscribe("control", device_id=self.did, session_id=self.session_id)
+        self.last_subscription = subscription
 
         def achieved():
             return [event.params["payload"]["safe_state_achieved"]
@@ -878,10 +880,10 @@ class ProtectiveReceiptTests(unittest.TestCase):
         with patch.object(self.server, "_check_estop_confirmation", side_effect=retire_after_check):
             self.server._confirm_estop(self.device, self.session, "stop test", attempt)
         self.assert_unconfirmed()
-        self.assertEqual(achieved(), [])
+        self.assertEqual(achieved(), [False])  # the foreground stop had announced the safe state
         release.set()
         self.join(readers[0])
-        self.assertEqual(achieved(), [False])  # the foreground stop had announced the safe state
+        self.assertEqual(achieved(), [])
         self.supervise.assert_called_once()
 
     def test_foreground_event_is_corrected_by_a_later_revocation(self):
@@ -919,6 +921,17 @@ class ProtectiveReceiptTests(unittest.TestCase):
                     self.assertEqual(achieved(), [])
                 self.supervise.assert_called_once()
                 self.supervise.reset_mock()
+
+    def test_a_revocation_after_the_reset_sends_no_event(self):
+        achieved = self.subscribe()
+        self.assertEqual(self.stop()["status"], "completed")
+        self.assertEqual(achieved(), [True])
+        self.client.reset(self.did, session_id=self.session_id)
+        self.assertFalse(self.client.safety_status(self.did)["estop"]["engaged"])
+        self.server.take_notifications_for(self.last_subscription)  # the release
+        self.retire_run()
+        self.assertEqual(achieved(), [])
+        self.supervise.assert_not_called()
 
     def test_a_silent_confirmation_keeps_the_correction_of_the_event_before_it(self):
         """A reasserted stop confirms without an event; subscribers still believe the event of the stop before it."""
@@ -972,15 +985,70 @@ class ProtectiveReceiptTests(unittest.TestCase):
         self.assertEqual(achieved(), [True, False])
 
     def test_an_unconfirmed_stop_without_a_receipt_corrects_the_event_before_it(self):
+        def stop(_adapter):
+            if refused:
+                raise RuntimeError("the device refuses the stop")
+
+        refused = []
+        self.use_adapter(stop)
         achieved = self.subscribe()
         self.assertEqual(self.stop()["status"], "completed")
-        self.revoke_before_attempt_done()
+        refused.append(True)
         with patch.object(self.server._evidence, "append_receipt", side_effect=OSError("disk full")):
             with self.assertRaises(Exception):
                 self.stop()
         self.assert_unconfirmed()
         self.assertEqual(achieved(), [True, False])
         self.supervise.assert_called_once()
+
+    def test_a_revocation_during_a_repeated_stop_is_announced(self):
+        """The peer is seen running before the repeated stop reaches it; that stop then succeeds."""
+        def stop(adapter):
+            if repeated:
+                self.retire_run()
+            adapter.inner.estop()
+
+        repeated = []
+        self.use_adapter(stop)
+        achieved = self.subscribe()
+        self.assertEqual(self.stop()["status"], "completed")
+        repeated.append(True)
+        self.assertTrue(self.server._reassert_estop(self.device, self.session, HANG_GUARD))
+        self.assertEqual(achieved(), [True, False, True])
+        self.assertTrue(self.client.safety_status(self.did)["estop"]["confirmed"])
+        self.supervise.assert_not_called()
+
+    def test_an_event_queued_during_a_repeated_stop_is_followed_by_its_result(self):
+        """The e-stop call has its receipt and not yet its event when a reset repeats the stop."""
+        started, answer = threading.Event(), threading.Event()
+        self.addCleanup(answer.set)
+
+        def stop(_adapter):
+            if repeated:
+                started.set()
+                self.wait(answer)
+
+        repeated, workers = [], []
+        self.use_adapter(stop)
+        achieved, finish = self.subscribe(), self.server._finish_command
+
+        def finish_then_repeat(*args, **kwargs):
+            receipt = finish(*args, **kwargs)
+            repeated.append(True)
+            workers.append(threading.Thread(target=self.server._reassert_estop, args=(
+                self.device, self.session, HANG_GUARD), daemon=True))
+            workers[0].start()
+            self.wait(started)
+            return receipt
+
+        with patch.object(self.server, "_finish_command", side_effect=finish_then_repeat):
+            self.assertEqual(self.stop()["status"], "completed")
+        self.assertEqual(achieved(), [False])
+        self.assert_unconfirmed()
+        answer.set()
+        self.join(workers[0])
+        self.assertEqual(achieved(), [True])
+        self.assertTrue(self.client.safety_status(self.did)["estop"]["confirmed"])
 
     def test_a_repeated_stop_of_another_bridge_corrects_the_event_too(self):
         def stop(adapter):
@@ -994,6 +1062,9 @@ class ProtectiveReceiptTests(unittest.TestCase):
         refused.append(True)
         self.assertFalse(self.server._reassert_estop(self.device, self.session, HANG_GUARD))
         self.assertEqual(achieved(), [True, False])
+        refused.clear()
+        self.assertTrue(self.server._reassert_estop(self.device, self.session, HANG_GUARD))
+        self.assertEqual(achieved(), [True])
 
     def block_push(self):
         """Attach a push transport whose reader has stopped reading."""
@@ -1070,6 +1141,7 @@ class ProtectiveReceiptTests(unittest.TestCase):
         self.assertEqual(self.stop()["status"], "completed")
         self.client.subscribe(["state", "control"], device_id=self.did, session_id=self.session_id)
         self.start_confirmation_attempt()
+        self.server._announce_change(self.did)  # as after a failed stop
         self.block_push()
         state = self.server._estop_state[self.did]
         supervisor = threading.Thread(target=self.server._supervise_estop, args=(

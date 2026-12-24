@@ -6,7 +6,7 @@ hardware emergency stop.
 
 ## Unreleased
 
-- **MCP stop: events follow a revoked proof, and a stop on a thread of its own needs one** (`mhs/server.py`, `mhs/signals.py`, `mhs/bridge/mcp_client.py`; [`MHS/changes/MCP-STOP-EVENTS.md`](MHS/changes/MCP-STOP-EVENTS.md); issue 88). A safety event is decided on the proofs right before it is queued, no longer on an earlier check, and a later revocation is followed by a `confirmed: false` event. An adapter or subclass that sends the MCP stop on a plain new thread is asked for the proof like any other. A subscriber that does not read its events no longer holds up the retry of an e-stop, for any bridge.
+- **MCP stop: events follow a revoked proof, and a stop on a thread of its own needs one** (`mhs/server.py`, `mhs/signals.py`, `mhs/bridge/mcp_client.py`; [`MHS/changes/MCP-STOP-EVENTS.md`](MHS/changes/MCP-STOP-EVENTS.md); issue 88). A safety event reports what `mhs.safety.status` says when it is queued, no longer an earlier check, and another event follows when that changes: after a revoked proof and after a stop that the server repeats by itself, for any bridge. An adapter or subclass that sends the MCP stop on a plain new thread is asked for the proof like any other. A subscriber that does not read its events no longer holds up the retry of an e-stop, for any bridge.
 
 ## 0.9.2 (2026-12-23)
 

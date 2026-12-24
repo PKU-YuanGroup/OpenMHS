@@ -4918,17 +4918,16 @@ class MHSServer:
                 vendor=vendor,
             )
             with self._lock:
-                # Decided on what holds now, not on the check above: an MCP proof may have been revoked, or
-                # a newer e-stop may be unconfirmed. A later revocation corrects this event (_withdraw_announcement).
-                achieved = bool(ok) and _stop_proven(state)
+                # What safety.status says now, not what this call found above: an MCP proof may have been
+                # revoked since, or another e-stop may decide. A later change is announced (_announce_change).
+                achieved = _stop_proven(state)
                 state["announced"] = achieved
                 self._notify("safety", did, {"estop": "engaged", "latched": True, "reason": reason,
                                              "native": native, "safe_state_achieved": achieved})
             return receipt
         finally:
             self._dispatch_local.defer_push = False
-            if not ok:  # does nothing after the event above; that one is missing when the receipt was not recorded
-                self._withdraw_announcement(did, attempt, generation)
+            self._announce_change(did)  # the event above is missing when the receipt was not recorded
             # Native stop progress must not depend on successful evidence I/O.
             # Preserve a recording exception for the caller, but still supervise
             # a retryable failed stop (SAFE-040 / CORE-077).
@@ -5381,16 +5380,9 @@ class MHSServer:
                 if state.get("attempt") is attempt:
                     state["confirmed"] = True
                     confirmed = True
-        if confirmed and self._check_estop_confirmation(attempt):
-            with self._lock:
-                # Decided and queued under the listener's lock: no confirmation is decided after a
-                # revocation, and a revocation from now on finds the event announced and corrects it.
-                state = self._estop_state.get(did) or {}
-                if (not self._closed and self._latched.get(did) and state.get("generation", 0) == generation
-                        and state.get("attempt") is attempt and _stop_proven(state)):
-                    state["announced"] = True
-                    self._notify("safety", did, {"estop": "engaged", "latched": True, "confirmed": True,
-                                                 "safe_state_achieved": True})
+        if confirmed:
+            self._check_estop_confirmation(attempt)
+            self._announce_change(did)
         return True
 
     def _reassert_estop(self, device: Device, session: Session, wait_s: float) -> bool:
@@ -5439,20 +5431,28 @@ class MHSServer:
                         and state.get("generation", 0) == generation
                         and state.get("attempt") is attempt):
                     state["confirmed"] = True
-            return self._check_estop_confirmation(attempt)
-        self._withdraw_announcement(did, attempt, generation)
+            ok = self._check_estop_confirmation(attempt)
+            self._announce_change(did)
+            return ok
+        self._announce_change(did)
         self._ensure_estop_supervisor(device, session, reason, generation)
         return False
 
-    def _withdraw_announcement(self, did: str, attempt: _EstopAttempt, generation: int) -> None:
-        """Correct the last safety event when it reported the safe state and the current attempt is unconfirmed."""
+    def _announce_change(self, did: str) -> None:
+        """Send a safety event when the last one no longer says whether the e-stop is confirmed.
+
+        Called after every change of that, whichever e-stop made it, so the last event of a latched device agrees
+        with ``safety.status``. Decided and queued under the endpoint lock: no confirmation is decided after a
+        revocation, whose listener waits for the lock and then announces it. A reset clears both sides at once, so
+        nothing is sent for a device that is not latched.
+        """
         with self._lock:
             state = self._estop_state.get(did) or {}
-            if (state.get("announced") and not state.get("confirmed") and state.get("attempt") is attempt
-                    and self._latched.get(did) and state.get("generation", 0) == generation):
-                state["announced"] = False
-                self._notify("safety", did, {"estop": "engaged", "latched": True, "confirmed": False,
-                                             "safe_state_achieved": False})
+            achieved = _stop_proven(state)
+            if achieved != bool(state.get("announced")):
+                state["announced"] = achieved
+                self._notify("safety", did, {"estop": "engaged", "latched": True, "confirmed": achieved,
+                                             "safe_state_achieved": achieved})
 
     def _grant_estop_confirmation(self, device: Device, session: Session, reason: str,
                                   attempt: _EstopAttempt, generation: int) -> bool:
@@ -5465,13 +5465,13 @@ class MHSServer:
             # Runs before the listener of the next device on the same bridge, so it never writes an event itself.
             with self._lock:
                 state = self._estop_state.get(did) or {}
-                if (state.get("attempt") is not attempt or state.get("generation", 0) != generation
-                        or not self._latched.get(did) or not state.get("confirmed")):
-                    return
-                state["confirmed"] = False
-                self._withdraw_announcement(did, attempt, generation)
+                current = (state.get("attempt") is attempt and state.get("generation", 0) == generation
+                           and self._latched.get(did) and state.get("confirmed"))
+                if current:
+                    state["confirmed"] = False
+                self._announce_change(did)  # also when a repeated stop is under way and has not been confirmed yet
                 closed = self._closed
-            if not closed:
+            if current and not closed:
                 self._ensure_estop_supervisor(device, session, reason, generation)
 
         tokens = []
