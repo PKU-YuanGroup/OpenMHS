@@ -816,7 +816,7 @@ class _EstopAttempt:
 
     __slots__ = ("done", "ok", "native", "native_error", "failed_actions", "shared_stops", "bridge_safe_state",
                  "reason", "started", "ended", "thread", "awaiting", "resent", "sensed",
-                 "mcp_stops", "mcp_tokens", "mcp_confirmation_announced")
+                 "mcp_stops", "mcp_tokens")
 
     def __init__(self) -> None:
         self.done = threading.Event()
@@ -848,7 +848,6 @@ class _EstopAttempt:
         self.mcp_stops: list[tuple[Any, Any]] = []
         #: the confirmation each of them granted; replaced as a whole, empty until all of them granted one
         self.mcp_tokens: list[tuple[Any, Any]] = []
-        self.mcp_confirmation_announced = False
 
 
 class _StateRead:
@@ -1245,8 +1244,9 @@ class MHSServer:
         #: inside ``bridge.reset()``; the retry waits while it is > 0),
         #: ``reset_hold_until`` (monotonic deadline of that wait), ``reset_seq``
         #: (``seq`` when the last reset entered ``bridge.reset()``; an e-stop
-        #: engaged since then lifts the wait) and ``pending_attempts`` (every
-        #: attempt whose native stop may still be running).
+        #: engaged since then lifts the wait), ``pending_attempts`` (every
+        #: attempt whose native stop may still be running) and ``announced`` (the
+        #: last safety event said that the safe state is achieved).
         self._estop_state: dict[str, dict[str, Any]] = {
             did: _fresh_estop_state() for did in self.devices
         }
@@ -1728,13 +1728,14 @@ class MHSServer:
             # End of input: answer every request already read (each is bounded
             # by its deadline).  An interrupt does not wait for them.
             dispatcher.close(timeout=0.5 if interrupted else _MAX_DEADLINE_MS / 1000.0 + 5.0)
-            try:
-                self._flush_outbox()
-            except (BrokenPipeError, OSError):
-                pass
             stop.set()
             flusher.join(timeout=0.5)
-            self._emit = None
+            with self._lock:
+                self._emit = None  # an event from now on is kept for its subscription, not queued for this pipe
+            try:
+                self._flush_outbox(emit=emit)
+            except (BrokenPipeError, OSError):
+                pass
 
     def run_http(self, host: str = "127.0.0.1", port: int = 7400, *,
                  insecure_dev: bool | None = None) -> None:
@@ -4894,6 +4895,7 @@ class MHSServer:
         if ok and attempt.sensed is not None:
             # SAFE-049 / SAFE-044: the confirmation window that achieved the safe state, and nothing beyond it.
             vendor = dict(vendor or {}, sensed_confirmation=copy.deepcopy(attempt.sensed))
+        self._dispatch_local.defer_push = True
         try:
             receipt = self._finish_command(
                 session=session,
@@ -4915,15 +4917,23 @@ class MHSServer:
                 state_hash_after=state_hash_after,
                 vendor=vendor,
             )
-            self._notify("safety", did, {"estop": "engaged", "latched": True, "reason": reason,
-                                         "native": native, "safe_state_achieved": bool(ok)})
+            with self._lock:
+                # Decided now, not at the check above: an MCP proof may have been revoked since.
+                # A later revocation corrects this event (_grant_estop_confirmation).
+                achieved = bool(ok) and (not attempt.mcp_stops or _stop_proven(state))
+                state["announced"] = achieved
+                self._notify("safety", did, {"estop": "engaged", "latched": True, "reason": reason,
+                                             "native": native, "safe_state_achieved": achieved})
             return receipt
         finally:
+            self._dispatch_local.defer_push = False
             # Native stop progress must not depend on successful evidence I/O.
             # Preserve a recording exception for the caller, but still supervise
             # a retryable failed stop (SAFE-040 / CORE-077).
             if retrying:
                 self._ensure_estop_supervisor(device, session, reason, generation)
+            # Only now: a subscriber that does not read its events never holds up the retry.
+            self._flush_outbox(blocking=False)
 
     def _still_in_flight(self, operation_ids: Sequence[str]) -> list[str]:
         """The operations of ``operation_ids`` that have not settled yet (CORE-086; verification F2)."""
@@ -5015,7 +5025,6 @@ class MHSServer:
         and sends the stop again.
         """
         bridge = device.bridge
-        recorded: list[tuple[Any, Any]] = []
         path = self._native_estop_path(device)
         native_done = threading.Event()
         # Review S10-2: each run (the first, and the run after the commands in flight settled) takes its settle
@@ -5023,7 +5032,7 @@ class MHSServer:
         run_started = time.monotonic()
 
         def native() -> None:
-            _signals.STOP_RECORD.set(recorded)  # this thread's own context
+            _signals.STOP_PATH.set(stops)  # this thread's own context
             try:
                 if path == "bridge":
                     _plain(bridge.estop(reason))
@@ -5053,23 +5062,20 @@ class MHSServer:
             finally:
                 native_done.set()
 
-        if path is None:
-            attempt.native = "software_only"
-            native_done.set()
-        else:
-            threading.Thread(
-                target=native, name=f"mhs-estop-native-{device.device_id.rsplit('/', 1)[-1]}",
-                daemon=True,
-            ).start()
-            native_done.wait(self._estop_budget_ms(device) / 1000.0)
-        token = _signals.STOP_RECORD.set(recorded)
-        try:
+        with _signals.stop_path() as stops:
+            if path is None:
+                attempt.native = "software_only"
+                native_done.set()
+            else:
+                threading.Thread(
+                    target=native, name=f"mhs-estop-native-{device.device_id.rsplit('/', 1)[-1]}",
+                    daemon=True,
+                ).start()
+                native_done.wait(self._estop_budget_ms(device) / 1000.0)
             attempt.failed_actions = self._run_safe_state_actions(
                 device, skip=(_MOTION_ESTOP,) if path == "capability" else (), shared=attempt.shared_stops,
             )
-        finally:
-            _signals.STOP_RECORD.reset(token)
-        native_done.wait()
+            native_done.wait()
         with self._lock:
             restoring = device.device_id in self._restore_admissions
         if not restoring:
@@ -5081,7 +5087,7 @@ class MHSServer:
             _settle_native_work(bridge, self._estop_budget_ms(device) / 1000.0 - (time.monotonic() - run_started))
         attempt.bridge_safe_state, attempt.sensed = _bridge_safety_report(bridge)
         # The stock driver can create its inner bridge inside the native hook.
-        attempt.mcp_stops = _mcp_stops(bridge, recorded)
+        attempt.mcp_stops = _mcp_stops(bridge, stops)
         with self._lock:
             if restoring or device.device_id in self._restore_admissions:
                 # A software latch cannot stop an opaque checkpoint setter that
@@ -5212,6 +5218,9 @@ class MHSServer:
         did = device.device_id
         delay = _ESTOP_RETRY_INITIAL_S
         me = threading.current_thread()
+        # This thread never writes an event: a subscriber that does not read would hold up the retry. The stdio
+        # flusher writes what it queues.
+        self._dispatch_local.defer_push = True
 
         def current_locked() -> bool:  # the caller holds self._lock
             state = self._estop_state.get(did) or {}
@@ -5371,19 +5380,15 @@ class MHSServer:
                     state["confirmed"] = True
                     confirmed = True
         if confirmed and self._check_estop_confirmation(attempt):
-            payload = {"estop": "engaged", "latched": True, "confirmed": True, "safe_state_achieved": True}
-            if not attempt.mcp_stops:
-                self._notify("safety", did, payload)
-            else:
-                # Enqueue under the listener's lock, then flush push events after release.
-                with self._lock:
-                    state = self._estop_state.get(did) or {}
-                    if (self._closed or not self._latched.get(did) or state.get("generation", 0) != generation
-                            or state.get("attempt") is not attempt or not state.get("confirmed")):
-                        return True
-                    attempt.mcp_confirmation_announced = True
-                    self._notify("safety", did, payload)
-                self._flush_outbox(blocking=False)
+            with self._lock:
+                # Decided and queued under the listener's lock: no confirmation is decided after a
+                # revocation, and a revocation from now on finds the event announced and corrects it.
+                state = self._estop_state.get(did) or {}
+                if (not self._closed and self._latched.get(did) and state.get("generation", 0) == generation
+                        and state.get("attempt") is attempt and _stop_proven(state)):
+                    state["announced"] = True
+                    self._notify("safety", did, {"estop": "engaged", "latched": True, "confirmed": True,
+                                                 "safe_state_achieved": True})
         return True
 
     def _reassert_estop(self, device: Device, session: Session, wait_s: float) -> bool:
@@ -5444,22 +5449,20 @@ class MHSServer:
         did = device.device_id
 
         def revoke() -> None:
+            # Runs before the listener of the next device on the same bridge, so it never writes an event itself.
             with self._lock:
                 state = self._estop_state.get(did) or {}
                 if (state.get("attempt") is not attempt or state.get("generation", 0) != generation
                         or not self._latched.get(did) or not state.get("confirmed")):
                     return
                 state["confirmed"] = False
-                announced = attempt.mcp_confirmation_announced
-                if announced:
-                    attempt.mcp_confirmation_announced = False
+                if state.get("announced"):
+                    state["announced"] = False
                     self._notify("safety", did, {"estop": "engaged", "latched": True, "confirmed": False,
                                                  "safe_state_achieved": False})
                 closed = self._closed
             if not closed:
                 self._ensure_estop_supervisor(device, session, reason, generation)
-            if announced:
-                self._flush_outbox(blocking=False)
 
         tokens = []
         for bridge, proof in attempt.mcp_stops:
@@ -5752,6 +5755,7 @@ class MHSServer:
                     self._latched[did] = False
                     state["generation"] = int(state.get("generation", 0)) + 1
                     state["confirmed"] = None
+                    state["announced"] = False
                     state["unconfirmed"] = []
                     self._persist_latch(device, False, None)
         finally:
@@ -8693,7 +8697,7 @@ class MHSServer:
                     ))
                     continue
                 _buffer_event(sub, subscription_id, stream, device_id, payload, event_type)
-        if push and not self._lock_held():
+        if push and not self._lock_held() and not getattr(self._dispatch_local, "defer_push", False):
             # Non-blocking: a thread that is already writing drains the queue,
             # including these events, so an operation worker never waits on a
             # slow stdout here (the stdio flusher is the backstop).
@@ -8704,9 +8708,12 @@ class MHSServer:
         is_owned = getattr(self._lock, "_is_owned", None)
         return bool(is_owned()) if callable(is_owned) else False
 
-    def _flush_outbox(self, *, blocking: bool = True) -> None:
-        """Write queued push events in order, each exactly once (never under ``self._lock``)."""
-        emit = self._emit
+    def _flush_outbox(self, *, blocking: bool = True, emit: Callable[[Any], None] | None = None) -> None:
+        """Write queued push events in order, each exactly once (never under ``self._lock``).
+
+        ``emit``: the transport that is being detached (default: the attached one).
+        """
+        emit = emit or self._emit
         if emit is None or not self._outbox:
             return
         if not self._emit_lock.acquire(blocking=blocking):
@@ -9549,7 +9556,8 @@ def _fresh_estop_state() -> dict[str, Any]:
     """Initial per-device e-stop bookkeeping (see ``MHSServer._estop_state``)."""
     return {"generation": 0, "seq": 0, "reason": None, "attempt": None, "confirmed": None,
             "attempts": 0, "unconfirmed": [], "supervisor": None, "supervisor_generation": None,
-            "resetting": 0, "reset_hold_until": 0.0, "reset_seq": -1, "pending_attempts": []}
+            "resetting": 0, "reset_hold_until": 0.0, "reset_seq": -1, "pending_attempts": [],
+            "announced": False}
 
 
 def _stop_path_pending(state: Mapping[str, Any]) -> bool:
@@ -9767,15 +9775,25 @@ def _mcp_stop_bridge(bridge: Any) -> Any:
     return bridge if isinstance(bridge, bridge_type) else None
 
 
-def _mcp_stops(bridge: Any, recorded: Sequence[tuple[Any, Any]]) -> list[tuple[Any, Any]]:
+def _stop_proven(state: Mapping[str, Any]) -> bool:
+    """True while the e-stop is confirmed and no MCP proof behind it is revoked (the caller holds the endpoint lock).
+
+    A revocation marks its token before its listener gets the lock, so this is never behind the bridge.
+    """
+    attempt = state.get("attempt")
+    return bool(state.get("confirmed")) and not any(
+        token.revoked for _source, token in (attempt.mcp_tokens if attempt is not None else ()))
+
+
+def _mcp_stops(bridge: Any, path: _signals.StopPath) -> list[tuple[Any, Any]]:
     """Every MCP bridge a run of the stop path stopped, with the proof of that stop (None: it established nothing).
 
     The stop is confirmed only while each of them still holds its proof. They are the device's own MCP bridge
-    (:func:`_mcp_stop_bridge`), which needs a proof whatever its stop did, and every MCP bridge whose ``estop`` ran in
-    the context of the stop path (``recorded``, :data:`mhs.signals.STOP_RECORD`): an adapter is seen by what it
-    forwards and not by its type.
+    (:func:`_mcp_stop_bridge`), which needs a proof whatever its stop did, and every MCP bridge that ``path`` lists: an
+    adapter is seen by what it forwards and not by its type. The last stop of a bridge counts, and a stray one only when
+    the run sent the bridge none in its own context.
     """
-    stops = {id(source): (source, proof) for source, proof in recorded}  # the last stop of each bridge
+    stops = {id(source): (source, proof) for source, proof in (*path.stray, *path.sent)}
     own = _mcp_stop_bridge(bridge)
     if own is not None:
         stops.setdefault(id(own), (own, None))

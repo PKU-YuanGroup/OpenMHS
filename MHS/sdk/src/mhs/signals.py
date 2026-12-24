@@ -28,7 +28,10 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import contextvars
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,12 +49,61 @@ __all__ = [
 
 _MESSAGE_MAX = 1000
 
-#: Set while the server runs a device's stop path: every ``McpClientBridge.estop`` that ends in this context appends
-#: ``(bridge, proof)``, with proof None when the stop did not establish the safe state. A context variable follows the
-#: call into an event loop, ``asyncio.to_thread`` and a copied context, and not into a plain new thread, so an adapter
-#: that starts one must run the forwarded stop in ``contextvars.copy_context()``.
-STOP_RECORD: contextvars.ContextVar[list[tuple[Any, Any]] | None] = contextvars.ContextVar(
-    "mhs_stop_record", default=None)
+
+class StopPath:
+    """The MCP stops of one run of a device's stop path, as ``(bridge, proof)`` in the order they returned.
+
+    The proof is None when the stop did not establish the safe state. ``sent`` has the stops that ran in the context of
+    the run. ``stray`` has those that began while it was in progress and ran in no such context: nothing says which of
+    the runs in progress sent them, so each of them lists them.
+    """
+
+    __slots__ = ("sent", "stray")
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[Any, Any]] = []
+        self.stray: list[tuple[Any, Any]] = []
+
+
+#: The stop path that the current context belongs to. A context variable follows the call into an event loop,
+#: ``asyncio.to_thread`` and a copied context, and not into a plain new thread.
+STOP_PATH: contextvars.ContextVar[StopPath | None] = contextvars.ContextVar("mhs_stop_path", default=None)
+
+#: Every stop path in progress in this process. Replaced as a whole under the lock and read without it: a stop waits
+#: for nothing before it is sent.
+_stop_paths: tuple[StopPath, ...] = ()
+_stop_paths_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def stop_path() -> Iterator[StopPath]:
+    """Run the block as a stop path; a thread it starts joins with ``STOP_PATH.set``.
+
+    The lists are complete when the block ends: a stop that returns later is in neither of them.
+    """
+    global _stop_paths
+    path = StopPath()
+    with _stop_paths_lock:
+        _stop_paths = (*_stop_paths, path)
+    token = STOP_PATH.set(path)
+    try:
+        yield path
+    finally:
+        STOP_PATH.reset(token)
+        with _stop_paths_lock:
+            _stop_paths = tuple(item for item in _stop_paths if item is not path)
+        path.sent, path.stray = list(path.sent), list(path.stray)
+
+
+def stop_records() -> tuple[list[tuple[Any, Any]], ...]:
+    """The lists that an MCP stop beginning now is recorded in, once it has returned.
+
+    A context can outlive its stop path (a worker thread that was started in it), and then counts as none.
+    """
+    paths, path = _stop_paths, STOP_PATH.get()
+    if path in paths:
+        return (path.sent,)
+    return tuple(item.stray for item in paths)
 
 
 def _clip(message: Any) -> str:
