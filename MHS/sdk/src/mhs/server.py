@@ -1728,12 +1728,16 @@ class MHSServer:
             # End of input: answer every request already read (each is bounded
             # by its deadline).  An interrupt does not wait for them.
             dispatcher.close(timeout=0.5 if interrupted else _MAX_DEADLINE_MS / 1000.0 + 5.0)
+            try:
+                self._flush_outbox()
+            except (BrokenPipeError, OSError):
+                pass
             stop.set()
             flusher.join(timeout=0.5)
             with self._lock:
                 self._emit = None  # an event from now on is kept for its subscription, not queued for this pipe
             try:
-                self._flush_outbox(emit=emit)
+                self._flush_outbox(emit=emit)  # what was queued since the flush above
             except (BrokenPipeError, OSError):
                 pass
 
@@ -5768,6 +5772,8 @@ class MHSServer:
                     state["announced"] = False
                     state["unconfirmed"] = []
                     self._persist_latch(device, False, None)
+                    # Queued with the release: the events of an e-stop from now on come after this one.
+                    self._notify("safety", did, {"estop": "released", "latched": False})
         finally:
             if in_reset:  # BaseException out of bridge.reset()
                 with self._lock:
@@ -5801,13 +5807,12 @@ class MHSServer:
             # CORE-086: the reset re-armed nothing; this is the new start command
             # the device needs before it moves again (SAFE-042).
             output["reenable"] = reenable
-        receipt = _finish(
+        receipt = _finish(  # also writes the release event queued above
             "completed",
             output=output,
             effects=[{"kind": "safety.reset", "summary": "safety reset; nothing resumed",
                       "reversible": True, "severity": "R0"}],
         )
-        self._notify("safety", did, {"estop": "released", "latched": False})
         return receipt
 
     def _m_safety_permit(self, params: dict[str, Any]) -> dict[str, Any]:

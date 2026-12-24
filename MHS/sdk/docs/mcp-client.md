@@ -95,10 +95,11 @@ The server recognises an MCP bridge whose `estop` or `safe_state` ran in the
 context of the stop hook, of a bound `cap.motion.estop.v1` or of a
 `safe_state.achieved_by` action: on the same thread, in an event loop started
 there, through `asyncio.to_thread`, or on a thread that runs a copy of the context.
-A stop that ran on a plain new thread or on a thread pool has no such context. It
-counts for every stop path that was in progress in the process from its beginning
-to its end, whoever sent it, because nothing says which of them did. This also covers
-a class derived from `McpClientBridge` that calls `super().estop()` on a thread of its own.
+A stop that ran on a plain new thread or on a thread pool has no such context (unless
+Python runs with `thread_inherit_context`, where a new thread takes it over). It counts
+for every stop path that was in progress in the process from its beginning to its end,
+whoever sent it, because nothing says which of them did. This also covers a class derived
+from `McpClientBridge` that calls `super().estop()` on a thread of its own.
 
 **An adapter must return only when the forwarded stop has returned.** The server
 does not see a stop that is still running when the stop path ends, and confirms the
