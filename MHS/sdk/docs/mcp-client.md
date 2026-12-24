@@ -111,7 +111,8 @@ An MCP bridge that the adapter does not stop is not asked.
 
 A receipt states the proof at the moment it was checked. A safety event is decided on
 the proofs again, right before it is queued. When a proof is revoked after an event was
-decided that reports the safe state, a `confirmed: false` event follows it. Neither the
+decided that reports the safe state, or a repeated stop is not confirmed after such an
+event, an event that reports `safe_state_achieved: false` follows it. Neither the
 revocation nor the retry of the stop waits for a subscriber that does not read its events.
 
 Close prohibits new calls and publication immediately, retains pending workers,

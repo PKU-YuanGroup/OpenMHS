@@ -658,6 +658,17 @@ class ProtectiveReceiptTests(unittest.TestCase):
         start, end = self.finish_after_the_stop_path(self.device.bridge, self.peer)
         self.assert_failed_stop(self.stop())
 
+    def test_a_stop_that_was_looked_up_before_the_stop_path_ended_is_not_listed(self):
+        """The lookup holds the path and appends after its end: the two lists grow, what the server reads does not."""
+        with signals.stop_path() as path:
+            [stray] = contextvars.Context().run(signals.stop_records)
+            [sent] = signals.stop_records()
+            stray.append(("other", None))
+            sent.append(("own", "proof"))
+        for late in (path.stray, path.sent):
+            late.append(("late", None))
+        self.assertEqual(path.stops, (("other", None), ("own", "proof")))
+
     def test_a_finished_stop_path_takes_no_further_stop(self):
         self.use_adapter(lambda adapter: None)
         self.assertEqual(self.stop()["status"], "completed")
@@ -917,6 +928,39 @@ class ProtectiveReceiptTests(unittest.TestCase):
         self.assertEqual(achieved(), [True])
         self.retire_run()
         self.assertEqual(achieved(), [False])
+
+    def test_an_unconfirmed_repeated_stop_corrects_the_event_before_it(self):
+        """The peer is seen running while the reasserted stop waits for its grant: the old listener has no say left."""
+        achieved = self.subscribe()
+        self.assertEqual(self.stop()["status"], "completed")
+        self.revoke_before_attempt_done()
+        self.assertFalse(self.server._reassert_estop(self.device, self.session, HANG_GUARD))
+        self.assert_unconfirmed()
+        self.assertEqual(achieved(), [True, False])
+
+    def test_an_unconfirmed_stop_without_a_receipt_corrects_the_event_before_it(self):
+        achieved = self.subscribe()
+        self.assertEqual(self.stop()["status"], "completed")
+        self.revoke_before_attempt_done()
+        with patch.object(self.server._evidence, "append_receipt", side_effect=OSError("disk full")):
+            with self.assertRaises(Exception):
+                self.stop()
+        self.assert_unconfirmed()
+        self.assertEqual(achieved(), [True, False])
+        self.supervise.assert_called_once()
+
+    def test_a_repeated_stop_of_another_bridge_corrects_the_event_too(self):
+        def stop(adapter):
+            if refused:
+                raise RuntimeError("the device refuses the stop")
+
+        refused = []
+        self.use_adapter(stop)
+        achieved = self.subscribe()
+        self.assertEqual(self.stop()["status"], "completed")
+        refused.append(True)
+        self.assertFalse(self.server._reassert_estop(self.device, self.session, HANG_GUARD))
+        self.assertEqual(achieved(), [True, False])
 
     def block_push(self):
         """Attach a push transport whose reader has stopped reading."""

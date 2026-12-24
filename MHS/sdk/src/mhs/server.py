@@ -4927,6 +4927,8 @@ class MHSServer:
             return receipt
         finally:
             self._dispatch_local.defer_push = False
+            if not ok:  # does nothing after the event above; that one is missing when the receipt was not recorded
+                self._withdraw_announcement(did, attempt, generation)
             # Native stop progress must not depend on successful evidence I/O.
             # Preserve a recording exception for the caller, but still supervise
             # a retryable failed stop (SAFE-040 / CORE-077).
@@ -5032,7 +5034,7 @@ class MHSServer:
         run_started = time.monotonic()
 
         def native() -> None:
-            _signals.STOP_PATH.set(stops)  # this thread's own context
+            _signals.STOP_PATH.set(path_run)  # this thread's own context
             try:
                 if path == "bridge":
                     _plain(bridge.estop(reason))
@@ -5062,7 +5064,7 @@ class MHSServer:
             finally:
                 native_done.set()
 
-        with _signals.stop_path() as stops:
+        with _signals.stop_path() as path_run:
             if path is None:
                 attempt.native = "software_only"
                 native_done.set()
@@ -5087,7 +5089,7 @@ class MHSServer:
             _settle_native_work(bridge, self._estop_budget_ms(device) / 1000.0 - (time.monotonic() - run_started))
         attempt.bridge_safe_state, attempt.sensed = _bridge_safety_report(bridge)
         # The stock driver can create its inner bridge inside the native hook.
-        attempt.mcp_stops = _mcp_stops(bridge, stops)
+        attempt.mcp_stops = _mcp_stops(bridge, path_run.stops)
         with self._lock:
             if restoring or device.device_id in self._restore_admissions:
                 # A software latch cannot stop an opaque checkpoint setter that
@@ -5438,8 +5440,19 @@ class MHSServer:
                         and state.get("attempt") is attempt):
                     state["confirmed"] = True
             return self._check_estop_confirmation(attempt)
+        self._withdraw_announcement(did, attempt, generation)
         self._ensure_estop_supervisor(device, session, reason, generation)
         return False
+
+    def _withdraw_announcement(self, did: str, attempt: _EstopAttempt, generation: int) -> None:
+        """Correct the last safety event when it reported the safe state and the current attempt is unconfirmed."""
+        with self._lock:
+            state = self._estop_state.get(did) or {}
+            if (state.get("announced") and not state.get("confirmed") and state.get("attempt") is attempt
+                    and self._latched.get(did) and state.get("generation", 0) == generation):
+                state["announced"] = False
+                self._notify("safety", did, {"estop": "engaged", "latched": True, "confirmed": False,
+                                             "safe_state_achieved": False})
 
     def _grant_estop_confirmation(self, device: Device, session: Session, reason: str,
                                   attempt: _EstopAttempt, generation: int) -> bool:
@@ -5456,10 +5469,7 @@ class MHSServer:
                         or not self._latched.get(did) or not state.get("confirmed")):
                     return
                 state["confirmed"] = False
-                if state.get("announced"):
-                    state["announced"] = False
-                    self._notify("safety", did, {"estop": "engaged", "latched": True, "confirmed": False,
-                                                 "safe_state_achieved": False})
+                self._withdraw_announcement(did, attempt, generation)
                 closed = self._closed
             if not closed:
                 self._ensure_estop_supervisor(device, session, reason, generation)
@@ -9785,15 +9795,15 @@ def _stop_proven(state: Mapping[str, Any]) -> bool:
         token.revoked for _source, token in (attempt.mcp_tokens if attempt is not None else ()))
 
 
-def _mcp_stops(bridge: Any, path: _signals.StopPath) -> list[tuple[Any, Any]]:
+def _mcp_stops(bridge: Any, listed: Sequence[tuple[Any, Any]]) -> list[tuple[Any, Any]]:
     """Every MCP bridge a run of the stop path stopped, with the proof of that stop (None: it established nothing).
 
     The stop is confirmed only while each of them still holds its proof. They are the device's own MCP bridge
-    (:func:`_mcp_stop_bridge`), which needs a proof whatever its stop did, and every MCP bridge that ``path`` lists: an
-    adapter is seen by what it forwards and not by its type. The last stop of a bridge counts, and a stray one only when
-    the run sent the bridge none in its own context.
+    (:func:`_mcp_stop_bridge`), which needs a proof whatever its stop did, and every MCP bridge that the run ``listed``
+    (:attr:`mhs.signals.StopPath.stops`): an adapter is seen by what it forwards and not by its type. The last stop of a
+    bridge counts, and a stray one only when the run sent the bridge none in its own context.
     """
-    stops = {id(source): (source, proof) for source, proof in (*path.stray, *path.sent)}
+    stops = {id(source): (source, proof) for source, proof in listed}
     own = _mcp_stop_bridge(bridge)
     if own is not None:
         stops.setdefault(id(own), (own, None))

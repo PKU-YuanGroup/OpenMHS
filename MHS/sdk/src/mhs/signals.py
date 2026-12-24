@@ -55,14 +55,16 @@ class StopPath:
 
     The proof is None when the stop did not establish the safe state. ``sent`` has the stops that ran in the context of
     the run. ``stray`` has those that began while it was in progress and ran in no such context: nothing says which of
-    the runs in progress sent them, so each of them lists them.
+    the runs in progress sent them, so each of them lists them. ``stops`` has both, the stray ones first, as they were
+    when the run ended: a stop that returns later still reaches the two lists and never ``stops``.
     """
 
-    __slots__ = ("sent", "stray")
+    __slots__ = ("sent", "stray", "stops")
 
     def __init__(self) -> None:
         self.sent: list[tuple[Any, Any]] = []
         self.stray: list[tuple[Any, Any]] = []
+        self.stops: tuple[tuple[Any, Any], ...] = ()
 
 
 #: The stop path that the current context belongs to. A context variable follows the call into an event loop,
@@ -77,10 +79,7 @@ _stop_paths_lock = threading.Lock()
 
 @contextlib.contextmanager
 def stop_path() -> Iterator[StopPath]:
-    """Run the block as a stop path; a thread it starts joins with ``STOP_PATH.set``.
-
-    The lists are complete when the block ends: a stop that returns later is in neither of them.
-    """
+    """Run the block as a stop path; a thread it starts joins with ``STOP_PATH.set``."""
     global _stop_paths
     path = StopPath()
     with _stop_paths_lock:
@@ -92,7 +91,7 @@ def stop_path() -> Iterator[StopPath]:
         STOP_PATH.reset(token)
         with _stop_paths_lock:
             _stop_paths = tuple(item for item in _stop_paths if item is not path)
-        path.sent, path.stray = list(path.sent), list(path.stray)
+        path.stops = (*path.stray, *path.sent)
 
 
 def stop_records() -> tuple[list[tuple[Any, Any]], ...]:
