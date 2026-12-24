@@ -4924,10 +4924,13 @@ class MHSServer:
             with self._lock:
                 # What safety.status says now, not what this call found above: an MCP proof may have been
                 # revoked since, or another e-stop may decide. A later change is announced (_announce_change).
-                achieved = _stop_proven(state)
-                state["announced"] = achieved
+                latched = bool(self._latched.get(did))
+                achieved = _stop_proven(state) if latched else bool(ok)
+                state["announced"] = latched and achieved
                 self._notify("safety", did, {"estop": "engaged", "latched": True, "reason": reason,
                                              "native": native, "safe_state_achieved": achieved})
+                if not latched:  # a reset released this e-stop before its event: the release stays the last word
+                    self._notify("safety", did, {"estop": "released", "latched": False})
             return receipt
         finally:
             self._dispatch_local.defer_push = False

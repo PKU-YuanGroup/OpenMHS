@@ -30,7 +30,8 @@ by a stop that the server repeats by itself (after an e-stop during a reset, a r
 what holds with the last safety event of the device and sends `confirmed: true` or `confirmed: false` when they differ. The
 last safety event of a latched device therefore agrees with `estop.confirmed`. Before, a repeated stop sent no event, so an
 earlier event could stay wrong. The event of a reset is queued when the latch is released and no longer after its receipt,
-so it cannot come after the events of the next e-stop.
+so it cannot come after the events of the next e-stop. When a reset releases an e-stop whose call has not queued its event
+yet, that event still follows, with the result of the call, and a second release event comes after it.
 
 ## What it does not cover
 

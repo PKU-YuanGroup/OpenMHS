@@ -55,8 +55,8 @@ class StopPath:
 
     The proof is None when the stop did not establish the safe state. ``sent`` has the stops that ran in the context of
     the run. ``stray`` has those that began while it was in progress and ran in no such context: nothing says which of
-    the runs in progress sent them, so each of them lists them. ``stops`` has both, the stray ones first, as they were
-    when the run ended: a stop that returns later still reaches the two lists and never ``stops``.
+    the runs in progress sent them, so each of them lists them. ``stops`` is None while the run is in progress. Then it has
+    both, the stray ones first: a stop that returns later still reaches the two lists and never ``stops``.
     """
 
     __slots__ = ("sent", "stray", "stops")
@@ -64,7 +64,7 @@ class StopPath:
     def __init__(self) -> None:
         self.sent: list[tuple[Any, Any]] = []
         self.stray: list[tuple[Any, Any]] = []
-        self.stops: tuple[tuple[Any, Any], ...] = ()
+        self.stops: tuple[tuple[Any, Any], ...] | None = None
 
 
 #: The stop path that the current context belongs to. A context variable follows the call into an event loop,
@@ -89,9 +89,9 @@ def stop_path() -> Iterator[StopPath]:
         yield path
     finally:
         STOP_PATH.reset(token)
+        path.stops = (*path.stray, *path.sent)  # the run ends here, at one point for every reader
         with _stop_paths_lock:
             _stop_paths = tuple(item for item in _stop_paths if item is not path)
-        path.stops = (*path.stray, *path.sent)
 
 
 def stop_records() -> tuple[list[tuple[Any, Any]], ...]:
@@ -99,10 +99,10 @@ def stop_records() -> tuple[list[tuple[Any, Any]], ...]:
 
     A context can outlive its stop path (a worker thread that was started in it), and then counts as none.
     """
-    paths, path = _stop_paths, STOP_PATH.get()
-    if path in paths:
+    path = STOP_PATH.get()
+    if path is not None and path.stops is None:
         return (path.sent,)
-    return tuple(item.stray for item in paths)
+    return tuple(item.stray for item in _stop_paths)
 
 
 def _clip(message: Any) -> str:

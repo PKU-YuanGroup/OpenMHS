@@ -670,6 +670,21 @@ class ProtectiveReceiptTests(unittest.TestCase):
             late.append(("late", None))
         self.assertEqual(path.stops, (("other", None), ("own", "proof")))
 
+    def test_a_stop_path_is_never_out_of_the_register_and_still_open(self):
+        """A stop that returns while the ended path leaves the register is late as well."""
+        with signals.stop_path() as path:
+            [stray] = contextvars.Context().run(signals.stop_records)
+
+            class Lock:
+                def __enter__(self):
+                    stray.append(("late", "proof"))
+
+                def __exit__(self, *_exc):
+                    stray.append(("late", "proof"))
+
+            self.enterContext(patch.object(signals, "_stop_paths_lock", Lock()))
+        self.assertEqual(path.stops, ())
+
     def test_a_finished_stop_path_takes_no_further_stop(self):
         self.use_adapter(lambda adapter: None)
         self.assertEqual(self.stop()["status"], "completed")
@@ -952,6 +967,28 @@ class ProtectiveReceiptTests(unittest.TestCase):
         self.assertEqual([event.params["payload"]["estop"] for event in self.server.take_notifications_for(subscription)
                           if event.params.get("type") == "safety"], ["engaged", "released", "engaged"])
         self.assertTrue(self.client.safety_status(self.did)["estop"]["confirmed"])
+
+    def test_an_event_after_the_release_is_followed_by_another_release(self):
+        """Another client resets the device while the e-stop has its receipt and not yet its event."""
+        subscription = self.client.subscribe("control", device_id=self.did, session_id=self.session_id)
+        finish, resets = self.server._finish_command, []
+
+        def finish_then_reset(*args, **kwargs):
+            receipt = finish(*args, **kwargs)
+            if kwargs["capability_id"] != "cap.internal.safety_reset.v1" and not resets:
+                resets.append(None)
+                resets.append(self.client.reset(self.did, session_id=self.session_id)["status"])
+            return receipt
+
+        with patch.object(self.server, "_finish_command", side_effect=finish_then_reset):
+            self.assertEqual(self.stop()["status"], "completed")
+        self.assertEqual(resets, [None, "completed"])
+        self.assertFalse(self.client.safety_status(self.did)["estop"]["engaged"])
+        events = [event.params["payload"] for event in self.server.take_notifications_for(subscription)
+                  if event.params.get("type") == "safety"]
+        self.assertEqual([event["estop"] for event in events], ["released", "engaged", "released"])
+        self.assertTrue(events[1]["safe_state_achieved"])
+        self.assertFalse(events[2]["latched"])
 
     def test_a_silent_confirmation_keeps_the_correction_of_the_event_before_it(self):
         """A reasserted stop confirms without an event; subscribers still believe the event of the stop before it."""
