@@ -29,6 +29,8 @@ stop of its own may read an MCP peer without answering for it.
 
 ## What it does not cover
 
+This section describes SDK 0.9.2. [`MCP-STOP-EVENTS.md`](MCP-STOP-EVENTS.md) covers stops on a plain new thread since.
+
 An adapter that forwards the stop on a plain new thread or a thread pool, without passing the context on, is still not
 recognised, and its stop is confirmed without a proof. `MHS/sdk/docs/mcp-client.md` says what such an adapter must do:
 run the forwarded stop with `contextvars.copy_context().run`, and return only when it has returned. A search of the

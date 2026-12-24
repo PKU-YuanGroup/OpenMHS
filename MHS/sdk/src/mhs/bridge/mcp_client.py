@@ -70,6 +70,7 @@ class _Exchange:
 class _StopConfirmation:
     key: tuple[str, int]
     revoke: Callable[[], None]
+    revoked: bool = False  # set with the bridge's condition held, before the listener runs
 
 
 class McpClientBridge(Bridge):
@@ -230,7 +231,7 @@ class McpClientBridge(Bridge):
 
     def _stop_confirmation_valid(self, token):
         with self._condition:
-            return self._stop_confirmations.get(token.key) is token
+            return not token.revoked
 
     def _exchange(self, tool, arguments, context, epoch, *, protective=False):
         deadline = min(context.extra['deadline_at'], time.monotonic() + self._config['request_timeout_ms'] / 1000)
@@ -304,6 +305,8 @@ class McpClientBridge(Bridge):
                                 self._safe = False
                                 self._proof = None
                                 revoked = tuple(self._stop_confirmations.values())
+                                for token in revoked:
+                                    token.revoked = True
                                 self._stop_confirmations.clear()
                         self._pending.pop(ident, None)
                         if lane == 'normal':
@@ -526,12 +529,12 @@ class McpClientBridge(Bridge):
         return result
 
     def estop(self, reason='', ctx=None):
-        proof = None
+        proof, records = None, signals.stop_records()
         try:
             result = self._stop(_context(ctx, self._config['stop_timeout_ms']), engage=True)
             proof = result.pop('_proof', None)
         finally:
-            if (record := signals.STOP_RECORD.get()) is not None:
+            for record in records:
                 record.append((self, proof))
         if result['performed']:
             result['estop'] = 'engaged'

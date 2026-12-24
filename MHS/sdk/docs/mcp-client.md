@@ -95,13 +95,26 @@ The server recognises an MCP bridge whose `estop` or `safe_state` ran in the
 context of the stop hook, of a bound `cap.motion.estop.v1` or of a
 `safe_state.achieved_by` action: on the same thread, in an event loop started
 there, through `asyncio.to_thread`, or on a thread that runs a copy of the context.
-**An adapter that starts a thread or uses a thread pool for the stop must pass the
-context on**, `contextvars.copy_context().run(inner.estop)`, and must return only
-when the forwarded stop has returned. Otherwise the server does not see the MCP
-bridge and confirms the e-stop without its proof.
+A stop that ran on a plain new thread or on a thread pool has no such context (unless
+Python runs with `thread_inherit_context`, where a new thread takes it over). It counts
+for every stop path that was in progress in the process from its beginning to its end,
+whoever sent it, because nothing says which of them did. This also covers a class derived
+from `McpClientBridge` that calls `super().estop()` on a thread of its own.
+
+**An adapter must return only when the forwarded stop has returned.** The server
+does not see a stop that is still running when the stop path ends, and confirms the
+e-stop without its proof. An adapter that starts a thread for the stop should pass
+the context on, `contextvars.copy_context().run(inner.estop)`: then an e-stop of
+another device at the same moment does not depend on this peer.
 
 A stop forwarded to an MCP bridge without a `safety` transaction is never confirmed.
-An MCP bridge that the adapter does not stop is not asked.
+An MCP bridge that nobody stops while the stop path runs is not asked: an adapter does
+not answer for a peer it only reads.
+
+A receipt states the proof at the moment it was checked. A safety event states what
+`mhs.safety.status` reports when the event is decided, right before it is queued. When
+that changes, by a revoked proof or by a later stop, another event follows. Neither the
+revocation nor the retry of the stop waits for a subscriber that does not read its events.
 
 Close prohibits new calls and publication immediately, retains pending workers,
 and invokes owned peer cleanup after retirement. Thread-start failure before

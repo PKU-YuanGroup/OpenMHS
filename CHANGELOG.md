@@ -4,6 +4,10 @@ All notable changes to OpenMHS are recorded here. OpenMHS 0.9 is a public previe
 wire revision 1. Nothing here is a safety certification; OpenMHS is a supervisory software contract and never replaces a
 hardware emergency stop.
 
+## Unreleased
+
+- **MCP stop: events follow a revoked proof, and a stop on a thread of its own needs one** (`mhs/server.py`, `mhs/signals.py`, `mhs/bridge/mcp_client.py`; [`MHS/changes/MCP-STOP-EVENTS.md`](MHS/changes/MCP-STOP-EVENTS.md); issue 88). A safety event reports what `mhs.safety.status` says when it is queued, no longer an earlier check, and another event follows when that changes: after a revoked proof and after a stop that the server repeats by itself, for any bridge. An adapter or subclass that sends the MCP stop on a plain new thread is asked for the proof like any other. A subscriber that does not read its events no longer holds up the retry of an e-stop, for any bridge.
+
 ## 0.9.2 (2026-12-23)
 
 | | |
@@ -386,6 +390,10 @@ One section per file in `MHS/changes/`. The fragments are the detailed record of
 ### Owned controlled MCP stdio and terminal proof revocation
 
 [`MHS/changes/MCP-OWNED-STDIO.md`](MHS/changes/MCP-OWNED-STDIO.md): OpenMHS is independent and is not affiliated with, endorsed by, or a reimplementation of Anthropic's MHS research preview.
+
+### MCP stop: the events of a revoked proof, and stops without a context
+
+[`MHS/changes/MCP-STOP-EVENTS.md`](MHS/changes/MCP-STOP-EVENTS.md): Issue 88, items 2 to 5, and what was left of item 1 ([`FORWARDED-MCP-STOP.md`](MHS/changes/FORWARDED-MCP-STOP.md)). An e-stop that reaches an MCP peer is confirmed only while the peer's bridge holds the proof of that stop. The status followed that rule. The events, the retry and two ways to send the stop did not.
 
 ### Declared MuJoCo checkpoint state
 
