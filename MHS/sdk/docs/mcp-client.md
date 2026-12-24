@@ -97,8 +97,8 @@ context of the stop hook, of a bound `cap.motion.estop.v1` or of a
 there, through `asyncio.to_thread`, or on a thread that runs a copy of the context.
 A stop that ran on a plain new thread or on a thread pool has no such context. It
 counts for every stop path that was in progress in the process from its beginning
-to its end, because nothing says which of them sent it. This also covers a class
-derived from `McpClientBridge` that calls `super().estop()` on a thread of its own.
+to its end, whoever sent it, because nothing says which of them did. This also covers
+a class derived from `McpClientBridge` that calls `super().estop()` on a thread of its own.
 
 **An adapter must return only when the forwarded stop has returned.** The server
 does not see a stop that is still running when the stop path ends, and confirms the
@@ -107,10 +107,11 @@ the context on, `contextvars.copy_context().run(inner.estop)`: then an e-stop of
 another device at the same moment does not depend on this peer.
 
 A stop forwarded to an MCP bridge without a `safety` transaction is never confirmed.
-An MCP bridge that the adapter does not stop is not asked.
+An MCP bridge that nobody stops while the stop path runs is not asked: an adapter does
+not answer for a peer it only reads.
 
 A receipt states the proof at the moment it was checked. A safety event is decided on
-the proofs again, right before it is queued. When a proof is revoked after an event was
+the current e-stop and its proofs, right before it is queued. When a proof is revoked after an event was
 decided that reports the safe state, or a repeated stop is not confirmed after such an
 event, an event that reports `safe_state_achieved: false` follows it. Neither the
 revocation nor the retry of the stop waits for a subscriber that does not read its events.

@@ -4918,9 +4918,9 @@ class MHSServer:
                 vendor=vendor,
             )
             with self._lock:
-                # Decided now, not at the check above: an MCP proof may have been revoked since.
-                # A later revocation corrects this event (_grant_estop_confirmation).
-                achieved = bool(ok) and (not attempt.mcp_stops or _stop_proven(state))
+                # Decided on what holds now, not on the check above: an MCP proof may have been revoked, or
+                # a newer e-stop may be unconfirmed. A later revocation corrects this event (_withdraw_announcement).
+                achieved = bool(ok) and _stop_proven(state)
                 state["announced"] = achieved
                 self._notify("safety", did, {"estop": "engaged", "latched": True, "reason": reason,
                                              "native": native, "safe_state_achieved": achieved})

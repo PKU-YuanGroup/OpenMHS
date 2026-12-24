@@ -10,7 +10,7 @@ The events, the retry and two ways to send the stop did not.
 |---|---|---|
 | 1, rest | An adapter that forwarded the stop on a plain new thread or a thread pool was confirmed without a proof, also when the peer had refused the stop | The stop counts and needs its proof |
 | 2 | The background retry could queue `confirmed: true` after the proof was revoked, until the listener of the revocation ran | The event is decided on the proofs, under the lock it is queued with. A revocation marks its token before it waits for that lock, so no confirmation is decided after one |
-| 3 | The event of the e-stop call reported the check made before the receipt. A revocation after that check was never corrected | The event is decided on the proofs again, right before it is queued. A later revocation is followed by `confirmed: false`, `safe_state_achieved: false` |
+| 3 | The event of the e-stop call reported the check made before the receipt. A revocation after that check was never corrected | The event is decided on the current e-stop and its proofs, right before it is queued. A later revocation is followed by `confirmed: false`, `safe_state_achieved: false` |
 | 4 | The listener of one device wrote push events itself. A subscriber that did not read held up the clearing and the retry of the next device | A listener queues its event and never writes. The writer thread of the stdio transport sends it as soon as earlier writes are through, and what is queued when the input ends is written before the transport is detached |
 | 5 | `super().estop()` on a thread of its own lost its proof: the stop was never confirmed and was retried without end | The stop counts and keeps its proof |
 
@@ -30,9 +30,10 @@ follows there too.
 
 ## What it does not cover
 
-- When stop paths of several devices are in progress together, a stop without a context counts for each of them. A device
-  can so be reported unconfirmed because of a peer that belongs to another one. An adapter that passes the context on
-  avoids this.
+- A stop without a context counts for every stop path in progress, whoever sent it: the adapter of another device whose
+  e-stop runs at the same moment, or code that calls `estop` of an MCP bridge by itself. A device can so be reported
+  unconfirmed because of a peer that is not its own, and the retry then stops it again. Stops that carry their context
+  avoid this: they count for one stop path only.
 - An adapter that returns before its forwarded stop has returned is still confirmed without a proof. It must wait
   (`MHS/sdk/docs/mcp-client.md`).
 - The receipt still states the check, not what follows it. Evidence is not rewritten.

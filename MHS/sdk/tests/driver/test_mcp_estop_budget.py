@@ -929,6 +929,39 @@ class ProtectiveReceiptTests(unittest.TestCase):
         self.retire_run()
         self.assertEqual(achieved(), [False])
 
+    def test_a_late_event_of_an_older_stop_reports_the_current_one(self):
+        """The first stop does not reach the MCP bridge; its event is due after the second one was revoked."""
+        def stop(adapter):
+            if entered.is_set():
+                adapter.inner.estop()
+
+        self.use_adapter(stop)
+        achieved = self.subscribe()
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        finish = self.server._finish_command
+
+        def finish_then_wait(*args, **kwargs):
+            receipt = finish(*args, **kwargs)
+            if not entered.is_set():
+                entered.set()
+                self.wait(release)
+            return receipt
+
+        self.enterContext(patch.object(self.server, "_finish_command", side_effect=finish_then_wait))
+        receipts = []
+        older = threading.Thread(target=lambda: receipts.append(self.stop()), daemon=True)
+        older.start()
+        self.wait(entered)
+        self.assertEqual(self.stop()["status"], "completed")
+        self.retire_run()
+        self.assertEqual(achieved(), [True, False])
+        release.set()
+        self.join(older)
+        self.assertEqual(receipts[0]["status"], "completed")
+        self.assertEqual(achieved(), [False])
+        self.assert_unconfirmed()
+
     def test_an_unconfirmed_repeated_stop_corrects_the_event_before_it(self):
         """The peer is seen running while the reasserted stop waits for its grant: the old listener has no say left."""
         achieved = self.subscribe()
