@@ -56,7 +56,8 @@ class StopPath:
     The proof is None when the stop did not establish the safe state. ``sent`` has the stops that ran in the context of
     the run. ``stray`` has those that began while it was in progress and ran in no such context: nothing says which of
     the runs in progress sent them, so each of them lists them. ``stops`` is None while the run is in progress. Then it has
-    both, the stray ones first: a stop that returns later still reaches the two lists and never ``stops``.
+    both, the stray ones first, as listed when the run ended: a stop that is listed later is in no ``stops``. The run
+    waits for no other thread, so a stop that returns just as it ends may be in it or not.
     """
 
     __slots__ = ("sent", "stray", "stops")
@@ -89,7 +90,7 @@ def stop_path() -> Iterator[StopPath]:
         yield path
     finally:
         STOP_PATH.reset(token)
-        path.stops = (*path.stray, *path.sent)  # the run ends here, at one point for every reader
+        path.stops = (*path.stray, *path.sent)  # before the register: a run that has left it reads no more
         with _stop_paths_lock:
             _stop_paths = tuple(item for item in _stop_paths if item is not path)
 
